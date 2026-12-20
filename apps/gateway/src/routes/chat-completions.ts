@@ -65,7 +65,7 @@ const OpenAiToolSchema = z.object({
   function: z.object({
     name: z.string().min(1),
     description: z.string().optional(),
-    parameters: z.record(z.unknown()).optional(),
+    parameters: z.record(z.string(), z.unknown()).optional(),
     strict: z.boolean().optional(),
   }),
 });

@@ -1,12 +1,13 @@
 export interface TurnstileVerificationResult {
   readonly ok: boolean;
-  readonly mode: 'verified' | 'dev-bypass';
+  readonly mode: 'verified' | 'dev-bypass' | 'missing-secret';
   readonly error?: string;
 }
 
 /**
  * Verifies a Cloudflare Turnstile token when TURNSTILE_SECRET_KEY is configured.
- * Allows local/offline preview cleanly when no Turnstile secret is set.
+ * Fails closed in production unless WIRESEAL_OFFLINE_DEMO is explicitly enabled;
+ * allows local/offline preview cleanly otherwise.
  */
 export async function verifyTurnstileToken(
   token: string | undefined | null,
@@ -14,6 +15,16 @@ export async function verifyTurnstileToken(
 ): Promise<TurnstileVerificationResult> {
   const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
   if (!secretKey) {
+    if (
+      process.env.ENVIRONMENT === 'production' &&
+      process.env.WIRESEAL_OFFLINE_DEMO !== 'true'
+    ) {
+      return {
+        ok: false,
+        mode: 'missing-secret',
+        error: 'Turnstile secret key is required in production',
+      };
+    }
     return { ok: true, mode: 'dev-bypass' };
   }
 

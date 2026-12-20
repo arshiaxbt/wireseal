@@ -20,6 +20,8 @@ const geistMono = Geist_Mono({
   display: 'swap',
 });
 
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: {
     default: 'Wireseal — Verified Curated Free AI API Gateway',

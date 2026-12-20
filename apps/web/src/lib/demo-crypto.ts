@@ -33,7 +33,15 @@ declare global {
   var __wiresealDemoReceipts: Map<string, WiresealReceipt> | undefined;
 }
 
-const DEFAULT_KEY_ID = 'wireseal-ed25519-2026-q4';
+const DEFAULT_KEY_ID = 'wireseal-v1';
+
+function normalizePrivateKeyPemOrBase64(raw: string): string {
+  return raw
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
+    .replace(/-----END [A-Z0-9 ]+-----/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
 
 async function initSigningContext(): Promise<SigningContext> {
   const configuredPriv = process.env.WIRESEAL_ED25519_PRIVATE_KEY?.trim();
@@ -41,7 +49,8 @@ async function initSigningContext(): Promise<SigningContext> {
 
   if (configuredPriv) {
     try {
-      const privateKey = await importPrivateKeyFromPkcs8Base64(configuredPriv, true);
+      const normalizedPriv = normalizePrivateKeyPemOrBase64(configuredPriv);
+      const privateKey = await importPrivateKeyFromPkcs8Base64(normalizedPriv, true);
       const jwkPrivate = await globalThis.crypto.subtle.exportKey('jwk', privateKey);
       const publicKey = await globalThis.crypto.subtle.importKey(
         'jwk',
@@ -167,7 +176,7 @@ export async function buildSignedDemoCheckpoint(
   const root = await computeMerkleRoot(leafHashes);
   return signCheckpoint(
     {
-      origin: 'wireseal.dev/tlog/v1',
+      origin: 'wireseal.dev/transparency/v1',
       treeSize: Math.max(1842, receipts.length),
       rootHash: root,
     },

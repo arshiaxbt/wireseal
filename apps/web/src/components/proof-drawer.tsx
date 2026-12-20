@@ -106,28 +106,40 @@ export function ProofDrawer() {
       setVerifyState({ status: 'verifying' });
       const started = performance.now();
       try {
-        let matchedJwk: Ed25519PublicJwk | undefined =
-          preferredJwk && preferredJwk.kid === receiptToVerify.keyId
-            ? preferredJwk
-            : undefined;
-
-        if (!matchedJwk) {
-          let jwks: WiresealJwks = directory.jwks;
-          try {
-            const res = await fetch('/api/jwks');
-            if (res.ok) {
-              jwks = (await res.json()) as WiresealJwks;
+        let fetchedKeys: readonly Ed25519PublicJwk[] = [];
+        try {
+          const res = await fetch('/api/jwks');
+          if (res.ok) {
+            const fetched = (await res.json()) as WiresealJwks;
+            if (Array.isArray(fetched?.keys)) {
+              fetchedKeys = fetched.keys;
             }
-          } catch {
-            // Use hydrated directory JWKS
           }
-
-          matchedJwk =
-            jwks.keys.find((k) => k.kid === receiptToVerify.keyId) ??
-            preferredJwk ??
-            jwks.keys[0];
+        } catch {
+          // Use hydrated directory JWKS
         }
-        if (!matchedJwk) {
+
+        const rawCandidates: Ed25519PublicJwk[] = [
+          ...(preferredJwk ? [preferredJwk] : []),
+          ...fetchedKeys,
+          ...directory.jwks.keys,
+        ];
+
+        const seenX = new Set<string>();
+        const matchingKid: Ed25519PublicJwk[] = [];
+        const otherKid: Ed25519PublicJwk[] = [];
+        for (const candidate of rawCandidates) {
+          if (!candidate?.x || seenX.has(candidate.x)) continue;
+          seenX.add(candidate.x);
+          if (candidate.kid === receiptToVerify.keyId) {
+            matchingKid.push(candidate);
+          } else {
+            otherKid.push(candidate);
+          }
+        }
+
+        const candidates = [...matchingKid, ...otherKid];
+        if (candidates.length === 0) {
           setVerifyState({
             status: 'invalid',
             reason: `No public Ed25519 JWK found for kid "${receiptToVerify.keyId}".`,
@@ -135,16 +147,28 @@ export function ProofDrawer() {
           return;
         }
 
-        const publicKey = await importPublicKeyFromJwk(matchedJwk);
-        const ok = await verifyReceipt(receiptToVerify, publicKey);
+        let verifiedJwk: Ed25519PublicJwk | undefined;
+        for (const candidate of candidates) {
+          try {
+            const publicKey = await importPublicKeyFromJwk(candidate);
+            if (await verifyReceipt(receiptToVerify, publicKey)) {
+              verifiedJwk = candidate;
+              break;
+            }
+          } catch {
+            // Try next candidate JWK
+          }
+        }
+
+        const ok = Boolean(verifiedJwk);
         const expectedServed =
           resolveModelOrAlias(receiptToVerify.modelRequested)?.resolvedModelId ??
           receiptToVerify.modelRequested;
         const modelMatches = receiptToVerify.modelServed === expectedServed;
         const durationMs = Math.max(0.1, Number((performance.now() - started).toFixed(1)));
 
-        if (ok && modelMatches) {
-          setVerifyState({ status: 'valid', durationMs, kid: matchedJwk.kid });
+        if (ok && verifiedJwk && modelMatches) {
+          setVerifyState({ status: 'valid', durationMs, kid: verifiedJwk.kid });
         } else if (!modelMatches) {
           setVerifyState({
             status: 'invalid',
@@ -287,7 +311,7 @@ export function ProofDrawer() {
                 </h2>
                 <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
                   {receipt.modelServed} · {formatProviderName(receipt.upstreamProvider)} · Probed{' '}
-                  {formatRelativeTime(receipt.issuedAt)}
+                  <span suppressHydrationWarning>{formatRelativeTime(receipt.issuedAt)}</span>
                 </p>
               </div>
 

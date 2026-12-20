@@ -41,7 +41,7 @@ const AnthropicToolUseBlockSchema = z.object({
   type: z.literal('tool_use'),
   id: z.string().min(1),
   name: z.string().min(1),
-  input: z.record(z.unknown()).default({}),
+  input: z.record(z.string(), z.unknown()).default({}),
 });
 
 const AnthropicToolResultBlockSchema = z.object({
@@ -50,7 +50,7 @@ const AnthropicToolResultBlockSchema = z.object({
   content: z
     .union([
       z.string(),
-      z.array(z.union([AnthropicTextBlockSchema, AnthropicImageBlockSchema, z.record(z.unknown())])),
+      z.array(z.union([AnthropicTextBlockSchema, AnthropicImageBlockSchema, z.record(z.string(), z.unknown())])),
     ])
     .optional(),
   is_error: z.boolean().optional(),
@@ -74,7 +74,7 @@ const AnthropicMessageSchema = z.object({
 const AnthropicToolSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
-  input_schema: z.record(z.unknown()),
+  input_schema: z.record(z.string(), z.unknown()),
 });
 
 const AnthropicToolChoiceSchema = z.discriminatedUnion('type', [

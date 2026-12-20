@@ -742,7 +742,9 @@ export function KeysConsole({
                           {key.requestCount}
                         </td>
                         <td className="px-3 py-2.5 text-end font-mono text-[11px] tabular-nums text-muted-foreground">
-                          {key.lastRequest ? formatRelativeTime(key.lastRequest) : 'Never'}
+                          <span suppressHydrationWarning>
+                            {key.lastRequest ? formatRelativeTime(key.lastRequest) : 'Never'}
+                          </span>
                         </td>
                         <td className="py-2.5 ps-3 text-end">
                           <Button

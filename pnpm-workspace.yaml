@@ -6,3 +6,8 @@ allowBuilds:
   esbuild: true
   workerd: true
   sharp: true
+
+overrides:
+  tinypool: ">=2.1.2"
+  drizzle-orm: ">=0.45.2"
+  zod: ">=4.6.6"

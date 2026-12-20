@@ -1,0 +1,343 @@
+import type { D1DatabaseLike, R2BucketLike } from '@wireseal/db';
+import type {
+  Ed25519PublicJwk,
+  ModelStatusSnapshot,
+  ProbeResult,
+  ProbeTrack,
+  ProofTier,
+  UpstreamProviderId,
+  WiresealReceipt,
+} from '@wireseal/shared';
+import { z } from 'zod';
+
+/**
+ * Structural subset of Cloudflare Workers KVNamespace for clean testability
+ * and zero hard coupling to a single workers-types patch version.
+ */
+export interface KVNamespaceLike {
+  get(key: string, type?: 'text'): Promise<string | null>;
+  put(
+    key: string,
+    value: string,
+    options?: { expirationTtl?: number; metadata?: Record<string, unknown> },
+  ): Promise<void>;
+  delete?(key: string): Promise<void>;
+}
+
+export interface HyperdriveLike {
+  readonly connectionString: string;
+}
+
+export interface WorkersAiLike {
+  run(model: string, inputs: Record<string, unknown>): Promise<unknown>;
+}
+
+export interface VerifierEnv {
+  readonly RECEIPTS_D1?: D1DatabaseLike;
+  readonly RECEIPTS_R2?: R2BucketLike;
+  readonly GATEWAY_KV?: KVNamespaceLike;
+  readonly NEON_HD?: HyperdriveLike;
+  readonly AI?: WorkersAiLike;
+
+  readonly DATABASE_URL?: string;
+  readonly RECEIPT_STORE_DRIVER?: string;
+  readonly PROBE_BATCH_SIZE?: string;
+  readonly ENVIRONMENT?: string;
+  readonly TLOG_ORIGIN?: string;
+  readonly RECEIPT_TTL_SECONDS?: string;
+
+  readonly WIRESEAL_ED25519_PRIVATE_KEY?: string;
+  readonly WIRESEAL_ED25519_KEY_ID?: string;
+  readonly INTERNAL_VERIFIER_SECRET?: string;
+
+  readonly GROQ_API_KEY?: string;
+  readonly OPENROUTER_API_KEY?: string;
+  readonly POLLINATIONS_API_KEY?: string;
+  readonly DEEPSEEK_API_KEY?: string;
+  readonly GOOGLE_AI_STUDIO_API_KEY?: string;
+  readonly NVIDIA_NIM_API_KEY?: string;
+
+  readonly GITHUB_AUDIT_TOKEN?: string;
+  readonly GITHUB_AUDIT_REPO?: string;
+  readonly GITHUB_AUDIT_BRANCH?: string;
+  readonly GITHUB_AUDIT_PATH?: string;
+}
+
+export interface UpstreamChatMessage {
+  readonly role: 'system' | 'user' | 'assistant' | 'tool';
+  readonly content: string | null;
+  readonly name?: string;
+  readonly tool_call_id?: string;
+  readonly tool_calls?: readonly UpstreamToolCall[];
+}
+
+export interface UpstreamToolDefinition {
+  readonly type: 'function';
+  readonly function: {
+    readonly name: string;
+    readonly description?: string;
+    readonly parameters: Record<string, unknown>;
+  };
+}
+
+export interface UpstreamToolCall {
+  readonly id: string;
+  readonly type: 'function';
+  readonly function: {
+    readonly name: string;
+    readonly arguments: string;
+  };
+}
+
+export interface TopLogprobCandidate {
+  readonly token: string;
+  readonly logprob: number;
+}
+
+export interface TokenLogprobEntry {
+  readonly token: string;
+  readonly logprob: number;
+  readonly topLogprobs: readonly TopLogprobCandidate[];
+}
+
+export interface UpstreamCompletionRequest {
+  readonly provider: UpstreamProviderId;
+  readonly upstreamModelId: string;
+  readonly messages: readonly UpstreamChatMessage[];
+  readonly maxTokens: number;
+  readonly temperature?: number;
+  readonly logprobs?: boolean;
+  readonly topLogprobs?: number;
+  readonly tools?: readonly UpstreamToolDefinition[];
+  readonly toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
+  readonly nonce?: string;
+  readonly timeoutMs?: number;
+}
+
+export interface UpstreamCompletionResponse {
+  readonly text: string;
+  readonly modelServed: string;
+  readonly finishReason: string | null;
+  readonly upstreamRequestId: string | null;
+  readonly toolCalls: readonly UpstreamToolCall[];
+  readonly logprobs: readonly TokenLogprobEntry[] | null;
+  readonly promptTokens: number | null;
+  readonly completionTokens: number | null;
+  readonly ttftMs: number | null;
+  readonly latencyMs: number;
+  readonly rawRequestBody: string;
+  readonly rawResponseBody: string;
+}
+
+export interface UpstreamInvoker {
+  invoke(request: UpstreamCompletionRequest): Promise<UpstreamCompletionResponse>;
+}
+
+export interface LogprobSampleTelemetry {
+  readonly promptId: string;
+  readonly observedToken: string;
+  readonly observedLogprob: number;
+  readonly expectedMeanLogprob: number;
+  readonly batchSigma: number;
+  readonly batchZScore: number;
+  readonly topKOverlap: number;
+  readonly alignedSurprisalResidual: number;
+}
+
+export interface LogprobProbeOutcome {
+  readonly passed: boolean;
+  readonly logprobsAvailable: boolean;
+  readonly meanLogprobDrift: number | null;
+  readonly maxBatchZScore: number | null;
+  readonly topKOverlap: number | null;
+  readonly estimatedTemperatureScale: number | null;
+  readonly apiTailScore: number | null;
+  readonly apiTailAnomalyDetected: boolean;
+  readonly probesRun: number;
+  readonly failureReason: string | null;
+  readonly samples: readonly LogprobSampleTelemetry[];
+  readonly totalLatencyMs: number;
+  readonly lastResponse: UpstreamCompletionResponse | null;
+}
+
+export interface BehavioralProbeOutcome {
+  readonly passed: boolean;
+  readonly behavioralScore: number;
+  readonly llmmapScore: number;
+  readonly stabilityScore: number;
+  readonly flipRate: number;
+  readonly needleRecallScore: number | null;
+  readonly needleRan: boolean;
+  readonly probesRun: number;
+  readonly failureReason: string | null;
+  readonly totalLatencyMs: number;
+  readonly lastResponse: UpstreamCompletionResponse | null;
+}
+
+export interface ToolTaskDiagnostic {
+  readonly taskId: string;
+  readonly expectedTool: string | null;
+  readonly observedTool: string | null;
+  readonly finishReason: string | null;
+  readonly finishReasonValid: boolean;
+  readonly schemaValid: boolean;
+  readonly brokenParserSuspected: boolean;
+  readonly schemaErrors: readonly string[];
+  readonly outcome: 'tp' | 'fp' | 'fn' | 'tn';
+}
+
+export interface ToolVerifierOutcome {
+  readonly passed: boolean;
+  readonly toolCallF1: number;
+  readonly precision: number;
+  readonly recall: number;
+  readonly schemaValidRate: number;
+  readonly finishReasonValidRate: number;
+  readonly brokenParserDetected: boolean;
+  readonly tasksRun: number;
+  readonly failureReason: string | null;
+  readonly totalLatencyMs: number;
+  readonly taskDiagnostics: readonly ToolTaskDiagnostic[];
+}
+
+export interface ModelProbeExecution {
+  readonly probeResult: ProbeResult;
+  readonly receipt: WiresealReceipt;
+  readonly modelId: string;
+  readonly upstreamProvider: UpstreamProviderId;
+  readonly upstreamModelId: string;
+  readonly probeTrack: ProbeTrack;
+  readonly logprobOutcome: LogprobProbeOutcome | null;
+  readonly behavioralOutcome: BehavioralProbeOutcome | null;
+  readonly toolOutcome: ToolVerifierOutcome | null;
+  readonly needleRecallScore: number | null;
+  readonly silentFallbackDetected: boolean;
+  readonly ttftMs: number | null;
+  readonly tokensPerSec: number | null;
+  readonly latencyMs: number;
+}
+
+export interface MerkleInclusionProofBundle {
+  readonly index: number;
+  readonly treeSize: number;
+  readonly leafHashHex: string;
+  readonly rootHashBase64: string;
+  readonly hashesBase64: readonly string[];
+  readonly checkpointNote: string;
+  readonly origin: string;
+}
+
+export interface QuarantineTransition {
+  readonly modelId: string;
+  readonly upstreamProvider: string;
+  readonly action: 'quarantined' | 'reinstated';
+  readonly reason: string;
+  readonly consecutiveFailures: number;
+  readonly triggerReceiptId: string;
+  readonly occurredAt: string;
+}
+
+export interface PublishProbeOutcome {
+  readonly merkleIndex: number;
+  readonly treeSize: number;
+  readonly rootHashBase64: string;
+  readonly checkpointNote: string;
+  readonly receipt: WiresealReceipt;
+  readonly probeResult: ProbeResult;
+  readonly modelSnapshot: ModelStatusSnapshot;
+  readonly quarantineTransition: QuarantineTransition | null;
+  readonly githubMirrored: boolean;
+}
+
+export const LiveProofRequestSchema = z
+  .object({
+    modelId: z.string().trim().min(1).max(200),
+    prompt: z.string().trim().min(1).max(4000),
+    nonce: z
+      .string()
+      .trim()
+      .min(8, 'nonce must be at least 8 characters')
+      .max(128, 'nonce must be at most 128 characters')
+      .regex(/^[A-Za-z0-9._:-]+$/, 'nonce may only contain URL-safe characters'),
+    upstreamOverride: z
+      .enum([
+        'cloudflare-workers-ai',
+        'groq',
+        'openrouter',
+        'pollinations',
+        'google-ai-studio',
+        'nvidia-nim',
+      ])
+      .optional(),
+  })
+  .strict();
+
+export type LiveProofRequest = z.infer<typeof LiveProofRequestSchema>;
+
+export interface LiveProofTelemetry {
+  readonly modelRequested: string;
+  readonly modelServed: string;
+  readonly upstreamProvider: UpstreamProviderId;
+  readonly upstreamModelId: string;
+  readonly probeTrack: ProbeTrack;
+  readonly proofTier: ProofTier;
+  readonly latencyMs: number;
+  readonly ttftMs: number | null;
+  readonly tokensPerSec: number | null;
+  readonly silentFallbackDetected: boolean;
+  readonly logprobsAvailable: boolean;
+  readonly logprobDrift: number | null;
+  readonly topTokenLogprob: number | null;
+  readonly apiTailScore: number | null;
+  readonly behavioralScore: number | null;
+  readonly responsePreview: string;
+}
+
+export interface LiveProofResponse {
+  readonly ok: true;
+  readonly nonce: string;
+  readonly challengeBindingSha256: string;
+  readonly checkedAt: string;
+  readonly receipt: WiresealReceipt;
+  readonly merkleProof: MerkleInclusionProofBundle;
+  readonly publicJwk: Ed25519PublicJwk;
+  readonly telemetry: LiveProofTelemetry;
+}
+
+/**
+ * Compact internal state persisted under a single KV key (`verifier:state:v1`)
+ * so cron execution stays well below KV Free's 1,000 writes/day cap.
+ */
+export interface ProbeHistoryEntry {
+  readonly checkedAt: string;
+  readonly passed: boolean;
+  readonly upstreamProvider: string;
+  readonly toolCallF1: number | null;
+  readonly needleRecallScore: number | null;
+  readonly silentFallbackDetected: boolean;
+  readonly ttftMs: number | null;
+  readonly tokensPerSec: number | null;
+}
+
+export interface VerifierStateSnapshot {
+  readonly version: 1;
+  readonly cursor: number;
+  readonly consecutiveFailuresByRoute: Record<string, number>;
+  readonly quarantinedRoutesByModel: Record<string, string[]>;
+  readonly historyByModel: Record<string, ProbeHistoryEntry[]>;
+  readonly lastUpdatedAt: string;
+}
+
+export interface CronRunSummary {
+  readonly cron: string;
+  readonly action: 'probe-batch' | 'prune-receipts';
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly probesExecuted: number;
+  readonly probesPassed: number;
+  readonly probesFailed: number;
+  readonly quarantinedEvents: number;
+  readonly deletedExpiredReceipts: number;
+  readonly treeSize: number | null;
+  readonly kvWrites: number;
+}

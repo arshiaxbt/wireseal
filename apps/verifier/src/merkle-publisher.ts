@@ -1,0 +1,906 @@
+import {
+  createHyperdriveDb,
+  createNeonHttpDb,
+  createReceiptStore,
+  modelProbeRuns,
+  modelQuarantineEvents,
+  type WiresealDb,
+} from '@wireseal/db';
+import {
+  buildTileBytes,
+  bytesToBase64,
+  bytesToHex,
+  canonicalReceiptPayload,
+  computeMerkleRoot,
+  hashLeaf,
+  hashNode,
+  hexToBytes,
+  ModelStatusSnapshotSchema,
+  parseTileBytes,
+  signCheckpoint,
+  TILE_WIDTH,
+  tilePathFor,
+  utf8ToBytes,
+  type ModelStatusSnapshot,
+  type ReceiptStore,
+  type StoredCheckpoint,
+  type WiresealReceipt,
+} from '@wireseal/shared';
+import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
+import type { FetchLike } from './lib/upstream-client.js';
+import { computeProbeTrustScore } from './probes/runner.js';
+import type {
+  KVNamespaceLike,
+  MerkleInclusionProofBundle,
+  ModelProbeExecution,
+  ProbeHistoryEntry,
+  PublishProbeOutcome,
+  QuarantineTransition,
+  VerifierEnv,
+  VerifierStateSnapshot,
+} from './types.js';
+
+export const KV_MODELS_STATUS_KEY = 'models:status:latest';
+export const KV_VERIFIER_STATE_KEY = 'verifier:state:v1';
+export const AUTO_QUARANTINE_FAILURE_THRESHOLD = 2;
+export const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
+
+const MAX_HISTORY_ENTRIES_PER_MODEL = 200; // ~2 days at 15-min ticks or 7d staggered, kept compact in KV
+
+export interface TelemetryDbWriter {
+  insertProbeRun(row: typeof modelProbeRuns.$inferInsert): Promise<void>;
+  insertQuarantineEvent(row: typeof modelQuarantineEvents.$inferInsert): Promise<void>;
+}
+
+export interface AppendMerkleResult {
+  readonly merkleIndex: number;
+  readonly treeSize: number;
+  readonly leafHashHex: string;
+  readonly rootHash: Uint8Array<ArrayBuffer>;
+  readonly rootHashBase64: string;
+  readonly checkpoint: StoredCheckpoint;
+  readonly updatedReceipt: WiresealReceipt;
+  readonly inclusionProof: MerkleInclusionProofBundle;
+  readonly githubMirrored: boolean;
+}
+
+export interface MerkleAppendOptions {
+  readonly store: ReceiptStore;
+  readonly receipt: WiresealReceipt;
+  readonly signingKeys: VerifierSigningKeyMaterial;
+  readonly origin?: string;
+  readonly ttlSeconds?: number;
+  readonly githubMirror?: {
+    readonly token: string;
+    readonly repo: string;
+    readonly branch?: string;
+    readonly path?: string;
+    readonly fetchFn?: FetchLike;
+  };
+}
+
+function largestPowerOfTwoLessThan(n: number): number {
+  let k = 1;
+  while (k * 2 < n) {
+    k *= 2;
+  }
+  return k;
+}
+
+function isPowerOfTwo(n: number): boolean {
+  return n > 0 && (n & (n - 1)) === 0;
+}
+
+function log2PowerOfTwo(n: number): number {
+  let h = 0;
+  let v = n;
+  while (v > 1) {
+    v /= 2;
+    h++;
+  }
+  return h;
+}
+
+function tilePathForTreeSize(
+  level: number,
+  tileIndex: number,
+  treeSize: number,
+): string {
+  const stride = TILE_WIDTH ** level;
+  const entriesAtLevel = Math.floor(treeSize / stride);
+  const fullTilesAtLevel = Math.floor(entriesAtLevel / TILE_WIDTH);
+  if (tileIndex < fullTilesAtLevel) {
+    return tilePathFor(level, tileIndex);
+  }
+  const partialWidth = entriesAtLevel % TILE_WIDTH;
+  if (partialWidth === 0) {
+    throw new RangeError(
+      `No tile exists at level=${level}, tileIndex=${tileIndex} for treeSize=${treeSize}`,
+    );
+  }
+  return tilePathFor(level, tileIndex, partialWidth);
+}
+
+async function readTileHashesCached(
+  store: ReceiptStore,
+  cache: Map<string, Uint8Array<ArrayBuffer>[]>,
+  level: number,
+  tileIndex: number,
+  treeSize: number,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  const path = tilePathForTreeSize(level, tileIndex, treeSize);
+  const hit = cache.get(path);
+  if (hit) return hit;
+
+  const raw = await store.getTile(path);
+  if (!raw) {
+    // Fallback for level 0 if tiles were not yet written for earlier log entries
+    if (level === 0) {
+      const startIdx = tileIndex * TILE_WIDTH;
+      const endIdx = Math.min(treeSize, startIdx + TILE_WIDTH);
+      const hashes: Uint8Array<ArrayBuffer>[] = [];
+      for (let i = startIdx; i < endIdx; i++) {
+        const entry = await store.getLogEntry(i);
+        if (!entry) {
+          throw new Error(`Missing Merkle log entry at index ${i} while reconstructing ${path}`);
+        }
+        hashes.push(hexToBytes(entry.leafHashHex));
+      }
+      cache.set(path, hashes);
+      return hashes;
+    }
+    throw new Error(`Missing C2SP Merkle tile "${path}" for treeSize=${treeSize}`);
+  }
+
+  const parsed = parseTileBytes(raw);
+  cache.set(path, parsed);
+  return parsed;
+}
+
+/**
+ * Computes the exact RFC 6962 / C2SP Merkle subtree hash for `[start, end)`
+ * reading ONLY O(log_256(N)) tiles from ReceiptStore.
+ */
+async function computeSubtreeHashFromTiles(
+  store: ReceiptStore,
+  cache: Map<string, Uint8Array<ArrayBuffer>[]>,
+  treeSize: number,
+  start: number,
+  end: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const length = end - start;
+  if (length <= 0) {
+    return computeMerkleRoot([]);
+  }
+
+  // Fast path: complete power-of-two aligned subtree fits inside a single tile at level floor(h / 8)
+  if (isPowerOfTwo(length) && start % length === 0) {
+    const h = log2PowerOfTwo(length);
+    const level = Math.floor(h / 8);
+    const localHeight = h % 8;
+    const widthInLevel = 1 << localHeight;
+    const stride = TILE_WIDTH ** level;
+    const globalLevelOffset = start / stride;
+    const tileIndex = Math.floor(globalLevelOffset / TILE_WIDTH);
+    const offsetInTile = globalLevelOffset % TILE_WIDTH;
+
+    const tileHashes = await readTileHashesCached(store, cache, level, tileIndex, treeSize);
+    const slice = tileHashes.slice(offsetInTile, offsetInTile + widthInLevel);
+    if (slice.length !== widthInLevel) {
+      throw new Error(
+        `Tile slice underflow at level=${level}, tileIndex=${tileIndex}, offset=${offsetInTile}, want=${widthInLevel}, got=${slice.length}`,
+      );
+    }
+    return computeMerkleRoot(slice);
+  }
+
+  const split = largestPowerOfTwoLessThan(length);
+  const [left, right] = await Promise.all([
+    computeSubtreeHashFromTiles(store, cache, treeSize, start, start + split),
+    computeSubtreeHashFromTiles(store, cache, treeSize, start + split, end),
+  ]);
+  return hashNode(left, right);
+}
+
+/**
+ * Computes the exact RFC 6962 / C2SP inclusion proof for `leafIndex` in a tree of
+ * size `treeSize` directly from stored C2SP tiles (O(log N) hashes, O(log_256 N) tile reads).
+ */
+export async function buildInclusionProofFromTiles(
+  store: ReceiptStore,
+  treeSize: number,
+  leafIndex: number,
+  tileCache: Map<string, Uint8Array<ArrayBuffer>[]> = new Map(),
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= treeSize) {
+    throw new RangeError(`Leaf index ${leafIndex} out of bounds for tree size ${treeSize}`);
+  }
+
+  async function walk(
+    index: number,
+    start: number,
+    end: number,
+  ): Promise<Uint8Array<ArrayBuffer>[]> {
+    const length = end - start;
+    if (length <= 1) {
+      return [];
+    }
+    const split = largestPowerOfTwoLessThan(length);
+    if (index < split) {
+      const [subPath, rightHash] = await Promise.all([
+        walk(index, start, start + split),
+        computeSubtreeHashFromTiles(store, tileCache, treeSize, start + split, end),
+      ]);
+      return [...subPath, rightHash];
+    }
+    const [subPath, leftHash] = await Promise.all([
+      walk(index - split, start + split, end),
+      computeSubtreeHashFromTiles(store, tileCache, treeSize, start, start + split),
+    ]);
+    return [...subPath, leftHash];
+  }
+
+  return walk(leafIndex, 0, treeSize);
+}
+
+/**
+ * Incrementally appends a single 32-byte leaf hash into level-0 (and recursively promotes
+ * completed 256-hash tiles into level-1, level-2, ...) following the C2SP `tlog-tiles` spec.
+ */
+async function updateC2spTilesForAppend(
+  store: ReceiptStore,
+  merkleIndex: number,
+  leafHash: Uint8Array<ArrayBuffer>,
+  tileCache: Map<string, Uint8Array<ArrayBuffer>[]>,
+): Promise<void> {
+  let currentLevel = 0;
+  let entryIndexAtLevel = merkleIndex;
+  let hashToInsert: Uint8Array<ArrayBuffer> = leafHash;
+
+  for (;;) {
+    const tileIndex = Math.floor(entryIndexAtLevel / TILE_WIDTH);
+    const offsetInTile = entryIndexAtLevel % TILE_WIDTH;
+
+    let existingHashes: Uint8Array<ArrayBuffer>[] = [];
+    if (offsetInTile > 0) {
+      const prevPath = tilePathFor(currentLevel, tileIndex, offsetInTile);
+      const cached = tileCache.get(prevPath);
+      if (cached) {
+        existingHashes = [...cached];
+      } else {
+        const prevBytes = await store.getTile(prevPath);
+        if (prevBytes) {
+          existingHashes = parseTileBytes(prevBytes);
+        } else if (currentLevel === 0) {
+          // Recover partial level-0 tile from tlog_entries if needed
+          const baseIdx = tileIndex * TILE_WIDTH;
+          for (let i = 0; i < offsetInTile; i++) {
+            const entry = await store.getLogEntry(baseIdx + i);
+            if (!entry) {
+              throw new Error(`Cannot recover tile ${prevPath}: missing log entry ${baseIdx + i}`);
+            }
+            existingHashes.push(hexToBytes(entry.leafHashHex));
+          }
+        } else {
+          throw new Error(`Missing prior partial C2SP tile "${prevPath}"`);
+        }
+      }
+    }
+
+    existingHashes.push(hashToInsert);
+    const newWidth = existingHashes.length;
+    const targetPath =
+      newWidth === TILE_WIDTH
+        ? tilePathFor(currentLevel, tileIndex)
+        : tilePathFor(currentLevel, tileIndex, newWidth);
+
+    await store.putTile(targetPath, buildTileBytes(existingHashes));
+    tileCache.set(targetPath, existingHashes);
+
+    if (newWidth < TILE_WIDTH) {
+      break;
+    }
+
+    // Completed a full 256-entry tile -> promote its subtree root into level + 1!
+    hashToInsert = await computeMerkleRoot(existingHashes);
+    entryIndexAtLevel = tileIndex;
+    currentLevel++;
+  }
+}
+
+/**
+ * Optionally mirrors the signed C2SP checkpoint note to a public GitHub audit repository
+ * via the GitHub Contents API when GITHUB_AUDIT_TOKEN & GITHUB_AUDIT_REPO are configured.
+ */
+export async function mirrorCheckpointToGitHub(params: {
+  readonly token: string;
+  readonly repo: string;
+  readonly branch?: string;
+  readonly path?: string;
+  readonly checkpoint: StoredCheckpoint;
+  readonly fetchFn?: FetchLike;
+}): Promise<boolean> {
+  const fetchFn = params.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+  const cleanRepo = params.repo.trim().replace(/^\/+|\/+$/g, '');
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanRepo)) {
+    throw new Error(`Invalid GITHUB_AUDIT_REPO format "${params.repo}"; expected "owner/repo"`);
+  }
+
+  const branch = params.branch?.trim() || 'main';
+  const filePath = (params.path?.trim() || 'checkpoints/latest.txt').replace(/^\/+/, '');
+  const apiUrl = `https://api.github.com/repos/${cleanRepo}/contents/${filePath}`;
+
+  const headers: Record<string, string> = {
+    accept: 'application/vnd.github+json',
+    authorization: `Bearer ${params.token}`,
+    'user-agent': 'Wireseal-Verifier/1.0',
+    'x-github-api-version': '2022-11-28',
+  };
+
+  let existingSha: string | undefined;
+  const getRes = await fetchFn(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
+    method: 'GET',
+    headers,
+  });
+  if (getRes.ok) {
+    const existing = (await getRes.json()) as { sha?: unknown };
+    if (typeof existing.sha === 'string') {
+      existingSha = existing.sha;
+    }
+  } else if (getRes.status !== 404) {
+    return false;
+  }
+
+  const putBody: Record<string, unknown> = {
+    message: `chore(audit): checkpoint tree_size=${params.checkpoint.treeSize} (${params.checkpoint.origin})`,
+    content: bytesToBase64(utf8ToBytes(params.checkpoint.note)),
+    branch,
+  };
+  if (existingSha) {
+    putBody.sha = existingSha;
+  }
+
+  const putRes = await fetchFn(apiUrl, {
+    method: 'PUT',
+    headers: {
+      ...headers,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(putBody),
+  });
+
+  return putRes.ok;
+}
+
+/**
+ * Appends a signed WiresealReceipt (pass OR fail — zero cherry-picking) to the C2SP
+ * transparency log using `canonicalReceiptPayload(corePayload)` as the canonical leaf
+ * preimage (matching `wireseal-verify receipt` offline inclusion verification 100%),
+ * updates affected `tlog-tiles`, signs & persists the Ed25519 checkpoint, persists the
+ * receipt with Merkle coordinates attached, builds the inclusion proof, and optionally
+ * mirrors the signed checkpoint to GitHub.
+ */
+export async function appendReceiptToMerkleLog(
+  options: MerkleAppendOptions,
+): Promise<AppendMerkleResult> {
+  const origin = options.origin?.trim() || DEFAULT_TLOG_ORIGIN;
+  const {
+    signature: _signature,
+    merkleIndex: _merkleIndex,
+    merkleRoot: _merkleRoot,
+    ...corePayload
+  } = options.receipt;
+  const payloadJson = canonicalReceiptPayload(corePayload);
+  const leafHashBytes = await hashLeaf(payloadJson);
+  const leafHashHex = bytesToHex(leafHashBytes);
+
+  const storedEntry = await options.store.appendLogEntry({
+    receiptId: options.receipt.receiptId,
+    leafHashHex,
+    payloadJson,
+    createdAt: options.receipt.issuedAt,
+  });
+
+  const treeSize = storedEntry.merkleIndex + 1;
+  const tileCache = new Map<string, Uint8Array<ArrayBuffer>[]>();
+
+  await updateC2spTilesForAppend(options.store, storedEntry.merkleIndex, leafHashBytes, tileCache);
+
+  const rootHash = await computeSubtreeHashFromTiles(
+    options.store,
+    tileCache,
+    treeSize,
+    0,
+    treeSize,
+  );
+  const rootHashBase64 = bytesToBase64(rootHash);
+
+  const signedCheckpoint = await signCheckpoint(
+    {
+      origin,
+      treeSize,
+      rootHash,
+    },
+    options.signingKeys.privateKey,
+    options.signingKeys.keyId,
+  );
+
+  const storedCheckpoint: StoredCheckpoint = {
+    origin: signedCheckpoint.origin,
+    treeSize: signedCheckpoint.treeSize,
+    rootHashBase64: signedCheckpoint.rootHashBase64,
+    note: signedCheckpoint.note,
+    updatedAt: new Date().toISOString(),
+  };
+  await options.store.putCheckpoint(storedCheckpoint);
+
+  const updatedReceipt: WiresealReceipt = {
+    ...options.receipt,
+    merkleIndex: storedEntry.merkleIndex,
+    merkleRoot: rootHashBase64,
+  };
+  await options.store.putReceipt(updatedReceipt, options.ttlSeconds);
+
+  const proofHashes = await buildInclusionProofFromTiles(
+    options.store,
+    treeSize,
+    storedEntry.merkleIndex,
+    tileCache,
+  );
+
+  let githubMirrored = false;
+  if (options.githubMirror?.token && options.githubMirror?.repo) {
+    try {
+      githubMirrored = await mirrorCheckpointToGitHub({
+        token: options.githubMirror.token,
+        repo: options.githubMirror.repo,
+        branch: options.githubMirror.branch,
+        path: options.githubMirror.path,
+        checkpoint: storedCheckpoint,
+        fetchFn: options.githubMirror.fetchFn,
+      });
+    } catch {
+      githubMirrored = false;
+    }
+  }
+
+  return {
+    merkleIndex: storedEntry.merkleIndex,
+    treeSize,
+    leafHashHex,
+    rootHash,
+    rootHashBase64,
+    checkpoint: storedCheckpoint,
+    updatedReceipt,
+    inclusionProof: {
+      index: storedEntry.merkleIndex,
+      treeSize,
+      leafHashHex,
+      rootHashBase64,
+      hashesBase64: proofHashes.map((h) => bytesToBase64(h)),
+      checkpointNote: signedCheckpoint.note,
+      origin,
+    },
+    githubMirrored,
+  };
+}
+
+export function createEmptyVerifierState(nowIso = new Date().toISOString()): VerifierStateSnapshot {
+  return {
+    version: 1,
+    cursor: 0,
+    consecutiveFailuresByRoute: {},
+    quarantinedRoutesByModel: {},
+    historyByModel: {},
+    lastUpdatedAt: nowIso,
+  };
+}
+
+export async function loadVerifierState(
+  kv: KVNamespaceLike | undefined,
+): Promise<{
+  readonly statuses: Record<string, ModelStatusSnapshot>;
+  readonly state: VerifierStateSnapshot;
+}> {
+  if (!kv) {
+    return { statuses: {}, state: createEmptyVerifierState() };
+  }
+
+  const [rawStatuses, rawState] = await Promise.all([
+    kv.get(KV_MODELS_STATUS_KEY, 'text'),
+    kv.get(KV_VERIFIER_STATE_KEY, 'text'),
+  ]);
+
+  let statuses: Record<string, ModelStatusSnapshot> = {};
+  if (rawStatuses) {
+    try {
+      const parsed = JSON.parse(rawStatuses) as Record<string, unknown>;
+      for (const [modelId, value] of Object.entries(parsed)) {
+        const checked = ModelStatusSnapshotSchema.safeParse(value);
+        if (checked.success) {
+          statuses[modelId] = checked.data;
+        }
+      }
+    } catch {
+      statuses = {};
+    }
+  }
+
+  let state: VerifierStateSnapshot = createEmptyVerifierState();
+  if (rawState) {
+    try {
+      const parsed = JSON.parse(rawState) as Partial<VerifierStateSnapshot>;
+      if (parsed && parsed.version === 1) {
+        state = {
+          version: 1,
+          cursor: typeof parsed.cursor === 'number' && parsed.cursor >= 0 ? parsed.cursor : 0,
+          consecutiveFailuresByRoute: { ...(parsed.consecutiveFailuresByRoute ?? {}) },
+          quarantinedRoutesByModel: Object.fromEntries(
+            Object.entries(parsed.quarantinedRoutesByModel ?? {}).map(([k, v]) => [
+              k,
+              Array.isArray(v) ? [...v] : [],
+            ]),
+          ),
+          historyByModel: Object.fromEntries(
+            Object.entries(parsed.historyByModel ?? {}).map(([k, v]) => [
+              k,
+              Array.isArray(v) ? [...v] : [],
+            ]),
+          ),
+          lastUpdatedAt:
+            typeof parsed.lastUpdatedAt === 'string'
+              ? parsed.lastUpdatedAt
+              : new Date().toISOString(),
+        };
+      }
+    } catch {
+      state = createEmptyVerifierState();
+    }
+  }
+
+  return { statuses, state };
+}
+
+function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) {
+    return Number(sorted[mid]!.toFixed(2));
+  }
+  return Number((((sorted[mid - 1]! + sorted[mid]!) / 2)).toFixed(2));
+}
+
+function routeFailureKey(modelId: string, upstreamProvider: string): string {
+  return `${modelId}::${upstreamProvider}`;
+}
+
+function createEventId(prefix: string): string {
+  const bytes = new Uint8Array(new ArrayBuffer(10));
+  crypto.getRandomValues(bytes);
+  return `${prefix}_${bytesToHex(bytes)}`;
+}
+
+export function createNeonTelemetryWriter(env: VerifierEnv): TelemetryDbWriter | null {
+  let db: WiresealDb | null = null;
+  if (env.NEON_HD?.connectionString) {
+    db = createHyperdriveDb(env.NEON_HD.connectionString, { maxConnections: 2 });
+  } else if (env.DATABASE_URL?.trim()) {
+    db = createNeonHttpDb(env.DATABASE_URL.trim());
+  }
+  if (!db) return null;
+
+  return {
+    async insertProbeRun(row) {
+      await db.insert(modelProbeRuns).values(row);
+    },
+    async insertQuarantineEvent(row) {
+      await db.insert(modelQuarantineEvents).values(row);
+    },
+  };
+}
+
+export interface BatchPublisherContext {
+  readonly env: VerifierEnv;
+  readonly store?: ReceiptStore;
+  readonly signingKeys?: VerifierSigningKeyMaterial;
+  readonly dbWriter?: TelemetryDbWriter | null;
+  readonly fetchFn?: FetchLike;
+}
+
+/**
+ * Stateful batch publisher for a single cron cycle (or live operation):
+ * - Appends EVERY probe result (pass AND fail — zero cherry-picking!) to ReceiptStore & C2SP tiles
+ * - Evaluates 2-consecutive-failure Auto-Quarantine circuit breaker per (modelId, upstreamProvider)
+ * - Writes compact summary rows to Neon Postgres (`modelProbeRuns`, `modelQuarantineEvents`)
+ * - Flushes `models:status:latest` and `verifier:state:v1` to `GATEWAY_KV` in a SINGLE batched write per key
+ */
+export class MerkleAuditPublisher {
+  private readonly store: ReceiptStore;
+  private readonly signingKeys: VerifierSigningKeyMaterial;
+  private readonly dbWriter: TelemetryDbWriter | null;
+  private readonly statuses: Record<string, ModelStatusSnapshot>;
+  private readonly state: VerifierStateSnapshot;
+  private readonly env: VerifierEnv;
+  private readonly fetchFn?: FetchLike;
+  private dirty = false;
+
+  private constructor(params: {
+    readonly env: VerifierEnv;
+    readonly store: ReceiptStore;
+    readonly signingKeys: VerifierSigningKeyMaterial;
+    readonly dbWriter: TelemetryDbWriter | null;
+    readonly statuses: Record<string, ModelStatusSnapshot>;
+    readonly state: VerifierStateSnapshot;
+    readonly fetchFn?: FetchLike;
+  }) {
+    this.env = params.env;
+    this.store = params.store;
+    this.signingKeys = params.signingKeys;
+    this.dbWriter = params.dbWriter;
+    this.statuses = params.statuses;
+    this.state = params.state;
+    this.fetchFn = params.fetchFn;
+  }
+
+  static async create(context: BatchPublisherContext): Promise<MerkleAuditPublisher> {
+    const store =
+      context.store ??
+      createReceiptStore({
+        driver: context.env.RECEIPT_STORE_DRIVER ?? 'd1',
+        d1: context.env.RECEIPTS_D1,
+        r2: context.env.RECEIPTS_R2,
+      });
+    const signingKeys =
+      context.signingKeys ?? (await resolveSigningKeyMaterial(context.env));
+    const dbWriter =
+      context.dbWriter !== undefined ? context.dbWriter : createNeonTelemetryWriter(context.env);
+    const { statuses, state } = await loadVerifierState(context.env.GATEWAY_KV);
+
+    return new MerkleAuditPublisher({
+      env: context.env,
+      store,
+      signingKeys,
+      dbWriter,
+      statuses,
+      state,
+      fetchFn: context.fetchFn,
+    });
+  }
+
+  getCursor(): number {
+    return this.state.cursor;
+  }
+
+  setCursor(nextCursor: number): void {
+    (this.state as { cursor: number }).cursor = Math.max(0, nextCursor);
+    this.dirty = true;
+  }
+
+  getModelStatuses(): Readonly<Record<string, ModelStatusSnapshot>> {
+    return this.statuses;
+  }
+
+  getReceiptStore(): ReceiptStore {
+    return this.store;
+  }
+
+  async publishProbeExecution(execution: ModelProbeExecution): Promise<PublishProbeOutcome> {
+    const { probeResult, receipt, modelId, upstreamProvider } = execution;
+    const key = routeFailureKey(modelId, upstreamProvider);
+
+    // 1. Update consecutive failure counter & 2-failure Auto-Quarantine circuit breaker
+    const prevConsecutive = this.state.consecutiveFailuresByRoute[key] ?? 0;
+    const quarantinedList = new Set(this.state.quarantinedRoutesByModel[modelId] ?? []);
+    const wasQuarantined = quarantinedList.has(upstreamProvider);
+
+    let nextConsecutive: number;
+    let quarantineTransition: QuarantineTransition | null = null;
+
+    if (probeResult.passed) {
+      nextConsecutive = 0;
+      if (wasQuarantined) {
+        quarantinedList.delete(upstreamProvider);
+        quarantineTransition = {
+          modelId,
+          upstreamProvider,
+          action: 'reinstated',
+          reason: 'Authenticity verification probe passed; route reinstated from quarantine',
+          consecutiveFailures: 0,
+          triggerReceiptId: receipt.receiptId,
+          occurredAt: probeResult.checkedAt,
+        };
+      }
+    } else {
+      nextConsecutive = prevConsecutive + 1;
+      if (nextConsecutive >= AUTO_QUARANTINE_FAILURE_THRESHOLD && !wasQuarantined) {
+        quarantinedList.add(upstreamProvider);
+        quarantineTransition = {
+          modelId,
+          upstreamProvider,
+          action: 'quarantined',
+          reason:
+            probeResult.failureReason ??
+            `Auto-quarantined after ${nextConsecutive} consecutive authenticity failures`,
+          consecutiveFailures: nextConsecutive,
+          triggerReceiptId: receipt.receiptId,
+          occurredAt: probeResult.checkedAt,
+        };
+      }
+    }
+
+    this.state.consecutiveFailuresByRoute[key] = nextConsecutive;
+    const updatedQuarantinedProviders = [...quarantinedList].sort();
+    this.state.quarantinedRoutesByModel[modelId] = updatedQuarantinedProviders;
+    const isRouteQuarantined = quarantinedList.has(upstreamProvider);
+
+    // 2. Append to rolling per-model probe history (24h/7d pass rates + median latency/TPS)
+    const existingHistory = this.state.historyByModel[modelId] ?? [];
+    const newHistoryEntry: ProbeHistoryEntry = {
+      checkedAt: probeResult.checkedAt,
+      passed: probeResult.passed,
+      upstreamProvider,
+      toolCallF1: probeResult.toolCallF1 ?? null,
+      needleRecallScore: probeResult.needleRecallScore ?? null,
+      silentFallbackDetected: probeResult.silentFallbackDetected,
+      ttftMs: execution.ttftMs,
+      tokensPerSec: execution.tokensPerSec,
+    };
+    const nextHistory = [...existingHistory, newHistoryEntry].slice(-MAX_HISTORY_ENTRIES_PER_MODEL);
+    this.state.historyByModel[modelId] = nextHistory;
+
+    const nowMs = Date.parse(probeResult.checkedAt);
+    const dayMs = 24 * 60 * 60 * 1000;
+    const weekMs = 7 * dayMs;
+    const entries24h = nextHistory.filter((h) => nowMs - Date.parse(h.checkedAt) <= dayMs);
+    const entries7d = nextHistory.filter((h) => nowMs - Date.parse(h.checkedAt) <= weekMs);
+
+    const passRate24h =
+      entries24h.length > 0
+        ? Number((entries24h.filter((h) => h.passed).length / entries24h.length).toFixed(4))
+        : probeResult.passed
+          ? 1
+          : 0;
+    const passRate7d =
+      entries7d.length > 0
+        ? Number((entries7d.filter((h) => h.passed).length / entries7d.length).toFixed(4))
+        : probeResult.passed
+          ? 1
+          : 0;
+
+    // 3. Compute deterministic honest Trust Score (max 85 in T1; <= 49 on fail/quarantined/stale)
+    const trustScore = computeProbeTrustScore({
+      proofTier: 'T1-Audited',
+      history: nextHistory,
+      latestPassed: probeResult.passed,
+      latestToolCallF1: probeResult.toolCallF1 ?? null,
+      latestNeedleRecallScore: probeResult.needleRecallScore ?? null,
+      silentFallbackDetected: probeResult.silentFallbackDetected,
+      stalenessMinutes: 0,
+      merkleLogConsistent: true,
+      quarantined: isRouteQuarantined,
+    });
+
+    // 4. Commit EVERY probe result (pass AND fail — zero cherry-picking!) to C2SP Merkle Log
+    const ttlSeconds = this.env.RECEIPT_TTL_SECONDS
+      ? Number.parseInt(this.env.RECEIPT_TTL_SECONDS, 10)
+      : undefined;
+    const merkle = await appendReceiptToMerkleLog({
+      store: this.store,
+      receipt,
+      signingKeys: this.signingKeys,
+      origin: this.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
+      ttlSeconds: Number.isFinite(ttlSeconds) ? ttlSeconds : undefined,
+      githubMirror:
+        this.env.GITHUB_AUDIT_TOKEN && this.env.GITHUB_AUDIT_REPO
+          ? {
+              token: this.env.GITHUB_AUDIT_TOKEN,
+              repo: this.env.GITHUB_AUDIT_REPO,
+              branch: this.env.GITHUB_AUDIT_BRANCH,
+              path: this.env.GITHUB_AUDIT_PATH,
+              fetchFn: this.fetchFn,
+            }
+          : undefined,
+    });
+
+    const enrichedProbeResult = {
+      ...probeResult,
+      merkleIndex: merkle.merkleIndex,
+    };
+
+    // 5. Update in-memory ModelStatusSnapshot (batched to KV in flush())
+    const ttfts = entries24h
+      .map((h) => h.ttftMs)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const tpsList = entries24h
+      .map((h) => h.tokensPerSec)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+
+    const modelSnapshot: ModelStatusSnapshot = ModelStatusSnapshotSchema.parse({
+      modelId,
+      proofTier: 'T1-Audited',
+      status: trustScore.status,
+      trustScore,
+      lastProbedAt: probeResult.checkedAt,
+      passRate24h,
+      passRate7d,
+      consecutiveFailures: nextConsecutive,
+      quarantinedProviders: updatedQuarantinedProviders,
+      medianTtftMs: median(ttfts),
+      medianTokensPerSec: median(tpsList),
+      latestReceiptId: receipt.receiptId,
+      latestMerkleIndex: merkle.merkleIndex,
+    });
+
+    this.statuses[modelId] = modelSnapshot;
+    (this.state as { lastUpdatedAt: string }).lastUpdatedAt = probeResult.checkedAt;
+    this.dirty = true;
+
+    // 6. Write compact summary rows to Neon Postgres (when configured)
+    if (this.dbWriter) {
+      await this.dbWriter.insertProbeRun({
+        id: probeResult.probeId,
+        modelId,
+        upstreamProvider,
+        probeTrack: probeResult.probeTrack,
+        passed: probeResult.passed,
+        trustScore: trustScore.total,
+        latencyMs: Math.round(probeResult.latencyMs),
+        logprobDrift: probeResult.logprobDrift ?? null,
+        behavioralScore: probeResult.behavioralScore ?? null,
+        toolCallF1: probeResult.toolCallF1 ?? null,
+        needleRecallScore: probeResult.needleRecallScore ?? null,
+        silentFallbackDetected: probeResult.silentFallbackDetected,
+        receiptId: receipt.receiptId,
+        merkleIndex: merkle.merkleIndex,
+        failureReason: probeResult.failureReason ?? null,
+        checkedAt: new Date(probeResult.checkedAt),
+      });
+
+      if (quarantineTransition) {
+        await this.dbWriter.insertQuarantineEvent({
+          id: createEventId('qev'),
+          modelId: quarantineTransition.modelId,
+          upstreamProvider: quarantineTransition.upstreamProvider,
+          action: quarantineTransition.action,
+          reason: quarantineTransition.reason,
+          consecutiveFailures: quarantineTransition.consecutiveFailures,
+          triggerReceiptId: quarantineTransition.triggerReceiptId,
+          createdAt: new Date(quarantineTransition.occurredAt),
+          resolvedAt:
+            quarantineTransition.action === 'reinstated'
+              ? new Date(quarantineTransition.occurredAt)
+              : null,
+        });
+      }
+    }
+
+    return {
+      merkleIndex: merkle.merkleIndex,
+      treeSize: merkle.treeSize,
+      rootHashBase64: merkle.rootHashBase64,
+      checkpointNote: merkle.checkpoint.note,
+      receipt: merkle.updatedReceipt,
+      probeResult: enrichedProbeResult,
+      modelSnapshot,
+      quarantineTransition,
+      githubMirrored: merkle.githubMirrored,
+    };
+  }
+
+  /**
+   * Flushes `models:status:latest` and `verifier:state:v1` to `GATEWAY_KV`
+   * in a single batched write per key for the entire cron cycle.
+   */
+  async flush(): Promise<number> {
+    if (!this.dirty || !this.env.GATEWAY_KV) {
+      return 0;
+    }
+    await Promise.all([
+      this.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(this.statuses)),
+      this.env.GATEWAY_KV.put(KV_VERIFIER_STATE_KEY, JSON.stringify(this.state)),
+    ]);
+    this.dirty = false;
+    return 2;
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wireseal-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-01-15",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "NEXT_PUBLIC_SITE_NAME": "Wireseal",
+    "RECEIPT_STORE_DRIVER": "d1"
+  },
+  "env": {
+    "staging": {
+      "name": "wireseal-web-staging",
+      "vars": {
+        "NEXT_PUBLIC_SITE_NAME": "Wireseal",
+        "NEXT_PUBLIC_APP_URL": "https://staging.wireseal.dev",
+        "NEXT_PUBLIC_API_BASE_URL": "https://api-staging.wireseal.dev",
+        "RECEIPT_STORE_DRIVER": "d1"
+      },
+      "kv_namespaces": [
+        {
+          "binding": "GATEWAY_KV",
+          "id": "REPLACE_WITH_STAGING_KV_ID"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "RECEIPTS_D1",
+          "database_name": "wireseal-receipts-staging",
+          "database_id": "REPLACE_WITH_STAGING_D1_ID"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VERIFIER",
+          "service": "wireseal-verifier-staging"
+        }
+      ]
+    },
+    "production": {
+      "name": "wireseal-web",
+      "vars": {
+        "NEXT_PUBLIC_SITE_NAME": "Wireseal",
+        "NEXT_PUBLIC_APP_URL": "https://wireseal.dev",
+        "NEXT_PUBLIC_API_BASE_URL": "https://api.wireseal.dev",
+        "RECEIPT_STORE_DRIVER": "d1"
+      },
+      "kv_namespaces": [
+        {
+          "binding": "GATEWAY_KV",
+          "id": "REPLACE_WITH_PROD_KV_ID"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "RECEIPTS_D1",
+          "database_name": "wireseal-receipts-prod",
+          "database_id": "REPLACE_WITH_PROD_D1_ID"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VERIFIER",
+          "service": "wireseal-verifier-production"
+        }
+      ]
+    }
+  }
+}

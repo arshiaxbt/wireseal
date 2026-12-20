@@ -19,22 +19,30 @@
     "staging": {
       "name": "wireseal-web-staging",
       "vars": {
+        "ENVIRONMENT": "staging",
         "NEXT_PUBLIC_SITE_NAME": "Wireseal",
-        "NEXT_PUBLIC_APP_URL": "https://staging.wireseal.dev",
-        "NEXT_PUBLIC_API_BASE_URL": "https://api-staging.wireseal.dev",
+        "NEXT_PUBLIC_APP_URL": "https://wireseal-web-staging.arshiaxbt.workers.dev",
+        "NEXT_PUBLIC_API_BASE_URL": "https://wireseal-gateway-staging.arshiaxbt.workers.dev",
+        "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAG5n9IkG78x8dOGy",
         "RECEIPT_STORE_DRIVER": "d1"
       },
       "kv_namespaces": [
         {
           "binding": "GATEWAY_KV",
-          "id": "REPLACE_WITH_STAGING_KV_ID"
+          "id": "6b1c5ed4c1b7441a8edff92ef337a667"
         }
       ],
       "d1_databases": [
         {
           "binding": "RECEIPTS_D1",
           "database_name": "wireseal-receipts-staging",
-          "database_id": "REPLACE_WITH_STAGING_D1_ID"
+          "database_id": "1a1d5578-03ba-481a-b247-e7e56a03176e"
+        }
+      ],
+      "hyperdrive": [
+        {
+          "binding": "NEON_HD",
+          "id": "28eafa495fa54cb799b654f142097710"
         }
       ],
       "services": [

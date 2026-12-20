@@ -42,17 +42,12 @@
       "id": "00000000000000000000000000000000"
     }
   ],
-  "ai": {
-    "binding": "AI"
-  },
+  // Operator AI binding omitted per Zero-Operator-AI-Spend policy.
   "env": {
     "staging": {
       "name": "wireseal-verifier-staging",
       "triggers": {
-        "crons": [
-          "*/15 * * * *",
-          "0 3 * * *"
-        ]
+        "crons": []
       },
       "vars": {
         "ENVIRONMENT": "staging",
@@ -65,24 +60,22 @@
         {
           "binding": "RECEIPTS_D1",
           "database_name": "wireseal-receipts-staging",
-          "database_id": "00000000-0000-0000-0000-000000000001"
+          "database_id": "1a1d5578-03ba-481a-b247-e7e56a03176e"
         }
       ],
       "kv_namespaces": [
         {
           "binding": "GATEWAY_KV",
-          "id": "00000000000000000000000000000001"
+          "id": "6b1c5ed4c1b7441a8edff92ef337a667"
         }
       ],
       "hyperdrive": [
         {
           "binding": "NEON_HD",
-          "id": "00000000000000000000000000000001"
+          "id": "28eafa495fa54cb799b654f142097710"
         }
-      ],
-      "ai": {
-        "binding": "AI"
-      }
+      ]
+      // Operator AI binding omitted per Zero-Operator-AI-Spend policy.
     },
     "production": {
       "name": "wireseal-verifier-production",
@@ -117,10 +110,8 @@
           "binding": "NEON_HD",
           "id": "00000000000000000000000000000002"
         }
-      ],
-      "ai": {
-        "binding": "AI"
-      }
+      ]
+      // Operator AI binding omitted per Zero-Operator-AI-Spend policy.
     }
   }
 }

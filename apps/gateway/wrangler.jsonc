@@ -54,9 +54,7 @@
       "dataset": "wireseal_usage_dev"
     }
   ],
-  "ai": {
-    "binding": "AI"
-  },
+  // Operator AI binding omitted per Zero-Operator-AI-Spend policy.
   // Optional V2 R2 hook (requires card on Cloudflare; keep RECEIPT_STORE_DRIVER="d1" for 100% Zero-Card V1):
   // "r2_buckets": [{ "binding": "RECEIPTS_R2", "bucket_name": "wireseal-receipts" }],
   "env": {
@@ -77,13 +75,13 @@
         {
           "binding": "RECEIPTS_D1",
           "database_name": "wireseal-receipts-staging",
-          "database_id": "00000000-0000-0000-0000-000000000002"
+          "database_id": "1a1d5578-03ba-481a-b247-e7e56a03176e"
         }
       ],
       "kv_namespaces": [
         {
           "binding": "GATEWAY_KV",
-          "id": "00000000000000000000000000000002"
+          "id": "6b1c5ed4c1b7441a8edff92ef337a667"
         }
       ],
       "durable_objects": {
@@ -97,7 +95,7 @@
       "hyperdrive": [
         {
           "binding": "NEON_HD",
-          "id": "00000000000000000000000000000002"
+          "id": "28eafa495fa54cb799b654f142097710"
         }
       ],
       "analytics_engine_datasets": [
@@ -105,10 +103,9 @@
           "binding": "USAGE_AE",
           "dataset": "wireseal_usage_staging"
         }
-      ],
-      "ai": {
-        "binding": "AI"
-      }
+      ]
+      // Operator AI binding intentionally omitted per Zero-Operator-AI-Spend policy:
+      // public users never consume operator AI quotas (use 1-click OpenRouter PKCE or BYOK).
     },
     "production": {
       "name": "wireseal-gateway-production",
@@ -155,10 +152,8 @@
           "binding": "USAGE_AE",
           "dataset": "wireseal_usage_production"
         }
-      ],
-      "ai": {
-        "binding": "AI"
-      }
+      ]
+      // Operator AI binding intentionally omitted per Zero-Operator-AI-Spend policy.
     }
   }
 }

@@ -1,0 +1,159 @@
+import type { UpstreamProviderId } from '@wireseal/shared';
+
+export type ReasoningEffort = 'low' | 'medium' | 'high';
+
+export interface NormalizedImageUrl {
+  readonly url: string;
+  readonly detail?: 'auto' | 'low' | 'high';
+}
+
+export type NormalizedContentPart =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image_url'; readonly image_url: NormalizedImageUrl };
+
+export interface NormalizedToolCall {
+  readonly id: string;
+  readonly type: 'function';
+  readonly function: {
+    readonly name: string;
+    readonly arguments: string;
+  };
+}
+
+export interface NormalizedMessage {
+  readonly role: 'system' | 'developer' | 'user' | 'assistant' | 'tool';
+  readonly content: string | readonly NormalizedContentPart[] | null;
+  readonly name?: string;
+  readonly tool_call_id?: string;
+  readonly tool_calls?: readonly NormalizedToolCall[];
+  readonly reasoning_content?: string;
+}
+
+export interface NormalizedToolDefinition {
+  readonly type: 'function';
+  readonly function: {
+    readonly name: string;
+    readonly description?: string;
+    readonly parameters?: Record<string, unknown>;
+    readonly strict?: boolean;
+  };
+}
+
+export interface NormalizedChatRequest {
+  readonly model: string;
+  readonly messages: readonly NormalizedMessage[];
+  readonly stream: boolean;
+  readonly temperature?: number;
+  readonly top_p?: number;
+  readonly max_tokens?: number;
+  readonly stop?: string | readonly string[];
+  readonly tools?: readonly NormalizedToolDefinition[];
+  readonly tool_choice?: unknown;
+  readonly reasoning_effort?: ReasoningEffort;
+  readonly logprobs?: boolean;
+  readonly top_logprobs?: number;
+  readonly seed?: number;
+  readonly response_format?: unknown;
+  readonly user?: string;
+}
+
+export interface OpenAiUsage {
+  readonly prompt_tokens: number;
+  readonly completion_tokens: number;
+  readonly total_tokens: number;
+}
+
+export interface OpenAiChatCompletionChoice {
+  readonly index: number;
+  readonly message: {
+    readonly role: 'assistant';
+    readonly content: string | null;
+    readonly reasoning_content?: string | null;
+    readonly tool_calls?: readonly NormalizedToolCall[];
+  };
+  readonly finish_reason: string | null;
+  readonly logprobs?: unknown;
+}
+
+export interface OpenAiChatCompletion {
+  readonly id: string;
+  readonly object: 'chat.completion';
+  readonly created: number;
+  readonly model: string;
+  readonly choices: readonly OpenAiChatCompletionChoice[];
+  readonly usage?: OpenAiUsage;
+}
+
+export type UpstreamInvocationResult =
+  | {
+      readonly stream: false;
+      readonly completion: OpenAiChatCompletion;
+      readonly upstreamRequestId: string | null;
+    }
+  | {
+      readonly stream: true;
+      readonly body: ReadableStream<Uint8Array>;
+      readonly upstreamRequestId: string | null;
+    };
+
+export class UpstreamHttpError extends Error {
+  readonly status: number;
+  readonly provider: UpstreamProviderId;
+  readonly retryAfterSeconds: number | null;
+  readonly code: string;
+
+  constructor(options: {
+    status: number;
+    message: string;
+    provider: UpstreamProviderId;
+    retryAfterSeconds?: number | null;
+    code?: string;
+  }) {
+    super(options.message);
+    this.name = 'UpstreamHttpError';
+    this.status = options.status;
+    this.provider = options.provider;
+    this.retryAfterSeconds = options.retryAfterSeconds ?? null;
+    this.code = options.code ?? `upstream_${options.status}`;
+  }
+}
+
+export class SecurityPolicyError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = 'SecurityPolicyError';
+    this.code = code;
+  }
+}
+
+export function parseRetryAfterSeconds(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  const asSeconds = Number.parseInt(trimmed, 10);
+  if (/^\d+$/.test(trimmed) && Number.isFinite(asSeconds) && asSeconds >= 0) {
+    return asSeconds;
+  }
+  const asDate = Date.parse(trimmed);
+  if (Number.isFinite(asDate)) {
+    return Math.max(1, Math.ceil((asDate - Date.now()) / 1000));
+  }
+  return null;
+}
+
+export function extractUpstreamRequestId(headers: Headers): string | null {
+  const candidates = [
+    headers.get('x-request-id'),
+    headers.get('x-groq-id'),
+    headers.get('x-openrouter-request-id'),
+    headers.get('x-goog-request-id'),
+    headers.get('cf-ray'),
+  ];
+  for (const val of candidates) {
+    if (val && val.trim().length > 0) {
+      return val.trim().slice(0, 256);
+    }
+  }
+  return null;
+}

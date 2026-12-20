@@ -1,0 +1,456 @@
+import {
+  generateReceiptId,
+  sha256Hex,
+  WIRESEAL_HEADERS,
+} from '@wireseal/shared';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+import { authenticateRequest } from '../lib/auth.js';
+import { acquireQuotaLease, DEFAULT_LEASE_TTL_MS, releaseQuotaLease } from '../lib/quota-do.js';
+import {
+  buildWiresealHeaders,
+  createReceiptHashingStream,
+  createSignedWiresealReceipt,
+  persistReceiptIfRequested,
+  shouldPersistReceiptForRequest,
+  writeUsageAnalyticsPoint,
+} from '../lib/receipt-stream.js';
+import {
+  executeRoutedInference,
+  planRouteExecution,
+  RouteResolutionError,
+} from '../lib/router.js';
+import { SigningKeyUnavailableError } from '../lib/signing.js';
+import {
+  SecurityPolicyError,
+  UpstreamHttpError,
+  type NormalizedChatRequest,
+  type NormalizedMessage,
+  type NormalizedToolDefinition,
+  type ReasoningEffort,
+} from '../lib/upstreams/index.js';
+
+const OpenAiContentPartSchema = z.union([
+  z.object({ type: z.literal('text'), text: z.string() }),
+  z.object({
+    type: z.literal('image_url'),
+    image_url: z.object({
+      url: z.string().min(1),
+      detail: z.enum(['auto', 'low', 'high']).optional(),
+    }),
+  }),
+]);
+
+const OpenAiToolCallSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal('function'),
+  function: z.object({
+    name: z.string().min(1),
+    arguments: z.string(),
+  }),
+});
+
+const OpenAiMessageSchema = z.object({
+  role: z.enum(['system', 'developer', 'user', 'assistant', 'tool']),
+  content: z.union([z.string(), z.array(OpenAiContentPartSchema), z.null()]).optional().default(null),
+  name: z.string().optional(),
+  tool_call_id: z.string().optional(),
+  tool_calls: z.array(OpenAiToolCallSchema).optional(),
+  reasoning_content: z.string().optional(),
+});
+
+const OpenAiToolSchema = z.object({
+  type: z.literal('function'),
+  function: z.object({
+    name: z.string().min(1),
+    description: z.string().optional(),
+    parameters: z.record(z.unknown()).optional(),
+    strict: z.boolean().optional(),
+  }),
+});
+
+const OpenAiChatCompletionsRequestSchema = z
+  .object({
+    model: z.string().min(1),
+    messages: z.array(OpenAiMessageSchema).min(1),
+    stream: z.boolean().optional().default(false),
+    temperature: z.number().min(0).max(2).optional(),
+    top_p: z.number().min(0).max(1).optional(),
+    max_tokens: z.number().int().positive().optional(),
+    max_completion_tokens: z.number().int().positive().optional(),
+    stop: z.union([z.string(), z.array(z.string())]).optional(),
+    tools: z.array(OpenAiToolSchema).optional(),
+    tool_choice: z.unknown().optional(),
+    reasoning_effort: z.string().optional(),
+    logprobs: z.boolean().optional(),
+    top_logprobs: z.number().int().min(0).max(20).optional(),
+    seed: z.number().int().optional(),
+    response_format: z.unknown().optional(),
+    user: z.string().optional(),
+  })
+  .passthrough();
+
+function normalizeReasoningEffort(raw: string | undefined): ReasoningEffort | undefined {
+  if (!raw) return undefined;
+  const val = raw.trim().toLowerCase();
+  if (val === 'minimal' || val === 'low') return 'low';
+  if (val === 'medium' || val === 'med' || val === 'default') return 'medium';
+  if (val === 'high' || val === 'max' || val === 'xhigh') return 'high';
+  return undefined;
+}
+
+function estimateTokens(rawBody: string, maxTokens?: number): number {
+  const promptEst = Math.ceil(rawBody.length / 4);
+  const completionEst = Math.min(maxTokens ?? 1024, 8192);
+  return Math.max(64, promptEst + completionEst);
+}
+
+function openAiErrorResponse(
+  status: number,
+  type: string,
+  code: string,
+  message: string,
+  retryAfterSeconds?: number | null,
+): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+  };
+  if (retryAfterSeconds !== undefined && retryAfterSeconds !== null) {
+    headers['Retry-After'] = String(Math.max(1, Math.ceil(retryAfterSeconds)));
+  }
+  return new Response(
+    JSON.stringify({
+      error: {
+        message,
+        type,
+        code,
+      },
+    }),
+    { status, headers },
+  );
+}
+
+export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completions', async (c) => {
+  const runtime = c.get('runtime');
+  const startedAtMs = runtime.now();
+
+  const auth = await authenticateRequest(c);
+  if (!auth.ok) {
+    return openAiErrorResponse(auth.status, 'authentication_error', auth.code, auth.message);
+  }
+
+  let rawBodyText: string;
+  let parsedJson: unknown;
+  try {
+    rawBodyText = await c.req.text();
+    parsedJson = JSON.parse(rawBodyText) as unknown;
+  } catch {
+    return openAiErrorResponse(
+      400,
+      'invalid_request_error',
+      'invalid_json',
+      'Request body must be valid JSON.',
+    );
+  }
+
+  const validated = OpenAiChatCompletionsRequestSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    return openAiErrorResponse(
+      400,
+      'invalid_request_error',
+      'invalid_request_schema',
+      validated.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    );
+  }
+
+  const reqData = validated.data;
+  const maxTokens = reqData.max_completion_tokens ?? reqData.max_tokens;
+  const normalizedReasoning = normalizeReasoningEffort(reqData.reasoning_effort);
+  const allowFallback =
+    c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
+
+  const normalizedRequest: NormalizedChatRequest = {
+    model: reqData.model,
+    messages: reqData.messages as readonly NormalizedMessage[],
+    stream: reqData.stream,
+    ...(reqData.temperature !== undefined ? { temperature: reqData.temperature } : {}),
+    ...(reqData.top_p !== undefined ? { top_p: reqData.top_p } : {}),
+    ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+    ...(reqData.stop !== undefined ? { stop: reqData.stop } : {}),
+    ...(reqData.tools !== undefined
+      ? { tools: reqData.tools as readonly NormalizedToolDefinition[] }
+      : {}),
+    ...(reqData.tool_choice !== undefined ? { tool_choice: reqData.tool_choice } : {}),
+    ...(normalizedReasoning !== undefined ? { reasoning_effort: normalizedReasoning } : {}),
+    ...(reqData.logprobs !== undefined ? { logprobs: reqData.logprobs } : {}),
+    ...(reqData.top_logprobs !== undefined ? { top_logprobs: reqData.top_logprobs } : {}),
+    ...(reqData.seed !== undefined ? { seed: reqData.seed } : {}),
+    ...(reqData.response_format !== undefined ? { response_format: reqData.response_format } : {}),
+    ...(reqData.user !== undefined ? { user: reqData.user } : {}),
+  };
+
+  let plan;
+  try {
+    plan = await planRouteExecution({
+      requestedModel: reqData.model,
+      allowFallback,
+      principal: auth.principal,
+      env: c.env,
+    });
+  } catch (err) {
+    if (err instanceof RouteResolutionError) {
+      return openAiErrorResponse(
+        err.status,
+        err.status === 404 ? 'invalid_request_error' : 'service_unavailable_error',
+        err.code,
+        err.message,
+        err.retryAfterSeconds,
+      );
+    }
+    throw err;
+  }
+
+  const primaryQuotaSource = plan.candidates[0]!.quotaSource;
+  const estimatedTokens = estimateTokens(rawBodyText, maxTokens);
+
+  const lease = await acquireQuotaLease(c.env, {
+    userId: auth.principal.userId,
+    modelId: plan.targetModel.id,
+    estimatedTokens,
+    ttlMs: DEFAULT_LEASE_TTL_MS,
+    quotaSource: primaryQuotaSource,
+    nowMs: runtime.now(),
+    limits: {
+      ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+      ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+      ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+    },
+  });
+
+  if (!lease.allowed) {
+    return openAiErrorResponse(
+      429,
+      'rate_limit_error',
+      lease.reason,
+      `Quota exceeded (${lease.reason}). Retry after ${lease.retryAfterSeconds}s.`,
+      lease.retryAfterSeconds,
+    );
+  }
+
+  const requestSha256 = await sha256Hex(rawBodyText);
+  const receiptId = generateReceiptId();
+  const shouldPersist = shouldPersistReceiptForRequest({
+    headers: c.req.raw.headers,
+    isPlayground: auth.principal.isPlayground,
+    isLiveProof: auth.principal.isLiveProof,
+  });
+  const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
+
+  let routed;
+  try {
+    routed = await executeRoutedInference({
+      plan,
+      request: normalizedRequest,
+      env: c.env,
+      fetchImpl: runtime.fetchImpl,
+      nowMs: runtime.now(),
+    });
+  } catch (err) {
+    safeWaitUntil(
+      c,
+      releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens: 0 }),
+    );
+
+    if (err instanceof SecurityPolicyError) {
+      return openAiErrorResponse(403, 'security_policy_error', err.code, err.message);
+    }
+    if (err instanceof UpstreamHttpError) {
+      return openAiErrorResponse(
+        err.status,
+        err.status === 429 ? 'rate_limit_error' : 'upstream_error',
+        err.code,
+        err.message,
+        err.retryAfterSeconds,
+      );
+    }
+    if (err instanceof RouteResolutionError) {
+      return openAiErrorResponse(
+        err.status,
+        'service_unavailable_error',
+        err.code,
+        err.message,
+        err.retryAfterSeconds,
+      );
+    }
+    throw err;
+  }
+
+  if (!routed.upstream.stream) {
+    const responseBodyText = JSON.stringify(routed.upstream.completion);
+    const responseSha256 = await sha256Hex(responseBodyText);
+    const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+    const promptTokens = routed.upstream.completion.usage?.prompt_tokens ?? null;
+    const completionTokens = routed.upstream.completion.usage?.completion_tokens ?? null;
+    const actualTokens =
+      promptTokens !== null || completionTokens !== null
+        ? (promptTokens ?? 0) + (completionTokens ?? 0)
+        : Math.max(1, Math.ceil((rawBodyText.length + responseBodyText.length) / 4));
+
+    let signedReceipt;
+    try {
+      signedReceipt = await createSignedWiresealReceipt({
+        env: c.env,
+        receiptId,
+        modelRequested: routed.requestedModelId,
+        modelServed: routed.servedModelId,
+        upstreamProvider: routed.candidate.route.provider,
+        upstreamRequestId: routed.upstream.upstreamRequestId,
+        proofTier: routed.candidate.proofTier,
+        quotaSource: routed.candidate.quotaSource,
+        stream: false,
+        requestSha256,
+        responseSha256,
+        promptTokens,
+        completionTokens,
+        ttftMs: latencyMs,
+        latencyMs,
+        issuedAtIso: new Date(runtime.now()).toISOString(),
+      });
+    } catch (err) {
+      safeWaitUntil(c, releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens }));
+      if (err instanceof SigningKeyUnavailableError) {
+        return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
+      }
+      throw err;
+    }
+
+    const wiresealHeaders = buildWiresealHeaders({
+      receiptId: signedReceipt.receiptId,
+      modelRequested: signedReceipt.modelRequested,
+      modelServed: signedReceipt.modelServed,
+      upstreamProvider: signedReceipt.upstreamProvider,
+      upstreamRequestId: signedReceipt.upstreamRequestId,
+      proofTier: signedReceipt.proofTier,
+      quotaSource: signedReceipt.quotaSource,
+      signature: signedReceipt.signature,
+    });
+
+    safeWaitUntil(
+      c,
+      Promise.all([
+        releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens }),
+        persistReceiptIfRequested({
+          shouldPersist,
+          receiptStore,
+          receipt: signedReceipt,
+        }),
+      ]).then(() => {
+        writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+          protocol: 'openai',
+          modelRequested: signedReceipt.modelRequested,
+          modelServed: signedReceipt.modelServed,
+          upstreamProvider: signedReceipt.upstreamProvider,
+          quotaSource: signedReceipt.quotaSource,
+          stream: false,
+          status: 200,
+          promptTokens: promptTokens ?? 0,
+          completionTokens: completionTokens ?? 0,
+          ttftMs: latencyMs,
+          latencyMs,
+        });
+      }),
+    );
+
+    return new Response(responseBodyText, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...wiresealHeaders,
+      },
+    });
+  }
+
+  // Streaming SSE response: emit routing headers + receipt ID upfront WITHOUT X-Wireseal-Signature!
+  const { readable, telemetryPromise } = createReceiptHashingStream({
+    source: routed.upstream.body,
+    startedAtMs,
+    now: runtime.now,
+  });
+
+  const upfrontHeaders = buildWiresealHeaders({
+    receiptId,
+    modelRequested: routed.requestedModelId,
+    modelServed: routed.servedModelId,
+    upstreamProvider: routed.candidate.route.provider,
+    upstreamRequestId: routed.upstream.upstreamRequestId,
+    proofTier: routed.candidate.proofTier,
+    quotaSource: routed.candidate.quotaSource,
+    // Intentionally omit `signature` on stream: true (signed asynchronously in waitUntil)
+  });
+
+  const finalizePromise = telemetryPromise
+    .then(async (telemetry) => {
+      const actualTokens =
+        telemetry.promptTokens !== null || telemetry.completionTokens !== null
+          ? (telemetry.promptTokens ?? 0) + (telemetry.completionTokens ?? 0)
+          : Math.max(1, Math.ceil((rawBodyText.length + telemetry.bytesStreamed) / 4));
+
+      await releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens });
+
+      const signedReceipt = await createSignedWiresealReceipt({
+        env: c.env,
+        receiptId,
+        modelRequested: routed.requestedModelId,
+        modelServed: routed.servedModelId,
+        upstreamProvider: routed.candidate.route.provider,
+        upstreamRequestId: routed.upstream.upstreamRequestId,
+        proofTier: routed.candidate.proofTier,
+        quotaSource: routed.candidate.quotaSource,
+        stream: true,
+        requestSha256,
+        responseSha256: telemetry.responseSha256,
+        promptTokens: telemetry.promptTokens,
+        completionTokens: telemetry.completionTokens,
+        ttftMs: telemetry.ttftMs,
+        latencyMs: telemetry.latencyMs,
+        issuedAtIso: new Date(runtime.now()).toISOString(),
+      });
+
+      await persistReceiptIfRequested({
+        shouldPersist,
+        receiptStore,
+        receipt: signedReceipt,
+      });
+
+      writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+        protocol: 'openai',
+        modelRequested: signedReceipt.modelRequested,
+        modelServed: signedReceipt.modelServed,
+        upstreamProvider: signedReceipt.upstreamProvider,
+        quotaSource: signedReceipt.quotaSource,
+        stream: true,
+        status: 200,
+        promptTokens: telemetry.promptTokens ?? 0,
+        completionTokens: telemetry.completionTokens ?? 0,
+        ttftMs: telemetry.ttftMs ?? 0,
+        latencyMs: telemetry.latencyMs,
+      });
+    })
+    .catch(async () => {
+      await releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens: 0 });
+    });
+
+  safeWaitUntil(c, finalizePromise);
+
+  return new Response(readable, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      ...upfrontHeaders,
+    },
+  });
+});

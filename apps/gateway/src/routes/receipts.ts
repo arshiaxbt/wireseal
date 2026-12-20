@@ -1,0 +1,72 @@
+import { Hono } from 'hono';
+import { getEdgeCache, resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+
+const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
+const RECEIPT_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, immutable';
+
+export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c) => {
+  const receiptId = c.req.param('id').trim();
+  if (!RECEIPT_ID_REGEX.test(receiptId)) {
+    return c.json(
+      {
+        error: {
+          message: 'Invalid Wireseal receipt ID format.',
+          type: 'invalid_request_error',
+          code: 'invalid_receipt_id',
+        },
+      },
+      400,
+    );
+  }
+
+  const edgeCache = getEdgeCache();
+  const cacheKey = new Request(c.req.url, { method: 'GET' });
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const store = resolveReceiptStore(c.env, c.get('runtime').receiptStore);
+  if (!store) {
+    return c.json(
+      {
+        error: {
+          message: 'Receipt store binding is not configured.',
+          type: 'server_error',
+          code: 'receipt_store_unavailable',
+        },
+      },
+      503,
+    );
+  }
+
+  const receipt = await store.getReceipt(receiptId);
+  if (!receipt) {
+    return c.json(
+      {
+        error: {
+          message: `Receipt "${receiptId}" was not found or has expired.`,
+          type: 'not_found_error',
+          code: 'receipt_not_found',
+        },
+      },
+      404,
+    );
+  }
+
+  const response = new Response(JSON.stringify(receipt), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': RECEIPT_CACHE_CONTROL,
+    },
+  });
+
+  if (edgeCache) {
+    safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+  }
+
+  return response;
+});

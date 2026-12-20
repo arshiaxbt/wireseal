@@ -1,0 +1,675 @@
+import { z } from 'zod';
+import type {
+  NormalizedChatRequest,
+  NormalizedContentPart,
+  NormalizedMessage,
+  NormalizedToolCall,
+  NormalizedToolDefinition,
+  OpenAiChatCompletion,
+  ReasoningEffort,
+} from './upstreams/types.js';
+
+const AnthropicTextBlockSchema = z.object({
+  type: z.literal('text'),
+  text: z.string(),
+});
+
+const AnthropicImageSourceSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('base64'),
+    media_type: z.string().min(1),
+    data: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('url'),
+    url: z.string().url(),
+  }),
+]);
+
+const AnthropicImageBlockSchema = z.object({
+  type: z.literal('image'),
+  source: AnthropicImageSourceSchema,
+});
+
+const AnthropicThinkingBlockSchema = z.object({
+  type: z.literal('thinking'),
+  thinking: z.string(),
+  signature: z.string().optional(),
+});
+
+const AnthropicToolUseBlockSchema = z.object({
+  type: z.literal('tool_use'),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  input: z.record(z.unknown()).default({}),
+});
+
+const AnthropicToolResultBlockSchema = z.object({
+  type: z.literal('tool_result'),
+  tool_use_id: z.string().min(1),
+  content: z
+    .union([
+      z.string(),
+      z.array(z.union([AnthropicTextBlockSchema, AnthropicImageBlockSchema, z.record(z.unknown())])),
+    ])
+    .optional(),
+  is_error: z.boolean().optional(),
+});
+
+const AnthropicContentBlockSchema = z.union([
+  AnthropicTextBlockSchema,
+  AnthropicImageBlockSchema,
+  AnthropicThinkingBlockSchema,
+  AnthropicToolUseBlockSchema,
+  AnthropicToolResultBlockSchema,
+]);
+
+export type AnthropicContentBlock = z.infer<typeof AnthropicContentBlockSchema>;
+
+const AnthropicMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.union([z.string(), z.array(AnthropicContentBlockSchema)]),
+});
+
+const AnthropicToolSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  input_schema: z.record(z.unknown()),
+});
+
+const AnthropicToolChoiceSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('auto'), disable_parallel_tool_use: z.boolean().optional() }),
+  z.object({ type: z.literal('any'), disable_parallel_tool_use: z.boolean().optional() }),
+  z.object({ type: z.literal('none') }),
+  z.object({
+    type: z.literal('tool'),
+    name: z.string().min(1),
+    disable_parallel_tool_use: z.boolean().optional(),
+  }),
+]);
+
+const AnthropicThinkingConfigSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('enabled'), budget_tokens: z.number().int().positive().optional() }),
+  z.object({ type: z.literal('disabled') }),
+]);
+
+export const AnthropicMessagesRequestSchema = z.object({
+  model: z.string().min(1),
+  max_tokens: z.number().int().positive(),
+  system: z
+    .union([
+      z.string(),
+      z.array(
+        z.object({
+          type: z.literal('text'),
+          text: z.string(),
+          cache_control: z.unknown().optional(),
+        }),
+      ),
+    ])
+    .optional(),
+  messages: z.array(AnthropicMessageSchema).min(1),
+  tools: z.array(AnthropicToolSchema).optional(),
+  tool_choice: AnthropicToolChoiceSchema.optional(),
+  thinking: AnthropicThinkingConfigSchema.optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  top_p: z.number().min(0).max(1).optional(),
+  top_k: z.number().int().positive().optional(),
+  stop_sequences: z.array(z.string()).optional(),
+  stream: z.boolean().optional().default(false),
+  metadata: z.object({ user_id: z.string().optional() }).optional(),
+});
+
+export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSchema>;
+
+export interface AnthropicMessageResponse {
+  readonly id: string;
+  readonly type: 'message';
+  readonly role: 'assistant';
+  readonly model: string;
+  readonly content: ReadonlyArray<
+    | { readonly type: 'thinking'; readonly thinking: string }
+    | { readonly type: 'text'; readonly text: string }
+    | {
+        readonly type: 'tool_use';
+        readonly id: string;
+        readonly name: string;
+        readonly input: Record<string, unknown>;
+      }
+  >;
+  readonly stop_reason: 'end_turn' | 'max_tokens' | 'stop_sequence' | 'tool_use' | 'refusal';
+  readonly stop_sequence: string | null;
+  readonly usage: {
+    readonly input_tokens: number;
+    readonly output_tokens: number;
+  };
+}
+
+function serializeToolResultContent(
+  content: z.infer<typeof AnthropicToolResultBlockSchema>['content'],
+): string {
+  if (content === undefined) return '';
+  if (typeof content === 'string') return content;
+  const parts: string[] = [];
+  for (const item of content) {
+    if ('type' in item && item.type === 'text' && typeof item.text === 'string') {
+      parts.push(item.text);
+    } else {
+      parts.push(JSON.stringify(item));
+    }
+  }
+  return parts.join('\n');
+}
+
+function mapThinkingToReasoningEffort(
+  thinking: AnthropicMessagesRequest['thinking'],
+): ReasoningEffort | undefined {
+  if (!thinking || thinking.type === 'disabled') return undefined;
+  const budget = thinking.budget_tokens ?? 4096;
+  if (budget >= 8192) return 'high';
+  if (budget >= 2048) return 'medium';
+  return 'low';
+}
+
+function mapToolChoice(choice: AnthropicMessagesRequest['tool_choice']): unknown {
+  if (!choice) return undefined;
+  switch (choice.type) {
+    case 'auto':
+      return 'auto';
+    case 'any':
+      return 'required';
+    case 'none':
+      return 'none';
+    case 'tool':
+      return { type: 'function', function: { name: choice.name } };
+  }
+}
+
+/**
+ * Translates an Anthropic `/v1/messages` request into an OpenAI-compatible NormalizedChatRequest.
+ */
+export function anthropicToOpenAiRequest(
+  req: AnthropicMessagesRequest,
+): NormalizedChatRequest {
+  const messages: NormalizedMessage[] = [];
+
+  if (req.system !== undefined) {
+    const systemText =
+      typeof req.system === 'string'
+        ? req.system
+        : req.system.map((block) => block.text).join('\n\n');
+    if (systemText.length > 0) {
+      messages.push({ role: 'system', content: systemText });
+    }
+  }
+
+  for (const msg of req.messages) {
+    if (typeof msg.content === 'string') {
+      messages.push({ role: msg.role, content: msg.content });
+      continue;
+    }
+
+    if (msg.role === 'assistant') {
+      const textParts: string[] = [];
+      const thinkingParts: string[] = [];
+      const toolCalls: NormalizedToolCall[] = [];
+
+      for (const block of msg.content) {
+        if (block.type === 'text') {
+          textParts.push(block.text);
+        } else if (block.type === 'thinking') {
+          thinkingParts.push(block.thinking);
+        } else if (block.type === 'tool_use') {
+          toolCalls.push({
+            id: block.id,
+            type: 'function',
+            function: {
+              name: block.name,
+              arguments: JSON.stringify(block.input ?? {}),
+            },
+          });
+        }
+      }
+
+      const contentText = textParts.join('');
+      messages.push({
+        role: 'assistant',
+        content: contentText.length > 0 ? contentText : toolCalls.length > 0 ? null : '',
+        ...(thinkingParts.length > 0 ? { reasoning_content: thinkingParts.join('\n') } : {}),
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      });
+      continue;
+    }
+
+    // User role: split tool_result blocks into OpenAI `role: 'tool'` messages FIRST,
+    // followed by any remaining text/image blocks in a `role: 'user'` message.
+    const toolResultMessages: NormalizedMessage[] = [];
+    const userContentParts: NormalizedContentPart[] = [];
+
+    for (const block of msg.content) {
+      if (block.type === 'tool_result') {
+        toolResultMessages.push({
+          role: 'tool',
+          tool_call_id: block.tool_use_id,
+          content: serializeToolResultContent(block.content),
+        });
+      } else if (block.type === 'text') {
+        userContentParts.push({ type: 'text', text: block.text });
+      } else if (block.type === 'image') {
+        const url =
+          block.source.type === 'base64'
+            ? `data:${block.source.media_type};base64,${block.source.data}`
+            : block.source.url;
+        userContentParts.push({
+          type: 'image_url',
+          image_url: { url },
+        });
+      }
+    }
+
+    messages.push(...toolResultMessages);
+    if (userContentParts.length > 0) {
+      if (userContentParts.length === 1 && userContentParts[0]!.type === 'text') {
+        messages.push({ role: 'user', content: userContentParts[0]!.text });
+      } else {
+        messages.push({ role: 'user', content: userContentParts });
+      }
+    }
+  }
+
+  const tools: NormalizedToolDefinition[] | undefined = req.tools?.map((t) => ({
+    type: 'function',
+    function: {
+      name: t.name,
+      ...(t.description ? { description: t.description } : {}),
+      parameters: t.input_schema,
+    },
+  }));
+
+  const reasoningEffort = mapThinkingToReasoningEffort(req.thinking);
+
+  return {
+    model: req.model,
+    messages,
+    stream: req.stream ?? false,
+    max_tokens: req.max_tokens,
+    ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
+    ...(req.top_p !== undefined ? { top_p: req.top_p } : {}),
+    ...(req.stop_sequences && req.stop_sequences.length > 0 ? { stop: req.stop_sequences } : {}),
+    ...(tools && tools.length > 0 ? { tools } : {}),
+    ...(req.tool_choice ? { tool_choice: mapToolChoice(req.tool_choice) } : {}),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(req.metadata?.user_id ? { user: req.metadata.user_id } : {}),
+  };
+}
+
+export function mapOpenAiFinishReasonToAnthropic(
+  finishReason: string | null | undefined,
+  hasToolUse: boolean,
+): AnthropicMessageResponse['stop_reason'] {
+  if (hasToolUse || finishReason === 'tool_calls' || finishReason === 'function_call') {
+    return 'tool_use';
+  }
+  switch (finishReason) {
+    case 'length':
+      return 'max_tokens';
+    case 'content_filter':
+      return 'refusal';
+    default:
+      return 'end_turn';
+  }
+}
+
+function safeParseToolArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return { value: parsed };
+  } catch {
+    return { raw };
+  }
+}
+
+/**
+ * Translates a non-streaming OpenAI ChatCompletion into an Anthropic Message response.
+ */
+export function openAiToAnthropicResponse(
+  completion: OpenAiChatCompletion,
+  servedModelId: string,
+): AnthropicMessageResponse {
+  const choice = completion.choices[0];
+  const message = choice?.message;
+  const content: Array<
+    | { readonly type: 'thinking'; readonly thinking: string }
+    | { readonly type: 'text'; readonly text: string }
+    | {
+        readonly type: 'tool_use';
+        readonly id: string;
+        readonly name: string;
+        readonly input: Record<string, unknown>;
+      }
+  > = [];
+
+  if (message?.reasoning_content && message.reasoning_content.length > 0) {
+    content.push({ type: 'thinking', thinking: message.reasoning_content });
+  }
+
+  if (typeof message?.content === 'string' && message.content.length > 0) {
+    content.push({ type: 'text', text: message.content });
+  }
+
+  const toolCalls = message?.tool_calls ?? [];
+  for (const tc of toolCalls) {
+    content.push({
+      type: 'tool_use',
+      id: tc.id,
+      name: tc.function.name,
+      input: safeParseToolArguments(tc.function.arguments),
+    });
+  }
+
+  if (content.length === 0) {
+    content.push({ type: 'text', text: '' });
+  }
+
+  const cleanId = completion.id.startsWith('msg_')
+    ? completion.id
+    : `msg_${completion.id.replace(/^chatcmpl[-_]?/, '')}`;
+
+  return {
+    id: cleanId,
+    type: 'message',
+    role: 'assistant',
+    model: servedModelId,
+    content,
+    stop_reason: mapOpenAiFinishReasonToAnthropic(choice?.finish_reason, toolCalls.length > 0),
+    stop_sequence: null,
+    usage: {
+      input_tokens: completion.usage?.prompt_tokens ?? 0,
+      output_tokens: completion.usage?.completion_tokens ?? 0,
+    },
+  };
+}
+
+interface ActiveAnthropicBlock {
+  readonly index: number;
+  readonly kind: 'thinking' | 'text' | 'tool_use';
+  readonly toolIndex?: number;
+}
+
+interface OpenAiSseDeltaToolCall {
+  readonly index?: number;
+  readonly id?: string;
+  readonly function?: {
+    readonly name?: string;
+    readonly arguments?: string;
+  };
+}
+
+interface OpenAiSseChunk {
+  readonly id?: string;
+  readonly choices?: ReadonlyArray<{
+    readonly delta?: {
+      readonly content?: string | null;
+      readonly reasoning_content?: string | null;
+      readonly reasoning?: string | null;
+      readonly tool_calls?: readonly OpenAiSseDeltaToolCall[];
+    };
+    readonly finish_reason?: string | null;
+  }>;
+  readonly usage?: {
+    readonly prompt_tokens?: number;
+    readonly completion_tokens?: number;
+  };
+}
+
+/**
+ * Zero-copy TransformStream translating OpenAI SSE chunks into valid Anthropic Messages SSE events:
+ * `message_start`, `content_block_start`, `content_block_delta` (`text_delta` / `thinking_delta` /
+ * `input_json_delta`), `content_block_stop`, `message_delta`, `message_stop`.
+ */
+export function createOpenAiToAnthropicSseStream(
+  source: ReadableStream<Uint8Array>,
+  servedModelId: string,
+  fallbackMessageId?: string,
+): ReadableStream<Uint8Array> {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+
+  let buffer = '';
+  let started = false;
+  let finished = false;
+  let nextBlockIndex = 0;
+  let activeBlock: ActiveAnthropicBlock | null = null;
+  let messageId = fallbackMessageId ?? `msg_${Date.now().toString(36)}`;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let sawToolUse = false;
+  let lastFinishReason: string | null = null;
+
+  function emitSse(
+    controller: TransformStreamDefaultController<Uint8Array>,
+    event: string,
+    data: Record<string, unknown>,
+  ): void {
+    controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  }
+
+  function ensureStarted(
+    controller: TransformStreamDefaultController<Uint8Array>,
+    chunkId?: string,
+  ): void {
+    if (started) return;
+    started = true;
+    if (chunkId) {
+      messageId = chunkId.startsWith('msg_')
+        ? chunkId
+        : `msg_${chunkId.replace(/^chatcmpl[-_]?/, '')}`;
+    }
+    emitSse(controller, 'message_start', {
+      type: 'message_start',
+      message: {
+        id: messageId,
+        type: 'message',
+        role: 'assistant',
+        content: [],
+        model: servedModelId,
+        stop_reason: null,
+        stop_sequence: null,
+        usage: {
+          input_tokens: inputTokens,
+          output_tokens: 0,
+        },
+      },
+    });
+  }
+
+  function closeActiveBlock(controller: TransformStreamDefaultController<Uint8Array>): void {
+    if (!activeBlock) return;
+    emitSse(controller, 'content_block_stop', {
+      type: 'content_block_stop',
+      index: activeBlock.index,
+    });
+    activeBlock = null;
+  }
+
+  function openBlock(
+    controller: TransformStreamDefaultController<Uint8Array>,
+    kind: 'thinking' | 'text' | 'tool_use',
+    toolMeta?: { readonly toolIndex: number; readonly id: string; readonly name: string },
+  ): ActiveAnthropicBlock {
+    closeActiveBlock(controller);
+    const index = nextBlockIndex++;
+    if (kind === 'thinking') {
+      emitSse(controller, 'content_block_start', {
+        type: 'content_block_start',
+        index,
+        content_block: { type: 'thinking', thinking: '' },
+      });
+      activeBlock = { index, kind: 'thinking' };
+    } else if (kind === 'text') {
+      emitSse(controller, 'content_block_start', {
+        type: 'content_block_start',
+        index,
+        content_block: { type: 'text', text: '' },
+      });
+      activeBlock = { index, kind: 'text' };
+    } else {
+      sawToolUse = true;
+      emitSse(controller, 'content_block_start', {
+        type: 'content_block_start',
+        index,
+        content_block: {
+          type: 'tool_use',
+          id: toolMeta?.id || `toolu_${index}`,
+          name: toolMeta?.name || 'tool',
+          input: {},
+        },
+      });
+      activeBlock = { index, kind: 'tool_use', toolIndex: toolMeta?.toolIndex ?? 0 };
+    }
+    return activeBlock;
+  }
+
+  function finalizeStream(controller: TransformStreamDefaultController<Uint8Array>): void {
+    if (finished) return;
+    finished = true;
+    ensureStarted(controller);
+    closeActiveBlock(controller);
+    emitSse(controller, 'message_delta', {
+      type: 'message_delta',
+      delta: {
+        stop_reason: mapOpenAiFinishReasonToAnthropic(lastFinishReason, sawToolUse),
+        stop_sequence: null,
+      },
+      usage: {
+        ...(inputTokens > 0 ? { input_tokens: inputTokens } : {}),
+        output_tokens: outputTokens,
+      },
+    });
+    emitSse(controller, 'message_stop', {
+      type: 'message_stop',
+    });
+  }
+
+  function processLine(
+    controller: TransformStreamDefaultController<Uint8Array>,
+    line: string,
+  ): void {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const dataStr = trimmed.slice(5).trim();
+    if (!dataStr) return;
+
+    if (dataStr === '[DONE]') {
+      finalizeStream(controller);
+      return;
+    }
+
+    let chunk: OpenAiSseChunk;
+    try {
+      chunk = JSON.parse(dataStr) as OpenAiSseChunk;
+    } catch {
+      return;
+    }
+
+    if (chunk.usage) {
+      if (typeof chunk.usage.prompt_tokens === 'number') {
+        inputTokens = chunk.usage.prompt_tokens;
+      }
+      if (typeof chunk.usage.completion_tokens === 'number') {
+        outputTokens = chunk.usage.completion_tokens;
+      }
+    }
+
+    ensureStarted(controller, chunk.id);
+
+    const choice = chunk.choices?.[0];
+    if (!choice) return;
+
+    if (choice.finish_reason) {
+      lastFinishReason = choice.finish_reason;
+    }
+
+    const delta = choice.delta;
+    if (!delta) return;
+
+    // 1. Thinking / reasoning delta
+    const reasoningText = delta.reasoning_content ?? delta.reasoning;
+    if (typeof reasoningText === 'string' && reasoningText.length > 0) {
+      const blk =
+        activeBlock?.kind === 'thinking' ? activeBlock : openBlock(controller, 'thinking');
+      emitSse(controller, 'content_block_delta', {
+        type: 'content_block_delta',
+        index: blk.index,
+        delta: {
+          type: 'thinking_delta',
+          thinking: reasoningText,
+        },
+      });
+    }
+
+    // 2. Text content delta
+    if (typeof delta.content === 'string' && delta.content.length > 0) {
+      const blk = activeBlock?.kind === 'text' ? activeBlock : openBlock(controller, 'text');
+      emitSse(controller, 'content_block_delta', {
+        type: 'content_block_delta',
+        index: blk.index,
+        delta: {
+          type: 'text_delta',
+          text: delta.content,
+        },
+      });
+    }
+
+    // 3. Tool call deltas
+    if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
+      for (const tc of delta.tool_calls) {
+        const toolIndex = tc.index ?? 0;
+        const isSameTool =
+          activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex;
+
+        const blk = isSameTool
+          ? activeBlock!
+          : openBlock(controller, 'tool_use', {
+              toolIndex,
+              id: tc.id || `toolu_${toolIndex}`,
+              name: tc.function?.name || 'tool',
+            });
+
+        if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
+          emitSse(controller, 'content_block_delta', {
+            type: 'content_block_delta',
+            index: blk.index,
+            delta: {
+              type: 'input_json_delta',
+              partial_json: tc.function.arguments,
+            },
+          });
+        }
+      }
+    }
+  }
+
+  const transform = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        processLine(controller, line);
+      }
+    },
+    flush(controller) {
+      if (buffer.trim().length > 0) {
+        processLine(controller, buffer);
+        buffer = '';
+      }
+      finalizeStream(controller);
+    },
+  });
+
+  return source.pipeThrough(transform);
+}

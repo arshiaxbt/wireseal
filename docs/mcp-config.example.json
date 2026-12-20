@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "cloudflare-api": {
+      "url": "https://mcp.cloudflare.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <CLOUDFLARE_API_TOKEN>"
+      }
+    },
+    "neon": {
+      "url": "https://mcp.neon.tech/mcp?projectId=<NEON_PROJECT_ID>&category=projects&category=branches&category=endpoints&category=querying&category=schema&secrets=none",
+      "headers": {
+        "Authorization": "Bearer <NEON_API_KEY>"
+      }
+    },
+    "sentry": {
+      "url": "https://mcp.sentry.dev/mcp",
+      "headers": {
+        "Authorization": "Sentry-Bearer <SENTRY_AUTH_TOKEN>"
+      }
+    },
+    "shadcn": {
+      "command": "npx",
+      "args": ["-y", "shadcn@latest", "mcp"]
+    },
+    "semgrep": {
+      "command": "uvx",
+      "args": ["--from", "semgrep", "semgrep", "mcp", "-t", "stdio"]
+    }
+  }
+}

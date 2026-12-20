@@ -1,0 +1,586 @@
+import {
+  base64ToBytes,
+  bytesToBase64,
+  concatBytes,
+  constantTimeEqual,
+  toArrayBufferBytes,
+  utf8ToBytes,
+} from './encoding.js';
+
+export const MERKLE_HASH_BYTES = 32;
+export const TILE_HEIGHT = 8;
+export const TILE_WIDTH = 256;
+
+const LEAF_PREFIX = new Uint8Array([0x00]);
+const NODE_PREFIX = new Uint8Array([0x01]);
+const ED25519_ALGORITHM = { name: 'Ed25519' } as const;
+
+async function sha256Bytes(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return new Uint8Array(digest);
+}
+
+/**
+ * C2SP / RFC 6962 leaf hash with 0x00 domain separation prefix:
+ * SHA-256(0x00 || leafData)
+ */
+export async function hashLeaf(data: Uint8Array | string): Promise<Uint8Array<ArrayBuffer>> {
+  const payload = typeof data === 'string' ? utf8ToBytes(data) : toArrayBufferBytes(data);
+  return sha256Bytes(concatBytes(LEAF_PREFIX, payload));
+}
+
+/**
+ * C2SP / RFC 6962 internal node hash with 0x01 domain separation prefix:
+ * SHA-256(0x01 || left || right)
+ */
+export async function hashNode(
+  left: Uint8Array,
+  right: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (left.byteLength !== MERKLE_HASH_BYTES || right.byteLength !== MERKLE_HASH_BYTES) {
+    throw new Error('Merkle node inputs must each be 32 bytes');
+  }
+  return sha256Bytes(concatBytes(NODE_PREFIX, left, right));
+}
+
+function largestPowerOfTwoLessThan(n: number): number {
+  let k = 1;
+  while (k * 2 < n) {
+    k *= 2;
+  }
+  return k;
+}
+
+function isPowerOfTwo(n: number): boolean {
+  return n > 0 && (n & (n - 1)) === 0;
+}
+
+function assertValidLeafHashes(leafHashes: readonly Uint8Array[]): void {
+  for (let i = 0; i < leafHashes.length; i++) {
+    if (leafHashes[i]!.byteLength !== MERKLE_HASH_BYTES) {
+      throw new Error(`Leaf hash at index ${i} must be 32 bytes`);
+    }
+  }
+}
+
+async function computeSubtreeHash(
+  leafHashes: readonly Uint8Array[],
+  start: number,
+  end: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const length = end - start;
+  if (length === 0) {
+    return sha256Bytes(new Uint8Array(new ArrayBuffer(0)));
+  }
+  if (length === 1) {
+    return toArrayBufferBytes(leafHashes[start]!);
+  }
+  const split = largestPowerOfTwoLessThan(length);
+  const [left, right] = await Promise.all([
+    computeSubtreeHash(leafHashes, start, start + split),
+    computeSubtreeHash(leafHashes, start + split, end),
+  ]);
+  return hashNode(left, right);
+}
+
+/**
+ * Computes the RFC 6962 / C2SP Merkle Tree Hash (MTH) over pre-hashed 32-byte leaf hashes.
+ */
+export async function computeMerkleRoot(
+  leafHashes: readonly Uint8Array[],
+): Promise<Uint8Array<ArrayBuffer>> {
+  assertValidLeafHashes(leafHashes);
+  return computeSubtreeHash(leafHashes, 0, leafHashes.length);
+}
+
+async function inclusionPath(
+  leafHashes: readonly Uint8Array[],
+  index: number,
+  start: number,
+  end: number,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  const length = end - start;
+  if (length <= 1) {
+    return [];
+  }
+  const split = largestPowerOfTwoLessThan(length);
+  if (index < split) {
+    const [subPath, rightHash] = await Promise.all([
+      inclusionPath(leafHashes, index, start, start + split),
+      computeSubtreeHash(leafHashes, start + split, end),
+    ]);
+    return [...subPath, rightHash];
+  }
+  const [subPath, leftHash] = await Promise.all([
+    inclusionPath(leafHashes, index - split, start + split, end),
+    computeSubtreeHash(leafHashes, start, start + split),
+  ]);
+  return [...subPath, leftHash];
+}
+
+/**
+ * Builds an RFC 6962 / C2SP inclusion proof for the leaf at `index`.
+ */
+export async function buildInclusionProof(
+  leafHashes: readonly Uint8Array[],
+  index: number,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  assertValidLeafHashes(leafHashes);
+  if (!Number.isInteger(index) || index < 0 || index >= leafHashes.length) {
+    throw new RangeError(`Leaf index ${index} out of bounds for tree size ${leafHashes.length}`);
+  }
+  return inclusionPath(leafHashes, index, 0, leafHashes.length);
+}
+
+/**
+ * Verifies an RFC 6962 / C2SP Merkle inclusion proof.
+ */
+export async function verifyInclusionProof(
+  leafHash: Uint8Array,
+  index: number,
+  treeSize: number,
+  proof: readonly Uint8Array[],
+  expectedRoot: Uint8Array,
+): Promise<boolean> {
+  if (
+    !Number.isInteger(index) ||
+    !Number.isInteger(treeSize) ||
+    index < 0 ||
+    treeSize <= 0 ||
+    index >= treeSize ||
+    leafHash.byteLength !== MERKLE_HASH_BYTES ||
+    expectedRoot.byteLength !== MERKLE_HASH_BYTES
+  ) {
+    return false;
+  }
+
+  let fn = BigInt(index);
+  let sn = BigInt(treeSize - 1);
+  let current: Uint8Array = leafHash;
+
+  for (const sibling of proof) {
+    if (sibling.byteLength !== MERKLE_HASH_BYTES) {
+      return false;
+    }
+    if (sn === 0n) {
+      return false;
+    }
+    if ((fn & 1n) === 1n || fn === sn) {
+      current = await hashNode(sibling, current);
+      while (fn !== 0n && (fn & 1n) === 0n) {
+        fn >>= 1n;
+        sn >>= 1n;
+      }
+    } else {
+      current = await hashNode(current, sibling);
+    }
+    fn >>= 1n;
+    sn >>= 1n;
+  }
+
+  return sn === 0n && constantTimeEqual(current, expectedRoot);
+}
+
+async function consistencySubproof(
+  leafHashes: readonly Uint8Array[],
+  firstSize: number,
+  start: number,
+  end: number,
+  isCompleteSubtree: boolean,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  const length = end - start;
+  if (firstSize === length) {
+    if (isCompleteSubtree) {
+      return [];
+    }
+    return [await computeSubtreeHash(leafHashes, start, end)];
+  }
+  const split = largestPowerOfTwoLessThan(length);
+  if (firstSize <= split) {
+    const [sub, rightHash] = await Promise.all([
+      consistencySubproof(leafHashes, firstSize, start, start + split, isCompleteSubtree),
+      computeSubtreeHash(leafHashes, start + split, end),
+    ]);
+    return [...sub, rightHash];
+  }
+  const [sub, leftHash] = await Promise.all([
+    consistencySubproof(leafHashes, firstSize - split, start + split, end, false),
+    computeSubtreeHash(leafHashes, start, start + split),
+  ]);
+  return [...sub, leftHash];
+}
+
+/**
+ * Builds an RFC 6962 / C2SP append-only consistency proof from `firstTreeSize`
+ * to `leafHashes.length`.
+ */
+export async function buildConsistencyProof(
+  leafHashes: readonly Uint8Array[],
+  firstTreeSize: number,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  assertValidLeafHashes(leafHashes);
+  const secondTreeSize = leafHashes.length;
+  if (
+    !Number.isInteger(firstTreeSize) ||
+    firstTreeSize < 0 ||
+    firstTreeSize > secondTreeSize
+  ) {
+    throw new RangeError(
+      `Invalid firstTreeSize ${firstTreeSize} for tree size ${secondTreeSize}`,
+    );
+  }
+  if (firstTreeSize === 0 || firstTreeSize === secondTreeSize) {
+    return [];
+  }
+  return consistencySubproof(leafHashes, firstTreeSize, 0, secondTreeSize, true);
+}
+
+/**
+ * Verifies an RFC 6962 / C2SP consistency proof showing `secondRoot` is an append-only
+ * extension of `firstRoot`.
+ */
+export async function verifyConsistencyProof(
+  firstTreeSize: number,
+  secondTreeSize: number,
+  firstRoot: Uint8Array,
+  secondRoot: Uint8Array,
+  proof: readonly Uint8Array[],
+): Promise<boolean> {
+  if (
+    !Number.isInteger(firstTreeSize) ||
+    !Number.isInteger(secondTreeSize) ||
+    firstTreeSize < 0 ||
+    secondTreeSize < 0 ||
+    firstTreeSize > secondTreeSize ||
+    firstRoot.byteLength !== MERKLE_HASH_BYTES ||
+    secondRoot.byteLength !== MERKLE_HASH_BYTES
+  ) {
+    return false;
+  }
+
+  if (firstTreeSize === 0) {
+    return proof.length === 0;
+  }
+
+  if (firstTreeSize === secondTreeSize) {
+    return proof.length === 0 && constantTimeEqual(firstRoot, secondRoot);
+  }
+
+  if (proof.length === 0) {
+    return false;
+  }
+
+  for (const node of proof) {
+    if (node.byteLength !== MERKLE_HASH_BYTES) {
+      return false;
+    }
+  }
+
+  let fn = BigInt(firstTreeSize - 1);
+  let sn = BigInt(secondTreeSize - 1);
+  while ((fn & 1n) === 1n) {
+    fn >>= 1n;
+    sn >>= 1n;
+  }
+
+  let fr: Uint8Array;
+  let sr: Uint8Array;
+  let startIndex: number;
+
+  if (isPowerOfTwo(firstTreeSize)) {
+    fr = firstRoot;
+    sr = firstRoot;
+    startIndex = 0;
+  } else {
+    fr = proof[0]!;
+    sr = proof[0]!;
+    startIndex = 1;
+  }
+
+  for (let i = startIndex; i < proof.length; i++) {
+    const c = proof[i]!;
+    if (sn === 0n) {
+      return false;
+    }
+    if ((fn & 1n) === 1n || fn === sn) {
+      fr = await hashNode(c, fr);
+      sr = await hashNode(c, sr);
+      while (fn !== 0n && (fn & 1n) === 0n) {
+        fn >>= 1n;
+        sn >>= 1n;
+      }
+    } else {
+      sr = await hashNode(sr, c);
+    }
+    fn >>= 1n;
+    sn >>= 1n;
+  }
+
+  return sn === 0n && constantTimeEqual(fr, firstRoot) && constantTimeEqual(sr, secondRoot);
+}
+
+export interface MerkleCheckpointInput {
+  readonly origin: string;
+  readonly treeSize: number;
+  readonly rootHash: Uint8Array | string;
+  readonly extensions?: readonly string[];
+}
+
+export interface SignedMerkleCheckpoint {
+  readonly origin: string;
+  readonly treeSize: number;
+  readonly rootHashBase64: string;
+  readonly body: string;
+  readonly keyName: string;
+  readonly signatureBase64: string;
+  readonly note: string;
+}
+
+/**
+ * Formats a C2SP tlog-checkpoint body:
+ * <origin>\n
+ * <treeSize>\n
+ * <base64(rootHash)>\n
+ * [optional extension lines\n]
+ */
+export function formatCheckpoint(input: MerkleCheckpointInput): string {
+  const origin = input.origin.trim();
+  if (!origin || origin.includes('\n') || origin.includes('\r')) {
+    throw new Error('Checkpoint origin must be a single non-empty line');
+  }
+  if (!Number.isInteger(input.treeSize) || input.treeSize < 0) {
+    throw new RangeError('Checkpoint treeSize must be a non-negative integer');
+  }
+
+  const rootHashBase64 =
+    typeof input.rootHash === 'string' ? input.rootHash : bytesToBase64(input.rootHash);
+  const decoded = base64ToBytes(rootHashBase64);
+  if (decoded.byteLength !== MERKLE_HASH_BYTES) {
+    throw new Error('Checkpoint rootHash must decode to 32 bytes');
+  }
+
+  const lines = [origin, String(input.treeSize), rootHashBase64];
+  if (input.extensions) {
+    for (const ext of input.extensions) {
+      if (!ext || ext.includes('\n') || ext.includes('\r')) {
+        throw new Error('Checkpoint extension lines must be non-empty single lines');
+      }
+      lines.push(ext);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Signs a C2SP checkpoint as a C2SP signed-note using WebCrypto Ed25519.
+ */
+export async function signCheckpoint(
+  input: MerkleCheckpointInput,
+  privateKey: CryptoKey,
+  keyName: string,
+): Promise<SignedMerkleCheckpoint> {
+  const cleanKeyName = keyName.trim();
+  if (!cleanKeyName || /\s/.test(cleanKeyName)) {
+    throw new Error('Checkpoint keyName must be non-empty and contain no whitespace');
+  }
+
+  const body = formatCheckpoint(input);
+  const rootHashBase64 =
+    typeof input.rootHash === 'string' ? input.rootHash : bytesToBase64(input.rootHash);
+
+  const sigBuffer = await globalThis.crypto.subtle.sign(
+    ED25519_ALGORITHM,
+    privateKey,
+    utf8ToBytes(body),
+  );
+  const sigBytes = new Uint8Array(sigBuffer);
+  const keyIdHash = await sha256Bytes(utf8ToBytes(cleanKeyName));
+  const notePayload = concatBytes(keyIdHash.subarray(0, 4), sigBytes);
+  const signatureBase64 = bytesToBase64(notePayload);
+  const note = `${body}\n— ${cleanKeyName} ${signatureBase64}\n`;
+
+  return {
+    origin: input.origin.trim(),
+    treeSize: input.treeSize,
+    rootHashBase64,
+    body,
+    keyName: cleanKeyName,
+    signatureBase64,
+    note,
+  };
+}
+
+export interface VerifiedCheckpointResult {
+  readonly valid: boolean;
+  readonly origin?: string;
+  readonly treeSize?: number;
+  readonly rootHash?: Uint8Array<ArrayBuffer>;
+  readonly keyName?: string;
+}
+
+/**
+ * Verifies a C2SP signed-note checkpoint (string or SignedMerkleCheckpoint) against an Ed25519 public key.
+ */
+export async function verifyCheckpoint(
+  signed: string | SignedMerkleCheckpoint,
+  publicKey: CryptoKey,
+  expectedOrigin?: string,
+): Promise<VerifiedCheckpointResult> {
+  try {
+    const noteText = typeof signed === 'string' ? signed : signed.note;
+    const sepIndex = noteText.indexOf('\n\n');
+    if (sepIndex === -1) {
+      return { valid: false };
+    }
+
+    const body = noteText.slice(0, sepIndex + 1);
+    const sigSection = noteText.slice(sepIndex + 2);
+    const bodyLines = body.slice(0, -1).split('\n');
+    if (bodyLines.length < 3) {
+      return { valid: false };
+    }
+
+    const origin = bodyLines[0]!;
+    const treeSizeText = bodyLines[1]!;
+    const rootHashBase64 = bodyLines[2]!;
+
+    if (expectedOrigin !== undefined && origin !== expectedOrigin) {
+      return { valid: false };
+    }
+    if (!/^(0|[1-9][0-9]*)$/.test(treeSizeText)) {
+      return { valid: false };
+    }
+    const treeSize = Number.parseInt(treeSizeText, 10);
+    if (!Number.isSafeInteger(treeSize)) {
+      return { valid: false };
+    }
+
+    const rootHash = base64ToBytes(rootHashBase64);
+    if (rootHash.byteLength !== MERKLE_HASH_BYTES) {
+      return { valid: false };
+    }
+
+    const sigLines = sigSection
+      .split('\n')
+      .filter((line) => line.length > 0);
+    if (sigLines.length === 0) {
+      return { valid: false };
+    }
+
+    const bodyBytes = utf8ToBytes(body);
+    for (const line of sigLines) {
+      if (!line.startsWith('— ')) {
+        continue;
+      }
+      const rest = line.slice(2);
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx <= 0) {
+        continue;
+      }
+      const keyName = rest.slice(0, spaceIdx);
+      const encodedSig = rest.slice(spaceIdx + 1);
+      const payloadBytes = base64ToBytes(encodedSig);
+      if (payloadBytes.byteLength !== 68) {
+        continue;
+      }
+
+      const keyIdPrefix = payloadBytes.subarray(0, 4);
+      const expectedKeyIdHash = await sha256Bytes(utf8ToBytes(keyName));
+      if (!constantTimeEqual(keyIdPrefix, expectedKeyIdHash.subarray(0, 4))) {
+        continue;
+      }
+
+      const rawSig = toArrayBufferBytes(payloadBytes.subarray(4));
+      const ok = await globalThis.crypto.subtle.verify(
+        ED25519_ALGORITHM,
+        publicKey,
+        rawSig,
+        bodyBytes,
+      );
+      if (ok) {
+        return {
+          valid: true,
+          origin,
+          treeSize,
+          rootHash,
+          keyName,
+        };
+      }
+    }
+
+    return { valid: false };
+  } catch {
+    return { valid: false };
+  }
+}
+
+/**
+ * Formats a C2SP tlog-tiles path:
+ * - tile/<L>/<N>
+ * - tile/<L>/<N>.p/<W> (for partial tiles where 1 <= W <= 255)
+ * - tile/data/<N>[.p/<W>]
+ *
+ * Index N is formatted in base-1000 3-digit zero-padded segments prefixed with `x`
+ * for every segment except the rightmost (e.g., 1234 -> x001/234).
+ */
+export function tilePathFor(
+  level: number | 'data',
+  index: number,
+  partialWidth?: number,
+): string {
+  if (level !== 'data' && (!Number.isInteger(level) || level < 0 || level > 63)) {
+    throw new RangeError(`Invalid C2SP tile level: ${String(level)}`);
+  }
+  if (!Number.isInteger(index) || index < 0) {
+    throw new RangeError(`Invalid C2SP tile index: ${index}`);
+  }
+  if (
+    partialWidth !== undefined &&
+    (!Number.isInteger(partialWidth) || partialWidth < 1 || partialWidth > TILE_WIDTH - 1)
+  ) {
+    throw new RangeError(
+      `Invalid C2SP partialWidth ${partialWidth}: must be an integer in 1..${TILE_WIDTH - 1}`,
+    );
+  }
+
+  const groups: string[] = [];
+  let remaining = index;
+  groups.push(String(remaining % 1000).padStart(3, '0'));
+  remaining = Math.floor(remaining / 1000);
+  while (remaining > 0) {
+    groups.push(`x${String(remaining % 1000).padStart(3, '0')}`);
+    remaining = Math.floor(remaining / 1000);
+  }
+  groups.reverse();
+
+  const basePath = `tile/${String(level)}/${groups.join('/')}`;
+  return partialWidth === undefined ? basePath : `${basePath}.p/${partialWidth}`;
+}
+
+export function buildTileBytes(hashes: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  if (hashes.length === 0 || hashes.length > TILE_WIDTH) {
+    throw new RangeError(`Tile must contain 1..${TILE_WIDTH} hashes`);
+  }
+  assertValidLeafHashes(hashes);
+  return concatBytes(...hashes);
+}
+
+export function parseTileBytes(tileBytes: Uint8Array): Uint8Array<ArrayBuffer>[] {
+  if (
+    tileBytes.byteLength === 0 ||
+    tileBytes.byteLength % MERKLE_HASH_BYTES !== 0 ||
+    tileBytes.byteLength > TILE_WIDTH * MERKLE_HASH_BYTES
+  ) {
+    throw new RangeError('Invalid C2SP tile byte length');
+  }
+  const count = tileBytes.byteLength / MERKLE_HASH_BYTES;
+  const hashes: Uint8Array<ArrayBuffer>[] = [];
+  for (let i = 0; i < count; i++) {
+    hashes.push(
+      toArrayBufferBytes(
+        tileBytes.subarray(i * MERKLE_HASH_BYTES, (i + 1) * MERKLE_HASH_BYTES),
+      ),
+    );
+  }
+  return hashes;
+}

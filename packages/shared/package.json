@@ -1,0 +1,55 @@
+{
+  "name": "@wireseal/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./models": {
+      "types": "./dist/models.d.ts",
+      "import": "./dist/models.js"
+    },
+    "./headers": {
+      "types": "./dist/headers.d.ts",
+      "import": "./dist/headers.js"
+    },
+    "./trust-score": {
+      "types": "./dist/trust-score.d.ts",
+      "import": "./dist/trust-score.js"
+    },
+    "./crypto/receipt": {
+      "types": "./dist/crypto/receipt.d.ts",
+      "import": "./dist/crypto/receipt.js"
+    },
+    "./crypto/merkle": {
+      "types": "./dist/crypto/merkle.d.ts",
+      "import": "./dist/crypto/merkle.js"
+    },
+    "./crypto/aes-gcm": {
+      "types": "./dist/crypto/aes-gcm.d.ts",
+      "import": "./dist/crypto/aes-gcm.js"
+    },
+    "./storage/receipt-store": {
+      "types": "./dist/storage/receipt-store.d.ts",
+      "import": "./dist/storage/receipt-store.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

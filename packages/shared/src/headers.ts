@@ -1,0 +1,162 @@
+import { z } from 'zod';
+
+/**
+ * Canonical Wireseal HTTP headers.
+ * Response headers are emitted on every inference call; X-Wireseal-Signature is emitted
+ * directly in the HTTP response header only when stream === false.
+ */
+export const WIRESEAL_HEADERS = {
+  RECEIPT_ID: 'X-Wireseal-Receipt-Id',
+  SIGNATURE: 'X-Wireseal-Signature',
+  MODEL_REQUESTED: 'X-Wireseal-Model-Requested',
+  MODEL_SERVED: 'X-Wireseal-Model-Served',
+  UPSTREAM_PROVIDER: 'X-Wireseal-Upstream-Provider',
+  UPSTREAM_REQUEST_ID: 'X-Wireseal-Upstream-Request-Id',
+  PROOF_TIER: 'X-Wireseal-Proof-Tier',
+  QUOTA_SOURCE: 'X-Wireseal-Quota-Source',
+  ALLOW_FALLBACK: 'X-Wireseal-Allow-Fallback',
+  PERSIST_RECEIPT: 'X-Wireseal-Persist-Receipt',
+  PROVIDER_KEY: 'X-Provider-Key',
+} as const;
+
+export type WiresealHeaderName = (typeof WIRESEAL_HEADERS)[keyof typeof WIRESEAL_HEADERS];
+
+export const HEADER_WIRESEAL_RECEIPT_ID = WIRESEAL_HEADERS.RECEIPT_ID;
+export const HEADER_WIRESEAL_SIGNATURE = WIRESEAL_HEADERS.SIGNATURE;
+export const HEADER_WIRESEAL_MODEL_REQUESTED = WIRESEAL_HEADERS.MODEL_REQUESTED;
+export const HEADER_WIRESEAL_MODEL_SERVED = WIRESEAL_HEADERS.MODEL_SERVED;
+export const HEADER_WIRESEAL_UPSTREAM_PROVIDER = WIRESEAL_HEADERS.UPSTREAM_PROVIDER;
+export const HEADER_WIRESEAL_UPSTREAM_REQUEST_ID = WIRESEAL_HEADERS.UPSTREAM_REQUEST_ID;
+export const HEADER_WIRESEAL_PROOF_TIER = WIRESEAL_HEADERS.PROOF_TIER;
+export const HEADER_WIRESEAL_QUOTA_SOURCE = WIRESEAL_HEADERS.QUOTA_SOURCE;
+export const HEADER_WIRESEAL_ALLOW_FALLBACK = WIRESEAL_HEADERS.ALLOW_FALLBACK;
+export const HEADER_WIRESEAL_PERSIST_RECEIPT = WIRESEAL_HEADERS.PERSIST_RECEIPT;
+export const HEADER_PROVIDER_KEY = WIRESEAL_HEADERS.PROVIDER_KEY;
+
+export const ProofTierSchema = z.enum(['T1-Audited', 'T2-Proven', 'T3-Attested']);
+export type ProofTier = z.infer<typeof ProofTierSchema>;
+
+export const QuotaSourceSchema = z.enum(['sandbox', 'byok', 'oauth-openrouter']);
+export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
+
+export const PrivacyPolicySchema = z.enum(['zdr', 'upstream-trains']);
+export type PrivacyPolicy = z.infer<typeof PrivacyPolicySchema>;
+
+export const ProbeTrackSchema = z.enum(['track-a-logprob', 'track-b-behavioral']);
+export type ProbeTrack = z.infer<typeof ProbeTrackSchema>;
+
+export const ModelHealthStatusSchema = z.enum([
+  'verified',
+  'degraded',
+  'stale',
+  'quarantined',
+]);
+export type ModelHealthStatus = z.infer<typeof ModelHealthStatusSchema>;
+
+export const TrustScoreCapReasonSchema = z.enum([
+  'none',
+  'latest-probe-failed',
+  'stale-over-60m',
+  'quarantined',
+]);
+export type TrustScoreCapReason = z.infer<typeof TrustScoreCapReasonSchema>;
+
+export const TrustScoreBreakdownSchema = z
+  .object({
+    total: z.number().int().min(0).max(100),
+    originScore: z.number().int().min(0).max(35),
+    fidelityScore: z.number().int().min(0).max(35),
+    integrityScore: z.number().int().min(0).max(20),
+    transparencyScore: z.number().int().min(0).max(10),
+    proofTier: ProofTierSchema,
+    tierCeiling: z.number().int().min(85).max(100),
+    cappedByCircuitBreaker: z.boolean(),
+    capReason: TrustScoreCapReasonSchema,
+    status: ModelHealthStatusSchema,
+  })
+  .strict();
+export type TrustScoreBreakdown = z.infer<typeof TrustScoreBreakdownSchema>;
+
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * Immutable signed payload of a Wireseal receipt.
+ * Strictly forbids plaintext prompts or responses (only SHA-256 digests are stored).
+ */
+export const WiresealReceiptPayloadSchema = z
+  .object({
+    version: z.literal('1'),
+    receiptId: z.string().regex(RECEIPT_ID_REGEX, 'Invalid Wireseal receipt ID format'),
+    issuedAt: z.string().datetime({ offset: true }),
+    keyId: z.string().min(1).max(128),
+    modelRequested: z.string().min(1).max(200),
+    modelServed: z.string().min(1).max(200),
+    upstreamProvider: z.string().min(1).max(100),
+    upstreamRequestId: z.string().min(1).max(256).nullable(),
+    proofTier: ProofTierSchema,
+    quotaSource: QuotaSourceSchema,
+    stream: z.boolean(),
+    requestSha256: z.string().regex(SHA256_HEX_REGEX, 'requestSha256 must be 64-char lowercase hex'),
+    responseSha256: z
+      .string()
+      .regex(SHA256_HEX_REGEX, 'responseSha256 must be 64-char lowercase hex'),
+    promptTokens: z.number().int().nonnegative().nullable(),
+    completionTokens: z.number().int().nonnegative().nullable(),
+    ttftMs: z.number().nonnegative().nullable(),
+    latencyMs: z.number().nonnegative().nullable(),
+  })
+  .strict();
+export type WiresealReceiptPayload = z.infer<typeof WiresealReceiptPayloadSchema>;
+
+/**
+ * Signed Wireseal receipt.
+ * Optional merkleIndex / merkleRoot attach transparency-log coordinates after persistence
+ * without altering the signed canonical payload.
+ */
+export const WiresealReceiptSchema = WiresealReceiptPayloadSchema.extend({
+  signature: z.string().min(1),
+  merkleIndex: z.number().int().nonnegative().nullable().optional(),
+  merkleRoot: z.string().min(1).nullable().optional(),
+}).strict();
+export type WiresealReceipt = z.infer<typeof WiresealReceiptSchema>;
+
+export const ProbeResultSchema = z
+  .object({
+    probeId: z.string().min(1),
+    modelId: z.string().min(1),
+    upstreamProvider: z.string().min(1),
+    probeTrack: ProbeTrackSchema,
+    passed: z.boolean(),
+    checkedAt: z.string().datetime({ offset: true }),
+    latencyMs: z.number().nonnegative(),
+    logprobDrift: z.number().nullable().optional(),
+    behavioralScore: z.number().min(0).max(1).nullable().optional(),
+    toolCallF1: z.number().min(0).max(1).nullable().optional(),
+    needleRecallScore: z.number().min(0).max(1).nullable().optional(),
+    silentFallbackDetected: z.boolean().default(false),
+    receiptId: z.string().regex(RECEIPT_ID_REGEX).nullable().optional(),
+    merkleIndex: z.number().int().nonnegative().nullable().optional(),
+    failureReason: z.string().nullable().optional(),
+  })
+  .strict();
+export type ProbeResult = z.infer<typeof ProbeResultSchema>;
+
+export const ModelStatusSnapshotSchema = z
+  .object({
+    modelId: z.string().min(1),
+    proofTier: ProofTierSchema,
+    status: ModelHealthStatusSchema,
+    trustScore: TrustScoreBreakdownSchema,
+    lastProbedAt: z.string().datetime({ offset: true }).nullable(),
+    passRate24h: z.number().min(0).max(1),
+    passRate7d: z.number().min(0).max(1),
+    consecutiveFailures: z.number().int().nonnegative(),
+    quarantinedProviders: z.array(z.string()),
+    medianTtftMs: z.number().nonnegative().nullable(),
+    medianTokensPerSec: z.number().nonnegative().nullable(),
+    latestReceiptId: z.string().regex(RECEIPT_ID_REGEX).nullable().optional(),
+    latestMerkleIndex: z.number().int().nonnegative().nullable().optional(),
+  })
+  .strict();
+export type ModelStatusSnapshot = z.infer<typeof ModelStatusSnapshotSchema>;

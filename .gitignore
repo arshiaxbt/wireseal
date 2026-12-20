@@ -1,0 +1,11 @@
+node_modules
+.next
+.open-next
+.wrangler
+dist
+.turbo
+.env
+.env.local
+.dev.vars
+coverage
+*.log

@@ -1,0 +1,272 @@
+import { describe, expect, it } from 'vitest';
+import type { DurableObjectNamespaceLike } from '../env.js';
+import { createGatewayApp } from '../index.js';
+import {
+  FallbackInMemoryQuotaLimiter,
+  QuotaCoordinatorDO,
+} from '../lib/quota-do.js';
+import {
+  createBaseTestEnv,
+  createMockExecutionContext,
+  createMockWorkersAi,
+  createSqliteDoState,
+  createTestSigningEnv,
+  MockKVNamespace,
+  seedApiKeyInKv,
+} from './helpers.js';
+
+describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
+  it('enforces per-user RPM/RPD/TPD, TTL lease expiration, and release() token reconciliation on real SQLite', async () => {
+    const { state } = createSqliteDoState();
+    const env = createBaseTestEnv({
+      USER_DEFAULT_RPM: '3',
+      USER_DEFAULT_RPD: '10',
+      USER_DEFAULT_TPD: '1000',
+      GLOBAL_DAILY_REQUEST_BUDGET: '50',
+      GLOBAL_DAILY_TOKEN_BUDGET: '5000',
+    });
+
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const t0 = Date.parse('2026-12-20T12:00:00.000Z');
+
+    // Acquire 1: reserves 700 tokens for 60s
+    const lease1 = await coordinator.acquire({
+      userId: 'user_a',
+      modelId: 'openai/gpt-oss-120b',
+      estimatedTokens: 700,
+      ttlMs: 60_000,
+      nowMs: t0,
+    });
+    expect(lease1.allowed).toBe(true);
+    if (!lease1.allowed) throw new Error('expected allowed');
+    expect(lease1.remaining.tpd).toBe(300);
+    expect(lease1.remaining.rpm).toBe(2);
+
+    // Acquire 2 immediately with 400 tokens -> rejected because 700 reserved + 400 > 1000 TPD
+    const blockedTpd = await coordinator.acquire({
+      userId: 'user_a',
+      modelId: 'openai/gpt-oss-120b',
+      estimatedTokens: 400,
+      ttlMs: 60_000,
+      nowMs: t0 + 1_000,
+    });
+    expect(blockedTpd.allowed).toBe(false);
+    if (!blockedTpd.allowed) {
+      expect(blockedTpd.reason).toBe('user_tpd_exceeded');
+      expect(blockedTpd.retryAfterSeconds).toBeGreaterThan(0);
+    }
+
+    // Release lease1 with actualTokens=150 -> frees 550 reserved tokens and reconciles 150 committed!
+    const rel1 = await coordinator.release({ leaseId: lease1.leaseId, actualTokens: 150 });
+    expect(rel1.released).toBe(true);
+    expect(rel1.reconciledTokens).toBe(150);
+    expect(rel1.userDayTokens).toBe(150);
+    expect(rel1.globalDayTokens).toBe(150);
+
+    // Double release is safely idempotent
+    const relDup = await coordinator.release({ leaseId: lease1.leaseId, actualTokens: 150 });
+    expect(relDup.released).toBe(false);
+
+    // Now acquiring 600 tokens succeeds (150 committed + 600 <= 1000)!
+    const lease2 = await coordinator.acquire({
+      userId: 'user_a',
+      modelId: 'openai/gpt-oss-120b',
+      estimatedTokens: 600,
+      ttlMs: 60_000,
+      nowMs: t0 + 2_000,
+    });
+    expect(lease2.allowed).toBe(true);
+
+    // Lease2 never released -> after TTL expires (t0 + 65s), reserved 600 tokens auto-expire!
+    const lease3 = await coordinator.acquire({
+      userId: 'user_a',
+      modelId: 'openai/gpt-oss-120b',
+      estimatedTokens: 800,
+      ttlMs: 60_000,
+      nowMs: t0 + 65_000,
+    });
+    expect(lease3.allowed).toBe(true);
+  });
+
+  it('enforces global hard-capped sandbox budget while allowing BYOK requests to bypass sandbox pool cap', async () => {
+    const { state } = createSqliteDoState();
+    const env = createBaseTestEnv({
+      USER_DEFAULT_RPM: '20',
+      USER_DEFAULT_RPD: '100',
+      USER_DEFAULT_TPD: '50000',
+      GLOBAL_DAILY_REQUEST_BUDGET: '2',
+      GLOBAL_DAILY_TOKEN_BUDGET: '500',
+    });
+
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const t0 = Date.parse('2026-12-20T14:00:00.000Z');
+
+    const s1 = await coordinator.acquire({
+      userId: 'user_1',
+      modelId: 'openai/gpt-oss-20b',
+      estimatedTokens: 300,
+      quotaSource: 'sandbox',
+      nowMs: t0,
+    });
+    expect(s1.allowed).toBe(true);
+
+    // Second sandbox user hits global token cap (300 reserved + 300 > 500)
+    const s2 = await coordinator.acquire({
+      userId: 'user_2',
+      modelId: 'openai/gpt-oss-20b',
+      estimatedTokens: 300,
+      quotaSource: 'sandbox',
+      nowMs: t0 + 100,
+    });
+    expect(s2.allowed).toBe(false);
+    if (!s2.allowed) {
+      expect(s2.reason).toBe('global_tpd_exceeded');
+    }
+
+    // BYOK user bypasses global sandbox pool budget cleanly!
+    const byokRes = await coordinator.acquire({
+      userId: 'user_byok',
+      modelId: 'gemini-4-hydrogen',
+      estimatedTokens: 1000,
+      quotaSource: 'byok',
+      nowMs: t0 + 200,
+    });
+    expect(byokRes.allowed).toBe(true);
+  });
+
+  it('supports HTTP fetch() endpoints on QuotaCoordinatorDO and matches FallbackInMemoryQuotaLimiter behavior', async () => {
+    const { state } = createSqliteDoState();
+    const env = createBaseTestEnv({ USER_DEFAULT_RPM: '1' });
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const fallback = new FallbackInMemoryQuotaLimiter();
+    const t0 = Date.parse('2026-12-20T15:00:00.000Z');
+
+    const acquireHttp = await coordinator.fetch(
+      new Request('https://quota-do/acquire', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: 'http_user',
+          modelId: 'openai/gpt-oss-20b',
+          estimatedTokens: 100,
+          nowMs: t0,
+        }),
+      }),
+    );
+    expect(acquireHttp.status).toBe(200);
+    const acqJson = (await acquireHttp.json()) as { allowed: boolean; leaseId: string };
+    expect(acqJson.allowed).toBe(true);
+
+    const secondHttp = await coordinator.fetch(
+      new Request('https://quota-do/acquire', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: 'http_user',
+          modelId: 'openai/gpt-oss-20b',
+          estimatedTokens: 100,
+          nowMs: t0 + 1000,
+        }),
+      }),
+    );
+    const secondJson = (await secondHttp.json()) as { allowed: boolean; reason: string };
+    expect(secondJson.allowed).toBe(false);
+    expect(secondJson.reason).toBe('user_rpm_exceeded');
+
+    const relHttp = await coordinator.fetch(
+      new Request('https://quota-do/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaseId: acqJson.leaseId, actualTokens: 42 }),
+      }),
+    );
+    const relJson = (await relHttp.json()) as { released: boolean; reconciledTokens: number };
+    expect(relJson.released).toBe(true);
+    expect(relJson.reconciledTokens).toBe(42);
+
+    // Fallback limiter parity check
+    const fb1 = fallback.acquire(env, {
+      userId: 'fb_user',
+      modelId: 'openai/gpt-oss-20b',
+      estimatedTokens: 100,
+      nowMs: t0,
+    });
+    expect(fb1.allowed).toBe(true);
+    const fb2 = fallback.acquire(env, {
+      userId: 'fb_user',
+      modelId: 'openai/gpt-oss-20b',
+      estimatedTokens: 100,
+      nowMs: t0 + 500,
+    });
+    expect(fb2.allowed).toBe(false);
+    if (fb1.allowed) {
+      const fbRel = fallback.release({ leaseId: fb1.leaseId, actualTokens: 55 });
+      expect(fbRel.released).toBe(true);
+      expect(fbRel.userDayTokens).toBe(55);
+    }
+  });
+
+  it('wires QuotaCoordinatorDO end-to-end through POST /v1/chat/completions with waitUntil release and 429 enforcement', async () => {
+    const { state } = createSqliteDoState();
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_do_e2e_key';
+    await seedApiKeyInKv(kv, rawKey);
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    let coordinator!: QuotaCoordinatorDO;
+    const quotaNamespace: DurableObjectNamespaceLike = {
+      idFromName: (name) => name,
+      get: () => coordinator,
+    };
+
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      QUOTA_DO: quotaNamespace,
+      AI: createMockWorkersAi(async () => ({
+        response: 'done',
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      })),
+      USER_DEFAULT_RPM: '1',
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+    coordinator = new QuotaCoordinatorDO(state, env);
+
+    const app = createGatewayApp({ now: () => Date.parse('2026-12-20T16:00:00.000Z') });
+
+    const ctx1 = createMockExecutionContext();
+    const res1 = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-20b',
+          messages: [{ role: 'user', content: 'first call' }],
+        }),
+      },
+      env,
+      ctx1.executionCtx,
+    );
+    expect(res1.status).toBe(200);
+    await ctx1.flushWaitUntil();
+
+    // 2nd request in the same minute hits user_rpm_exceeded via QuotaCoordinatorDO!
+    const res2 = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-20b',
+          messages: [{ role: 'user', content: 'second call' }],
+        }),
+      },
+      env,
+    );
+    expect(res2.status).toBe(429);
+    expect(res2.headers.get('retry-after')).toBeTruthy();
+    const errBody = (await res2.json()) as { error: { code: string } };
+    expect(errBody.error.code).toBe('user_rpm_exceeded');
+  });
+});

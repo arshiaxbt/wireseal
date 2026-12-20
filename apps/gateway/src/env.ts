@@ -1,0 +1,174 @@
+import {
+  createReceiptStore,
+  type D1DatabaseLike,
+  type R2BucketLike,
+} from '@wireseal/db';
+import { InMemoryReceiptStore, type ReceiptStore } from '@wireseal/shared';
+import type { Context } from 'hono';
+
+export interface KVNamespaceLike {
+  get(key: string, options?: 'text' | { type: 'text' }): Promise<string | null>;
+  get<T = unknown>(key: string, options: 'json' | { type: 'json' }): Promise<T | null>;
+  put(
+    key: string,
+    value: string,
+    options?: { expiration?: number; expirationTtl?: number; metadata?: unknown },
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface DurableObjectStubLike {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  acquire?(input: unknown): Promise<unknown>;
+  release?(input: unknown): Promise<unknown>;
+}
+
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStubLike;
+}
+
+export interface AnalyticsEngineDataPoint {
+  readonly blobs?: readonly (string | ArrayBuffer | null)[];
+  readonly doubles?: readonly number[];
+  readonly indexes?: readonly (string | ArrayBuffer | null)[];
+}
+
+export interface AnalyticsEngineDatasetLike {
+  writeDataPoint(event?: AnalyticsEngineDataPoint): void;
+}
+
+export interface WorkersAiBindingLike {
+  run(
+    model: string,
+    inputs: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<unknown>;
+}
+
+export interface HyperdriveBindingLike {
+  readonly connectionString: string;
+}
+
+export interface GatewayBindings {
+  ENVIRONMENT?: string;
+  RECEIPT_STORE_DRIVER?: string;
+  WIRESEAL_ORIGIN?: string;
+  WIRESEAL_ED25519_PRIVATE_KEY?: string;
+  WIRESEAL_ED25519_KEY_ID?: string;
+  WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS?: string;
+  WIRESEAL_BYOK_MASTER_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  DATABASE_URL?: string;
+  GROQ_API_KEY?: string;
+  GROQ_BASE_URL?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_BASE_URL?: string;
+  POLLINATIONS_API_KEY?: string;
+  POLLINATIONS_BASE_URL?: string;
+  NVIDIA_NIM_API_KEY?: string;
+  NVIDIA_NIM_BASE_URL?: string;
+  GOOGLE_GEMINI_BASE_URL?: string;
+  GLOBAL_DAILY_REQUEST_BUDGET?: string;
+  GLOBAL_DAILY_TOKEN_BUDGET?: string;
+  USER_DEFAULT_RPM?: string;
+  USER_DEFAULT_RPD?: string;
+  USER_DEFAULT_TPD?: string;
+  RECEIPTS_D1?: D1DatabaseLike;
+  RECEIPTS_R2?: R2BucketLike;
+  GATEWAY_KV?: KVNamespaceLike;
+  QUOTA_DO?: DurableObjectNamespaceLike;
+  NEON_HD?: HyperdriveBindingLike;
+  USAGE_AE?: AnalyticsEngineDatasetLike;
+  AI?: WorkersAiBindingLike;
+}
+
+export interface GatewayRuntimeDeps {
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly receiptStore?: ReceiptStore;
+  readonly now: () => number;
+}
+
+export interface AppVariables {
+  readonly runtime: GatewayRuntimeDeps;
+}
+
+export type AppEnv = {
+  Bindings: GatewayBindings;
+  Variables: AppVariables;
+};
+
+export interface EdgeCacheLike {
+  match(request: RequestInfo | URL): Promise<Response | undefined>;
+  put(request: RequestInfo | URL, response: Response): Promise<void>;
+}
+
+/**
+ * Safely resolves Cloudflare Workers Cache API (`caches.default`).
+ * Returns null in Node.js Vitest or environments where `caches.default` is unavailable.
+ */
+export function getEdgeCache(): EdgeCacheLike | null {
+  const globalCaches = (globalThis as { caches?: { default?: EdgeCacheLike } }).caches;
+  if (!globalCaches || !globalCaches.default) {
+    return null;
+  }
+  const cache = globalCaches.default;
+  if (typeof cache.match !== 'function' || typeof cache.put !== 'function') {
+    return null;
+  }
+  return cache;
+}
+
+/**
+ * Safely schedules background promises via Cloudflare Workers `ExecutionContext.waitUntil`.
+ * Falls back cleanly in unit tests invoked without an ExecutionContext.
+ */
+export function safeWaitUntil(c: Context<AppEnv>, promise: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(promise);
+  } catch {
+    void promise.catch((err) => {
+      console.error('[wireseal-gateway] background task failed:', err);
+    });
+  }
+}
+
+let sharedMemoryStore: InMemoryReceiptStore | null = null;
+
+export function resolveReceiptStore(
+  env: GatewayBindings,
+  override?: ReceiptStore,
+): ReceiptStore | null {
+  if (override) {
+    return override;
+  }
+  const driver = (env.RECEIPT_STORE_DRIVER ?? 'd1').trim().toLowerCase();
+  if (driver === 'memory') {
+    if (!sharedMemoryStore) {
+      sharedMemoryStore = new InMemoryReceiptStore();
+    }
+    return sharedMemoryStore;
+  }
+  if (driver === 'd1' && !env.RECEIPTS_D1) {
+    return null;
+  }
+  if (driver === 'r2' && !env.RECEIPTS_R2) {
+    return null;
+  }
+  return createReceiptStore({
+    driver,
+    d1: env.RECEIPTS_D1,
+    r2: env.RECEIPTS_R2,
+  });
+}
+
+export function isDevOrTestEnvironment(env: GatewayBindings): boolean {
+  const mode = (env.ENVIRONMENT ?? '').trim().toLowerCase();
+  return mode === 'dev' || mode === 'test';
+}
+
+export function parsePositiveInt(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}

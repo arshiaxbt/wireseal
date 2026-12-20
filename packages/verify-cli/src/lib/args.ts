@@ -1,0 +1,100 @@
+export interface ParsedArgs {
+  readonly command: string | undefined;
+  readonly positionals: readonly string[];
+  readonly flags: Readonly<Record<string, string | boolean>>;
+}
+
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'version', 'v']);
+
+/**
+ * Lightweight zero-dependency CLI argument parser.
+ * Supports `--flag value`, `--flag=value`, boolean flags (`--json`, `--help`, `--version`),
+ * and positional arguments.
+ */
+export function parseArgs(argv: readonly string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  let i = 0;
+  let afterDoubleDash = false;
+
+  while (i < argv.length) {
+    const token = argv[i]!;
+
+    if (afterDoubleDash) {
+      positionals.push(token);
+      i++;
+      continue;
+    }
+
+    if (token === '--') {
+      afterDoubleDash = true;
+      i++;
+      continue;
+    }
+
+    if (token.startsWith('--')) {
+      const body = token.slice(2);
+      const eqIdx = body.indexOf('=');
+      if (eqIdx !== -1) {
+        const key = body.slice(0, eqIdx);
+        const value = body.slice(eqIdx + 1);
+        flags[key] = value;
+        i++;
+        continue;
+      }
+
+      if (BOOLEAN_FLAGS.has(body)) {
+        flags[body] = true;
+        i++;
+        continue;
+      }
+
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        flags[body] = next;
+        i += 2;
+      } else {
+        flags[body] = true;
+        i++;
+      }
+      continue;
+    }
+
+    if (token === '-h') {
+      flags['help'] = true;
+      i++;
+      continue;
+    }
+
+    if (token === '-v') {
+      flags['version'] = true;
+      i++;
+      continue;
+    }
+
+    positionals.push(token);
+    i++;
+  }
+
+  return {
+    command: positionals[0],
+    positionals: positionals.slice(1),
+    flags,
+  };
+}
+
+export function getStringFlag(
+  flags: Readonly<Record<string, string | boolean>>,
+  name: string,
+): string | undefined {
+  const val = flags[name];
+  return typeof val === 'string' && val.length > 0 ? val : undefined;
+}
+
+export function getBooleanFlag(
+  flags: Readonly<Record<string, string | boolean>>,
+  name: string,
+): boolean {
+  return flags[name] === true || flags[name] === 'true';
+}

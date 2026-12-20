@@ -1,0 +1,79 @@
+import { z } from 'zod';
+import {
+  importPublicKeyFromJwk,
+  type Ed25519PublicJwk,
+  type WiresealJwks,
+} from '@wireseal/shared';
+
+export const DEFAULT_API_BASE_URL = 'https://api.wireseal.dev';
+
+export type FetchLike = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+const Ed25519PublicJwkSchema = z.object({
+  kty: z.literal('OKP'),
+  crv: z.literal('Ed25519'),
+  x: z.string().min(1),
+  kid: z.string().min(1),
+  use: z.literal('sig').optional().default('sig'),
+  alg: z.literal('EdDSA').optional().default('EdDSA'),
+});
+
+const WiresealJwksSchema = z.object({
+  keys: z.array(Ed25519PublicJwkSchema).min(1),
+});
+
+/**
+ * Normalizes a Wireseal API base URL by trimming trailing slashes and
+ * stripping a trailing `/v1` suffix so both `https://api.wireseal.dev`
+ * and `https://api.wireseal.dev/v1` work seamlessly.
+ */
+export function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/.+/.test(trimmed)) {
+    throw new Error(`Invalid API base URL: "${rawUrl}" (must start with http:// or https://)`);
+  }
+  return trimmed.endsWith('/v1') ? trimmed.slice(0, -3) : trimmed;
+}
+
+export async function fetchJwks(
+  apiBaseUrl: string,
+  fetchFn: FetchLike = globalThis.fetch,
+): Promise<WiresealJwks> {
+  const base = normalizeApiBaseUrl(apiBaseUrl);
+  const url = `${base}/.well-known/wireseal-jwks.json`;
+  const res = await fetchFn(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch JWKS from ${url}: HTTP ${res.status}`);
+  }
+  const json: unknown = await res.json();
+  const parsed = WiresealJwksSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new Error(`Invalid JWKS response from ${url}: ${parsed.error.message}`);
+  }
+  return parsed.data;
+}
+
+export async function resolvePublicKeys(
+  jwks: WiresealJwks,
+  preferredKid?: string,
+): Promise<Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: Ed25519PublicJwk }>> {
+  const ordered = preferredKid
+    ? [
+        ...jwks.keys.filter((k) => k.kid === preferredKid),
+        ...jwks.keys.filter((k) => k.kid !== preferredKid),
+      ]
+    : [...jwks.keys];
+
+  const results: Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: Ed25519PublicJwk }> = [];
+  for (const jwk of ordered) {
+    const key = await importPublicKeyFromJwk(jwk);
+    results.push({ kid: jwk.kid, key, jwk });
+  }
+  return results;
+}

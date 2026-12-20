@@ -1,0 +1,126 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wireseal-verifier",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    "crons": [
+      // Staggered authenticity probing (1-2 models/tick cleanly under Workers Free 10ms CPU cap)
+      "*/15 * * * *",
+      // Daily expired receipt pruning in D1 Free
+      "0 3 * * *"
+    ]
+  },
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "RECEIPT_STORE_DRIVER": "d1",
+    "PROBE_BATCH_SIZE": "2",
+    "TLOG_ORIGIN": "wireseal.dev/tlog/v1",
+    "WIRESEAL_ED25519_KEY_ID": "wireseal-ed25519-v1"
+  },
+  // 100% Zero-Card / Zero-KYC Cloudflare bindings (V2 optional R2 swap via RECEIPT_STORE_DRIVER=r2)
+  "d1_databases": [
+    {
+      "binding": "RECEIPTS_D1",
+      "database_name": "wireseal-receipts-dev",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "GATEWAY_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "hyperdrive": [
+    {
+      "binding": "NEON_HD",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "env": {
+    "staging": {
+      "name": "wireseal-verifier-staging",
+      "triggers": {
+        "crons": [
+          "*/15 * * * *",
+          "0 3 * * *"
+        ]
+      },
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "RECEIPT_STORE_DRIVER": "d1",
+        "PROBE_BATCH_SIZE": "2",
+        "TLOG_ORIGIN": "staging.wireseal.dev/tlog/v1",
+        "WIRESEAL_ED25519_KEY_ID": "wireseal-ed25519-staging-v1"
+      },
+      "d1_databases": [
+        {
+          "binding": "RECEIPTS_D1",
+          "database_name": "wireseal-receipts-staging",
+          "database_id": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "GATEWAY_KV",
+          "id": "00000000000000000000000000000001"
+        }
+      ],
+      "hyperdrive": [
+        {
+          "binding": "NEON_HD",
+          "id": "00000000000000000000000000000001"
+        }
+      ],
+      "ai": {
+        "binding": "AI"
+      }
+    },
+    "production": {
+      "name": "wireseal-verifier-production",
+      "triggers": {
+        "crons": [
+          "*/15 * * * *",
+          "0 3 * * *"
+        ]
+      },
+      "vars": {
+        "ENVIRONMENT": "production",
+        "RECEIPT_STORE_DRIVER": "d1",
+        "PROBE_BATCH_SIZE": "2",
+        "TLOG_ORIGIN": "wireseal.dev/tlog/v1",
+        "WIRESEAL_ED25519_KEY_ID": "wireseal-ed25519-v1"
+      },
+      "d1_databases": [
+        {
+          "binding": "RECEIPTS_D1",
+          "database_name": "wireseal-receipts-production",
+          "database_id": "00000000-0000-0000-0000-000000000002"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "GATEWAY_KV",
+          "id": "00000000000000000000000000000002"
+        }
+      ],
+      "hyperdrive": [
+        {
+          "binding": "NEON_HD",
+          "id": "00000000000000000000000000000002"
+        }
+      ],
+      "ai": {
+        "binding": "AI"
+      }
+    }
+  }
+}

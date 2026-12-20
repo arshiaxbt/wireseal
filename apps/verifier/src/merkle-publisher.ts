@@ -43,7 +43,7 @@ import type {
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 export const KV_VERIFIER_STATE_KEY = 'verifier:state:v1';
 export const AUTO_QUARANTINE_FAILURE_THRESHOLD = 2;
-export const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/tlog/v1';
+export const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 
 const MAX_HISTORY_ENTRIES_PER_MODEL = 200; // ~2 days at 15-min ticks or 7d staggered, kept compact in KV
 

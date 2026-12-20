@@ -19,7 +19,15 @@ export interface VerifierSigningKeyMaterial {
   readonly ephemeral: boolean;
 }
 
-const DEFAULT_KEY_ID = 'wireseal-ed25519-v1';
+const DEFAULT_KEY_ID = 'wireseal-v1';
+
+export function normalizePrivateKeyPemOrBase64(raw: string): string {
+  return raw
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
+    .replace(/-----END [A-Z0-9 ]+-----/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
 
 let cachedEphemeralPair: {
   readonly keyId: string;
@@ -33,9 +41,10 @@ let cachedEphemeralPair: {
  * re-importing the private key as non-extractable for runtime signing.
  */
 async function loadConfiguredEd25519Key(
-  pkcs8Base64: string,
+  pkcs8Input: string,
   keyId: string,
 ): Promise<VerifierSigningKeyMaterial> {
+  const pkcs8Base64 = normalizePrivateKeyPemOrBase64(pkcs8Input);
   const keyBytes = base64ToBytes(pkcs8Base64);
   const extractablePrivate = await crypto.subtle.importKey(
     'pkcs8',

@@ -345,10 +345,17 @@ export const STABILITY_GAP_PAIRS: readonly StabilityGapPair[] = [
   },
 ];
 
+const PARAM_SIZE_TOKEN_REGEX = /\b\d+b\b/g;
+
+function extractParamSizeTokens(slug: string): string[] {
+  return slug.match(PARAM_SIZE_TOKEN_REGEX) ?? [];
+}
+
 /**
  * Normalizes upstream model identifiers across providers so legitimate prefix/tag
  * formatting differences (e.g. `@cf/openai/gpt-oss-120b` vs `openai/gpt-oss-120b:free`)
- * are not false-flagged as silent fallback, while genuine model substitution IS caught.
+ * are not false-flagged as silent fallback, while genuine model substitution or
+ * truncated family prefixes (e.g. `nemotron-3` for `nemotron-3-ultra-550b-a55b`) ARE caught.
  */
 export function detectSilentModelFallback(
   requestedUpstreamModelId: string,
@@ -374,16 +381,27 @@ export function detectSilentModelFallback(
     return false;
   }
 
-  // Allow provider namespace prefix/suffix match on exact basename (e.g. `meta-llama/llama-4-scout` vs `meta/llama-4-scout`)
+  // Allow provider namespace prefix differences on exact basename (e.g. `meta-llama/llama-4-scout` vs `meta/llama-4-scout`)
   const reqBase = reqNorm.split('/').pop() ?? reqNorm;
   const servedBase = servedNorm.split('/').pop() ?? servedNorm;
   if (reqBase === servedBase) {
     return false;
   }
 
-  // Allow versioned snapshot suffix on the exact requested basename (e.g., `gemini-4-hydrogen-001`)
-  if (servedBase.startsWith(`${reqBase}-`) || reqBase.startsWith(`${servedBase}-`)) {
-    return false;
+  // Allow version/snapshot/instruct suffixes on the exact requested basename
+  // (e.g. `gemini-4-hydrogen-001` for `gemini-4-hydrogen`, or
+  // `meta-llama/llama-4-scout-17b-16e-instruct` for `meta-llama/llama-4-scout:free`),
+  // NEVER truncated prefixes (`reqBase.startsWith(servedBase + '-')`), and enforce
+  // parameter-size token consistency when present in the requested model slug.
+  if (servedBase.startsWith(`${reqBase}-`)) {
+    const reqSizes = extractParamSizeTokens(reqBase);
+    const servedSizes = extractParamSizeTokens(servedBase);
+    const allReqSizesPresent = reqSizes.every((size) => servedSizes.includes(size));
+    const noConflictingSizes =
+      reqSizes.length === 0 || servedSizes.every((size) => reqSizes.includes(size));
+    if (allReqSizesPresent && noConflictingSizes) {
+      return false;
+    }
   }
 
   return true;

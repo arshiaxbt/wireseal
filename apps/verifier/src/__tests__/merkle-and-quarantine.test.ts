@@ -139,7 +139,7 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
       RECEIPT_STORE_DRIVER: 'd1',
       RECEIPTS_D1: d1,
       GATEWAY_KV: kv,
-      TLOG_ORIGIN: 'wireseal.dev/tlog/v1',
+      TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
       WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
     };
@@ -197,12 +197,12 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
     expect(await verifyReceipt(storedR2!, keyFixture.publicKey)).toBe(true);
 
     // Verify C2SP checkpoint signature & treeSize === 2
-    const checkpoint = await store.getCheckpoint('wireseal.dev/tlog/v1');
+    const checkpoint = await store.getCheckpoint('wireseal.dev/transparency/v1');
     expect(checkpoint).not.toBeNull();
     const verifiedCp = await verifyCheckpoint(
       checkpoint!.note,
       keyFixture.publicKey,
-      'wireseal.dev/tlog/v1',
+      'wireseal.dev/transparency/v1',
     );
     expect(verifiedCp.valid).toBe(true);
     expect(verifiedCp.treeSize).toBe(2);
@@ -296,7 +296,7 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
         store,
         receipt,
         signingKeys,
-        origin: 'wireseal.dev/tlog/v1',
+        origin: 'wireseal.dev/transparency/v1',
       });
       lastRootBase64 = appended.rootHashBase64;
     }

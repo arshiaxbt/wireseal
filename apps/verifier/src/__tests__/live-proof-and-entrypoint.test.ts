@@ -12,6 +12,8 @@ import { describe, expect, it } from 'vitest';
 import { VerifierEntrypoint } from '../index.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
 import { assertNoGoogleUrlQueryKey, createUpstreamInvoker } from '../lib/upstream-client.js';
+import { DEFAULT_TLOG_ORIGIN } from '../merkle-publisher.js';
+import { detectSilentModelFallback } from '../probes/baselines.js';
 import { computeProbeTrustScore, runModelProbe } from '../probes/runner.js';
 import type {
   LiveProofResponse,
@@ -67,7 +69,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
       RECEIPT_STORE_DRIVER: 'd1',
       RECEIPTS_D1: d1,
       GATEWAY_KV: kv,
-      TLOG_ORIGIN: 'wireseal.dev/tlog/v1',
+      TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
       WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
     };
@@ -116,7 +118,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     const cpVerified = await verifyCheckpoint(
       res2.merkleProof.checkpointNote,
       importedPubKey,
-      'wireseal.dev/tlog/v1',
+      'wireseal.dev/transparency/v1',
     );
     expect(cpVerified.valid).toBe(true);
     expect(cpVerified.treeSize).toBe(2);
@@ -446,5 +448,74 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(statusJson.ok).toBe(true);
     expect(Object.keys(statusJson.models)).toHaveLength(1);
     expect(statusJson.checkpoint?.treeSize).toBe(1);
+  });
+
+  it('prevents truncated family-prefix model downgrade bypasses in detectSilentModelFallback while allowing valid snapshot/instruct suffixes', () => {
+    // Truncated family prefixes & parameter downgrades MUST be flagged as silent fallback (true)
+    expect(detectSilentModelFallback('nvidia/nemotron-3-ultra-550b-a55b', 'nemotron-3')).toBe(true);
+    expect(detectSilentModelFallback('deepseek-v4.1-flash', 'deepseek')).toBe(true);
+    expect(detectSilentModelFallback('gemma-4-26b-a4b-it', 'gemma-4')).toBe(true);
+    expect(detectSilentModelFallback('openai/gpt-oss-120b', 'gpt-oss')).toBe(true);
+    expect(detectSilentModelFallback('openai/gpt-oss-120b', 'openai/gpt-oss-20b')).toBe(true);
+    expect(detectSilentModelFallback('openai/gpt-oss-120b', 'openai/gpt-oss-120b-20b')).toBe(true);
+
+    // Valid snapshot / full instruct tags MUST NOT false-flag (false)
+    expect(detectSilentModelFallback('gemini-4-hydrogen', 'gemini-4-hydrogen-001')).toBe(false);
+    expect(
+      detectSilentModelFallback(
+        'meta-llama/llama-4-scout:free',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+      ),
+    ).toBe(false);
+    expect(detectSilentModelFallback('@cf/openai/gpt-oss-120b', 'openai/gpt-oss-120b-001')).toBe(
+      false,
+    );
+  });
+
+  it('accepts PEM-armored Ed25519 private keys and aligns default keyId & C2SP origin with apps/gateway', async () => {
+    const keyFixture = await createTestEd25519Fixture('wireseal-v1');
+    const pemKey = `-----BEGIN PRIVATE KEY-----\n${keyFixture.privateKeyPkcs8Base64.slice(0, 32)}\n${keyFixture.privateKeyPkcs8Base64.slice(32)}\n-----END PRIVATE KEY-----\n`;
+
+    const resolved = await resolveSigningKeyMaterial({
+      ENVIRONMENT: 'production',
+      WIRESEAL_ED25519_PRIVATE_KEY: pemKey,
+    });
+
+    expect(resolved.keyId).toBe('wireseal-v1');
+    expect(resolved.publicJwk.kid).toBe('wireseal-v1');
+    expect(resolved.publicJwk.x).toBe(keyFixture.publicJwk.x);
+    expect(DEFAULT_TLOG_ORIGIN).toBe('wireseal.dev/transparency/v1');
+
+    const { d1, store } = createTestD1ReceiptStore();
+    const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), {
+      ENVIRONMENT: 'production',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      WIRESEAL_ED25519_PRIVATE_KEY: pemKey,
+    });
+    entrypoint.configureDependenciesForTest({
+      store,
+      invoker: {
+        async invoke(req) {
+          return makeMockResponse({ text: 'PEM verified', modelServed: req.upstreamModelId });
+        },
+      },
+    });
+
+    const proof = await entrypoint.runLiveProof({
+      modelId: 'openai/gpt-oss-20b',
+      prompt: 'Check PEM signing',
+      nonce: 'pem-nonce-12345678',
+    });
+
+    expect(proof.receipt.keyId).toBe('wireseal-v1');
+    expect(proof.merkleProof.origin).toBe('wireseal.dev/transparency/v1');
+    expect(await verifyReceipt(proof.receipt, keyFixture.publicKey)).toBe(true);
+    const cp = await verifyCheckpoint(
+      proof.merkleProof.checkpointNote,
+      keyFixture.publicKey,
+      'wireseal.dev/transparency/v1',
+    );
+    expect(cp.valid).toBe(true);
   });
 });

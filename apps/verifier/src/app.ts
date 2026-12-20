@@ -6,7 +6,11 @@ import { z } from 'zod';
 import { timingSafeSecretEqual } from './lib/crypto-keys.js';
 import type { FetchLike } from './lib/upstream-client.js';
 import { executeLiveProof } from './live-proof.js';
-import { loadVerifierState, type TelemetryDbWriter } from './merkle-publisher.js';
+import {
+  DEFAULT_TLOG_ORIGIN,
+  loadVerifierState,
+  type TelemetryDbWriter,
+} from './merkle-publisher.js';
 import { runScheduledTask } from './scheduler.js';
 import {
   LiveProofRequestSchema,
@@ -76,7 +80,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       service: 'wireseal-verifier',
       environment: c.env.ENVIRONMENT ?? 'dev',
       driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
-      tlogOrigin: c.env.TLOG_ORIGIN ?? 'wireseal.dev/tlog/v1',
+      tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
     }),
   );
 

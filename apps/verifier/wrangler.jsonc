@@ -19,8 +19,8 @@
     "ENVIRONMENT": "dev",
     "RECEIPT_STORE_DRIVER": "d1",
     "PROBE_BATCH_SIZE": "2",
-    "TLOG_ORIGIN": "wireseal.dev/tlog/v1",
-    "WIRESEAL_ED25519_KEY_ID": "wireseal-ed25519-v1"
+    "TLOG_ORIGIN": "wireseal.dev/transparency/v1",
+    "WIRESEAL_ED25519_KEY_ID": "wireseal-v1"
   },
   // 100% Zero-Card / Zero-KYC Cloudflare bindings (V2 optional R2 swap via RECEIPT_STORE_DRIVER=r2)
   "d1_databases": [
@@ -58,8 +58,8 @@
         "ENVIRONMENT": "staging",
         "RECEIPT_STORE_DRIVER": "d1",
         "PROBE_BATCH_SIZE": "2",
-        "TLOG_ORIGIN": "staging.wireseal.dev/tlog/v1",
-        "WIRESEAL_ED25519_KEY_ID": "wireseal-ed25519-staging-v1"
+        "TLOG_ORIGIN": "staging.wireseal.dev/transparency/v1",
+        "WIRESEAL_ED25519_KEY_ID": "wireseal-staging-v1"
       },
       "d1_databases": [
         {
@@ -96,8 +96,8 @@
         "ENVIRONMENT": "production",
         "RECEIPT_STORE_DRIVER": "d1",
         "PROBE_BATCH_SIZE": "2",
-        "TLOG_ORIGIN": "wireseal.dev/tlog/v1",
-        "WIRESEAL_ED25519_KEY_ID": "wireseal-ed25519-v1"
+        "TLOG_ORIGIN": "wireseal.dev/transparency/v1",
+        "WIRESEAL_ED25519_KEY_ID": "wireseal-prod-v1"
       },
       "d1_databases": [
         {

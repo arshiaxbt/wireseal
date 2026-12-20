@@ -5,6 +5,7 @@ import {
   HEADER_WIRESEAL_PROOF_TIER,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
+  resolveModelOrAlias,
   sha256Hex,
 } from '@wireseal/shared';
 import {
@@ -154,10 +155,14 @@ export async function runProbe(options: ProbeCommandOptions): Promise<ProbeResul
     const upstreamProvider = res.headers.get(HEADER_WIRESEAL_UPSTREAM_PROVIDER);
     const proofTier = res.headers.get(HEADER_WIRESEAL_PROOF_TIER);
 
-    if (modelRequested && modelServed && modelRequested !== modelServed) {
+    const expectedModelServed = modelRequested
+      ? (resolveModelOrAlias(modelRequested)?.resolvedModelId ?? modelRequested)
+      : null;
+
+    if (expectedModelServed && modelServed && modelServed !== expectedModelServed) {
       silentFallbackDetected = true;
       errors.push(
-        `Silent fallback detected on ${probeCase.kind} probe: requested "${modelRequested}", served "${modelServed}"`,
+        `Silent fallback detected on ${probeCase.kind} probe: requested "${modelRequested}" (expected "${expectedModelServed}"), served "${modelServed}"`,
       );
     }
 
@@ -201,6 +206,12 @@ export async function runProbe(options: ProbeCommandOptions): Promise<ProbeResul
       if (receiptCheck.receipt) {
         const localReqHash = await sha256Hex(requestBody);
         requestHashMatches = receiptCheck.receipt.requestSha256 === localReqHash;
+        if (!requestHashMatches) {
+          anyReceiptFailed = true;
+          errors.push(
+            `Receipt replay/mismatch detected for ${receiptId} (${probeCase.kind}): receipt requestSha256 does not match local request`,
+          );
+        }
       }
     }
 

@@ -245,4 +245,109 @@ describe('wireseal-verify receipt', () => {
     expect(parsed.merkle.checkpointValid).toBe(true);
     expect(parsed.merkle.inclusionValid).toBe(false);
   });
+
+  it('fails (exit 1) when merkleProof.leafHash belongs to a different logged entry (leaf substitution attack)', async () => {
+    const { keyPair, kid, jwks, receipt } = await makeSignedReceiptFixture();
+
+    const leaf0 = await hashLeaf('different-logged-entry-0');
+    const leaf1 = await hashLeaf('attacker-substituted-leaf-1');
+    const leaves = [leaf0, leaf1];
+    const root = await computeMerkleRoot(leaves);
+    // Valid inclusion proof for leaf1 — which is NOT this receipt!
+    const proof = await buildInclusionProof(leaves, 1);
+    const checkpoint = await signCheckpoint(
+      { origin: 'wireseal.dev/transparency/v1', treeSize: leaves.length, rootHash: root },
+      keyPair.privateKey,
+      kid,
+    );
+
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(jwks), { status: 200 });
+      }
+      if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+        return new Response(
+          JSON.stringify({
+            receipt,
+            merkleProof: {
+              index: 1,
+              treeSize: leaves.length,
+              hashes: proof.map((h) => bytesToBase64(h)),
+              leafHash: bytesToBase64(leaf1),
+            },
+            checkpoint: checkpoint.note,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const { out, io } = captureCli();
+    const exitCode = await runCli(
+      ['receipt', receipt.receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+      { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(exitCode).toBe(1);
+    const parsed = JSON.parse(out.join('\n')) as {
+      ok: boolean;
+      merkle: { inclusionValid: boolean };
+      errors: string[];
+    };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.merkle.inclusionValid).toBe(false);
+    expect(parsed.errors.some((e) => e.toLowerCase().includes('leafhash'))).toBe(true);
+  });
+
+  it('fails closed (exit 1) when merkleProof has only an unsigned rootHash and no signed checkpoint is available', async () => {
+    const { jwks, payload, receipt } = await makeSignedReceiptFixture();
+
+    const leaf0 = await hashLeaf(canonicalReceiptPayload(payload));
+    const leaf1 = await hashLeaf('entry-1');
+    const leaves = [leaf0, leaf1];
+    const root = await computeMerkleRoot(leaves);
+    const proof = await buildInclusionProof(leaves, 0);
+
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(jwks), { status: 200 });
+      }
+      if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+        return new Response(
+          JSON.stringify({
+            receipt,
+            merkleProof: {
+              index: 0,
+              treeSize: leaves.length,
+              hashes: proof.map((h) => bytesToBase64(h)),
+              rootHash: bytesToBase64(root),
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      // /v1/transparency/checkpoint returns 404 -> no signed checkpoint available
+      return new Response('Not found', { status: 404 });
+    };
+
+    const { out, io } = captureCli();
+    const exitCode = await runCli(
+      ['receipt', receipt.receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+      { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(exitCode).toBe(1);
+    const parsed = JSON.parse(out.join('\n')) as {
+      ok: boolean;
+      merkle: { inclusionValid: boolean; checkpointValid: boolean };
+      errors: string[];
+    };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.merkle.checkpointValid).toBe(false);
+    expect(parsed.merkle.inclusionValid).toBe(false);
+    expect(parsed.errors.some((e) => e.toLowerCase().includes('checkpoint'))).toBe(true);
+  });
 });

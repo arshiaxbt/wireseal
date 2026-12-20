@@ -3,6 +3,8 @@ import {
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
+  resolveModelOrAlias,
+  sha256Hex,
 } from '@wireseal/shared';
 import {
   DEFAULT_API_BASE_URL,
@@ -286,6 +288,7 @@ async function callWiresealGateway(
   readonly latencyMs: number;
   readonly parsed: ParsedChatResponse;
   readonly receiptId: string | null;
+  readonly requestBody: string;
   readonly silentFallbackDetected: boolean;
 }> {
   const url = `${apiBase}/v1/chat/completions`;
@@ -334,7 +337,10 @@ async function callWiresealGateway(
   const receiptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
   const requested = res.headers.get(HEADER_WIRESEAL_MODEL_REQUESTED);
   const served = res.headers.get(HEADER_WIRESEAL_MODEL_SERVED);
-  const silentFallbackDetected = Boolean(requested && served && requested !== served);
+  const expectedServed = requested
+    ? (resolveModelOrAlias(requested)?.resolvedModelId ?? requested)
+    : null;
+  const silentFallbackDetected = Boolean(expectedServed && served && served !== expectedServed);
 
   return {
     ok: res.ok,
@@ -342,6 +348,7 @@ async function callWiresealGateway(
     latencyMs,
     parsed: parseOpenAIChatResponse(json),
     receiptId,
+    requestBody: body,
     silentFallbackDetected,
   };
 }
@@ -419,9 +426,18 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
         fetchFn,
       });
       receiptSignatureValid = receiptResult.ok && receiptResult.signatureValid;
+      if (receiptResult.receipt) {
+        const localReqHash = await sha256Hex(wireseal.requestBody);
+        if (receiptResult.receipt.requestSha256 !== localReqHash) {
+          receiptSignatureValid = false;
+          errors.push(
+            `Wireseal receipt ${wireseal.receiptId} requestSha256 mismatch (possible receipt replay)`,
+          );
+        }
+      }
       if (receiptSignatureValid) {
         receiptsPassed++;
-      } else {
+      } else if (receiptResult.errors.length > 0) {
         errors.push(
           `Wireseal receipt ${wireseal.receiptId} failed signature verification: ${receiptResult.errors.join('; ')}`,
         );

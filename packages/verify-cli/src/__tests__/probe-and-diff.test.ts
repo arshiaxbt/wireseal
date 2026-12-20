@@ -33,6 +33,7 @@ function captureCli() {
 async function createMockGatewayServer(options?: {
   readonly modelServedOverride?: string;
   readonly rejectLogprobs?: boolean;
+  readonly replayDifferentRequestHash?: boolean;
 }) {
   const keyPair = await generateEd25519KeyPair(true);
   const kid = 'wireseal-gw-key-1';
@@ -137,7 +138,9 @@ async function createMockGatewayServer(options?: {
         proofTier: 'T1-Audited',
         quotaSource: 'sandbox',
         stream: false,
-        requestSha256: await sha256Hex(reqBodyText),
+        requestSha256: options?.replayDifferentRequestHash
+          ? await sha256Hex('{"model":"replayed-previous-request"}')
+          : await sha256Hex(reqBodyText),
         responseSha256: await sha256Hex(responseText),
         promptTokens: 20,
         completionTokens: 10,
@@ -305,6 +308,76 @@ describe('wireseal-verify probe', () => {
     };
     expect(parsed.ok).toBe(false);
     expect(parsed.silentFallbackDetected).toBe(true);
+  });
+
+  it('fails (exit 1) when receipt requestSha256 does not match the local request (receipt replay defense)', async () => {
+    const gw = await createMockGatewayServer({ replayDifferentRequestHash: true });
+    const mockFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      const headers = normalizeHeaders(init?.headers);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(gw.jwks), { status: 200 });
+      }
+      if (url.includes('/v1/receipts/')) {
+        const id = url.split('/v1/receipts/')[1]!;
+        return new Response(JSON.stringify(gw.receipts.get(id)), { status: 200 });
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        return gw.handleGatewayChat(String(init?.body ?? ''), headers);
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const { out, io } = captureCli();
+    const code = await runCli(
+      ['probe', 'openai/gpt-oss-120b', '--api', 'https://api.wireseal.dev', '--json'],
+      { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.join('\n')) as {
+      ok: boolean;
+      receiptVerified: boolean;
+      errors: string[];
+    };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.receiptVerified).toBe(false);
+    expect(parsed.errors.some((e) => e.toLowerCase().includes('replay'))).toBe(true);
+  });
+
+  it('passes (exit 0) for semantic aliases like wireseal/coding resolved to openai/gpt-oss-120b', async () => {
+    const gw = await createMockGatewayServer({ modelServedOverride: 'openai/gpt-oss-120b' });
+    const mockFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      const headers = normalizeHeaders(init?.headers);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(gw.jwks), { status: 200 });
+      }
+      if (url.includes('/v1/receipts/')) {
+        const id = url.split('/v1/receipts/')[1]!;
+        return new Response(JSON.stringify(gw.receipts.get(id)), { status: 200 });
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        return gw.handleGatewayChat(String(init?.body ?? ''), headers);
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const { out, io } = captureCli();
+    const code = await runCli(
+      ['probe', 'wireseal/coding', '--api', 'https://api.wireseal.dev', '--json'],
+      { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(code).toBe(0);
+    const parsed = JSON.parse(out.join('\n')) as {
+      ok: boolean;
+      silentFallbackDetected: boolean;
+      receiptVerified: boolean;
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.silentFallbackDetected).toBe(false);
+    expect(parsed.receiptVerified).toBe(true);
   });
 });
 

@@ -3,9 +3,11 @@ import {
   base64ToBytes,
   bytesToBase64,
   canonicalReceiptPayload,
+  constantTimeEqual,
   hashLeaf,
   hexToBytes,
   MERKLE_HASH_BYTES,
+  resolveModelOrAlias,
   verifyCheckpoint,
   verifyInclusionProof,
   verifyReceipt,
@@ -202,13 +204,41 @@ export async function runReceiptVerification(
     }
   }
 
-  const silentFallbackDetected = receipt.modelRequested !== receipt.modelServed;
+  const expectedModelServed =
+    resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ?? receipt.modelRequested;
+  const silentFallbackDetected = receipt.modelServed !== expectedModelServed;
 
   let merkleChecked = false;
   let checkpointValid: boolean | null = null;
   let inclusionValid: boolean | null = null;
   let verifiedRootBytes: Uint8Array<ArrayBuffer> | null = null;
   let verifiedTreeSize: number | null = merkleProof?.treeSize ?? null;
+
+  // If a Merkle proof is attached without an inline checkpoint, fetch the signed checkpoint
+  // from the transparency endpoint so the root hash is always Ed25519-authenticated.
+  if (merkleProof !== null && checkpointNote === null) {
+    try {
+      const cpUrl = `${apiBase}/v1/transparency/checkpoint`;
+      const cpRes = await fetchFn(cpUrl, {
+        method: 'GET',
+        headers: { Accept: 'text/plain, application/json' },
+      });
+      if (cpRes.ok) {
+        const contentType = cpRes.headers.get('content-type') ?? '';
+        const bodyText = await cpRes.text();
+        if (contentType.includes('application/json') || bodyText.trimStart().startsWith('{')) {
+          const parsedCp = z.object({ note: z.string().min(1) }).safeParse(JSON.parse(bodyText));
+          if (parsedCp.success) {
+            checkpointNote = parsedCp.data.note;
+          }
+        } else if (bodyText.trim().length > 0) {
+          checkpointNote = bodyText;
+        }
+      }
+    } catch {
+      // Fall through to fail-closed check below
+    }
+  }
 
   if (checkpointNote !== null) {
     merkleChecked = true;
@@ -230,46 +260,60 @@ export async function runReceiptVerification(
   if (merkleProof !== null) {
     merkleChecked = true;
     try {
-      const expectedRoot =
-        verifiedRootBytes ??
-        (merkleProof.rootHash
-          ? decodeHash32(merkleProof.rootHash)
-          : receipt.merkleRoot
-            ? decodeHash32(receipt.merkleRoot)
-            : null);
-
-      if (!expectedRoot) {
+      if (!verifiedRootBytes || checkpointValid !== true) {
+        checkpointValid = false;
         inclusionValid = false;
-        errors.push('Merkle inclusion proof present, but no root hash or checkpoint available');
-      } else {
-        let leafHash: Uint8Array<ArrayBuffer>;
-        if (merkleProof.leafHash) {
-          leafHash = decodeHash32(merkleProof.leafHash);
-        } else {
-          const {
-            signature: _sig,
-            merkleIndex: _idx,
-            merkleRoot: _root,
-            ...corePayload
-          } = receipt;
-          leafHash = await hashLeaf(canonicalReceiptPayload(corePayload));
-        }
-
-        const proofHashes = merkleProof.hashes.map(decodeHash32);
-        const treeSize = verifiedTreeSize ?? merkleProof.treeSize;
-        inclusionValid = await verifyInclusionProof(
-          leafHash,
-          merkleProof.index,
-          treeSize,
-          proofHashes,
-          expectedRoot,
+        errors.push(
+          'Merkle inclusion proof requires a valid Ed25519-signed C2SP checkpoint (unsigned rootHash rejected)',
         );
-
-        if (!inclusionValid) {
-          errors.push('C2SP Merkle inclusion proof verification failed (possible tampering)');
+      } else {
+        if (merkleProof.rootHash) {
+          const proofRootBytes = decodeHash32(merkleProof.rootHash);
+          if (!constantTimeEqual(proofRootBytes, verifiedRootBytes)) {
+            inclusionValid = false;
+            errors.push('Merkle proof rootHash does not match signed C2SP checkpoint root');
+          }
         }
-        if (!verifiedRootBytes) {
-          verifiedRootBytes = expectedRoot;
+        if (receipt.merkleRoot) {
+          const receiptRootBytes = decodeHash32(receipt.merkleRoot);
+          if (!constantTimeEqual(receiptRootBytes, verifiedRootBytes)) {
+            inclusionValid = false;
+            errors.push('Receipt merkleRoot does not match signed C2SP checkpoint root');
+          }
+        }
+
+        const {
+          signature: _sig,
+          merkleIndex: _idx,
+          merkleRoot: _root,
+          ...corePayload
+        } = receipt;
+        const expectedLeafHash = await hashLeaf(canonicalReceiptPayload(corePayload));
+
+        if (merkleProof.leafHash) {
+          const providedLeafHash = decodeHash32(merkleProof.leafHash);
+          if (!constantTimeEqual(providedLeafHash, expectedLeafHash)) {
+            inclusionValid = false;
+            errors.push(
+              'Merkle proof leafHash does not match verified receipt payload (possible leaf substitution)',
+            );
+          }
+        }
+
+        if (inclusionValid !== false) {
+          const proofHashes = merkleProof.hashes.map(decodeHash32);
+          const treeSize = verifiedTreeSize ?? merkleProof.treeSize;
+          inclusionValid = await verifyInclusionProof(
+            expectedLeafHash,
+            merkleProof.index,
+            treeSize,
+            proofHashes,
+            verifiedRootBytes,
+          );
+
+          if (!inclusionValid) {
+            errors.push('C2SP Merkle inclusion proof verification failed (possible tampering)');
+          }
         }
       }
     } catch (err) {

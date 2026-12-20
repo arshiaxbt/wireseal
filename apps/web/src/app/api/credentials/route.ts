@@ -32,9 +32,13 @@ function getDemoCredsStore(): Map<string, StoredCredentialSummary[]> {
   return globalThis.__wiresealDemoCredentials;
 }
 
-function getMasterKey(): Promise<string> {
+function getMasterKey(isDemo: boolean): Promise<string> | null {
   const configured = process.env.WIRESEAL_BYOK_MASTER_KEY?.trim();
   if (configured) return Promise.resolve(configured);
+  // Fail closed when persisting to real Neon Postgres without a configured master key
+  if (!isDemo && Boolean(process.env.DATABASE_URL?.trim())) {
+    return null;
+  }
   if (!globalThis.__wiresealFallbackMasterKey) {
     globalThis.__wiresealFallbackMasterKey = generateAesGcmMasterKeyBase64();
   }
@@ -202,7 +206,17 @@ export async function POST(request: Request) {
     );
   }
 
-  const masterKey = await getMasterKey();
+  const masterKeyPromise = getMasterKey(actor.isDemo);
+  if (!masterKeyPromise) {
+    return NextResponse.json(
+      {
+        error:
+          'Encrypted BYOK vault is unavailable: WIRESEAL_BYOK_MASTER_KEY must be configured when DATABASE_URL is active.',
+      },
+      { status: 503 },
+    );
+  }
+  const masterKey = await masterKeyPromise;
   const aad = `${actor.userId}:${provider}`;
   const envelope = await encryptSecret(secretToStore, masterKey, aad);
   const keyHint = `${secretToStore.slice(0, 6)}...${secretToStore.slice(-4)}`;

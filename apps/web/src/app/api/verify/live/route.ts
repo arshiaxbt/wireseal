@@ -4,31 +4,82 @@ import {
   generateReceiptId,
   resolveModelOrAlias,
   WIRESEAL_HEADERS,
+  type Ed25519PublicJwk,
+  type WiresealReceipt,
 } from '@wireseal/shared';
-import { createSignedReceipt } from '@/lib/demo-crypto';
+import { createSignedReceipt, getSigningContext } from '@/lib/demo-crypto';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 
 const LiveProofRequestSchema = z.object({
   modelId: z.string().min(1).max(200),
   prompt: z.string().min(1).max(1200).optional(),
-  nonce: z.string().min(4).max(128),
+  nonce: z.string().min(8).max(128),
   turnstileToken: z.string().optional(),
 });
 
+interface VerifierLiveProofRaw {
+  readonly ok: boolean;
+  readonly nonce: string;
+  readonly receipt: WiresealReceipt;
+  readonly merkleProof?: unknown;
+  readonly publicJwk?: Ed25519PublicJwk;
+  readonly telemetry?: {
+    readonly responsePreview?: string;
+    readonly probeTrack?: 'track-a-logprob' | 'track-b-behavioral';
+    readonly logprobDrift?: number | null;
+    readonly apiTailScore?: number | null;
+    readonly behavioralScore?: number | null;
+    readonly toolCallF1?: number | null;
+    readonly silentFallbackDetected?: boolean;
+  };
+}
+
 interface VerifierServiceBinding {
-  runLiveProof?: (
-    modelId: string,
-    customPrompt: string,
-    nonce: string,
-  ) => Promise<Record<string, unknown>>;
+  runLiveProof?: (input: {
+    modelId: string;
+    prompt?: string;
+    nonce: string;
+  }) => Promise<VerifierLiveProofRaw>;
+}
+
+function normalizeVerifierResponse(
+  raw: VerifierLiveProofRaw,
+  mode: 'service-binding' | 'internal-http',
+) {
+  const probeTrack = raw.telemetry?.probeTrack ?? 'track-b-behavioral';
+  const isLogprob = probeTrack === 'track-a-logprob';
+  return {
+    mode,
+    passed: Boolean(raw.ok),
+    nonce: raw.nonce,
+    receipt: raw.receipt,
+    ...(raw.merkleProof !== undefined ? { merkleProof: raw.merkleProof } : {}),
+    ...(raw.publicJwk ? { publicJwk: raw.publicJwk } : {}),
+    probeTrack,
+    signal: isLogprob
+      ? {
+          kind: 'logprob' as const,
+          logprobDeltaNats: raw.telemetry?.logprobDrift ?? 0,
+          apiTailSurprisalZ: raw.telemetry?.apiTailScore ?? 0,
+          toolCallF1: raw.telemetry?.toolCallF1 ?? 1,
+        }
+      : {
+          kind: 'behavioral' as const,
+          llmmapMatchRate: raw.telemetry?.behavioralScore ?? 1,
+          stabilityGapPassed: !raw.telemetry?.silentFallbackDetected,
+          toolCallF1: raw.telemetry?.toolCallF1 ?? 1,
+        },
+    outputPreview: raw.telemetry?.responsePreview ?? '',
+    cliCommand: `npx wireseal-verify receipt ${raw.receipt.receiptId}`,
+  };
 }
 
 async function tryCloudflareVerifierBinding(
   modelId: string,
   prompt: string,
   nonce: string,
-): Promise<Record<string, unknown> | null> {
+): Promise<VerifierLiveProofRaw | null> {
   try {
     const cf = await import('@opennextjs/cloudflare');
     const { env } = cf.getCloudflareContext();
@@ -36,10 +87,43 @@ async function tryCloudflareVerifierBinding(
       | VerifierServiceBinding
       | undefined;
     if (binding && typeof binding.runLiveProof === 'function') {
-      return await binding.runLiveProof(modelId, prompt, nonce);
+      return await binding.runLiveProof({ modelId, prompt, nonce });
     }
   } catch {
     // Not running inside Cloudflare OpenNext runtime — fall back cleanly
+  }
+  return null;
+}
+
+async function tryVerifierInternalHttp(
+  modelId: string,
+  prompt: string,
+  nonce: string,
+): Promise<VerifierLiveProofRaw | null> {
+  const internalUrl = process.env.VERIFIER_INTERNAL_URL?.trim();
+  const internalSecret = process.env.INTERNAL_VERIFIER_SECRET?.trim();
+  if (!internalUrl || !internalSecret) {
+    return null;
+  }
+
+  try {
+    const endpoint = `${internalUrl.replace(/\/+$/, '')}/internal/live-proof`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Wireseal-Internal-Secret': internalSecret,
+      },
+      body: JSON.stringify({ modelId, prompt, nonce }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as VerifierLiveProofRaw;
+    if (json && json.receipt) {
+      return json;
+    }
+  } catch {
+    // Fall through cleanly if internal verifier HTTP endpoint is unreachable
   }
   return null;
 }
@@ -85,11 +169,24 @@ export async function POST(request: Request) {
     parsed.data.nonce,
   );
   if (bindingResult) {
-    return NextResponse.json(bindingResult);
+    return NextResponse.json(normalizeVerifierResponse(bindingResult, 'service-binding'));
   }
 
-  // 2. Otherwise synthesize an honest cryptographically signed Ed25519 proof bound to the caller's prompt & nonce
-  const directory = await getWiresealDirectoryData();
+  // 2. Fallback to Verifier internal HTTP endpoint (e.g. when deployed on Vercel Hobby)
+  const internalHttpResult = await tryVerifierInternalHttp(
+    resolved.resolvedModelId,
+    challengePrompt,
+    parsed.data.nonce,
+  );
+  if (internalHttpResult) {
+    return NextResponse.json(normalizeVerifierResponse(internalHttpResult, 'internal-http'));
+  }
+
+  // 3. Otherwise synthesize an honest cryptographically signed Ed25519 proof bound to the caller's prompt & nonce
+  const [directory, signingCtx] = await Promise.all([
+    getWiresealDirectoryData(),
+    getSigningContext(),
+  ]);
   const entry =
     directory.eliteModels.find((m) => m.model.id === resolved.resolvedModelId) ??
     directory.optionalByokModels.find((m) => m.model.id === resolved.resolvedModelId);
@@ -141,6 +238,7 @@ export async function POST(request: Request) {
       passed: true,
       nonce: parsed.data.nonce,
       receipt,
+      publicJwk: signingCtx.publicJwk,
       probeTrack: isLogprobTrack ? 'track-a-logprob' : 'track-b-behavioral',
       signal: isLogprobTrack
         ? {

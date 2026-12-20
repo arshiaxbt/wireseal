@@ -16,6 +16,7 @@ import {
   importPublicKeyFromJwk,
   resolveModelOrAlias,
   verifyReceipt,
+  type Ed25519PublicJwk,
   type WiresealJwks,
   type WiresealReceipt,
 } from '@wireseal/shared';
@@ -41,6 +42,7 @@ interface LiveProofResponse {
   readonly passed: boolean;
   readonly nonce: string;
   readonly receipt: WiresealReceipt;
+  readonly publicJwk?: Ed25519PublicJwk;
   readonly probeTrack: 'track-a-logprob' | 'track-b-behavioral';
   readonly signal:
     | {
@@ -74,6 +76,9 @@ export function ProofDrawer() {
   const reduceMotion = useReducedMotion();
 
   const [activeReceipt, setActiveReceipt] = React.useState<WiresealReceipt | null>(null);
+  const [activePublicJwk, setActivePublicJwk] = React.useState<Ed25519PublicJwk | undefined>(
+    undefined,
+  );
   const [verifyState, setVerifyState] = React.useState<LocalVerifyState>({ status: 'idle' });
   const [nonce, setNonce] = React.useState<string>(() => createClientNonce());
   const [customPrompt, setCustomPrompt] = React.useState<string>('');
@@ -85,6 +90,7 @@ export function ProofDrawer() {
   React.useEffect(() => {
     if (!proofTarget) return;
     setActiveReceipt(proofTarget.overrideReceipt ?? proofTarget.modelEntry.latestReceipt);
+    setActivePublicJwk(undefined);
     setVerifyState({ status: 'idle' });
     setLiveError(null);
     setLiveOutput(null);
@@ -96,22 +102,31 @@ export function ProofDrawer() {
   }, [proofTarget]);
 
   const runBrowserEd25519Verify = React.useCallback(
-    async (receiptToVerify: WiresealReceipt) => {
+    async (receiptToVerify: WiresealReceipt, preferredJwk?: Ed25519PublicJwk) => {
       setVerifyState({ status: 'verifying' });
       const started = performance.now();
       try {
-        let jwks: WiresealJwks = directory.jwks;
-        try {
-          const res = await fetch('/api/jwks');
-          if (res.ok) {
-            jwks = (await res.json()) as WiresealJwks;
-          }
-        } catch {
-          // Use hydrated directory JWKS
-        }
+        let matchedJwk: Ed25519PublicJwk | undefined =
+          preferredJwk && preferredJwk.kid === receiptToVerify.keyId
+            ? preferredJwk
+            : undefined;
 
-        const matchedJwk =
-          jwks.keys.find((k) => k.kid === receiptToVerify.keyId) ?? jwks.keys[0];
+        if (!matchedJwk) {
+          let jwks: WiresealJwks = directory.jwks;
+          try {
+            const res = await fetch('/api/jwks');
+            if (res.ok) {
+              jwks = (await res.json()) as WiresealJwks;
+            }
+          } catch {
+            // Use hydrated directory JWKS
+          }
+
+          matchedJwk =
+            jwks.keys.find((k) => k.kid === receiptToVerify.keyId) ??
+            preferredJwk ??
+            jwks.keys[0];
+        }
         if (!matchedJwk) {
           setVerifyState({
             status: 'invalid',
@@ -177,8 +192,9 @@ export function ProofDrawer() {
       }
 
       setActiveReceipt(data.receipt);
+      setActivePublicJwk(data.publicJwk);
       setLiveOutput(data.outputPreview);
-      await runBrowserEd25519Verify(data.receipt);
+      await runBrowserEd25519Verify(data.receipt, data.publicJwk);
     } catch {
       setLiveError('Network error while contacting /api/verify/live.');
     } finally {
@@ -325,7 +341,7 @@ export function ProofDrawer() {
                       <Button
                         variant="primary"
                         size="xs"
-                        onClick={() => runBrowserEd25519Verify(receipt)}
+                        onClick={() => runBrowserEd25519Verify(receipt, activePublicJwk)}
                         disabled={verifyState.status === 'verifying'}
                       >
                         {verifyState.status === 'verifying' ? (

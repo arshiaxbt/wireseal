@@ -105,7 +105,6 @@ export async function POST(request: Request) {
   if (
     apiBase &&
     playgroundApiKey &&
-    apiBase !== 'https://api.wireseal.dev' &&
     process.env.WIRESEAL_OFFLINE_DEMO !== 'true'
   ) {
     try {

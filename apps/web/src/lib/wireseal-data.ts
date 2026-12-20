@@ -499,7 +499,7 @@ async function tryFetchLiveGatewayStatus(): Promise<{
   jwks?: WiresealJwks;
 } | null> {
   const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (!apiBase || apiBase === 'https://api.wireseal.dev' || process.env.WIRESEAL_OFFLINE_DEMO === 'true') {
+  if (!apiBase || process.env.WIRESEAL_OFFLINE_DEMO === 'true') {
     return null;
   }
 

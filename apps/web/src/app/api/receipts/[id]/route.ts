@@ -15,7 +15,7 @@ export async function GET(
 
   // Try live gateway first if configured
   const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (apiBase && apiBase !== 'https://api.wireseal.dev' && process.env.WIRESEAL_OFFLINE_DEMO !== 'true') {
+  if (apiBase && process.env.WIRESEAL_OFFLINE_DEMO !== 'true') {
     try {
       const upstream = await fetch(
         `${apiBase.replace(/\/+$/, '')}/v1/receipts/${encodeURIComponent(id)}`,

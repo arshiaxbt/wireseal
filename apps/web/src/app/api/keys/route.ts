@@ -53,7 +53,10 @@ async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
       | { delete?: (key: string) => Promise<void> }
       | undefined;
     if (kv && typeof kv.delete === 'function') {
-      await kv.delete(`apikey:${keyHash}`);
+      await Promise.all([
+        kv.delete(`apikey:sha256:${keyHash}`),
+        kv.delete(`apikey:${keyHash}`),
+      ]);
       return true;
     }
   } catch {

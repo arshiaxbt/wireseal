@@ -68,7 +68,7 @@
       "services": [
         {
           "binding": "VERIFIER",
-          "service": "wireseal-verifier"
+          "service": "wireseal-verifier-production"
         }
       ]
     }

@@ -47,8 +47,14 @@ export default async function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} flex min-h-dvh flex-col font-sans antialiased`}
       >
         <AppProviders directory={directory}>
+          <a
+            href="#main-content"
+            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:rounded-md focus:border focus:border-border-strong focus:bg-background focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground"
+          >
+            Skip to main content
+          </a>
           <SiteHeader />
-          <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">
+          <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">
             {children}
           </main>
           <footer className="border-t border-border">

@@ -188,8 +188,62 @@ export function formatModelRowTag(model: WiresealModel): {
   };
 }
 
+export interface DirectOAuthRouteInfo {
+  readonly provider: 'pollinations-byop' | 'openrouter';
+  readonly providerName: string;
+  readonly ctaLabel: string;
+  readonly startPath: string;
+}
+
+function buildDirectOAuthRouteInfo(
+  provider: 'openrouter' | 'pollinations-byop',
+  encodedModel: string,
+): DirectOAuthRouteInfo {
+  if (provider === 'openrouter') {
+    return {
+      provider: 'openrouter',
+      providerName: 'OpenRouter',
+      ctaLabel: 'Get Free API Key (1-Click via OpenRouter)',
+      startPath: `/api/oauth/openrouter/start?model=${encodedModel}`,
+    };
+  }
+  return {
+    provider: 'pollinations-byop',
+    providerName: 'Pollinations',
+    ctaLabel: 'Get Free API Key (1-Click via Pollinations)',
+    startPath: `/api/oauth/pollinations/start?model=${encodedModel}`,
+  };
+}
+
 /**
- * Human-friendly unlock requirement shown in GetKeyModal & ConnectGuide.
+ * Resolves the primary 1-click OAuth start route for a model when available.
+ * Precedence:
+ * 1. `model.accessMode === 'openrouter-free'` -> OpenRouter 1-Click
+ * 2. `model.accessMode === 'pollinations-byop'` -> Pollinations 1-Click
+ * 3. Highest-priority direct OAuth route (`openrouter` / `pollinations-byop`) sorted by `priority`
+ */
+export function getModelDirectOAuthStart(model: WiresealModel): DirectOAuthRouteInfo | null {
+  const encodedModel = encodeURIComponent(model.id);
+
+  if (model.accessMode === 'openrouter-free') {
+    return buildDirectOAuthRouteInfo('openrouter', encodedModel);
+  }
+  if (model.accessMode === 'pollinations-byop') {
+    return buildDirectOAuthRouteInfo('pollinations-byop', encodedModel);
+  }
+
+  const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
+  for (const route of sortedRoutes) {
+    if (route.provider === 'openrouter' || route.provider === 'pollinations-byop') {
+      return buildDirectOAuthRouteInfo(route.provider, encodedModel);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Friendly free-access summary shown in GetKeyModal & ConnectGuide.
  */
 export function formatModelUnlockHint(model: WiresealModel): {
   readonly headline: string;
@@ -200,35 +254,45 @@ export function formatModelUnlockHint(model: WiresealModel): {
   const primaryProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
   const primaryMeta = PROVIDER_METADATA[primaryProvider];
 
-  if (model.accessMode === 'openrouter-free') {
+  if (model.accessMode === 'pollinations-byop' || primaryProvider === 'pollinations-byop') {
     return {
-      headline: 'Requires 1-Click OpenRouter Free',
+      headline: '1-Click Free via Pollinations',
       detail:
         model.routes.length > 1
-          ? `Connect in 1 click at /keys (zero card) — auto-failover across ${model.routes.length} free routes.`
-          : 'Connect in 1 click at /keys (zero card, 20 RPM / 50–1,000 RPD on your personal quota).',
+          ? `Instant account + wsl_live_ key via Pollinations (zero card), or use a free ${formatProviderName(model.routes[1]!.provider)} key.`
+          : 'Instant account + wsl_live_ key in 1 click (zero card, uses starter & Quest Pollen).',
       isOAuth: true,
-      primaryProvider,
+      primaryProvider: 'pollinations-byop',
     };
   }
 
-  if (model.accessMode === 'pollinations-byop' || primaryProvider === 'pollinations-byop') {
+  if (model.accessMode === 'openrouter-free') {
     return {
-      headline: 'Requires 1-Click Pollinations Free',
+      headline: '1-Click Free via OpenRouter',
       detail:
         model.routes.length > 1
-          ? `Connect 1-Click Pollinations BYOP (zero card) or add a free ${formatProviderName(model.routes[1]!.provider)} key in /keys.`
-          : 'Connect 1-Click Pollinations BYOP at /keys (zero card, uses your starter/Quest Pollen).',
+          ? `Instant account + wsl_live_ key in 1 click (zero card). Auto-failover across ${model.routes.length} free routes.`
+          : 'Instant account + wsl_live_ key in 1 click (zero card, 20 RPM / 50–1,000 RPD).',
       isOAuth: true,
-      primaryProvider,
+      primaryProvider: 'openrouter',
+    };
+  }
+
+  const directOAuth = getModelDirectOAuthStart(model);
+  if (directOAuth) {
+    return {
+      headline: `1-Click Free via ${directOAuth.providerName}`,
+      detail: `Instant account + wsl_live_ key in 1 click (zero card), or add a free ${primaryMeta?.name ?? formatProviderName(primaryProvider)} key in /keys.`,
+      isOAuth: true,
+      primaryProvider: directOAuth.provider,
     };
   }
 
   return {
-    headline: `Requires Free ${primaryMeta?.name ?? formatProviderName(primaryProvider)} Key`,
+    headline: `Free ${primaryMeta?.name ?? formatProviderName(primaryProvider)} Key · Zero Card`,
     detail:
       model.routes.length > 1
-        ? `Zero-card free key at /keys (${model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}) or pass X-Provider-Key.`
+        ? `Add a free key once in /keys (${model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}) or pass X-Provider-Key.`
         : `Add your free ${primaryMeta?.name ?? formatProviderName(primaryProvider)} key once in /keys (AES-256-GCM) or pass X-Provider-Key.`,
     isOAuth: false,
     primaryProvider,

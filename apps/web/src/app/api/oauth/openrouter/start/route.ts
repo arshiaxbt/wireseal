@@ -1,39 +1,53 @@
 import { NextResponse } from 'next/server';
-import { resolveCredentialActor } from '@/lib/credentials-store';
+import {
+  isLocalDemoAllowed,
+  readRuntimeEnvVar,
+  resolveCredentialActor,
+} from '@/lib/credentials-store';
 import {
   buildPkceSetCookieHeader,
   generatePkceMaterial,
   redirectToKeys,
+  sanitizeReturnModel,
   sealPkceStateCookie,
 } from '@/lib/oauth-pkce';
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
-  const actor = await resolveCredentialActor(request.headers, {
-    requestUrl,
-    allowLocalhostOAuthFallback: true,
-  });
+  const [actor, databaseUrl, demoAllowed] = await Promise.all([
+    resolveCredentialActor(request.headers, { requestUrl }),
+    readRuntimeEnvVar('DATABASE_URL'),
+    isLocalDemoAllowed(request.headers, requestUrl),
+  ]);
 
-  if (!actor) {
-    return redirectToKeys(requestUrl, { oauth_error: 'auth_required' });
+  if (!actor && !databaseUrl && !demoAllowed) {
+    return redirectToKeys(requestUrl, { oauth_error: 'session_failed' });
   }
+
+  const isDemo = actor ? actor.isDemo : demoAllowed;
+  const returnModel = sanitizeReturnModel(requestUrl.searchParams.get('model'));
 
   const { codeVerifier, codeChallenge, state } = await generatePkceMaterial();
   const sealedCookie = await sealPkceStateCookie({
     provider: 'openrouter',
-    userId: actor.userId,
-    isDemo: actor.isDemo,
+    userId: actor?.userId ?? null,
+    isDemo,
     state,
     codeVerifier,
+    returnModel,
   });
 
   if (!sealedCookie) {
     return redirectToKeys(requestUrl, { oauth_error: 'vault_unavailable' });
   }
 
-  const callbackUrl = `${requestUrl.origin}/api/oauth/openrouter/callback`;
+  // Embed `state` in BOTH `callback_url` AND top-level query param so CSRF state
+  // survives even if OpenRouter strips unknown top-level query params on `/auth`.
+  const callbackUrl = new URL('/api/oauth/openrouter/callback', requestUrl.origin);
+  callbackUrl.searchParams.set('state', state);
+
   const authUrl = new URL('https://openrouter.ai/auth');
-  authUrl.searchParams.set('callback_url', callbackUrl);
+  authUrl.searchParams.set('callback_url', callbackUrl.toString());
   authUrl.searchParams.set('code_challenge', codeChallenge);
   authUrl.searchParams.set('code_challenge_method', 'S256');
   authUrl.searchParams.set('state', state);

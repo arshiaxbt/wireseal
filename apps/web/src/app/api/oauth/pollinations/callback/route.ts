@@ -1,9 +1,13 @@
-import { resolveCredentialActor, upsertEncryptedCredential } from '@/lib/credentials-store';
+import { isLocalDemoAllowed, resolveCredentialActor } from '@/lib/credentials-store';
 import {
   redirectToKeys,
   resolvePollinationsAppKey,
   verifyPkceStateCookie,
 } from '@/lib/oauth-pkce';
+import {
+  completeOAuthLoginAndProvision,
+  resolvePollinationsIdentity,
+} from '@/lib/oauth-session';
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
@@ -18,35 +22,33 @@ export async function GET(request: Request) {
     );
   }
 
-  const actor = await resolveCredentialActor(request.headers, {
-    requestUrl,
-    allowLocalhostOAuthFallback: true,
-  });
-
-  if (!actor) {
-    return redirectToKeys(
-      requestUrl,
-      { oauth_error: 'auth_required' },
-      { clearPkceCookie: true },
-    );
-  }
+  const [currentActor, demoAllowed] = await Promise.all([
+    resolveCredentialActor(request.headers, { requestUrl }),
+    isLocalDemoAllowed(request.headers, requestUrl),
+  ]);
+  const isDemo = currentActor ? currentActor.isDemo : demoAllowed;
 
   const code = searchParams.get('code')?.trim();
   const receivedState = searchParams.get('state')?.trim() ?? null;
+  const receivedStates = searchParams.getAll('state');
 
   const verified = await verifyPkceStateCookie({
     requestUrl,
     cookieHeader: request.headers.get('cookie'),
     provider: 'pollinations-byop',
-    userId: actor.userId,
-    isDemo: actor.isDemo,
+    currentUserId: currentActor?.userId ?? null,
+    isDemo,
     receivedState,
+    receivedStates,
   });
 
   if (!verified.ok) {
     return redirectToKeys(
       requestUrl,
-      { oauth_error: verified.reason === 'vault_unavailable' ? 'vault_unavailable' : 'state_mismatch' },
+      {
+        oauth_error:
+          verified.reason === 'vault_unavailable' ? 'vault_unavailable' : 'state_mismatch',
+      },
       { clearPkceCookie: true },
     );
   }
@@ -110,25 +112,37 @@ export async function GET(request: Request) {
     );
   }
 
-  const saved = await upsertEncryptedCredential({
-    actor,
+  const provisioned = await completeOAuthLoginAndProvision({
+    requestUrl,
+    requestHeaders: request.headers,
     provider: 'pollinations-byop',
     credentialType: 'oauth-pollinations',
-    secret: accessToken,
+    upstreamSecret: accessToken,
     complianceGate: 'pollinations-quest-balance',
+    cookieUserId: verified.cookieUserId,
+    currentActor,
+    returnModel: verified.returnModel,
+    resolveIdentity: () => resolvePollinationsIdentity(accessToken),
   });
 
-  if (!saved.ok) {
+  if (!provisioned.ok) {
     return redirectToKeys(
       requestUrl,
-      { oauth_error: 'vault_unavailable' },
+      { oauth_error: provisioned.errorCode },
       { clearPkceCookie: true },
     );
   }
 
-  return redirectToKeys(
-    requestUrl,
-    { connected: 'pollinations-byop' },
-    { clearPkceCookie: true },
-  );
+  const redirectParams: Record<string, string> = { connected: 'pollinations-byop' };
+  if (provisioned.autoKeyMinted) {
+    redirectParams.auto_key = '1';
+  }
+  if (verified.returnModel) {
+    redirectParams.model = verified.returnModel;
+  }
+
+  return redirectToKeys(requestUrl, redirectParams, {
+    clearPkceCookie: true,
+    extraSetCookies: provisioned.setCookies,
+  });
 }

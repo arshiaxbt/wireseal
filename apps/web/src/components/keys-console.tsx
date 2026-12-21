@@ -18,7 +18,9 @@ import {
   Plus,
   Radio,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import {
   PROVIDER_LIST,
@@ -67,6 +69,8 @@ export interface KeysConsoleProps {
   readonly isDatabaseConfigured: boolean;
   readonly isGithubOAuthConfigured: boolean;
   readonly isMagicLinkEmailConfigured: boolean;
+  readonly localDemoAllowed?: boolean;
+  readonly initialDemoSignedIn?: boolean;
 }
 
 const CORE_PROVIDER_IDS: readonly UpstreamProviderId[] = [
@@ -110,10 +114,13 @@ const COMPLIANCE_COPY: Partial<
 };
 
 const OAUTH_ERROR_LABELS: Record<string, string> = {
-  auth_required: 'Sign in to Wireseal first before connecting an OAuth provider.',
+  auth_required: 'Session verification expired. Please try 1-click sign-in again.',
+  session_failed: 'Could not start your Wireseal session right now. Please try again.',
   state_mismatch: 'OAuth security state check failed or expired. Please try connecting again.',
   vault_unavailable:
     'Encrypted vault unavailable: WIRESEAL_BYOK_MASTER_KEY must be configured on the server.',
+  account_already_linked:
+    'This provider account is already linked to another Wireseal account. Sign out and sign in with that provider directly, or use a different account.',
   missing_code: 'Provider did not return an authorization code. Please retry.',
   exchange_failed: 'Could not complete server-side OAuth token exchange. Please try again.',
   invalid_token: 'Provider returned an empty credential. Please retry.',
@@ -125,12 +132,14 @@ export function KeysConsole({
   isDatabaseConfigured,
   isGithubOAuthConfigured,
   isMagicLinkEmailConfigured,
+  localDemoAllowed = false,
+  initialDemoSignedIn = false,
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
   const { directory, openProofForModel } = useWireseal();
   const { data: session, isPending: sessionPending } = useSession();
 
-  const [demoSignedIn, setDemoSignedIn] = React.useState(false);
+  const [demoSignedIn, setDemoSignedIn] = React.useState(initialDemoSignedIn);
   const [email, setEmail] = React.useState('');
   const [magicLinkSent, setMagicLinkSent] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
@@ -141,7 +150,10 @@ export function KeysConsole({
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
   const [minting, setMinting] = React.useState(false);
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
+  const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
+  const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
+  const revealRequestedRef = React.useRef(false);
 
   // Live first-request ping indicator
   const [pinging, setPinging] = React.useState(false);
@@ -166,9 +178,16 @@ export function KeysConsole({
   const cancelledParam = searchParams.get('oauth_cancelled')?.trim() ?? null;
   const oauthErrorParam = searchParams.get('oauth_error')?.trim() ?? null;
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
+  const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
+  const modelParam = searchParams.get('model')?.trim() ?? null;
 
   const isAuthenticated = Boolean(session?.user) || demoSignedIn;
   const apiBase = getPublicApiBaseUrl();
+  const modelQuerySuffix = modelParam ? `?model=${encodeURIComponent(modelParam)}` : '';
+  const connectGuideHref =
+    autoMintedModel || modelParam
+      ? `/connect?model=${encodeURIComponent(autoMintedModel || modelParam || '')}`
+      : '/connect';
 
   // Model counts per provider dynamically calculated from all 36 verified models
   const modelCountsByProvider = React.useMemo(() => {
@@ -217,16 +236,47 @@ export function KeysConsole({
 
   // Auto-enter local preview session if returning from localhost OAuth callback in dev mode
   React.useEffect(() => {
-    if (!isDatabaseConfigured && !session?.user && connectedParam) {
+    if (localDemoAllowed && !session?.user && connectedParam) {
       setDemoSignedIn(true);
     }
-  }, [connectedParam, isDatabaseConfigured, session?.user]);
+  }, [connectedParam, localDemoAllowed, session?.user]);
+
+  // Consume one-time AES-256-GCM reveal cookie once when arriving with `?auto_key=1`
+  React.useEffect(() => {
+    if (!isAuthenticated || autoKeyParam !== '1' || revealRequestedRef.current) return;
+    revealRequestedRef.current = true;
+
+    void fetch('/api/keys/consume-reveal', {
+      method: 'POST',
+      headers: authHeaders(),
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          key?: string | null;
+          model?: string | null;
+        };
+        if (data.key) {
+          setRevealedKey(data.key);
+          setAutoMintedBanner(true);
+          if (data.model) {
+            setAutoMintedModel(data.model);
+          }
+          void loadConsoleData();
+        }
+      })
+      .catch(() => {
+        // Ignore silent reveal errors
+      });
+  }, [authHeaders, autoKeyParam, isAuthenticated, loadConsoleData]);
 
   async function handleGithubSignIn() {
     setAuthError(null);
     if (!isGithubOAuthConfigured) {
       setAuthError(
-        'GitHub OAuth credentials are not configured in this environment. Use Local Preview Session below.',
+        localDemoAllowed
+          ? 'GitHub OAuth credentials are not configured in this environment. Use Local Preview Session below.'
+          : 'GitHub OAuth credentials are not configured in this environment.',
       );
       return;
     }
@@ -245,7 +295,9 @@ export function KeysConsole({
     setAuthError(null);
     if (!isDatabaseConfigured) {
       setAuthError(
-        'DATABASE_URL is not configured in this environment. Use Local Preview Session below.',
+        localDemoAllowed
+          ? 'DATABASE_URL is not configured in this environment. Use Local Preview Session below.'
+          : 'Email sign-in is unavailable because DATABASE_URL is not configured in this environment.',
       );
       return;
     }
@@ -288,6 +340,7 @@ export function KeysConsole({
           plaintextKey: string;
           createdAt: string;
         };
+        setAutoMintedBanner(false);
         setRevealedKey(created.plaintextKey);
         setKeys((prev) => [
           {
@@ -494,8 +547,16 @@ export function KeysConsole({
                 type="button"
                 onClick={async () => {
                   if (session?.user) await signOut();
+                  if (demoSignedIn) {
+                    await fetch('/api/keys', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'demo_signout' }),
+                    }).catch(() => {});
+                  }
                   setDemoSignedIn(false);
                   setRevealedKey(null);
+                  setAutoMintedBanner(false);
                 }}
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
               >
@@ -538,32 +599,57 @@ export function KeysConsole({
         </div>
       )}
 
-      {/* Sign-In Gate */}
+      {/* Sign-In Gate: 1-Click OAuth IS Login First, Email/GitHub Below */}
       {!sessionPending && !isAuthenticated && (
-        <section className="mx-auto max-w-md space-y-5 rounded-2xl border border-border bg-surface p-6 backdrop-blur-xl">
-          <div className="flex items-center justify-between gap-2">
+        <section className="mx-auto max-w-lg space-y-5 rounded-2xl border border-border bg-surface p-6 backdrop-blur-xl">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-foreground">Sign in to mint keys</h2>
+              <h2 className="text-sm font-semibold text-foreground">Instant Free API Key</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                No card or phone number ever requested.
+                1 click = instant account + live <code className="text-foreground">wsl_live_</code>{' '}
+                API key · Zero Card.
               </p>
             </div>
-            <Badge variant="verified">Zero-KYC</Badge>
+            <Badge variant="verified">1-Click · $0</Badge>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleGithubSignIn()}
-            disabled={authBusy}
-            className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
-          >
-            <Github className="size-4" />
-            Continue with GitHub
-          </button>
+          <div className="space-y-2.5">
+            <a
+              href={`/api/oauth/pollinations/start${modelQuerySuffix}`}
+              className="flex w-full items-center justify-between gap-3 rounded-xl bg-primary px-4 py-3 text-start text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Zap className="size-3.5 shrink-0" />
+                  <span>Continue Free with Pollinations</span>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] opacity-80">
+                  GPT-6.2, Grok 4.7, DeepSeek, Kimi
+                </p>
+              </div>
+              <ArrowRight className="size-4 shrink-0" />
+            </a>
+
+            <a
+              href={`/api/oauth/openrouter/start${modelQuerySuffix}`}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border-strong bg-inset px-4 py-3 text-start text-foreground hover:bg-surface-hover instrument-press"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Sparkles className="size-3.5 shrink-0 text-verified" />
+                  <span>Continue Free with OpenRouter</span>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  GLM-5.3, Nemotron 550B, Gemma 4
+                </p>
+              </div>
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+            </a>
+          </div>
 
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
             <span className="h-px flex-1 bg-border" />
-            <span>or email magic link</span>
+            <span>or sign in with email or GitHub</span>
             <span className="h-px flex-1 bg-border" />
           </div>
 
@@ -573,7 +659,7 @@ export function KeysConsole({
               minutes.
             </div>
           ) : (
-            <form onSubmit={handleMagicLinkSubmit} className="space-y-2.5">
+            <form onSubmit={handleMagicLinkSubmit} className="space-y-2">
               <input
                 type="email"
                 required
@@ -583,14 +669,25 @@ export function KeysConsole({
                 placeholder="you@domain.dev"
                 className="h-10 w-full rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
               />
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
-              >
-                <Mail className="size-3.5" />
-                Send Magic Link {isMagicLinkEmailConfigured ? '' : '(Preview)'}
-              </button>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                >
+                  <Mail className="size-3.5" />
+                  Email Magic Link {isMagicLinkEmailConfigured ? '' : '(Preview)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGithubSignIn()}
+                  disabled={authBusy}
+                  className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                >
+                  <Github className="size-3.5" />
+                  Continue with GitHub
+                </button>
+              </div>
             </form>
           )}
 
@@ -600,7 +697,7 @@ export function KeysConsole({
             </div>
           )}
 
-          {!isDatabaseConfigured && (
+          {localDemoAllowed && (
             <div className="space-y-2 border-t border-border pt-4">
               <p className="text-[11px] text-muted-foreground">
                 Local preview mode active (<code className="text-foreground">DATABASE_URL</code>{' '}
@@ -622,6 +719,56 @@ export function KeysConsole({
       {/* Authenticated Console */}
       {isAuthenticated && (
         <div className="space-y-6">
+          {/* Brand-New Auto-Minted Live API Key Banner (Single-Use Reveal) */}
+          {autoMintedBanner && revealedKey && (
+            <section className="space-y-3 rounded-2xl border border-verified-border bg-verified-bg p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-verified">
+                  <Sparkles className="size-4 shrink-0" />
+                  <span>Your live Wireseal API key is ready</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoMintedBanner(false);
+                    setRevealedKey(null);
+                  }}
+                  className="cursor-pointer text-[11px] text-verified underline underline-offset-4 opacity-80 hover:opacity-100"
+                >
+                  Dismiss
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-solid px-3 py-2.5">
+                <code
+                  dir="ltr"
+                  className="min-w-0 flex-1 truncate font-mono text-xs text-foreground select-all"
+                >
+                  {revealedKey}
+                </code>
+                <CopyButton
+                  value={revealedKey}
+                  label="Copy Key"
+                  copiedLabel="Copied"
+                  className="shrink-0 border-transparent bg-primary text-primary-foreground hover:opacity-90"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-muted-foreground">
+                  Shown once. Stored as SHA-256 hash only. Base URL:{' '}
+                  <code className="text-foreground">{apiBase}/v1</code>
+                </span>
+                <Link
+                  href={connectGuideHref}
+                  className="inline-flex items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+                >
+                  Open Python, Cursor &amp; Claude Guide
+                  <ArrowRight className="size-3" />
+                </Link>
+              </div>
+            </section>
+          )}
           {/* 1. Mint & Gateway Status */}
           <div className="grid gap-4 lg:grid-cols-5">
             <form
@@ -651,7 +798,7 @@ export function KeysConsole({
                 </button>
               </div>
 
-              {revealedKey && (
+              {revealedKey && !autoMintedBanner && (
                 <div className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3">
                   <div className="flex items-center justify-between text-[11px] font-medium text-verified">
                     <span>Copy once · stored as SHA-256 hash only</span>
@@ -823,7 +970,7 @@ export function KeysConsole({
                   1-Click OAuth 2.1 PKCE (Zero Card · Server-Side Encrypted State)
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Connect in one click — unlocks 20+ flagship free models on your personal quota
+                  Connect in one click to unlock 20+ flagship free models on your personal quota
                   with zero browser token exposure.
                 </p>
               </div>

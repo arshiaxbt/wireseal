@@ -6,6 +6,7 @@ import {
   constantTimeEqual,
   decryptSecret,
   encryptSecret,
+  resolveModelOrAlias,
   utf8ToBytes,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
@@ -22,9 +23,10 @@ export interface PkceMaterial {
 interface SealedPkceCookiePayload {
   readonly v: 1;
   readonly provider: OAuthPkceProvider;
-  readonly userId: string;
+  readonly userId: string | null;
   readonly state: string;
   readonly codeVerifier: string;
+  readonly returnModel: string | null;
   readonly exp: number;
 }
 
@@ -32,6 +34,29 @@ const PKCE_COOKIE_TTL_SECONDS = 600;
 const PKCE_COOKIE_TTL_MS = PKCE_COOKIE_TTL_SECONDS * 1000;
 const HOST_COOKIE_NAME = '__Host-wireseal_oauth_pkce';
 const LOCAL_COOKIE_NAME = 'wireseal_oauth_pkce';
+const SAFE_MODEL_SLUG_RE = /^[a-zA-Z0-9._:/-]{1,160}$/;
+
+/**
+ * Validates and sanitizes an optional `?model=<modelId>` query parameter.
+ * Prefers exact catalog/alias resolution via `resolveModelOrAlias`, with a strict
+ * 160-character safe-slug fallback for dynamically synced model IDs.
+ */
+export function sanitizeReturnModel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 160) return null;
+
+  const resolved = resolveModelOrAlias(trimmed);
+  if (resolved) {
+    return resolved.requestedId;
+  }
+
+  if (SAFE_MODEL_SLUG_RE.test(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
+}
 
 /**
  * Generates fresh CSPRNG PKCE verifier (43 chars), S256 challenge, and CSRF state nonce (32 chars).
@@ -88,7 +113,7 @@ export function buildPkceClearCookieHeader(requestUrl: URL): string {
   return parts.join('; ');
 }
 
-function readCookieFromHeader(cookieHeader: string | null, name: string): string | null {
+export function readCookieFromHeader(cookieHeader: string | null, name: string): string | null {
   if (!cookieHeader) return null;
   const pairs = cookieHeader.split(';');
   for (const rawPair of pairs) {
@@ -104,13 +129,15 @@ function readCookieFromHeader(cookieHeader: string | null, name: string): string
 
 /**
  * Encrypts the single-use PKCE state + codeVerifier payload with AES-256-GCM bound to AAD `oauth-pkce:<provider>`.
+ * Supports both authenticated account-linking (`userId: string`) and unauthenticated 1-click OAuth login (`userId: null`).
  */
 export async function sealPkceStateCookie(input: {
   readonly provider: OAuthPkceProvider;
-  readonly userId: string;
+  readonly userId: string | null;
   readonly isDemo: boolean;
   readonly state: string;
   readonly codeVerifier: string;
+  readonly returnModel?: string | null;
 }): Promise<string | null> {
   const masterKey = await getVaultMasterKey(input.isDemo);
   if (!masterKey) return null;
@@ -121,6 +148,7 @@ export async function sealPkceStateCookie(input: {
     userId: input.userId,
     state: input.state,
     codeVerifier: input.codeVerifier,
+    returnModel: sanitizeReturnModel(input.returnModel),
     exp: Date.now() + PKCE_COOKIE_TTL_MS,
   };
 
@@ -134,21 +162,43 @@ export async function sealPkceStateCookie(input: {
 }
 
 export type VerifyPkceCookieResult =
-  | { readonly ok: true; readonly codeVerifier: string }
-  | { readonly ok: false; readonly reason: 'missing_cookie' | 'vault_unavailable' | 'state_mismatch' | 'expired' };
+  | {
+      readonly ok: true;
+      readonly codeVerifier: string;
+      readonly cookieUserId: string | null;
+      readonly returnModel: string | null;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: 'missing_cookie' | 'vault_unavailable' | 'state_mismatch' | 'expired';
+    };
 
 /**
  * Decrypts and verifies the single-use PKCE state cookie with constant-time CSRF state comparison.
+ * - If `cookie.userId` is non-null, requires `currentUserId === cookie.userId` (no cross-account CSRF).
+ * - If multiple `state` parameters arrive (e.g. callback_url + top-level query param), every non-empty
+ *   value must match in constant time.
  */
 export async function verifyPkceStateCookie(input: {
   readonly requestUrl: URL;
   readonly cookieHeader: string | null;
   readonly provider: OAuthPkceProvider;
-  readonly userId: string;
+  readonly currentUserId: string | null;
   readonly isDemo: boolean;
   readonly receivedState: string | null;
+  readonly receivedStates?: readonly string[];
 }): Promise<VerifyPkceCookieResult> {
-  if (!input.receivedState) {
+  const candidateStates = (
+    input.receivedStates && input.receivedStates.length > 0
+      ? input.receivedStates
+      : input.receivedState
+        ? [input.receivedState]
+        : []
+  )
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  if (candidateStates.length === 0) {
     return { ok: false, reason: 'state_mismatch' };
   }
 
@@ -173,10 +223,12 @@ export async function verifyPkceStateCookie(input: {
     );
     const parsed = JSON.parse(plaintext) as Partial<SealedPkceCookiePayload>;
 
+    const cookieUserId =
+      parsed.userId === null || typeof parsed.userId === 'string' ? parsed.userId : undefined;
     if (
       parsed.v !== 1 ||
       parsed.provider !== input.provider ||
-      parsed.userId !== input.userId ||
+      cookieUserId === undefined ||
       typeof parsed.state !== 'string' ||
       typeof parsed.codeVerifier !== 'string' ||
       typeof parsed.exp !== 'number'
@@ -188,13 +240,29 @@ export async function verifyPkceStateCookie(input: {
       return { ok: false, reason: 'expired' };
     }
 
-    const expectedBytes = utf8ToBytes(parsed.state);
-    const receivedBytes = utf8ToBytes(input.receivedState);
-    if (!constantTimeEqual(expectedBytes, receivedBytes)) {
+    // Require exact session continuity between /start and /callback:
+    // - If signed in at /start, callback must belong to the same user.
+    // - If signed out at /start (cookieUserId === null) and the user signed in mid-flow
+    //   in another tab (currentUserId !== null), reject instead of overwriting their session.
+    if (cookieUserId !== input.currentUserId) {
       return { ok: false, reason: 'state_mismatch' };
     }
 
-    return { ok: true, codeVerifier: parsed.codeVerifier };
+    const expectedBytes = utf8ToBytes(parsed.state);
+    for (const candidate of candidateStates) {
+      if (!constantTimeEqual(expectedBytes, utf8ToBytes(candidate))) {
+        return { ok: false, reason: 'state_mismatch' };
+      }
+    }
+
+    return {
+      ok: true,
+      codeVerifier: parsed.codeVerifier,
+      cookieUserId,
+      returnModel: sanitizeReturnModel(
+        typeof parsed.returnModel === 'string' ? parsed.returnModel : null,
+      ),
+    };
   } catch {
     return { ok: false, reason: 'state_mismatch' };
   }
@@ -218,12 +286,16 @@ export async function resolvePollinationsAppKey(): Promise<string | undefined> {
 }
 
 /**
- * Builds a canonical 303 redirect to `/keys` with query parameters and optional single-use cookie expiration.
+ * Builds a canonical 303 redirect to `/keys` with query parameters, optional single-use
+ * PKCE cookie expiration, and optional extra Set-Cookie headers (session + one-time key reveal).
  */
 export function redirectToKeys(
   requestUrl: URL,
   params: Record<string, string>,
-  options?: { readonly clearPkceCookie?: boolean },
+  options?: {
+    readonly clearPkceCookie?: boolean;
+    readonly extraSetCookies?: readonly string[];
+  },
 ): NextResponse {
   const target = new URL('/keys', requestUrl.origin);
   for (const [k, v] of Object.entries(params)) {
@@ -233,6 +305,11 @@ export function redirectToKeys(
   response.headers.set('Cache-Control', 'no-store');
   if (options?.clearPkceCookie) {
     response.headers.append('Set-Cookie', buildPkceClearCookieHeader(requestUrl));
+  }
+  if (options?.extraSetCookies) {
+    for (const cookieHeader of options.extraSetCookies) {
+      response.headers.append('Set-Cookie', cookieHeader);
+    }
   }
   return response;
 }

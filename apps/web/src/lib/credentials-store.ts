@@ -7,7 +7,10 @@ import {
 } from '@wireseal/shared';
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
-import { auth, isDatabaseConfigured } from './auth';
+import { getAuth } from './auth';
+import { readRuntimeEnvVar } from './runtime-env';
+
+export { readRuntimeEnvVar };
 
 export type StoredCredentialType = 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
 
@@ -26,8 +29,22 @@ export interface CredentialActor {
   readonly isDemo: boolean;
 }
 
+export interface MaskedApiKeyRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly start: string;
+  readonly prefix: string;
+  readonly createdAt: string;
+  readonly lastRequest: string | null;
+  readonly requestCount: number;
+  readonly kvPurged?: boolean;
+}
+
+export const DEMO_SESSION_COOKIE_NAME = 'wireseal_demo_session';
+
 declare global {
   var __wiresealDemoCredentials: Map<string, StoredCredentialSummary[]> | undefined;
+  var __wiresealDemoKeys: Map<string, MaskedApiKeyRecord[]> | undefined;
   var __wiresealFallbackMasterKey: Promise<string> | undefined;
 }
 
@@ -38,35 +55,136 @@ export function getDemoCredsStore(): Map<string, StoredCredentialSummary[]> {
   return globalThis.__wiresealDemoCredentials;
 }
 
-/**
- * Reads an env var from `process.env` with fallback to Cloudflare Workers runtime `env`
- * via `@opennextjs/cloudflare` so OpenNext Worker secrets resolve reliably.
- */
-export async function readRuntimeEnvVar(name: string): Promise<string | undefined> {
-  const fromProcess = process.env[name]?.trim();
-  if (fromProcess) return fromProcess;
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    const { env } = cf.getCloudflareContext();
-    const val = (env as Record<string, unknown> | undefined)?.[name];
-    if (typeof val === 'string' && val.trim().length > 0) {
-      return val.trim();
-    }
-  } catch {
-    // Non-Cloudflare runtime (Next.js dev/start/build)
+export function getDemoKeysStore(): Map<string, MaskedApiKeyRecord[]> {
+  if (!globalThis.__wiresealDemoKeys) {
+    globalThis.__wiresealDemoKeys = new Map();
   }
-  return undefined;
+  return globalThis.__wiresealDemoKeys;
+}
+
+function readCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const rawPair of cookieHeader.split(';')) {
+    const idx = rawPair.indexOf('=');
+    if (idx <= 0) continue;
+    const key = rawPair.slice(0, idx).trim();
+    if (key === name) {
+      return rawPair.slice(idx + 1).trim();
+    }
+  }
+  return null;
+}
+
+function extractHostnamesFromHeader(rawHost: string | null | undefined): string[] {
+  if (!rawHost) return [];
+  const parts = rawHost
+    .split(',')
+    .map((segment) => segment.trim().toLowerCase())
+    .filter((segment) => segment.length > 0);
+  const hosts: string[] = [];
+  for (const part of parts) {
+    if (/\s/.test(part)) {
+      hosts.push('invalid');
+      continue;
+    }
+    const withoutPort = part.startsWith('[')
+      ? part.slice(0, part.indexOf(']') + 1)
+      : (part.split(':')[0] ?? '');
+    hosts.push(withoutPort || 'invalid');
+  }
+  return hosts;
+}
+
+function inferRequestUrlFromHeaders(reqHeaders?: Headers | null): URL | undefined {
+  if (!reqHeaders) return undefined;
+  const rawHost =
+    reqHeaders.get('x-forwarded-host')?.split(',')[0]?.trim() ||
+    reqHeaders.get('host')?.trim();
+  if (!rawHost) return undefined;
+  const forwardedProto = reqHeaders
+    .get('x-forwarded-proto')
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  const hostNoPort = extractHostnamesFromHeader(rawHost)[0] ?? null;
+  const proto =
+    forwardedProto === 'http' || forwardedProto === 'https'
+      ? forwardedProto
+      : hostNoPort === 'localhost' || hostNoPort === '127.0.0.1'
+        ? 'http'
+        : 'https';
+  try {
+    return new URL(`${proto}://${rawHost}`);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Strictly guards local demo session issuance and acceptance.
+ * Returns `true` ONLY when:
+ * - `DATABASE_URL` is unset
+ * - Runtime `ENVIRONMENT` / `VERCEL_ENV` is NOT `production`, `staging`, or `preview`
+ * - Hostname (across `requestUrl`, `Host`, and `X-Forwarded-Host`) is strictly `localhost` or `127.0.0.1`
+ */
+export async function isLocalDemoAllowed(
+  reqHeaders?: Headers | null,
+  requestUrl?: URL | null,
+): Promise<boolean> {
+  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+  if (databaseUrl) return false;
+
+  const [runtimeEnv, vercelEnv] = await Promise.all([
+    readRuntimeEnvVar('ENVIRONMENT'),
+    readRuntimeEnvVar('VERCEL_ENV'),
+  ]);
+  const normalizedRuntimeEnv = runtimeEnv?.toLowerCase();
+  const normalizedVercelEnv = vercelEnv?.toLowerCase();
+  if (
+    normalizedRuntimeEnv === 'production' ||
+    normalizedRuntimeEnv === 'staging' ||
+    normalizedVercelEnv === 'production' ||
+    normalizedVercelEnv === 'preview'
+  ) {
+    return false;
+  }
+
+  const hostCandidates: string[] = [];
+  if (requestUrl?.hostname) {
+    hostCandidates.push(requestUrl.hostname.toLowerCase());
+  }
+  hostCandidates.push(...extractHostnamesFromHeader(reqHeaders?.get('host')));
+  hostCandidates.push(...extractHostnamesFromHeader(reqHeaders?.get('x-forwarded-host')));
+
+  if (hostCandidates.length === 0) return false;
+  return hostCandidates.every((host) => host === 'localhost' || host === '127.0.0.1');
 }
 
 /**
  * Resolves the 32-byte AES-256-GCM vault/PKCE master key.
- * Fails closed (`null`) if persisting to a real Neon Postgres DB without `WIRESEAL_BYOK_MASTER_KEY`.
+ * Fails closed (`null`) if persisting to a real Neon Postgres DB or running in production/staging
+ * without `WIRESEAL_BYOK_MASTER_KEY`.
  */
 export async function getVaultMasterKey(isDemo: boolean): Promise<string | null> {
   const configured = await readRuntimeEnvVar('WIRESEAL_BYOK_MASTER_KEY');
   if (configured) return configured;
-  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
-  if (!isDemo && Boolean(databaseUrl)) {
+  if (!isDemo) {
+    return null;
+  }
+  const [databaseUrl, runtimeEnv, vercelEnv] = await Promise.all([
+    readRuntimeEnvVar('DATABASE_URL'),
+    readRuntimeEnvVar('ENVIRONMENT'),
+    readRuntimeEnvVar('VERCEL_ENV'),
+  ]);
+  const normalizedRuntimeEnv = runtimeEnv?.toLowerCase();
+  const normalizedVercelEnv = vercelEnv?.toLowerCase();
+  if (
+    databaseUrl ||
+    normalizedRuntimeEnv === 'production' ||
+    normalizedRuntimeEnv === 'staging' ||
+    normalizedVercelEnv === 'production' ||
+    normalizedVercelEnv === 'preview'
+  ) {
     return null;
   }
   if (!globalThis.__wiresealFallbackMasterKey) {
@@ -77,16 +195,19 @@ export async function getVaultMasterKey(isDemo: boolean): Promise<string | null>
 
 /**
  * Resolves the authenticated Wireseal user session.
- * Local demo fallback is ONLY permitted when `!isDatabaseConfigured`:
- * - On API requests: via `x-wireseal-demo-session: 1` header.
- * - On browser OAuth redirects (`allowLocalhostOAuthFallback: true`): ONLY when `origin.hostname === 'localhost'`.
+ * Local demo fallback is ONLY permitted when `isLocalDemoAllowed(reqHeaders, requestUrl)` is `true`:
+ * - Via `x-wireseal-demo-session: 1` header or `wireseal_demo_session=1` HttpOnly cookie.
+ * - On explicit localhost fallback (`allowLocalhostOAuthFallback: true`) only when requested.
  */
 export async function resolveCredentialActor(
   reqHeaders: Headers,
   options?: { readonly requestUrl?: URL; readonly allowLocalhostOAuthFallback?: boolean },
 ): Promise<CredentialActor | null> {
+  const effectiveRequestUrl = options?.requestUrl ?? inferRequestUrlFromHeaders(reqHeaders);
+
   try {
-    const session = await auth.api.getSession({ headers: reqHeaders });
+    const authInstance = await getAuth(effectiveRequestUrl);
+    const session = await authInstance.api.getSession({ headers: reqHeaders });
     if (session?.user?.id) {
       return { userId: session.user.id, isDemo: false };
     }
@@ -94,15 +215,14 @@ export async function resolveCredentialActor(
     // Fall through cleanly
   }
 
-  if (!isDatabaseConfigured) {
-    if (reqHeaders.get('x-wireseal-demo-session') === '1') {
+  if (await isLocalDemoAllowed(reqHeaders, options?.requestUrl)) {
+    if (
+      reqHeaders.get('x-wireseal-demo-session') === '1' ||
+      readCookieValue(reqHeaders.get('cookie'), DEMO_SESSION_COOKIE_NAME) === '1'
+    ) {
       return { userId: 'demo-user-local', isDemo: true };
     }
-    if (
-      options?.allowLocalhostOAuthFallback &&
-      options.requestUrl &&
-      (options.requestUrl.hostname === 'localhost' || options.requestUrl.hostname === '127.0.0.1')
-    ) {
+    if (options?.allowLocalhostOAuthFallback) {
       return { userId: 'demo-user-local', isDemo: true };
     }
   }
@@ -120,7 +240,10 @@ export async function listUserCredentials(
   actor: CredentialActor,
 ): Promise<StoredCredentialSummary[]> {
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
-  if (!actor.isDemo && databaseUrl) {
+  if (!actor.isDemo) {
+    if (!databaseUrl) {
+      return [];
+    }
     const db = createNeonHttpDb(databaseUrl);
     const rows = await db
       .select({
@@ -189,7 +312,14 @@ export async function upsertEncryptedCredential(
   const id = `cred_${bytesToBase64Url(randomIdBytes)}`;
 
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
-  if (!input.actor.isDemo && databaseUrl) {
+  if (!input.actor.isDemo) {
+    if (!databaseUrl) {
+      return {
+        ok: false,
+        status: 503,
+        error: 'Encrypted BYOK vault is unavailable: DATABASE_URL is not configured.',
+      };
+    }
     const db = createNeonHttpDb(databaseUrl);
     await db
       .insert(userProviderCredentials)
@@ -256,7 +386,10 @@ export async function deleteUserCredential(
   provider: string,
 ): Promise<void> {
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
-  if (!actor.isDemo && databaseUrl) {
+  if (!actor.isDemo) {
+    if (!databaseUrl) {
+      return;
+    }
     const db = createNeonHttpDb(databaseUrl);
     await db
       .delete(userProviderCredentials)

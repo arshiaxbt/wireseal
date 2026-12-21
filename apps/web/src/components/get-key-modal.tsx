@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { ArrowRight, KeyRound, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { ArrowRight, KeyRound, Loader2, Plus, Sparkles, X, Zap } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
@@ -10,6 +10,8 @@ import { CopyButton } from './copy-button';
 import {
   formatContextLength,
   formatModelUnlockHint,
+  formatProviderName,
+  getModelDirectOAuthStart,
   getPublicApiBaseUrl,
 } from '@/lib/utils';
 
@@ -71,6 +73,9 @@ export function GetKeyModal() {
   const ctxLabel = formatContextLength(model.contextLength);
   const latencyDisplay = `${snapshot.trustScore.total}/100`;
   const unlockHint = formatModelUnlockHint(model);
+  const directOAuth = getModelDirectOAuthStart(model);
+  const primaryProviderName = formatProviderName(unlockHint.primaryProvider);
+  const providerSetupHref = `/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}&model=${encodeURIComponent(model.id)}`;
 
   async function handleInstantMint() {
     setCreating(true);
@@ -157,7 +162,11 @@ export function GetKeyModal() {
                   disabled={creating}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                 >
-                  {creating ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}
+                  {creating ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <Plus className="size-3" />
+                  )}
                   {mintedKey ? 'Mint Another' : 'Create Key'}
                 </button>
               )}
@@ -206,22 +215,65 @@ export function GetKeyModal() {
                   Manage Vault
                 </Link>
               </div>
-            ) : (
-              <div className="mt-2 flex flex-col gap-2.5">
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  Sign in with Email Magic Link or GitHub to mint your{' '}
-                  <code className="text-foreground">wsl_live_</code> key and unlock zero-card free
-                  providers.
-                </p>
-                <Link
-                  href="/keys"
-                  onClick={closeKeyModal}
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            ) : directOAuth ? (
+              <div className="mt-2 flex flex-col gap-2">
+                <a
+                  href={directOAuth.startPath}
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                 >
-                  <KeyRound className="size-3.5" />
-                  Get Free API Key
-                  <ArrowRight className="size-3.5" />
-                </Link>
+                  <Zap className="size-3.5 shrink-0" />
+                  <span className="truncate">{directOAuth.ctaLabel} →</span>
+                </a>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  1 click signs you in, connects {directOAuth.providerName}, and mints your{' '}
+                  <code className="text-foreground">wsl_live_</code> key. Zero card.
+                </p>
+                <div className="text-[11px] text-muted-foreground">
+                  Already have an account?{' '}
+                  <Link
+                    href="/keys"
+                    onClick={closeKeyModal}
+                    className="font-medium text-foreground underline underline-offset-4 hover:opacity-85"
+                  >
+                    Sign in with Email
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2 flex flex-col gap-2">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  <strong className="font-medium text-foreground">
+                    Free {primaryProviderName} key · Zero Card.
+                  </strong>{' '}
+                  Start instantly with OpenRouter or save your free {primaryProviderName} key once
+                  in /keys.
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <Link
+                    href={providerSetupHref}
+                    onClick={closeKeyModal}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  >
+                    <KeyRound className="size-3.5 shrink-0" />
+                    Open Provider Setup →
+                  </Link>
+                  <a
+                    href={`/api/oauth/openrouter/start?model=${encodeURIComponent(model.id)}`}
+                    className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-border-strong bg-surface px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                  >
+                    Continue Free via OpenRouter
+                  </a>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  Already have an account?{' '}
+                  <Link
+                    href="/keys"
+                    onClick={closeKeyModal}
+                    className="font-medium text-foreground underline underline-offset-4 hover:opacity-85"
+                  >
+                    Sign in with Email
+                  </Link>
+                </div>
               </div>
             )}
 
@@ -254,7 +306,7 @@ export function GetKeyModal() {
             <CopyButton value={baseUrl} label="Copy" copiedLabel="Copied" className="shrink-0" />
           </div>
 
-          {/* Clear 1-Click Provider Unlock Hint linking directly to /keys */}
+          {/* Friendly Free Access Summary */}
           <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
@@ -265,13 +317,23 @@ export function GetKeyModal() {
                 {unlockHint.detail}
               </p>
             </div>
-            <Link
-              href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
-              onClick={closeKeyModal}
-              className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-            >
-              Connect →
-            </Link>
+            {directOAuth ? (
+              <a
+                href={directOAuth.startPath}
+                className="mt-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+              >
+                1-Click
+                <ArrowRight className="size-3" />
+              </a>
+            ) : (
+              <Link
+                href={providerSetupHref}
+                onClick={closeKeyModal}
+                className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+              >
+                Setup →
+              </Link>
+            )}
           </div>
         </div>
 

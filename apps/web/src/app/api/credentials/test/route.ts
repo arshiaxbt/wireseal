@@ -280,8 +280,9 @@ async function probeProviderCredential(
 }
 
 export async function POST(request: Request) {
+  const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders);
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }

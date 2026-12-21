@@ -2,48 +2,19 @@ import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
 import { bytesToBase64Url, generateReceiptId, sha256Hex } from '@wireseal/shared';
-import { auth, isDatabaseConfigured } from '@/lib/auth';
 import { createSignedReceipt } from '@/lib/demo-crypto';
+import {
+  getDemoKeysStore,
+  isLocalDemoAllowed,
+  readRuntimeEnvVar,
+  resolveCredentialActor,
+  type MaskedApiKeyRecord,
+} from '@/lib/credentials-store';
+import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
 import { createNeonHttpDb, apikey } from '@wireseal/db';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 
-export interface MaskedApiKeyRecord {
-  readonly id: string;
-  readonly name: string;
-  readonly start: string;
-  readonly prefix: string;
-  readonly createdAt: string;
-  readonly lastRequest: string | null;
-  readonly requestCount: number;
-  readonly kvPurged?: boolean;
-}
-
-declare global {
-  var __wiresealDemoKeys: Map<string, MaskedApiKeyRecord[]> | undefined;
-}
-
-function getDemoKeysStore(): Map<string, MaskedApiKeyRecord[]> {
-  if (!globalThis.__wiresealDemoKeys) {
-    globalThis.__wiresealDemoKeys = new Map();
-  }
-  return globalThis.__wiresealDemoKeys;
-}
-
-async function resolveSessionUserId(reqHeaders: Headers): Promise<{ userId: string; isDemo: boolean } | null> {
-  try {
-    const session = await auth.api.getSession({ headers: reqHeaders });
-    if (session?.user?.id) {
-      return { userId: session.user.id, isDemo: false };
-    }
-  } catch {
-    // Fall through to demo header check if database is not configured
-  }
-
-  if (!isDatabaseConfigured && reqHeaders.get('x-wireseal-demo-session') === '1') {
-    return { userId: 'demo-user-local', isDemo: true };
-  }
-  return null;
-}
+export type { MaskedApiKeyRecord };
 
 async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
   try {
@@ -66,7 +37,7 @@ async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
 }
 
 const CreateKeySchema = z.object({
-  action: z.enum(['create', 'ping']).default('create'),
+  action: z.enum(['create', 'ping', 'demo_signout']).default('create'),
   name: z.string().min(1).max(64).default('Default Key'),
   keyId: z.string().optional(),
 });
@@ -75,15 +46,20 @@ const DeleteKeySchema = z.object({
   id: z.string().min(1),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
+  const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveSessionUserId(reqHeaders);
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  if (!actor.isDemo && process.env.DATABASE_URL?.trim()) {
-    const db = createNeonHttpDb(process.env.DATABASE_URL.trim());
+  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+  if (!actor.isDemo) {
+    if (!databaseUrl) {
+      return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
+    }
+    const db = createNeonHttpDb(databaseUrl);
     const rows = await db
       .select({
         id: apikey.id,
@@ -116,12 +92,6 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const reqHeaders = await headers();
-  const actor = await resolveSessionUserId(reqHeaders);
-  if (!actor) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
-  }
-
   let body: unknown;
   try {
     body = await request.json();
@@ -132,6 +102,27 @@ export async function POST(request: Request) {
   const parsed = CreateKeySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid API key request.' }, { status: 400 });
+  }
+
+  const requestUrl = new URL(request.url);
+  const reqHeaders = await headers();
+  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+
+  // Clear local demo session cookie cleanly when signing out in local preview mode
+  if (parsed.data.action === 'demo_signout') {
+    const response = NextResponse.json(
+      { signedOut: true },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+    if (await isLocalDemoAllowed(reqHeaders, requestUrl)) {
+      response.headers.append('Set-Cookie', buildDemoSessionClearCookie(requestUrl));
+    }
+    return response;
+  }
+
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  if (!actor) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
   // Live first-request verification ping (updates key lastRequest and returns signed receipt)
@@ -177,16 +168,21 @@ export async function POST(request: Request) {
   }
 
   // Mint new `wsl_live_...` API key (SHA-256 hashed at rest, returned plaintext exactly once)
-  const rawSecretBytes = new Uint8Array(new ArrayBuffer(24));
+  const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
   globalThis.crypto.getRandomValues(rawSecretBytes);
   const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
   const keyHash = await sha256Hex(plaintextKey);
   const visibleStart = plaintextKey.slice(0, 15);
-  const keyId = `key_${bytesToBase64Url(rawSecretBytes.subarray(0, 10))}`;
+  const idBytes = new Uint8Array(new ArrayBuffer(10));
+  globalThis.crypto.getRandomValues(idBytes);
+  const keyId = `key_${bytesToBase64Url(idBytes)}`;
   const now = new Date();
 
-  if (!actor.isDemo && process.env.DATABASE_URL?.trim()) {
-    const db = createNeonHttpDb(process.env.DATABASE_URL.trim());
+  if (!actor.isDemo) {
+    if (!databaseUrl) {
+      return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
+    }
+    const db = createNeonHttpDb(databaseUrl);
     await db.insert(apikey).values({
       id: keyId,
       name: parsed.data.name.trim(),
@@ -230,8 +226,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveSessionUserId(reqHeaders);
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -249,9 +246,13 @@ export async function DELETE(request: Request) {
   }
 
   let kvPurged = false;
+  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
 
-  if (!actor.isDemo && process.env.DATABASE_URL?.trim()) {
-    const db = createNeonHttpDb(process.env.DATABASE_URL.trim());
+  if (!actor.isDemo) {
+    if (!databaseUrl) {
+      return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
+    }
+    const db = createNeonHttpDb(databaseUrl);
     const found = await db
       .select({ id: apikey.id, keyHash: apikey.key })
       .from(apikey)

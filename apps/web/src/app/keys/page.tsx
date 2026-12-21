@@ -1,19 +1,39 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
+import { cookies, headers } from 'next/headers';
 import {
-  isDatabaseConfigured,
-  isGithubOAuthConfigured,
-  isMagicLinkEmailConfigured,
-} from '@/lib/auth';
+  DEMO_SESSION_COOKIE_NAME,
+  isLocalDemoAllowed,
+  readRuntimeEnvVar,
+} from '@/lib/credentials-store';
 import { KeysConsole } from '@/components/keys-console';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'API Keys & Provider Hub',
   description:
-    'Mint wsl_live_ API keys with Zero-KYC GitHub OAuth or Email Magic Link, connect 1-Click OpenRouter & Pollinations OAuth 2.1 PKCE, and test & encrypt free BYOK keys across 8 zero-card providers.',
+    'Get a live wsl_live_ API key in 1 click via Pollinations or OpenRouter OAuth 2.1 PKCE (zero card), or sign in with Email Magic Link or GitHub across 8 zero-card free providers.',
 };
 
-export default function KeysPage() {
+export default async function KeysPage() {
+  const [databaseUrl, githubClientId, githubClientSecret, resendApiKey, cookieStore, reqHeaders] =
+    await Promise.all([
+      readRuntimeEnvVar('DATABASE_URL'),
+      readRuntimeEnvVar('GITHUB_CLIENT_ID'),
+      readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+      readRuntimeEnvVar('RESEND_API_KEY'),
+      cookies(),
+      headers(),
+    ]);
+
+  const isDatabaseConfigured = Boolean(databaseUrl);
+  const isGithubOAuthConfigured = Boolean(githubClientId && githubClientSecret);
+  const isMagicLinkEmailConfigured = Boolean(resendApiKey);
+  const localDemoAllowed = await isLocalDemoAllowed(reqHeaders);
+  const initialDemoSignedIn =
+    localDemoAllowed && cookieStore.get(DEMO_SESSION_COOKIE_NAME)?.value === '1';
+
   return (
     <Suspense
       fallback={
@@ -24,6 +44,8 @@ export default function KeysPage() {
         isDatabaseConfigured={isDatabaseConfigured}
         isGithubOAuthConfigured={isGithubOAuthConfigured}
         isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
+        localDemoAllowed={localDemoAllowed}
+        initialDemoSignedIn={initialDemoSignedIn}
       />
     </Suspense>
   );

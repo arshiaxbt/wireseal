@@ -5,39 +5,106 @@ import { apiKey } from '@better-auth/api-key';
 import { createNeonHttpDb, schema } from '@wireseal/db';
 import { Resend } from 'resend';
 import { bytesToBase64Url } from '@wireseal/shared';
+import { readRuntimeEnvVar } from './runtime-env';
 import { getPublicAppUrl } from './utils';
 
-const databaseUrl = process.env.DATABASE_URL?.trim();
-const resendApiKey = process.env.RESEND_API_KEY?.trim();
-const githubClientId = process.env.GITHUB_CLIENT_ID?.trim();
-const githubClientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
+interface RuntimeAuthConfig {
+  readonly databaseUrl: string | undefined;
+  readonly secret: string;
+  readonly baseURL: string;
+  readonly resendApiKey: string | undefined;
+  readonly resendFromEmail: string;
+  readonly githubClientId: string | undefined;
+  readonly githubClientSecret: string | undefined;
+}
 
-function resolveAuthSecret(): string {
-  const configured = process.env.BETTER_AUTH_SECRET?.trim();
+const MAX_AUTH_CACHE_ENTRIES = 16;
+
+declare global {
+  var __wiresealFallbackAuthSecret: string | undefined;
+  var __wiresealAuthInstanceCache: Map<string, WiresealAuth> | undefined;
+}
+
+function getAuthInstanceCache(): Map<string, WiresealAuth> {
+  if (!globalThis.__wiresealAuthInstanceCache) {
+    globalThis.__wiresealAuthInstanceCache = new Map();
+  }
+  return globalThis.__wiresealAuthInstanceCache;
+}
+
+async function resolveAuthSecret(databaseUrl: string | undefined): Promise<string> {
+  const configured = await readRuntimeEnvVar('BETTER_AUTH_SECRET');
   if (configured && configured.length >= 32) {
     return configured;
   }
-  if (databaseUrl && process.env.NODE_ENV === 'production') {
-    throw new Error('BETTER_AUTH_SECRET (>=32 chars) must be set when DATABASE_URL is configured in production.');
+
+  const [runtimeEnv, vercelEnv] = await Promise.all([
+    readRuntimeEnvVar('ENVIRONMENT'),
+    readRuntimeEnvVar('VERCEL_ENV'),
+  ]);
+  const normalizedRuntimeEnv = runtimeEnv?.toLowerCase();
+  const normalizedVercelEnv = vercelEnv?.toLowerCase();
+  const isProdOrStaging =
+    normalizedRuntimeEnv === 'production' ||
+    normalizedRuntimeEnv === 'staging' ||
+    normalizedVercelEnv === 'production' ||
+    normalizedVercelEnv === 'preview' ||
+    process.env.NODE_ENV === 'production';
+
+  if (databaseUrl && isProdOrStaging) {
+    throw new Error(
+      'BETTER_AUTH_SECRET (>=32 chars) must be set when DATABASE_URL is configured in production or staging.',
+    );
   }
-  const randomBytes = new Uint8Array(new ArrayBuffer(32));
-  globalThis.crypto.getRandomValues(randomBytes);
-  return bytesToBase64Url(randomBytes);
+
+  if (!globalThis.__wiresealFallbackAuthSecret) {
+    const randomBytes = new Uint8Array(new ArrayBuffer(32));
+    globalThis.crypto.getRandomValues(randomBytes);
+    globalThis.__wiresealFallbackAuthSecret = bytesToBase64Url(randomBytes);
+  }
+  return globalThis.__wiresealFallbackAuthSecret;
 }
 
-const authSecret = resolveAuthSecret();
+/**
+ * Resolves the Better Auth `baseURL` at runtime:
+ * 1. Explicit `BETTER_AUTH_URL` env/Worker binding
+ * 2. Request origin (`requestUrl.origin`) so `http://localhost:3196` uses HTTP cookies cleanly
+ * 3. `NEXT_PUBLIC_APP_URL` env/Worker binding
+ * 4. Local dev fallback (`http://localhost:3000`) or canonical `getPublicAppUrl()`
+ */
+export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
+  const explicitAuthUrl = await readRuntimeEnvVar('BETTER_AUTH_URL');
+  if (explicitAuthUrl && explicitAuthUrl.length > 0) {
+    return explicitAuthUrl.replace(/\/+$/, '');
+  }
 
-export const isDatabaseConfigured = Boolean(databaseUrl);
-export const isGithubOAuthConfigured = Boolean(githubClientId && githubClientSecret);
-export const isMagicLinkEmailConfigured = Boolean(resendApiKey);
+  if (
+    requestUrl &&
+    (requestUrl.protocol === 'http:' || requestUrl.protocol === 'https:') &&
+    requestUrl.origin &&
+    requestUrl.origin !== 'null'
+  ) {
+    return requestUrl.origin.replace(/\/+$/, '');
+  }
 
-function buildAuthInstance() {
-  const db = databaseUrl ? createNeonHttpDb(databaseUrl) : null;
+  const explicitAppUrl = await readRuntimeEnvVar('NEXT_PUBLIC_APP_URL');
+  if (explicitAppUrl && explicitAppUrl.length > 0) {
+    return explicitAppUrl.replace(/\/+$/, '');
+  }
+
+  if (process.env.NODE_ENV !== 'production') {
+    return 'http://localhost:3000';
+  }
+  return getPublicAppUrl();
+}
+
+function buildAuthInstance(config: RuntimeAuthConfig) {
+  const db = config.databaseUrl ? createNeonHttpDb(config.databaseUrl) : null;
 
   return betterAuth({
     appName: 'Wireseal',
-    baseURL: process.env.BETTER_AUTH_URL?.trim() || getPublicAppUrl(),
-    secret: authSecret,
+    baseURL: config.baseURL,
+    secret: config.secret,
     ...(db
       ? {
           database: drizzleAdapter(db, {
@@ -56,12 +123,12 @@ function buildAuthInstance() {
         strategy: 'compact',
       },
     },
-    ...(githubClientId && githubClientSecret
+    ...(config.githubClientId && config.githubClientSecret
       ? {
           socialProviders: {
             github: {
-              clientId: githubClientId,
-              clientSecret: githubClientSecret,
+              clientId: config.githubClientId,
+              clientSecret: config.githubClientSecret,
             },
           },
         }
@@ -70,13 +137,13 @@ function buildAuthInstance() {
       magicLink({
         expiresIn: 60 * 10, // 10 minutes
         sendMagicLink: async ({ email, url }) => {
-          if (!resendApiKey) {
+          if (!config.resendApiKey) {
             console.info(`[Wireseal Magic Link — Dev Preview] ${email} -> ${url}`);
             return;
           }
-          const resend = new Resend(resendApiKey);
+          const resend = new Resend(config.resendApiKey);
           await resend.emails.send({
-            from: process.env.RESEND_FROM_EMAIL?.trim() || 'Wireseal Auth <auth@wireseal.dev>',
+            from: config.resendFromEmail,
             to: email,
             subject: 'Sign in to Wireseal',
             html: `
@@ -109,5 +176,59 @@ function buildAuthInstance() {
   });
 }
 
-export const auth = buildAuthInstance();
-export type WiresealAuth = typeof auth;
+export type WiresealAuth = ReturnType<typeof buildAuthInstance>;
+
+/**
+ * Lazily resolves and caches the Better Auth instance using runtime env bindings
+ * (`process.env` -> Cloudflare Workers `getCloudflareContext().env`).
+ * Cached per `(databaseUrl, secret, baseURL, oauth/email config)` key with bounded eviction.
+ */
+export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
+  const [databaseUrl, resendApiKey, resendFromEmail, githubClientId, githubClientSecret, baseURL] =
+    await Promise.all([
+      readRuntimeEnvVar('DATABASE_URL'),
+      readRuntimeEnvVar('RESEND_API_KEY'),
+      readRuntimeEnvVar('RESEND_FROM_EMAIL'),
+      readRuntimeEnvVar('GITHUB_CLIENT_ID'),
+      readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+      resolveBaseUrl(requestUrl),
+    ]);
+
+  const secret = await resolveAuthSecret(databaseUrl);
+  const resolvedFromEmail = resendFromEmail || 'Wireseal Auth <auth@wireseal.dev>';
+
+  const cacheKey = [
+    databaseUrl ?? '',
+    secret,
+    baseURL,
+    githubClientId ?? '',
+    githubClientSecret ?? '',
+    resendApiKey ?? '',
+    resolvedFromEmail,
+  ].join('\0');
+
+  const cache = getAuthInstanceCache();
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const instance = buildAuthInstance({
+    databaseUrl,
+    secret,
+    baseURL,
+    resendApiKey,
+    resendFromEmail: resolvedFromEmail,
+    githubClientId,
+    githubClientSecret,
+  });
+
+  if (cache.size >= MAX_AUTH_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(cacheKey, instance);
+  return instance;
+}

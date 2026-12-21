@@ -1,31 +1,41 @@
 import { NextResponse } from 'next/server';
-import { resolveCredentialActor } from '@/lib/credentials-store';
+import {
+  isLocalDemoAllowed,
+  readRuntimeEnvVar,
+  resolveCredentialActor,
+} from '@/lib/credentials-store';
 import {
   buildPkceSetCookieHeader,
   generatePkceMaterial,
   redirectToKeys,
   resolvePollinationsAppKey,
+  sanitizeReturnModel,
   sealPkceStateCookie,
 } from '@/lib/oauth-pkce';
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
-  const actor = await resolveCredentialActor(request.headers, {
-    requestUrl,
-    allowLocalhostOAuthFallback: true,
-  });
+  const [actor, databaseUrl, demoAllowed] = await Promise.all([
+    resolveCredentialActor(request.headers, { requestUrl }),
+    readRuntimeEnvVar('DATABASE_URL'),
+    isLocalDemoAllowed(request.headers, requestUrl),
+  ]);
 
-  if (!actor) {
-    return redirectToKeys(requestUrl, { oauth_error: 'auth_required' });
+  if (!actor && !databaseUrl && !demoAllowed) {
+    return redirectToKeys(requestUrl, { oauth_error: 'session_failed' });
   }
+
+  const isDemo = actor ? actor.isDemo : demoAllowed;
+  const returnModel = sanitizeReturnModel(requestUrl.searchParams.get('model'));
 
   const { codeVerifier, codeChallenge, state } = await generatePkceMaterial();
   const sealedCookie = await sealPkceStateCookie({
     provider: 'pollinations-byop',
-    userId: actor.userId,
-    isDemo: actor.isDemo,
+    userId: actor?.userId ?? null,
+    isDemo,
     state,
     codeVerifier,
+    returnModel,
   });
 
   if (!sealedCookie) {
@@ -38,7 +48,7 @@ export async function GET(request: Request) {
   const authUrl = new URL('https://enter.pollinations.ai/authorize');
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('redirect_uri', redirectUri);
-  authUrl.searchParams.set('scope', 'usage');
+  authUrl.searchParams.set('scope', 'profile usage');
   authUrl.searchParams.set('models', 'text');
   authUrl.searchParams.set('expiry', '30');
   authUrl.searchParams.set('state', state);

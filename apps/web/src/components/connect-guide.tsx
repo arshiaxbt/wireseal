@@ -27,6 +27,7 @@ import {
   formatModelMaker,
   formatModelUnlockHint,
   formatProviderShort,
+  getModelDirectOAuthStart,
   getPublicApiBaseUrl,
   truncateMiddle,
 } from '@/lib/utils';
@@ -327,6 +328,7 @@ export function ConnectGuide() {
   const apiBase = getPublicApiBaseUrl();
   const isByok = selectedEntry?.model.accessMode === 'free-byok';
   const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
+  const directOAuth = selectedEntry ? getModelDirectOAuthStart(selectedEntry.model) : null;
   const snippet = buildCodeSnippet(target, selectedModelId, apiBase, Boolean(isByok));
 
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
@@ -691,12 +693,21 @@ export function ConnectGuide() {
           {unlockHint ? (
             <span>
               <strong className="font-medium text-foreground">{unlockHint.headline}:</strong>{' '}
-              <Link
-                href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
-                className="text-foreground underline underline-offset-4"
-              >
-                Connect in /keys
-              </Link>{' '}
+              {directOAuth ? (
+                <a
+                  href={directOAuth.startPath}
+                  className="text-foreground underline underline-offset-4"
+                >
+                  Start in 1 Click
+                </a>
+              ) : (
+                <Link
+                  href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
+                  className="text-foreground underline underline-offset-4"
+                >
+                  Setup in /keys
+                </Link>
+              )}{' '}
               {isByok && (
                 <>
                   or pass <code className="text-foreground">X-Provider-Key</code>.

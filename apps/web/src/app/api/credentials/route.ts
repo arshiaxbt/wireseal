@@ -23,9 +23,10 @@ const DeleteCredentialSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
+  const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders);
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -35,8 +36,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders);
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -119,8 +121,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders);
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }

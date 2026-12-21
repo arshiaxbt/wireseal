@@ -195,6 +195,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(flagshipAlias?.x_verification.trust_score).toBe(trustScore.total);
 
     // Second call to /api/models hits the 10-min cache (zero extra upstream fetches!)
+    // Default returns all 45 curated models + 6 aliases so OpenAI clients (Cursor/OpenWebUI/Cline) see every flagship.
     const apiModelsRes = await app.request('http://api.wireseal.dev/api/models', {}, env);
     expect(apiModelsRes.status).toBe(200);
     expect(openRouterSyncFetches).toBe(1);
@@ -203,7 +204,17 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       data: unknown[];
     };
     expect(apiPayload.openrouter_sync.source).toBe('memory-cache');
-    expect(apiPayload.data.length).toBe(ELITE_MODELS.length + SEMANTIC_ALIASES.length);
+    expect(apiPayload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
+
+    // Explicit ?include_byok=false narrows to Tier-1 OpenRouter :free + aliases
+    const eliteOnlyRes = await app.request(
+      'http://api.wireseal.dev/api/models?include_byok=false',
+      {},
+      env,
+    );
+    expect(eliteOnlyRes.status).toBe(200);
+    const eliteOnlyPayload = (await eliteOnlyRes.json()) as { data: unknown[] };
+    expect(eliteOnlyPayload.data.length).toBe(ELITE_MODELS.length + SEMANTIC_ALIASES.length);
   });
 
   it('excludes song-billed Lyria & pricing.request>0 on OpenRouter/Kilo, filters Pollinations community=false && paid_only=false, and syncs all 4 live catalogs', async () => {

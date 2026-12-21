@@ -81,7 +81,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   }
 
   const runtime = c.get('runtime');
-  const includeByok = c.req.query('include_byok')?.toLowerCase() === 'true';
+  const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const zdrOnly =
     c.req.query('zdr_only')?.toLowerCase() === 'true' ||

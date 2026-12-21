@@ -15,12 +15,12 @@ import {
 import type { AnalyticsEngineDatasetLike, GatewayBindings } from '../env.js';
 import { getSigningKeyMaterial } from './signing.js';
 
-export const HEADER_WIRESEAL_FAILOVER_COUNT = 'X-Wireseal-Failover-Count';
-export const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = 'X-Wireseal-Attempted-Providers';
-export const HEADER_WIRESEAL_ZDR_ENFORCED = 'X-Wireseal-Zdr-Enforced';
-export const HEADER_WIRESEAL_TOOL_SAFETY = 'X-Wireseal-Tool-Safety';
-export const HEADER_WIRESEAL_SILENT_SWAP = 'X-Wireseal-Silent-Swap';
-export const HEADER_WIRESEAL_MAPPED_FROM = 'X-Wireseal-Mapped-From';
+export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
+export const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS;
+export const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
+export const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
+export const HEADER_WIRESEAL_SILENT_SWAP = WIRESEAL_HEADERS.SILENT_SWAP;
+export const HEADER_WIRESEAL_MAPPED_FROM = WIRESEAL_HEADERS.MAPPED_FROM;
 
 export interface ReceiptHeaderInput {
   readonly receiptId: string;
@@ -247,11 +247,20 @@ export function createReceiptHashingStream(options: {
     });
   }
 
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let cancelled = false;
+
   const guardedReadable = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const reader = options.source.getReader();
+      if (cancelled) {
+        await options.source.cancel().catch(() => {});
+        settleTelemetry();
+        return;
+      }
+      reader = options.source.getReader();
 
       const emitFrame = async (frameText: string, delimiter: string): Promise<void> => {
+        if (cancelled) return;
         const fullFrame = `${frameText}${delimiter}`;
         const bytes = encoder.encode(fullFrame);
         if (ttftMs === null && bytes.byteLength > 0) {
@@ -264,6 +273,7 @@ export function createReceiptHashingStream(options: {
           // Hash the terminal frame BEFORE sealing digest so stripped stream matches responseSha256 bit-for-bit!
           hash.update(bytes);
           const trailer = await buildTrailerAndSign();
+          if (cancelled) return;
           if (trailer) {
             controller.enqueue(encoder.encode(trailer));
           }
@@ -274,26 +284,31 @@ export function createReceiptHashingStream(options: {
         if (finalizedHashHex === null) {
           hash.update(bytes);
         }
+        if (cancelled) return;
         controller.enqueue(bytes);
       };
 
       try {
         for (;;) {
+          if (cancelled) break;
           const { done, value } = await reader.read();
+          if (cancelled) break;
           if (done) {
             buffer += decoder.decode();
-            if (buffer.length > 0) {
+            if (buffer.length > 0 && !cancelled) {
               await emitFrame(buffer, '');
               buffer = '';
             }
-            if (!trailerEmitted && options.signFinalReceipt) {
+            if (!cancelled && !trailerEmitted && options.signFinalReceipt) {
               const trailer = await buildTrailerAndSign();
-              if (trailer) {
+              if (!cancelled && trailer) {
                 controller.enqueue(encoder.encode(trailer));
               }
             }
             settleTelemetry();
-            controller.close();
+            if (!cancelled) {
+              controller.close();
+            }
             break;
           }
 
@@ -304,6 +319,7 @@ export function createReceiptHashingStream(options: {
             buffer += decoder.decode(value, { stream: true });
 
             for (;;) {
+              if (cancelled) break;
               const match = /\r?\n\r?\n/.exec(buffer);
               if (!match || match.index === undefined) break;
               const frame = buffer.slice(0, match.index);
@@ -314,17 +330,34 @@ export function createReceiptHashingStream(options: {
           }
         }
       } catch (err) {
-        if (!settled) {
-          settled = true;
-          rejectTelemetry(err);
+        if (cancelled) {
+          settleTelemetry();
+        } else {
+          if (!settled) {
+            settled = true;
+            rejectTelemetry(err);
+          }
+          controller.error(err);
         }
-        controller.error(err);
       } finally {
-        reader.releaseLock();
+        const activeReader = reader;
+        reader = null;
+        try {
+          activeReader?.releaseLock();
+        } catch {
+          // ignore if already released
+        }
       }
     },
-    cancel() {
+    async cancel(reason) {
+      cancelled = true;
       settleTelemetry();
+      const activeReader = reader;
+      if (activeReader) {
+        await activeReader.cancel(reason).catch(() => {});
+      } else {
+        await options.source.cancel(reason).catch(() => {});
+      }
     },
   });
 

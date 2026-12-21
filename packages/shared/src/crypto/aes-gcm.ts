@@ -16,6 +16,14 @@ export interface EncryptedEnvelope {
 const AES_GCM_IV_BYTES = 12;
 const AES_GCM_TAG_BYTES = 16;
 const AES_256_KEY_BYTES = 32;
+const MAX_CACHED_AES_KEYS = 8;
+
+/**
+ * Bounded module-level cache of imported WebCrypto AES-256-GCM CryptoKeys keyed by
+ * extractable flag + base64 master key string to avoid redundant `crypto.subtle.importKey`
+ * overhead on every Gateway credential decrypt.
+ */
+const importedAesKeyCache = new Map<string, Promise<CryptoKey>>();
 
 export async function generateAesGcmMasterKeyBase64(): Promise<string> {
   const raw = new Uint8Array(new ArrayBuffer(AES_256_KEY_BYTES));
@@ -27,6 +35,15 @@ export async function importAesGcmKeyFromBase64(
   masterKeyBase64: string,
   extractable = false,
 ): Promise<CryptoKey> {
+  const cacheKey = `${extractable ? '1' : '0'}:${masterKeyBase64}`;
+  const cached = importedAesKeyCache.get(cacheKey);
+  if (cached) {
+    // Refresh insertion order for simple bounded LRU eviction
+    importedAesKeyCache.delete(cacheKey);
+    importedAesKeyCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const normalized = masterKeyBase64.replace(/-/g, '+').replace(/_/g, '/');
   const padding =
     normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
@@ -36,13 +53,25 @@ export async function importAesGcmKeyFromBase64(
       `AES-256-GCM master key must be exactly 32 bytes (got ${rawBytes.byteLength})`,
     );
   }
-  return globalThis.crypto.subtle.importKey(
-    'raw',
-    rawBytes,
-    { name: 'AES-GCM', length: 256 },
-    extractable,
-    ['encrypt', 'decrypt'],
-  );
+
+  const pendingKey = globalThis.crypto.subtle
+    .importKey('raw', rawBytes, { name: 'AES-GCM', length: 256 }, extractable, [
+      'encrypt',
+      'decrypt',
+    ])
+    .catch((err) => {
+      importedAesKeyCache.delete(cacheKey);
+      throw err;
+    });
+
+  if (importedAesKeyCache.size >= MAX_CACHED_AES_KEYS) {
+    const oldestKey = importedAesKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      importedAesKeyCache.delete(oldestKey);
+    }
+  }
+  importedAesKeyCache.set(cacheKey, pendingKey);
+  return pendingKey;
 }
 
 async function resolveKey(masterKey: CryptoKey | string): Promise<CryptoKey> {

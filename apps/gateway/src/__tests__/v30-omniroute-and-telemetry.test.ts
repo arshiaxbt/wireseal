@@ -12,6 +12,9 @@ import {
   resetFallbackQuotaLimiterForTests,
   type UserDailyTelemetry,
 } from '../lib/quota-do.js';
+import { resetAuthCachesForTests } from '../lib/auth.js';
+import { resetModelStatusCacheForTests } from '../lib/router.js';
+import { resetStatusRouteCacheForTests } from '../routes/status.js';
 import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import {
@@ -56,6 +59,9 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
     resetCatalogSyncCacheForTests();
+    resetModelStatusCacheForTests();
+    resetAuthCachesForTests();
+    resetStatusRouteCacheForTests();
   });
 
   it('shards DO by userId, allows 400K-token 1M/4M BYOK prompts without user_tpd_exceeded, enforces 120 RPM burst guard, and tracks daily telemetry + $ Saved', async () => {

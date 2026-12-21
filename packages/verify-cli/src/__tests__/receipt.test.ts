@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildInclusionProof,
   buildJwks,
+  buildTileBytes,
   bytesToBase64,
   canonicalReceiptPayload,
   computeMerkleRoot,
@@ -12,6 +13,7 @@ import {
   sha256Hex,
   signCheckpoint,
   signReceipt,
+  tilePathFor,
   type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import { runCli } from '../cli.js';
@@ -349,5 +351,205 @@ describe('wireseal-verify receipt', () => {
     expect(parsed.merkle.checkpointValid).toBe(false);
     expect(parsed.merkle.inclusionValid).toBe(false);
     expect(parsed.errors.some((e) => e.toLowerCase().includes('checkpoint'))).toBe(true);
+  });
+
+  it('fetches live C2SP checkpoint & tiles to verify a bare Gateway receipt carrying merkleIndex (BUG-HIGH-04)', async () => {
+    const { keyPair, kid, jwks, payload, receipt } = await makeSignedReceiptFixture();
+
+    const leaf0 = await hashLeaf('prior-leaf-0');
+    const leaf1 = await hashLeaf(canonicalReceiptPayload(payload));
+    const leaf2 = await hashLeaf('later-leaf-2');
+    const leaf3 = await hashLeaf('grown-leaf-3');
+    const leaf4 = await hashLeaf('grown-leaf-4');
+
+    // Receipt was compacted when treeSize was 3, and live tree has since grown to 5!
+    const rootAt3 = await computeMerkleRoot([leaf0, leaf1, leaf2]);
+    const leaves5 = [leaf0, leaf1, leaf2, leaf3, leaf4];
+    const rootAt5 = await computeMerkleRoot(leaves5);
+    const checkpoint = await signCheckpoint(
+      { origin: 'wireseal.dev/tlog/v1', treeSize: leaves5.length, rootHash: rootAt5 },
+      keyPair.privateKey,
+      kid,
+    );
+    const tile0Path = tilePathFor(0, 0, leaves5.length);
+    const tile0Bytes = buildTileBytes(leaves5);
+
+    const bareGatewayReceipt = {
+      ...receipt,
+      merkleIndex: 1,
+      merkleRoot: bytesToBase64(rootAt3),
+    };
+
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(jwks), { status: 200 });
+      }
+      if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+        return new Response(JSON.stringify(bareGatewayReceipt), { status: 200 });
+      }
+      if (url.endsWith('/v1/transparency/checkpoint')) {
+        return new Response(checkpoint.note, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      }
+      if (url.endsWith(`/v1/transparency/${tile0Path}`)) {
+        return new Response(tile0Bytes, {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const { out, io } = captureCli();
+    const exitCode = await runCli(
+      ['receipt', receipt.receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+      { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(exitCode).toBe(0);
+    const parsed = JSON.parse(out.join('\n')) as {
+      ok: boolean;
+      signatureValid: boolean;
+      merkle: {
+        checked: boolean;
+        inclusionValid: boolean;
+        checkpointValid: boolean;
+        index: number;
+        treeSize: number;
+      };
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.signatureValid).toBe(true);
+    expect(parsed.merkle.checked).toBe(true);
+    expect(parsed.merkle.checkpointValid).toBe(true);
+    expect(parsed.merkle.inclusionValid).toBe(true);
+    expect(parsed.merkle.index).toBe(1);
+    expect(parsed.merkle.treeSize).toBe(5);
+  });
+
+  it('fails closed (exit 1) when live C2SP tile bytes for a merklized receipt are tampered', async () => {
+    const { keyPair, kid, jwks, payload, receipt } = await makeSignedReceiptFixture();
+
+    const leaf0 = await hashLeaf('prior-leaf-0');
+    const leaf1 = await hashLeaf(canonicalReceiptPayload(payload));
+    const leaves = [leaf0, leaf1];
+    const root = await computeMerkleRoot(leaves);
+    const checkpoint = await signCheckpoint(
+      { origin: 'wireseal.dev/tlog/v1', treeSize: leaves.length, rootHash: root },
+      keyPair.privateKey,
+      kid,
+    );
+    const tilePath = tilePathFor(0, 0, leaves.length);
+    const tamperedTile = buildTileBytes(leaves);
+    tamperedTile[0] = tamperedTile[0]! ^ 0xff;
+
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(jwks), { status: 200 });
+      }
+      if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+        return new Response(
+          JSON.stringify({ ...receipt, merkleIndex: 1, merkleRoot: bytesToBase64(root) }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/v1/transparency/checkpoint')) {
+        return new Response(checkpoint.note, { status: 200 });
+      }
+      if (url.endsWith(`/v1/transparency/${tilePath}`)) {
+        return new Response(tamperedTile, { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const { out, io } = captureCli();
+    const exitCode = await runCli(
+      ['receipt', receipt.receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+      { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(exitCode).toBe(1);
+    const parsed = JSON.parse(out.join('\n')) as {
+      ok: boolean;
+      merkle: { checked: boolean; checkpointValid: boolean; inclusionValid: boolean };
+    };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.merkle.checked).toBe(true);
+    expect(parsed.merkle.checkpointValid).toBe(true);
+    expect(parsed.merkle.inclusionValid).toBe(false);
+  });
+
+  it('verifies OmniRoute alias, Claude-Haiku, and failover receipts without false model mismatch (BUG-CRITICAL-02)', async () => {
+    const keyPair = await generateEd25519KeyPair(true);
+    const kid = 'wireseal-key-v31';
+    const jwks = buildJwks([await exportPublicJwk(keyPair.publicKey, kid)]);
+
+    const cases: Array<Partial<WiresealReceiptPayload>> = [
+      { modelRequested: 'wireseal/auto', modelServed: 'openai/gpt-6.2-astra' },
+      { modelRequested: 'wireseal/coding', modelServed: 'openai/gpt-6.2-sol' },
+      { modelRequested: 'claude-3-5-haiku-20241022', modelServed: 'openai/gpt-oss-120b' },
+      {
+        modelRequested: 'z-ai/glm-5.3:free',
+        modelServed: 'prime-intellect/intellect-4:free',
+        failoverCount: 1,
+      },
+    ];
+
+    for (const overrides of cases) {
+      const receiptId = generateReceiptId();
+      const receipt = await signReceipt(
+        {
+          version: '1',
+          receiptId,
+          issuedAt: '2026-12-21T12:00:00.000Z',
+          keyId: kid,
+          modelRequested: overrides.modelRequested!,
+          modelServed: overrides.modelServed!,
+          upstreamProvider: 'pollinations-byop',
+          upstreamRequestId: 'req-v31',
+          proofTier: 'T1-Audited',
+          quotaSource: 'oauth-pollinations',
+          stream: false,
+          requestSha256: await sha256Hex('req'),
+          responseSha256: await sha256Hex('res'),
+          promptTokens: 5,
+          completionTokens: 5,
+          ttftMs: 40,
+          latencyMs: 90,
+          ...(overrides.failoverCount !== undefined
+            ? { failoverCount: overrides.failoverCount }
+            : {}),
+        },
+        keyPair.privateKey,
+      );
+
+      const mockFetch: FetchLike = async (input) => {
+        const url = String(input);
+        if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+          return new Response(JSON.stringify(jwks), { status: 200 });
+        }
+        if (url.endsWith(`/v1/receipts/${receiptId}`)) {
+          return new Response(JSON.stringify(receipt), { status: 200 });
+        }
+        return new Response('Not found', { status: 404 });
+      };
+
+      const { out, io } = captureCli();
+      const exitCode = await runCli(
+        ['receipt', receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+        { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+      );
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(out.join('\n')) as {
+        ok: boolean;
+        silentFallbackDetected: boolean;
+      };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.silentFallbackDetected).toBe(false);
+    }
   });
 });

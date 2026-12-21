@@ -1,5 +1,11 @@
 import { Hono } from 'hono';
-import { getEdgeCache, resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+import {
+  cloneMutableResponse,
+  getEdgeCache,
+  resolveReceiptStore,
+  safeWaitUntil,
+  type AppEnv,
+} from '../env.js';
 
 const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const RECEIPT_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, immutable';
@@ -24,7 +30,7 @@ export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
-      return cached;
+      return cloneMutableResponse(cached);
     }
   }
 
@@ -56,15 +62,16 @@ export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c
     );
   }
 
+  const isCompacted = typeof receipt.merkleIndex === 'number';
   const response = new Response(JSON.stringify(receipt), {
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': RECEIPT_CACHE_CONTROL,
+      'Cache-Control': isCompacted ? RECEIPT_CACHE_CONTROL : 'no-store',
     },
   });
 
-  if (edgeCache) {
+  if (edgeCache && isCompacted) {
     safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
   }
 

@@ -19,6 +19,7 @@ import { TrustRing } from './trust-ring';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_OUT } from '@/lib/motion';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import {
   cn,
   formatContextLength,
@@ -49,8 +50,11 @@ export function CompareDrawer({
 }: CompareDrawerProps) {
   const { directory, theme, openKeyModal, openProofForModel } = useWireseal();
   const reduceMotion = useReducedMotion();
+  const drawerRef = React.useRef<HTMLElement | null>(null);
   const [mounted, setMounted] = React.useState(false);
   const [linkCopied, setLinkCopied] = React.useState(false);
+
+  useDialogFocusTrap(drawerRef, open && mounted);
 
   React.useEffect(() => {
     setMounted(true);
@@ -126,6 +130,7 @@ export function CompareDrawer({
           />
 
           <motion.aside
+            ref={drawerRef}
             initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
             animate={
               reduceMotion
@@ -146,8 +151,8 @@ export function CompareDrawer({
             className="relative z-10 flex h-full w-full max-w-4xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
-              <div>
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4 sm:items-center">
+              <div className="min-w-0 flex-1">
                 <h2 id="compare-drawer-title" className="text-sm font-semibold tracking-tight">
                   Side-by-Side Model Compare ({pinnedEntries.length}/{MAX_PINNED})
                 </h2>
@@ -156,14 +161,14 @@ export function CompareDrawer({
                   cryptographic status.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {pinnedEntries.length > 0 && (
                   <>
                     <button
                       type="button"
                       onClick={() => void handleCopyCompareLink()}
                       className={cn(
-                        'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium instrument-press',
+                        'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium instrument-press',
                         linkCopied
                           ? 'border-verified-border bg-verified-bg text-verified'
                           : 'border-border-strong bg-inset text-foreground hover:bg-surface-hover',
@@ -171,22 +176,24 @@ export function CompareDrawer({
                     >
                       {linkCopied ? (
                         <>
-                          <Check className="size-3" />
-                          Link Copied
+                          <Check className="size-3 shrink-0" />
+                          <span>Copied</span>
                         </>
                       ) : (
                         <>
-                          <Link2 className="size-3" />
-                          Copy Compare Link
+                          <Link2 className="size-3 shrink-0" />
+                          <span>
+                            Copy <span className="hidden sm:inline">Compare </span>Link
+                          </span>
                         </>
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={onClearPins}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                     >
-                      <Trash2 className="size-3" />
+                      <Trash2 className="size-3 shrink-0" />
                       Clear
                     </button>
                   </>
@@ -506,20 +513,33 @@ function ParetoScatterPlot({
   readonly onTogglePin: (modelId: string) => void;
 }) {
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
+  const [isMobileChart, setIsMobileChart] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsMobileChart(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
   const pinnedSet = React.useMemo(
     () => new Set(pinnedEntries.map((e) => e.model.id)),
     [pinnedEntries],
   );
 
-  // SVG coordinate box
-  const width = 760;
-  const height = 210;
-  const padL = 46;
-  const padR = 24;
+  // Responsive SVG coordinate box (crisp 12px font on <640px phones instead of tiny scaled text)
+  const width = isMobileChart ? 420 : 760;
+  const height = isMobileChart ? 190 : 210;
+  const padL = isMobileChart ? 44 : 46;
+  const padR = isMobileChart ? 18 : 24;
   const padT = 18;
-  const padB = 34;
+  const padB = isMobileChart ? 38 : 34;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
+  const axisFontSize = isMobileChart ? 12 : 10;
+  const dotLabelFontSize = isMobileChart ? 11.5 : 10;
 
   const { points, paretoPath, xTicks, yTicks } = React.useMemo(() => {
     const speeds = allModels.map((m) => Math.max(20, m.model.typicalTokPerSec));
@@ -587,8 +607,8 @@ function ParetoScatterPlot({
 
   const hoveredPoint = hoveredId ? points.find((p) => p.entry.model.id === hoveredId) ?? null : null;
   const gridStroke = dark ? 'rgba(255,255,255,0.08)' : 'rgba(17,18,22,0.08)';
-  const labelFill = dark ? 'rgba(244,244,246,0.55)' : 'rgba(17,18,22,0.55)';
-  const mutedDotFill = dark ? 'rgba(244,244,246,0.28)' : 'rgba(17,18,22,0.26)';
+  const labelFill = dark ? 'rgba(244,244,246,0.72)' : 'rgba(17,18,22,0.72)';
+  const mutedDotFill = dark ? 'rgba(244,244,246,0.34)' : 'rgba(17,18,22,0.32)';
 
   return (
     <section className="rounded-2xl border border-border bg-inset p-3.5">
@@ -621,7 +641,7 @@ function ParetoScatterPlot({
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full select-none"
-        role="img"
+        role="group"
         aria-label="Speed versus intelligence scatter plot of all 26 curated Wireseal free models"
       >
         {/* Subtle horizontal & vertical grid lines */}
@@ -637,10 +657,10 @@ function ParetoScatterPlot({
             />
             <text
               x={padL - 8}
-              y={tick.y + 3.5}
+              y={tick.y + 4}
               textAnchor="end"
               fill={labelFill}
-              fontSize="9.5"
+              fontSize={axisFontSize}
               fontFamily="ui-monospace, monospace"
             >
               {tick.value}
@@ -660,10 +680,10 @@ function ParetoScatterPlot({
             />
             <text
               x={tick.x}
-              y={height - padB + 14}
+              y={height - padB + 15}
               textAnchor="middle"
               fill={labelFill}
-              fontSize="9.5"
+              fontSize={axisFontSize}
               fontFamily="ui-monospace, monospace"
             >
               {tick.value} t/s
@@ -677,7 +697,7 @@ function ParetoScatterPlot({
           y={height - 4}
           textAnchor="middle"
           fill={labelFill}
-          fontSize="9.5"
+          fontSize={axisFontSize}
         >
           Throughput (tok/s, log scale) →
         </text>
@@ -686,7 +706,7 @@ function ParetoScatterPlot({
           y={padT + plotH / 2}
           textAnchor="middle"
           fill={labelFill}
-          fontSize="9.5"
+          fontSize={axisFontSize}
           transform={`rotate(-90 13 ${padT + plotH / 2})`}
         >
           Intelligence (R+C)/2
@@ -704,76 +724,93 @@ function ParetoScatterPlot({
           />
         )}
 
-        {/* Unpinned muted model dots first */}
-        {points
-          .filter((p) => !p.isPinned)
-          .map((pt) => {
-            const isHovered = hoveredId === pt.entry.model.id;
-            return (
-              <g
-                key={pt.entry.model.id}
-                className="cursor-pointer"
-                onMouseEnter={() => setHoveredId(pt.entry.model.id)}
-                onMouseLeave={() => setHoveredId(null)}
-                onClick={() => onTogglePin(pt.entry.model.id)}
-              >
-                <circle cx={pt.x} cy={pt.y} r="9" fill="transparent" />
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={isHovered ? 5 : 3.5}
-                  fill={
-                    isHovered
-                      ? dark
-                        ? '#F4F4F6'
-                        : '#111216'
-                      : !pt.entry.liveAvailable
-                        ? 'rgba(239,68,68,0.45)'
-                        : mutedDotFill
-                  }
-                />
-              </g>
-            );
-          })}
+        {/* All 26 model dots in a single stable DOM order so toggling pin never unmounts focus */}
+        {points.map((pt) => {
+          const isHovered = hoveredId === pt.entry.model.id;
+          return (
+            <g
+              key={pt.entry.model.id}
+              data-scatter-model={pt.entry.model.id}
+              role="button"
+              tabIndex={0}
+              aria-pressed={pt.isPinned}
+              aria-label={
+                pt.isPinned
+                  ? `${pt.entry.model.name}: ${pt.speed} tok/s, intelligence ${pt.intelligence}. Pinned, press Enter to unpin`
+                  : `${pt.entry.model.name}: ${pt.speed} tok/s, intelligence ${pt.intelligence}. Press Enter to pin`
+              }
+              className="cursor-pointer"
+              onMouseEnter={() => setHoveredId(pt.entry.model.id)}
+              onMouseLeave={() => setHoveredId(null)}
+              onFocus={() => setHoveredId(pt.entry.model.id)}
+              onBlur={() => setHoveredId(null)}
+              onClick={() => onTogglePin(pt.entry.model.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onTogglePin(pt.entry.model.id);
+                }
+              }}
+            >
+              {pt.isPinned ? (
+                <>
+                  <circle cx={pt.x} cy={pt.y} r="11" fill="rgba(16,185,129,0.16)" />
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r="5.2"
+                    fill="#10B981"
+                    stroke={dark ? '#08090C' : '#FFFFFF'}
+                    strokeWidth="1.5"
+                  />
+                </>
+              ) : (
+                <>
+                  <circle cx={pt.x} cy={pt.y} r="9" fill="transparent" />
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={isHovered ? 5 : 3.5}
+                    fill={
+                      isHovered
+                        ? dark
+                          ? '#F4F4F6'
+                          : '#111216'
+                        : !pt.entry.liveAvailable
+                          ? 'rgba(239,68,68,0.45)'
+                          : mutedDotFill
+                    }
+                  />
+                </>
+              )}
+            </g>
+          );
+        })}
 
-        {/* Pinned emerald highlighted dots + crisp labels on top */}
-        {points
-          .filter((p) => p.isPinned)
-          .map((pt) => {
-            const nearRight = pt.x > width - 145;
-            const labelX = nearRight ? pt.x - 9 : pt.x + 9;
-            const anchor = nearRight ? 'end' : 'start';
-            const shortName = pt.entry.model.name.replace(/\s*\([^)]*\)/g, '');
-            return (
-              <g
-                key={pt.entry.model.id}
-                className="cursor-pointer"
-                onMouseEnter={() => setHoveredId(pt.entry.model.id)}
-                onMouseLeave={() => setHoveredId(null)}
-                onClick={() => onTogglePin(pt.entry.model.id)}
-              >
-                <circle cx={pt.x} cy={pt.y} r="11" fill="rgba(16,185,129,0.16)" />
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r="5.2"
-                  fill="#10B981"
-                  stroke={dark ? '#08090C' : '#FFFFFF'}
-                  strokeWidth="1.5"
-                />
+        {/* Pinned labels painted on top in a non-interactive layer so they never occlude hits */}
+        <g pointerEvents="none" aria-hidden="true">
+          {points
+            .filter((p) => p.isPinned)
+            .map((pt) => {
+              const nearRight = pt.x > width - (isMobileChart ? 110 : 145);
+              const labelX = nearRight ? pt.x - 9 : pt.x + 9;
+              const anchor = nearRight ? 'end' : 'start';
+              const shortName = pt.entry.model.name.replace(/\s*\([^)]*\)/g, '');
+              return (
                 <text
+                  key={`label-${pt.entry.model.id}`}
                   x={labelX}
                   y={pt.y + 3.5}
                   textAnchor={anchor}
                   fill={dark ? '#F4F4F6' : '#111216'}
-                  fontSize="10"
+                  fontSize={dotLabelFontSize}
                   fontWeight="600"
                 >
                   {shortName}
                 </text>
-              </g>
-            );
-          })}
+              );
+            })}
+        </g>
       </svg>
     </section>
   );

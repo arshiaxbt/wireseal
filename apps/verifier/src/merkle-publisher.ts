@@ -361,45 +361,67 @@ export async function appendReceiptsBatchToMerkleLog(
     string,
     { readonly path: string; readonly hashes: Uint8Array<ArrayBuffer>[] }
   >();
+
+  // 1. Compute canonical leaf preimages and SHA-256 leaf hashes in parallel
+  const prepared = await Promise.all(
+    options.receipts.map(async (receipt) => {
+      const {
+        signature: _signature,
+        merkleIndex: _merkleIndex,
+        merkleRoot: _merkleRoot,
+        ...corePayload
+      } = receipt;
+      const payloadJson = canonicalReceiptPayload(corePayload);
+      const leafHashBytes = await hashLeaf(payloadJson);
+      const leafHashHex = bytesToHex(leafHashBytes);
+      return {
+        receipt,
+        payloadJson,
+        leafHashBytes,
+        leafHashHex,
+      };
+    }),
+  );
+
+  // 2. Commit all Merkle log entries in batched D1 calls (2-5 batch calls instead of 500 sequential round-trips)
+  const storedEntries = await options.store.appendLogEntriesBatch(
+    prepared.map((item) => ({
+      receiptId: item.receipt.receiptId,
+      leafHashHex: item.leafHashHex,
+      payloadJson: item.payloadJson,
+      createdAt: item.receipt.issuedAt,
+    })),
+  );
+
   const appended: Array<{ readonly receiptId: string; readonly merkleIndex: number }> = [];
   let finalTreeSize = 0;
 
-  for (const receipt of options.receipts) {
-    const {
-      signature: _signature,
-      merkleIndex: _merkleIndex,
-      merkleRoot: _merkleRoot,
-      ...corePayload
-    } = receipt;
-    const payloadJson = canonicalReceiptPayload(corePayload);
-    const leafHashBytes = await hashLeaf(payloadJson);
-    const leafHashHex = bytesToHex(leafHashBytes);
-
-    const storedEntry = await options.store.appendLogEntry({
-      receiptId: receipt.receiptId,
-      leafHashHex,
-      payloadJson,
-      createdAt: receipt.issuedAt,
-    });
+  for (let i = 0; i < storedEntries.length; i++) {
+    const storedEntry = storedEntries[i]!;
+    const item = prepared[i]!;
 
     await stageC2spTilesForAppend(
       options.store,
       storedEntry.merkleIndex,
-      leafHashBytes,
+      item.leafHashBytes,
       tileCache,
       dirtyTiles,
     );
 
     appended.push({
-      receiptId: receipt.receiptId,
+      receiptId: item.receipt.receiptId,
       merkleIndex: storedEntry.merkleIndex,
     });
     finalTreeSize = storedEntry.merkleIndex + 1;
   }
 
-  for (const tile of dirtyTiles.values()) {
-    await options.store.putTile(tile.path, buildTileBytes(tile.hashes));
-  }
+  // 3. Flush all dirty C2SP tiles in a single batched write
+  await options.store.putTilesBatch(
+    Array.from(dirtyTiles.values(), (tile) => ({
+      tilePath: tile.path,
+      tileData: buildTileBytes(tile.hashes),
+    })),
+  );
 
   const rootHash = await computeSubtreeHashFromTiles(
     options.store,

@@ -1,7 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { magicLink } from 'better-auth/plugins/magic-link';
-import { apiKey } from '@better-auth/api-key';
 import { createNeonHttpDb, schema } from '@wireseal/db';
 import { Resend } from 'resend';
 import { bytesToBase64Url } from '@wireseal/shared';
@@ -161,15 +160,6 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
               </div>
             `,
           });
-        },
-      }),
-      apiKey({
-        defaultPrefix: 'wsl_live_',
-        enableSessionForAPIKeys: false,
-        rateLimit: {
-          enabled: true,
-          timeWindow: 60_000,
-          maxRequests: 60,
         },
       }),
     ],

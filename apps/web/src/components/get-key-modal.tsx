@@ -9,11 +9,13 @@ import {
   KeyRound,
   Loader2,
   Plus,
+  Shield,
   Sparkles,
   X,
   Zap,
 } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
@@ -70,7 +72,10 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
-  const { setLastMintedKey } = useWireseal();
+  const { setLastMintedKey, zdrOnly } = useWireseal();
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+
+  useDialogFocusTrap(dialogRef, true);
 
   const [existingKeys, setExistingKeys] = React.useState<ModalKeySummary[]>([]);
   const [credentials, setCredentials] = React.useState<ModalCredentialSummary[]>([]);
@@ -78,6 +83,11 @@ function GetKeyModalDialog({
   const [creating, setCreating] = React.useState(false);
   const [mintedKey, setMintedKey] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [modalZdrOnly, setModalZdrOnly] = React.useState<boolean>(zdrOnly);
+
+  React.useEffect(() => {
+    setModalZdrOnly(zdrOnly);
+  }, [zdrOnly, entry.model.id]);
 
   const isSignedIn = Boolean(session?.user);
   const baseUrl = `${getPublicApiBaseUrl()}/v1`;
@@ -157,8 +167,10 @@ function GetKeyModalDialog({
   // Direct OAuth options strictly scoped to providers that ACTUALLY serve this model
   const servingOAuthProviders = React.useMemo(() => {
     const seen = new Set<string>();
+    const zdrSuffix = modalZdrOnly ? '&zdr=1' : '';
     const list: Array<{
       readonly provider: 'openrouter' | 'pollinations-byop';
+      readonly shortName: string;
       readonly label: string;
       readonly startPath: string;
     }> = [];
@@ -174,19 +186,30 @@ function GetKeyModalDialog({
           route.provider === 'openrouter'
             ? {
                 provider: 'openrouter',
+                shortName: 'OpenRouter',
                 label: 'Continue Free via OpenRouter (1-Click)',
-                startPath: `/api/oauth/openrouter/start?model=${encoded}`,
+                startPath: `/api/oauth/openrouter/start?model=${encoded}${zdrSuffix}`,
               }
             : {
                 provider: 'pollinations-byop',
+                shortName: 'Pollinations',
                 label: 'Continue Free via Pollinations (1-Click)',
-                startPath: `/api/oauth/pollinations/start?model=${encoded}`,
+                startPath: `/api/oauth/pollinations/start?model=${encoded}${zdrSuffix}`,
               },
         );
       }
     }
     return list;
-  }, [model.id, model.routes]);
+  }, [model.id, model.routes, modalZdrOnly]);
+
+  const unlinkedServingOAuth = React.useMemo(
+    () => servingOAuthProviders.filter((opt) => !activeVaultProviders.has(opt.provider)),
+    [servingOAuthProviders, activeVaultProviders],
+  );
+
+  const directOAuthStartPath = directOAuth
+    ? `${directOAuth.startPath}${modalZdrOnly ? '&zdr=1' : ''}`
+    : null;
 
   async function handleInstantMint() {
     setCreating(true);
@@ -198,6 +221,7 @@ function GetKeyModalDialog({
         body: JSON.stringify({
           action: 'create',
           name: `${model.name.slice(0, 28)} Key`,
+          zdrOnly: modalZdrOnly,
         }),
       });
       if (!res.ok) {
@@ -247,6 +271,7 @@ function GetKeyModalDialog({
       />
 
       <motion.div
+        ref={dialogRef}
         initial={
           reduceMotion
             ? { opacity: 0 }
@@ -308,45 +333,59 @@ function GetKeyModalDialog({
         <div className="space-y-2.5 text-xs">
           {/* Vault Readiness Strip (When Signed In) */}
           {isSignedIn && !loadingKeys && (
-            <div
-              className={
-                connectedModelRoutes.length > 0
-                  ? 'flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-[11px] text-verified'
-                  : 'flex items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded'
-              }
-            >
-              {connectedModelRoutes.length > 0 ? (
-                <>
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <CheckCircle2 className="size-3.5 shrink-0" />
-                    Connected via{' '}
-                    {connectedModelRoutes.map((r) => formatProviderShort(r.provider)).join(' · ')}{' '}
-                    ✓
-                  </span>
-                  <span className="font-mono text-[10px]">Ready</span>
-                </>
-              ) : (
-                <>
-                  <span className="font-medium">
-                    Add Free {primaryProviderName} Key to route this model
-                  </span>
-                  {directOAuth ? (
+            <div className="space-y-1.5">
+              <div
+                className={
+                  connectedModelRoutes.length > 0
+                    ? 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-[11px] text-verified'
+                    : 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded'
+                }
+              >
+                {connectedModelRoutes.length > 0 ? (
+                  <>
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 className="size-3.5 shrink-0" />
+                      Connected via{' '}
+                      {connectedModelRoutes.map((r) => formatProviderShort(r.provider)).join(' · ')}{' '}
+                      ✓
+                    </span>
+                    <span className="font-mono text-[10px]">Ready</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-medium">
+                      Connect a free route to call this model
+                    </span>
+                    {unlinkedServingOAuth.length === 0 && (
+                      <Link
+                        href={providerSetupHref}
+                        onClick={onClose}
+                        className="shrink-0 font-semibold underline underline-offset-4"
+                      >
+                        Add Key →
+                      </Link>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {unlinkedServingOAuth.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {unlinkedServingOAuth.map((opt) => (
                     <a
-                      href={directOAuth.startPath}
-                      className="shrink-0 font-semibold underline underline-offset-4"
+                      key={opt.provider}
+                      href={opt.startPath}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
                     >
-                      1-Click →
+                      <Zap className="size-3 shrink-0 text-verified" />
+                      <span>
+                        {connectedModelRoutes.length > 0
+                          ? `Link ${opt.shortName} failover (1-Click) →`
+                          : `Connect ${opt.shortName} (1-Click) →`}
+                      </span>
                     </a>
-                  ) : (
-                    <Link
-                      href={providerSetupHref}
-                      onClick={onClose}
-                      className="shrink-0 font-semibold underline underline-offset-4"
-                    >
-                      Add Key →
-                    </Link>
-                  )}
-                </>
+                  ))}
+                </div>
               )}
             </div>
           )}
@@ -373,6 +412,22 @@ function GetKeyModalDialog({
                 </button>
               )}
             </div>
+
+            {(isSignedIn || servingOAuthProviders.length > 0) && (
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-[11px] text-secondary-foreground select-none">
+                <input
+                  type="checkbox"
+                  checked={modalZdrOnly}
+                  onChange={(e) => setModalZdrOnly(e.target.checked)}
+                  className="size-3.5 rounded border-border accent-emerald-600"
+                />
+                <Shield className="size-3 shrink-0 text-verified" />
+                <span>
+                  Enforce <strong className="font-medium text-foreground">ZDR-Only</strong>{' '}
+                  (no-training routes only)
+                </span>
+              </label>
+            )}
 
             {mintedKey ? (
               <div className="mt-2 space-y-1.5">
@@ -517,39 +572,54 @@ function GetKeyModalDialog({
             <CopyButton value={baseUrl} label="Copy" copiedLabel="Copied" className="shrink-0" />
           </div>
 
-          {/* Friendly Free Access Summary */}
-          <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-                <Sparkles className="size-3 shrink-0 text-verified" />
-                <span className="truncate">{unlockHint.headline}</span>
+          {/* Friendly Free Access Summary — avoid duplicating signed-out 1-Click OAuth CTA */}
+          {isSignedIn ? (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                  <Sparkles className="size-3 shrink-0 text-verified" />
+                  <span className="truncate">{unlockHint.headline}</span>
+                </div>
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  {unlockHint.detail}
+                </p>
               </div>
-              <p className="text-[11px] leading-snug text-muted-foreground">
-                {unlockHint.detail}
-              </p>
+              {directOAuthStartPath ? (
+                <a
+                  href={directOAuthStartPath}
+                  className="mt-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                >
+                  1-Click
+                  <ArrowRight className="size-3" />
+                </a>
+              ) : (
+                <Link
+                  href={providerSetupHref}
+                  onClick={onClose}
+                  className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                >
+                  Setup →
+                </Link>
+              )}
             </div>
-            {directOAuth ? (
-              <a
-                href={directOAuth.startPath}
-                className="mt-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-              >
-                1-Click
-                <ArrowRight className="size-3" />
-              </a>
-            ) : (
-              <Link
-                href={providerSetupHref}
-                onClick={onClose}
-                className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-              >
-                Setup →
-              </Link>
-            )}
-          </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 font-medium text-foreground">
+                <Sparkles className="size-3 shrink-0 text-verified" />
+                {model.routes.some((r) => r.privacyPolicy === 'zdr')
+                  ? 'ZDR No-Training Route'
+                  : 'Upstream Free Tier'}
+              </span>
+              <span className="font-mono text-[10.5px]">
+                {model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')} · Reset:{' '}
+                {model.resetSchedule}
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Single-Line Crisp Footer */}
-        <div className="flex items-center justify-between gap-3 pt-1 text-xs">
+        {/* Crisp Responsive Footer (wraps cleanly at 375px) */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-1 text-xs">
           <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-verified">
             Ed25519 Sealed · 0% Swap
           </span>

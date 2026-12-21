@@ -16,7 +16,8 @@ import {
   signReceipt,
   type WiresealReceipt,
 } from '@wireseal/shared';
-import { runCli } from '../cli.js';
+import { CLI_VERSION, runCli } from '../cli.js';
+import { deriveWebBaseUrl, runInit } from '../commands/init.js';
 import type { FetchLike } from '../lib/http.js';
 
 const tempDirs: string[] = [];
@@ -297,5 +298,86 @@ describe('wireseal init', () => {
     );
     expect(badCode).toBe(1);
     expect(badCap.err.join('\n')).toMatch(/invalid --client/i);
+  });
+
+  it('refuses to overwrite existing ~/.claude/settings.json or ./.env with placeholder key when --key is missing (BUG-HIGH-01)', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
+
+    const claudePath = path.join(homeDir, '.claude', 'settings.json');
+    const envPath = path.join(cwd, '.env');
+    const originalClaude = JSON.stringify(
+      { env: { ANTHROPIC_AUTH_TOKEN: 'wsl_live_existing_real_secret_key' } },
+      null,
+      2,
+    );
+    const originalEnv =
+      'WIRESEAL_API_KEY=wsl_live_existing_real_secret_key\nOPENAI_API_KEY=wsl_live_existing_real_secret_key\n';
+
+    await fs.mkdir(path.dirname(claudePath), { recursive: true });
+    await fs.writeFile(claudePath, originalClaude, 'utf8');
+    await fs.writeFile(envPath, originalEnv, 'utf8');
+
+    const cap = captureCli();
+    const code = await runCli(
+      ['init', '--non-interactive', '--base-url', 'https://api.wireseal.dev'],
+      { ...cap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
+    );
+
+    expect(code).toBe(1);
+    const output = cap.out.join('\n');
+    expect(output).toContain('--key wsl_live_');
+    expect(output).toContain('--dry-run');
+
+    // Existing credentials MUST remain 100% intact on disk!
+    expect(await fs.readFile(claudePath, 'utf8')).toBe(originalClaude);
+    expect(await fs.readFile(envPath, 'utf8')).toBe(originalEnv);
+  });
+
+  it('prompts interactively when TTY is attached and --non-interactive is not set', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: false });
+
+    const mockFetch: FetchLike = async () =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 });
+
+    let prompted = false;
+    const result = await runInit({
+      client: 'env',
+      apiBaseUrl: 'https://wireseal-gateway-staging.arshiaxbt.workers.dev',
+      cwd,
+      homeDir,
+      env: { NO_COLOR: '1' },
+      fetchFn: mockFetch,
+      stdinIsTTY: true,
+      promptForApiKey: async () => {
+        prompted = true;
+        return 'wsl_live_prompted_key_12345';
+      },
+    });
+
+    expect(prompted).toBe(true);
+    expect(result.keyConfigured).toBe(true);
+    expect(result.webBaseUrl).toBe('https://wireseal-web-staging.arshiaxbt.workers.dev');
+    const savedEnv = await fs.readFile(path.join(cwd, '.env'), 'utf8');
+    expect(savedEnv).toContain('WIRESEAL_API_KEY=wsl_live_prompted_key_12345');
+  });
+
+  it('maps Workers gateway URLs cleanly in deriveWebBaseUrl and exposes --web-url + v3.1.0 in CLI help/version', async () => {
+    expect(deriveWebBaseUrl('https://wireseal-gateway-staging.arshiaxbt.workers.dev')).toBe(
+      'https://wireseal-web-staging.arshiaxbt.workers.dev',
+    );
+    expect(deriveWebBaseUrl('https://wireseal-gateway.arshiaxbt.workers.dev')).toBe(
+      'https://wireseal-web.arshiaxbt.workers.dev',
+    );
+    expect(deriveWebBaseUrl('https://api.wireseal.dev')).toBe('https://wireseal.dev');
+
+    expect(CLI_VERSION).toBe('3.1.0');
+    const verCap = captureCli();
+    expect(await runCli(['--version'], verCap.io)).toBe(0);
+    expect(verCap.out.join('\n')).toBe('3.1.0');
+
+    const helpCap = captureCli();
+    expect(await runCli(['--help'], helpCap.io)).toBe(0);
+    expect(helpCap.out.join('\n')).toContain('--web-url');
+    expect(helpCap.out.join('\n')).toContain('v3.1.0');
   });
 });

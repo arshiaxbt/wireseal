@@ -1,4 +1,4 @@
-import type { VerificationState } from '@wireseal/shared';
+import type { VerificationState } from '@wireseal/shared/trust-score';
 import { cn } from '@/lib/utils';
 
 export interface TrustRingProps {

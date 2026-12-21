@@ -6,8 +6,8 @@ import {
   constantTimeEqual,
   hashLeaf,
   hexToBytes,
+  isValidReceiptModelMatch,
   MERKLE_HASH_BYTES,
-  resolveModelOrAlias,
   verifyCheckpoint,
   verifyInclusionProof,
   verifyReceipt,
@@ -21,6 +21,7 @@ import {
   resolvePublicKeys,
   type FetchLike,
 } from '../lib/http.js';
+import { TileFetcher } from '../lib/merkle-tiles.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 const MerkleProofObjectSchema = z.object({
@@ -83,6 +84,35 @@ function decodeHash32(encoded: string): Uint8Array<ArrayBuffer> {
     throw new Error(`Expected 32-byte hash, got ${decoded.byteLength} bytes`);
   }
   return decoded;
+}
+
+async function fetchCheckpointNote(
+  apiBase: string,
+  fetchFn: FetchLike,
+): Promise<string | null> {
+  try {
+    const cpUrl = `${apiBase}/v1/transparency/checkpoint`;
+    const cpRes = await fetchFn(cpUrl, {
+      method: 'GET',
+      headers: { Accept: 'text/plain, application/json' },
+    });
+    if (!cpRes.ok) {
+      return null;
+    }
+    const contentType = cpRes.headers.get('content-type') ?? '';
+    const bodyText = await cpRes.text();
+    if (contentType.includes('application/json') || bodyText.trimStart().startsWith('{')) {
+      const parsedCp = z.object({ note: z.string().min(1) }).safeParse(JSON.parse(bodyText));
+      if (parsedCp.success) {
+        return parsedCp.data.note;
+      }
+    } else if (bodyText.trim().length > 0) {
+      return bodyText;
+    }
+  } catch {
+    // Fall through to fail-closed caller check
+  }
+  return null;
 }
 
 export async function runReceiptVerification(
@@ -204,10 +234,8 @@ export async function runReceiptVerification(
     }
   }
 
-  const expectedModelServed =
-    resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ?? receipt.modelRequested;
-  const silentFallbackDetected =
-    receipt.modelServed !== expectedModelServed || receipt.silentSwapDetected === true;
+  const modelMatch = isValidReceiptModelMatch(receipt);
+  const silentFallbackDetected = !modelMatch.ok;
 
   let merkleChecked = false;
   let checkpointValid: boolean | null = null;
@@ -215,30 +243,12 @@ export async function runReceiptVerification(
   let verifiedRootBytes: Uint8Array<ArrayBuffer> | null = null;
   let verifiedTreeSize: number | null = merkleProof?.treeSize ?? null;
 
-  // If a Merkle proof is attached without an inline checkpoint, fetch the signed checkpoint
-  // from the transparency endpoint so the root hash is always Ed25519-authenticated.
-  if (merkleProof !== null && checkpointNote === null) {
-    try {
-      const cpUrl = `${apiBase}/v1/transparency/checkpoint`;
-      const cpRes = await fetchFn(cpUrl, {
-        method: 'GET',
-        headers: { Accept: 'text/plain, application/json' },
-      });
-      if (cpRes.ok) {
-        const contentType = cpRes.headers.get('content-type') ?? '';
-        const bodyText = await cpRes.text();
-        if (contentType.includes('application/json') || bodyText.trimStart().startsWith('{')) {
-          const parsedCp = z.object({ note: z.string().min(1) }).safeParse(JSON.parse(bodyText));
-          if (parsedCp.success) {
-            checkpointNote = parsedCp.data.note;
-          }
-        } else if (bodyText.trim().length > 0) {
-          checkpointNote = bodyText;
-        }
-      }
-    } catch {
-      // Fall through to fail-closed check below
-    }
+  const hasLiveMerkleIndex = merkleProof === null && typeof receipt.merkleIndex === 'number';
+
+  // Fetch the Ed25519-signed C2SP checkpoint whenever an inline Merkle proof lacks one OR
+  // a live Gateway receipt carries `merkleIndex` without an inline proof envelope.
+  if ((merkleProof !== null || hasLiveMerkleIndex) && checkpointNote === null) {
+    checkpointNote = await fetchCheckpointNote(apiBase, fetchFn);
   }
 
   if (checkpointNote !== null) {
@@ -321,6 +331,52 @@ export async function runReceiptVerification(
       inclusionValid = false;
       errors.push(
         `Merkle proof decoding error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  } else if (hasLiveMerkleIndex && typeof receipt.merkleIndex === 'number') {
+    merkleChecked = true;
+    try {
+      if (!verifiedRootBytes || checkpointValid !== true || verifiedTreeSize === null) {
+        checkpointValid = false;
+        inclusionValid = false;
+        if (checkpointNote === null) {
+          errors.push(
+            'Failed to fetch signed C2SP checkpoint from /v1/transparency/checkpoint for merklized receipt',
+          );
+        }
+      } else if (receipt.merkleIndex < 0 || receipt.merkleIndex >= verifiedTreeSize) {
+        inclusionValid = false;
+        errors.push(
+          `Receipt merkleIndex #${receipt.merkleIndex} is out of bounds for checkpoint tree size (${verifiedTreeSize})`,
+        );
+      } else {
+        const {
+          signature: _sig,
+          merkleIndex: _idx,
+          merkleRoot: _root,
+          ...corePayload
+        } = receipt;
+        const expectedLeafHash = await hashLeaf(canonicalReceiptPayload(corePayload));
+        const tileFetcher = new TileFetcher(apiBase, fetchFn);
+        const proofHashes = await tileFetcher.buildInclusionProof(
+          receipt.merkleIndex,
+          verifiedTreeSize,
+        );
+        inclusionValid = await verifyInclusionProof(
+          expectedLeafHash,
+          receipt.merkleIndex,
+          verifiedTreeSize,
+          proofHashes,
+          verifiedRootBytes,
+        );
+        if (!inclusionValid) {
+          errors.push('C2SP Merkle tile inclusion proof verification failed (possible tampering)');
+        }
+      }
+    } catch (err) {
+      inclusionValid = false;
+      errors.push(
+        `C2SP Merkle tile verification error: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

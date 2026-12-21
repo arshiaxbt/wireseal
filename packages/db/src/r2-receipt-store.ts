@@ -11,6 +11,7 @@ import {
   type StoredCheckpoint,
   type StoredLogEntry,
   type StoredReceiptRecord,
+  type TileBatchEntry,
   type WiresealReceipt,
 } from '@wireseal/shared';
 
@@ -193,6 +194,20 @@ export class R2ReceiptStore implements ReceiptStore {
     return WiresealReceiptSchema.parse(envelope.receipt);
   }
 
+  async getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>> {
+    const result = new Map<string, WiresealReceipt>();
+    const uniqueIds = [...new Set(receiptIds.filter((id) => id.length > 0))];
+    if (uniqueIds.length === 0) return result;
+
+    const loaded = await Promise.all(uniqueIds.map((id) => this.getReceipt(id)));
+    for (const receipt of loaded) {
+      if (receipt) {
+        result.set(receipt.receiptId, receipt);
+      }
+    }
+    return result;
+  }
+
   async deleteExpiredReceipts(nowIso = new Date().toISOString()): Promise<number> {
     const entries = await this.listAllReceiptEnvelopes();
     const expiredKeys = entries
@@ -316,6 +331,18 @@ export class R2ReceiptStore implements ReceiptStore {
     });
   }
 
+  async putTilesBatch(tiles: ReadonlyArray<TileBatchEntry>): Promise<void> {
+    if (tiles.length === 0) return;
+    const deduped = new Map<string, Uint8Array>();
+    for (const tile of tiles) {
+      assertSafeTilePath(tile.tilePath);
+      deduped.set(tile.tilePath, tile.tileData);
+    }
+    await Promise.all(
+      Array.from(deduped.entries(), ([tilePath, tileData]) => this.putTile(tilePath, tileData)),
+    );
+  }
+
   async getTile(tilePath: string): Promise<Uint8Array | null> {
     assertSafeTilePath(tilePath);
     const obj = await this.bucket.get(`tiles/${tilePath}`);
@@ -382,6 +409,56 @@ export class R2ReceiptStore implements ReceiptStore {
     });
 
     return stored;
+  }
+
+  async appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]> {
+    if (entries.length === 0) return [];
+
+    const batchIds = new Set<string>();
+    for (const entry of entries) {
+      if (!/^[0-9a-f]{64}$/.test(entry.leafHashHex)) {
+        throw new Error('leafHashHex must be a 64-character lowercase SHA-256 hex string');
+      }
+      if (batchIds.has(entry.receiptId)) {
+        throw new Error(`Duplicate receiptId in Merkle batch: ${entry.receiptId}`);
+      }
+      batchIds.add(entry.receiptId);
+    }
+
+    const state = await this.readTreeState();
+    const existingIds = new Set(state.receiptIds);
+    for (const entry of entries) {
+      if (existingIds.has(entry.receiptId)) {
+        throw new Error(`Log entry already exists for receiptId ${entry.receiptId}`);
+      }
+    }
+
+    const fallbackNow = new Date().toISOString();
+    const appended: StoredLogEntry[] = entries.map((entry, idx) => ({
+      merkleIndex: state.treeSize + idx,
+      receiptId: entry.receiptId,
+      leafHashHex: entry.leafHashHex,
+      payloadJson: entry.payloadJson,
+      createdAt: entry.createdAt ?? fallbackNow,
+    }));
+
+    await Promise.all(
+      appended.map((stored) =>
+        this.bucket.put(logEntryKey(stored.merkleIndex), JSON.stringify(stored), {
+          httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        }),
+      ),
+    );
+
+    const nextState: TreeStateEnvelope = {
+      treeSize: state.treeSize + appended.length,
+      receiptIds: [...state.receiptIds, ...appended.map((item) => item.receiptId)],
+    };
+    await this.bucket.put(TREE_STATE_KEY, JSON.stringify(nextState), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+
+    return appended;
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

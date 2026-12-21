@@ -25,7 +25,9 @@ export interface KVNamespaceLike {
 export interface DurableObjectStubLike {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   acquire?(input: unknown): Promise<unknown>;
+  acquireWithCooldowns?(input: unknown): Promise<unknown>;
   release?(input: unknown): Promise<unknown>;
+  releaseAndRecordCall?(input: unknown): Promise<unknown>;
   setCooldown?(input: unknown): Promise<unknown>;
   getActiveCooldowns?(input: unknown): Promise<unknown>;
   recordCompletedCall?(input: unknown): Promise<unknown>;
@@ -157,6 +159,19 @@ export function getEdgeCache(): EdgeCacheLike | null {
     return null;
   }
   return cache;
+}
+
+/**
+ * Clones a Cloudflare Workers `caches.default.match()` Response into a fresh Response
+ * with mutable headers so downstream Hono `cors()` middleware never throws
+ * `TypeError: Can't modify immutable headers` on custom domains.
+ */
+export function cloneMutableResponse(cached: Response): Response {
+  return new Response(cached.body, {
+    status: cached.status,
+    statusText: cached.statusText,
+    headers: new Headers(cached.headers),
+  });
 }
 
 /**

@@ -73,7 +73,7 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     expect(devJwks.keys[0]?.alg).toBe('EdDSA');
   });
 
-  it('reads persisted receipt from D1ReceiptStore and serves zero-D1-read cache hits when caches.default is present', async () => {
+  it('serves unmerklized receipts with Cache-Control: no-store (never edge-cached) and caches compacted receipts with zero-D1-read mutable hits', async () => {
     const d1 = new SqliteD1Database();
     const store = new D1ReceiptStore(d1);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
@@ -112,10 +112,35 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     (globalThis as { caches?: unknown }).caches = { default: mockCache };
 
     const app = createGatewayApp();
+    const ctxUncompacted = createMockExecutionContext();
+    const queriesBeforeUncompacted = d1.queryCount;
+
+    // 1. Unmerklized receipt (merkleIndex absent) MUST return Cache-Control: no-store and MUST NOT write to edgeCache!
+    const uncompactedRes = await app.request(
+      `http://api.wireseal.dev/v1/receipts/${receipt.receiptId}`,
+      {},
+      env,
+      ctxUncompacted.executionCtx,
+    );
+    expect(uncompactedRes.status).toBe(200);
+    await ctxUncompacted.flushWaitUntil();
+    expect(uncompactedRes.headers.get('cache-control')).toBe('no-store');
+    expect(d1.queryCount).toBe(queriesBeforeUncompacted + 1);
+    expect(mockCache.putCalls).toBe(0);
+
+    // 2. Mark receipt compacted (merkleIndex + merkleRoot attached)
+    await store.markReceiptsMerklized([
+      {
+        receiptId: receipt.receiptId,
+        merkleIndex: 0,
+        merkleRoot: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      },
+    ]);
+
     const ctx1 = createMockExecutionContext();
     const queriesBefore = d1.queryCount;
 
-    // 1st GET -> cache miss, 1 D1 query, populates cache
+    // 1st GET after compaction -> cache miss, 1 D1 query, immutable Cache-Control, populates edge cache
     const res1 = await app.request(
       `http://api.wireseal.dev/v1/receipts/${receipt.receiptId}`,
       {},
@@ -124,10 +149,14 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     );
     expect(res1.status).toBe(200);
     await ctx1.flushWaitUntil();
+    expect(res1.headers.get('cache-control')).toBe(
+      'public, max-age=3600, s-maxage=86400, immutable',
+    );
     expect(d1.queryCount).toBe(queriesBefore + 1);
     expect(mockCache.putCalls).toBe(1);
 
     const fetched = (await res1.json()) as WiresealReceipt;
+    expect(fetched.merkleIndex).toBe(0);
     expect(await verifyReceipt(fetched, material.publicKey)).toBe(true);
 
     // 2nd GET -> cache HIT, ZERO additional D1 queries!

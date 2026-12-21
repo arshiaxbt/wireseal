@@ -1,25 +1,29 @@
 import { NextResponse } from 'next/server';
-import {
-  ALL_MODELS,
-  PROVIDER_LIST,
-  SEMANTIC_ALIASES,
-  WIRESEAL_HEADERS,
-} from '@wireseal/shared';
+import { ALL_MODELS, PROVIDER_LIST, SEMANTIC_ALIASES } from '@wireseal/shared/models';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
 export async function GET() {
   const apiBase = getPublicApiBaseUrl();
   const appUrl = getPublicAppUrl();
 
+  const modelEnum = [
+    ...ALL_MODELS.map((m) => m.id),
+    ...SEMANTIC_ALIASES.map((a) => a.id),
+  ];
+
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V2.5 Verified AI API Gateway',
-      version: '2.5.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI & Anthropic Messages) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with continuous T1 Audited verification, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
+      title: 'Wireseal V3.1 Public Gateway & Authenticity API',
+      version: '3.1.0',
+      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI Chat Completions, OpenAI Responses & Anthropic Messages) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with OmniRoute failover, Anti-StealC tool-call safety, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
       contact: { url: appUrl },
     },
-    servers: [{ url: apiBase, description: 'Wireseal Global Edge Gateway' }],
+    servers: [
+      { url: apiBase, description: 'Wireseal Global Edge Gateway (/v1/*)' },
+      { url: appUrl, description: 'Wireseal Web Portal API (/api/*)' },
+    ],
     components: {
       securitySchemes: {
         BearerAuth: {
@@ -41,7 +45,7 @@ export async function GET() {
           schema: { type: 'string' },
         },
         [WIRESEAL_HEADERS.MODEL_REQUESTED]: {
-          description: 'Exact model or alias requested by the caller.',
+          description: 'Exact model or semantic alias requested by the caller.',
           schema: { type: 'string' },
         },
         [WIRESEAL_HEADERS.MODEL_SERVED]: {
@@ -51,6 +55,10 @@ export async function GET() {
         [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: {
           description: 'Upstream zero-card provider fulfilling the request.',
           schema: { type: 'string', enum: PROVIDER_LIST.map((p) => p.id) },
+        },
+        [WIRESEAL_HEADERS.UPSTREAM_REQUEST_ID]: {
+          description: 'Upstream provider request correlation identifier when emitted.',
+          schema: { type: 'string' },
         },
         [WIRESEAL_HEADERS.PROOF_TIER]: {
           description: 'Authenticity proof tier.',
@@ -66,6 +74,34 @@ export async function GET() {
         [WIRESEAL_HEADERS.SIGNATURE]: {
           description:
             'Base64url Ed25519 signature over canonical receipt JSON (emitted on stream: false only).',
+          schema: { type: 'string' },
+        },
+        [WIRESEAL_HEADERS.FAILOVER_COUNT]: {
+          description: 'Number of OmniRoute upstream failovers attempted before fulfillment.',
+          schema: { type: 'integer', minimum: 0 },
+        },
+        [WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS]: {
+          description: 'Comma-separated list of upstream providers attempted in order.',
+          schema: { type: 'string' },
+        },
+        [WIRESEAL_HEADERS.ZDR_ENFORCED]: {
+          description: 'Whether Zero Data Retention (no-training) route enforcement was active.',
+          schema: { type: 'string', enum: ['true', 'false'] },
+        },
+        [WIRESEAL_HEADERS.TOOL_SAFETY]: {
+          description: 'Anti-StealC tool-call egress inspection outcome.',
+          schema: {
+            type: 'string',
+            enum: ['no-tools', 'schema-valid', 'malformed-json', 'blocked-undeclared'],
+          },
+        },
+        [WIRESEAL_HEADERS.SILENT_SWAP]: {
+          description: 'Indicates whether an upstream silent model swap was detected.',
+          schema: { type: 'string', enum: ['true', 'false'] },
+        },
+        [WIRESEAL_HEADERS.MAPPED_FROM]: {
+          description:
+            'Original Anthropic or client model slug when auto-mapped (e.g. claude-*haiku* -> wireseal/fast).',
           schema: { type: 'string' },
         },
       },
@@ -94,13 +130,7 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'messages'],
                   properties: {
-                    model: {
-                      type: 'string',
-                      enum: [
-                        ...ALL_MODELS.map((m) => m.id),
-                        ...SEMANTIC_ALIASES.map((a) => a.id),
-                      ],
-                    },
+                    model: { type: 'string', enum: modelEnum },
                     messages: { type: 'array', items: { type: 'object' } },
                     stream: { type: 'boolean', default: false },
                     temperature: { type: 'number' },
@@ -121,6 +151,36 @@ export async function GET() {
           },
         },
       },
+      '/v1/responses': {
+        post: {
+          summary: 'OpenAI Responses API compatible endpoint (streaming SSE & non-streaming)',
+          security: [{ BearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['model', 'input'],
+                  properties: {
+                    model: { type: 'string', enum: modelEnum },
+                    input: { description: 'Prompt string or structured Responses input items.' },
+                    instructions: { type: 'string' },
+                    tools: { type: 'array', items: { type: 'object' } },
+                    max_output_tokens: { type: 'integer' },
+                    stream: { type: 'boolean', default: false },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'OpenAI Responses payload or SSE stream with X-Wireseal-* headers.',
+            },
+          },
+        },
+      },
       '/v1/messages': {
         post: {
           summary:
@@ -134,16 +194,11 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'max_tokens', 'messages'],
                   properties: {
-                    model: {
-                      type: 'string',
-                      enum: [
-                        ...ALL_MODELS.map((m) => m.id),
-                        ...SEMANTIC_ALIASES.map((a) => a.id),
-                      ],
-                    },
+                    model: { type: 'string', enum: modelEnum },
                     max_tokens: { type: 'integer' },
                     system: { type: 'string' },
                     messages: { type: 'array', items: { type: 'object' } },
+                    tools: { type: 'array', items: { type: 'object' } },
                     stream: { type: 'boolean', default: false },
                   },
                 },
@@ -153,6 +208,62 @@ export async function GET() {
           responses: {
             '200': {
               description: 'Anthropic message response or SSE stream with X-Wireseal-* headers.',
+            },
+          },
+        },
+      },
+      '/v1/messages/count_tokens': {
+        post: {
+          summary: 'Anthropic Messages API token counter compatible endpoint',
+          security: [{ AnthropicApiKey: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['model', 'messages'],
+                  properties: {
+                    model: { type: 'string', enum: modelEnum },
+                    system: { type: 'string' },
+                    messages: { type: 'array', items: { type: 'object' } },
+                    tools: { type: 'array', items: { type: 'object' } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Estimated input token count (`{ input_tokens }`).',
+            },
+          },
+        },
+      },
+      '/v1/status': {
+        get: {
+          summary: 'Live Gateway multi-provider model availability, passive telemetry & quantization status',
+          responses: {
+            '200': {
+              description: 'Consolidated live model status dictionary and array.',
+            },
+          },
+        },
+      },
+      '/v1/incidents': {
+        get: {
+          summary: 'Recent Gateway cryptographic drift, silent-swap, tool-block & quarantine incidents',
+          parameters: [
+            {
+              name: 'limit',
+              in: 'query',
+              required: false,
+              schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Chronological list of real persisted incidents.',
             },
           },
         },
@@ -187,6 +298,36 @@ export async function GET() {
           summary: 'Latest C2SP signed-note Merkle transparency log checkpoint',
           responses: {
             '200': { description: 'C2SP tlog-checkpoint signed note.' },
+          },
+        },
+      },
+      '/api/status': {
+        get: {
+          summary: 'Web Portal enriched live model registry, provider metadata, and checkpoint summary',
+          responses: {
+            '200': { description: 'Enriched model status JSON with top-level id/modelId parity.' },
+          },
+        },
+      },
+      '/api/incidents': {
+        get: {
+          summary: 'Web Portal cryptographic drift & quarantine incident feed (JSON or RSS 2.0 via ?format=rss)',
+          parameters: [
+            {
+              name: 'format',
+              in: 'query',
+              required: false,
+              schema: { type: 'string', enum: ['json', 'rss'] },
+            },
+            {
+              name: 'limit',
+              in: 'query',
+              required: false,
+              schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+            },
+          ],
+          responses: {
+            '200': { description: 'JSON incident & quantization payload or RSS 2.0 XML feed.' },
           },
         },
       },

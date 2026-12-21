@@ -5,7 +5,7 @@ import {
   PROVIDER_METADATA,
   type UpstreamProviderId,
   type WiresealModel,
-} from '@wireseal/shared';
+} from '@wireseal/shared/models';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));

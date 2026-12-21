@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
+  Activity,
   Code2,
   Command,
   KeyRound,
@@ -33,19 +34,25 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const { themePreference, cycleTheme, setPaletteOpen, openKeyModal } = useWireseal();
   const reduceMotion = useReducedMotion();
 
+  const hasMountedRef = React.useRef(false);
+  React.useEffect(() => {
+    hasMountedRef.current = true;
+  }, []);
+
   const themeLabel =
     themePreference === 'system' ? 'System' : themePreference === 'dark' ? 'Dark' : 'Light';
   const nextThemeLabel =
     themePreference === 'system' ? 'Dark' : themePreference === 'dark' ? 'Light' : 'System';
 
   const activeNavIndex = React.useMemo(() => {
-    const idx = NAV_ITEMS.findIndex((item) =>
+    return NAV_ITEMS.findIndex((item) =>
       item.href === '/'
         ? pathname === '/'
         : pathname === item.href || pathname.startsWith(`${item.href}/`),
     );
-    return idx >= 0 ? idx : 0;
   }, [pathname]);
+
+  const isStatusActive = pathname === '/status' || pathname.startsWith('/status/');
 
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
@@ -115,6 +122,25 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
         {/* Bottom Utility Stack */}
         <div className="flex flex-col items-center gap-2">
           <div className="rail-item relative flex items-center">
+            <Link
+              href="/status"
+              aria-current={isStatusActive ? 'page' : undefined}
+              aria-label="Live Status"
+              className={cn(
+                'flex size-10 items-center justify-center rounded-xl instrument-press',
+                isStatusActive
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+              )}
+            >
+              <Activity className="size-4" />
+            </Link>
+            <span className="rail-tip absolute left-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+              Live Status
+            </span>
+          </div>
+
+          <div className="rail-item relative flex items-center">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
@@ -166,9 +192,11 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
         <motion.div
           key={pathname}
           initial={
-            reduceMotion
-              ? { opacity: 0 }
-              : { opacity: 0, transform: 'translateY(5px)' }
+            !hasMountedRef.current
+              ? false
+              : reduceMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'translateY(5px)' }
           }
           animate={
             reduceMotion
@@ -198,7 +226,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
       <LayoutGroup id="app-shell-mobile-nav">
         <nav
           aria-label="Mobile navigation"
-          className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-border bg-rail px-2 backdrop-blur-2xl md:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-border bg-rail px-1.5 backdrop-blur-2xl md:hidden"
         >
           {NAV_ITEMS.map((item, idx) => {
             const Icon = item.icon;
@@ -209,7 +237,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                 href={item.href}
                 aria-current={isActive ? 'page' : undefined}
                 className={cn(
-                  'relative flex h-full flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 text-[10px] font-medium instrument-press',
+                  'relative flex h-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 text-[10px] font-medium whitespace-nowrap instrument-press',
                   isActive ? 'text-foreground' : 'text-muted-foreground',
                 )}
               >
@@ -218,7 +246,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                     layoutId="mobile-nav-indicator"
                     aria-hidden="true"
                     transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                    className="pointer-events-none absolute inset-x-2 top-0 h-[2px] rounded-b-full bg-verified"
+                    className="pointer-events-none absolute inset-x-1.5 top-0 h-[2px] rounded-b-full bg-verified"
                   />
                 )}
                 <Icon className={cn('size-4', isActive && 'text-verified')} />
@@ -227,11 +255,31 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             );
           })}
 
+          <Link
+            href="/status"
+            aria-current={isStatusActive ? 'page' : undefined}
+            className={cn(
+              'relative flex h-full flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 text-[10px] font-medium whitespace-nowrap instrument-press',
+              isStatusActive ? 'text-foreground' : 'text-muted-foreground',
+            )}
+          >
+            {isStatusActive && (
+              <motion.span
+                layoutId="mobile-nav-indicator"
+                aria-hidden="true"
+                transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                className="pointer-events-none absolute inset-x-1.5 top-0 h-[2px] rounded-b-full bg-verified"
+              />
+            )}
+            <Activity className={cn('size-4', isStatusActive && 'text-verified')} />
+            <span>Status</span>
+          </Link>
+
           <button
             type="button"
             onClick={cycleTheme}
             aria-label={`Theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-medium text-muted-foreground instrument-press"
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1.5 text-[10px] font-medium text-muted-foreground whitespace-nowrap instrument-press"
           >
             <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
             <span>{themeLabel}</span>
@@ -241,7 +289,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             type="button"
             onClick={() => openKeyModal()}
             aria-label="Get Free API Key"
-            className="flex size-9 cursor-pointer items-center justify-center rounded-xl bg-primary text-primary-foreground instrument-press"
+            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-primary text-primary-foreground instrument-press"
           >
             <Plus className="size-4" />
           </button>

@@ -37,6 +37,55 @@ const AnthropicThinkingBlockSchema = z.object({
   signature: z.string().optional(),
 });
 
+const AnthropicRedactedThinkingBlockSchema = z
+  .object({
+    type: z.literal('redacted_thinking'),
+    data: z.string().optional(),
+  })
+  .passthrough();
+
+const AnthropicDocumentSourceSchema = z.union([
+  z
+    .object({
+      type: z.literal('text'),
+      media_type: z.string().optional(),
+      data: z.string(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('base64'),
+      media_type: z.string().optional(),
+      data: z.string(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('content'),
+      content: z.union([
+        z.string(),
+        z.array(z.union([AnthropicTextBlockSchema, z.record(z.string(), z.unknown())])),
+      ]),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('url'),
+      url: z.string().url(),
+    })
+    .passthrough(),
+  z.record(z.string(), z.unknown()),
+]);
+
+const AnthropicDocumentBlockSchema = z
+  .object({
+    type: z.literal('document'),
+    source: AnthropicDocumentSourceSchema.optional(),
+    title: z.string().optional(),
+    context: z.string().optional(),
+  })
+  .passthrough();
+
 const AnthropicToolUseBlockSchema = z.object({
   type: z.literal('tool_use'),
   id: z.string().min(1),
@@ -60,6 +109,8 @@ const AnthropicContentBlockSchema = z.union([
   AnthropicTextBlockSchema,
   AnthropicImageBlockSchema,
   AnthropicThinkingBlockSchema,
+  AnthropicRedactedThinkingBlockSchema,
+  AnthropicDocumentBlockSchema,
   AnthropicToolUseBlockSchema,
   AnthropicToolResultBlockSchema,
 ]);
@@ -202,7 +253,10 @@ export function estimateAnthropicInputTokens(req: AnthropicCountTokensRequest): 
         totalChars += block.name.length + JSON.stringify(block.input ?? {}).length + 16;
       } else if (block.type === 'tool_result') {
         totalChars += serializeToolResultContent(block.content).length + 12;
+      } else if (block.type === 'document') {
+        totalChars += extractAnthropicDocumentText(block).length + 12;
       }
+      // `redacted_thinking` is safely ignored without failing validation
     }
   }
 
@@ -227,7 +281,7 @@ export interface AnthropicMessageResponse {
   readonly role: 'assistant';
   readonly model: string;
   readonly content: ReadonlyArray<
-    | { readonly type: 'thinking'; readonly thinking: string }
+    | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
     | { readonly type: 'text'; readonly text: string }
     | {
         readonly type: 'tool_use';
@@ -242,6 +296,75 @@ export interface AnthropicMessageResponse {
     readonly input_tokens: number;
     readonly output_tokens: number;
   };
+}
+
+function decodeBase64Utf8Safe(rawBase64: string): string | null {
+  try {
+    const cleaned = rawBase64.replace(/\s+/g, '');
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function extractAnthropicDocumentText(
+  block: z.infer<typeof AnthropicDocumentBlockSchema>,
+): string {
+  const src = block.source;
+  let bodyText = '';
+
+  if (src && typeof src === 'object') {
+    if (src.type === 'text' && typeof src.data === 'string') {
+      bodyText = src.data;
+    } else if (src.type === 'content') {
+      if (typeof src.content === 'string') {
+        bodyText = src.content;
+      } else if (Array.isArray(src.content)) {
+        const chunks: string[] = [];
+        for (const item of src.content) {
+          if (item && typeof item === 'object' && 'type' in item && item.type === 'text' && typeof item.text === 'string') {
+            chunks.push(item.text);
+          } else if (typeof item === 'string') {
+            chunks.push(item);
+          }
+        }
+        bodyText = chunks.join('\n');
+      }
+    } else if (src.type === 'base64' && typeof src.data === 'string') {
+      const media = typeof src.media_type === 'string' ? src.media_type.trim().toLowerCase() : '';
+      const isTextMedia =
+        media.startsWith('text/') ||
+        media === 'application/json' ||
+        media === 'application/xml' ||
+        media === 'application/javascript';
+      if (isTextMedia) {
+        bodyText = decodeBase64Utf8Safe(src.data) ?? '';
+      } else {
+        bodyText = `[Attached document (${media || 'binary'})]`;
+      }
+    } else if (src.type === 'url' && typeof src.url === 'string') {
+      bodyText = `[Document URL: ${src.url}]`;
+    } else if (typeof (src as { text?: unknown }).text === 'string') {
+      bodyText = (src as { text: string }).text;
+    }
+  }
+
+  const parts: string[] = [];
+  if (block.title && block.title.trim().length > 0) {
+    parts.push(`[Document: ${block.title.trim()}]`);
+  }
+  if (block.context && block.context.trim().length > 0) {
+    parts.push(block.context.trim());
+  }
+  if (bodyText.length > 0) {
+    parts.push(bodyText);
+  }
+  return parts.join('\n');
 }
 
 function serializeToolResultContent(
@@ -318,6 +441,14 @@ export function anthropicToOpenAiRequest(
           textParts.push(block.text);
         } else if (block.type === 'thinking') {
           thinkingParts.push(block.thinking);
+        } else if (block.type === 'redacted_thinking') {
+          // Safely ignore opaque Anthropic redacted_thinking blocks during normalization
+          continue;
+        } else if (block.type === 'document') {
+          const docText = extractAnthropicDocumentText(block);
+          if (docText.length > 0) {
+            textParts.push(docText);
+          }
         } else if (block.type === 'tool_use') {
           toolCalls.push({
             id: block.id,
@@ -354,6 +485,13 @@ export function anthropicToOpenAiRequest(
         });
       } else if (block.type === 'text') {
         userContentParts.push({ type: 'text', text: block.text });
+      } else if (block.type === 'document') {
+        const docText = extractAnthropicDocumentText(block);
+        if (docText.length > 0) {
+          userContentParts.push({ type: 'text', text: docText });
+        }
+      } else if (block.type === 'redacted_thinking') {
+        continue;
       } else if (block.type === 'image') {
         const url =
           block.source.type === 'base64'
@@ -446,7 +584,7 @@ export function openAiToAnthropicResponse(
   const choice = completion.choices[0];
   const message = choice?.message;
   const content: Array<
-    | { readonly type: 'thinking'; readonly thinking: string }
+    | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
     | { readonly type: 'text'; readonly text: string }
     | {
         readonly type: 'tool_use';
@@ -458,7 +596,7 @@ export function openAiToAnthropicResponse(
 
   const reasoningText = message?.reasoning_content ?? message?.reasoning;
   if (typeof reasoningText === 'string' && reasoningText.length > 0) {
-    content.push({ type: 'thinking', thinking: reasoningText });
+    content.push({ type: 'thinking', thinking: reasoningText, signature: '' });
   }
 
   if (typeof message?.content === 'string' && message.content.length > 0) {
@@ -601,6 +739,16 @@ export function createOpenAiToAnthropicSseStream(
 
   function closeActiveBlock(controller: TransformStreamDefaultController<Uint8Array>): void {
     if (!activeBlock) return;
+    if (activeBlock.kind === 'thinking') {
+      emitSse(controller, 'content_block_delta', {
+        type: 'content_block_delta',
+        index: activeBlock.index,
+        delta: {
+          type: 'signature_delta',
+          signature: '',
+        },
+      });
+    }
     emitSse(controller, 'content_block_stop', {
       type: 'content_block_stop',
       index: activeBlock.index,
@@ -619,7 +767,7 @@ export function createOpenAiToAnthropicSseStream(
       emitSse(controller, 'content_block_start', {
         type: 'content_block_start',
         index,
-        content_block: { type: 'thinking', thinking: '' },
+        content_block: { type: 'thinking', thinking: '', signature: '' },
       });
       activeBlock = { index, kind: 'thinking' };
     } else if (kind === 'text') {

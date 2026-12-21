@@ -47,6 +47,10 @@ export interface InitCommandOptions {
   readonly homeDir?: string;
   readonly fetchFn?: FetchLike;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Test hook overriding `process.stdin.isTTY` detection for interactive prompt behavior. */
+  readonly stdinIsTTY?: boolean;
+  /** Test hook overriding the interactive `node:readline/promises` API key prompt. */
+  readonly promptForApiKey?: () => Promise<string>;
 }
 
 export interface InitFileAction {
@@ -152,9 +156,17 @@ export async function detectInstalledClients(
   return detected;
 }
 
-function deriveWebBaseUrl(apiBaseUrl: string): string {
+export function deriveWebBaseUrl(apiBaseUrl: string): string {
   try {
     const parsed = new URL(apiBaseUrl);
+    if (parsed.hostname.startsWith('wireseal-gateway-staging.')) {
+      parsed.hostname = `wireseal-web-staging.${parsed.hostname.slice('wireseal-gateway-staging.'.length)}`;
+      return parsed.origin;
+    }
+    if (parsed.hostname.startsWith('wireseal-gateway.')) {
+      parsed.hostname = `wireseal-web.${parsed.hostname.slice('wireseal-gateway.'.length)}`;
+      return parsed.origin;
+    }
     if (parsed.hostname.startsWith('api.')) {
       parsed.hostname = parsed.hostname.slice('api.'.length);
       return parsed.origin;
@@ -162,6 +174,20 @@ function deriveWebBaseUrl(apiBaseUrl: string): string {
     return parsed.origin;
   } catch {
     return 'https://wireseal.dev';
+  }
+}
+
+async function promptApiKeyFromTty(): Promise<string> {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stderr,
+  });
+  try {
+    const answer = await rl.question('Enter your Wireseal API key (wsl_live_...): ');
+    return answer.trim();
+  } finally {
+    rl.close();
   }
 }
 
@@ -500,8 +526,21 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     options.apiBaseUrl ?? env['WIRESEAL_API_URL'] ?? DEFAULT_API_BASE_URL,
   );
   const webBaseUrl = (options.webBaseUrl ?? deriveWebBaseUrl(apiBaseUrl)).replace(/\/+$/, '');
-  const rawApiKey = (options.apiKey ?? env['WIRESEAL_API_KEY'] ?? '').trim();
-  const keyConfigured = rawApiKey.length > 0 && rawApiKey !== PLACEHOLDER_API_KEY;
+  let rawApiKey = (options.apiKey ?? env['WIRESEAL_API_KEY'] ?? '').trim();
+  let keyConfigured = rawApiKey.length > 0 && rawApiKey !== PLACEHOLDER_API_KEY;
+
+  const isTty = options.stdinIsTTY ?? Boolean(process.stdin.isTTY);
+  if (!keyConfigured && !dryRun && !nonInteractive && isTty) {
+    try {
+      const promptFn = options.promptForApiKey ?? promptApiKeyFromTty;
+      rawApiKey = (await promptFn()).trim();
+      keyConfigured = rawApiKey.length > 0 && rawApiKey !== PLACEHOLDER_API_KEY;
+    } catch {
+      rawApiKey = '';
+      keyConfigured = false;
+    }
+  }
+
   const effectiveKey = keyConfigured ? rawApiKey : PLACEHOLDER_API_KEY;
 
   const [inGitRepo, detectedClients] = await Promise.all([
@@ -524,6 +563,41 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
   const files: InitFileAction[] = [];
   const instructions: InitInstructionSnippet[] = [];
   const errors: string[] = [];
+
+  // Never clobber existing credentials in ~/.claude/settings.json or ./.env with a placeholder key.
+  if (!keyConfigured && !dryRun) {
+    errors.push(
+      'Missing Wireseal API key. Refusing to write placeholder credentials to config files. Pass --key wsl_live_... (or set WIRESEAL_API_KEY), or use --dry-run to preview.',
+    );
+    return {
+      ok: false,
+      dryRun,
+      nonInteractive,
+      apiBaseUrl,
+      webBaseUrl,
+      inGitRepo,
+      zdrOnly,
+      detectedClients,
+      selectedClients,
+      keyConfigured: false,
+      files,
+      instructions,
+      smokeTest: {
+        ran: false,
+        skippedReason: 'no live --key provided (pass --key wsl_live_... to run smoke test)',
+        ok: null,
+        status: null,
+        latencyMs: null,
+        receiptId: null,
+        signatureValid: null,
+        modelServed: null,
+        upstreamProvider: null,
+        verifyUrl: null,
+        error: null,
+      },
+      errors,
+    };
+  }
 
   for (const client of selectedClients) {
     if (client === 'claude-code') {

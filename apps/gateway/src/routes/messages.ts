@@ -16,9 +16,8 @@ import {
 } from '../lib/anthropic-translator.js';
 import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
 import {
-  acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
-  recordUserCompletedCall,
+  releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
 import {
@@ -121,7 +120,13 @@ export const messagesRoute = new Hono<AppEnv>()
     const runtime = c.get('runtime');
     const startedAtMs = runtime.now();
 
-    const auth = await authenticateRequest(c);
+    const [auth, rawBodyResult] = await Promise.all([
+      authenticateRequest(c),
+      c.req.text().then(
+        (text) => ({ ok: true as const, text }),
+        () => ({ ok: false as const, text: '' }),
+      ),
+    ]);
     if (!auth.ok) {
       return anthropicErrorResponse(auth.status, 'authentication_error', auth.message, null, auth.code);
     }
@@ -129,7 +134,10 @@ export const messagesRoute = new Hono<AppEnv>()
     let rawBodyText: string;
     let parsedJson: unknown;
     try {
-      rawBodyText = await c.req.text();
+      if (!rawBodyResult.ok) {
+        throw new Error('Failed to read request body');
+      }
+      rawBodyText = rawBodyResult.text;
       parsedJson = JSON.parse(rawBodyText) as unknown;
     } catch {
       return anthropicErrorResponse(
@@ -162,6 +170,13 @@ export const messagesRoute = new Hono<AppEnv>()
     const allowFallback =
       c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
 
+    const estimatedTokens = estimateTokens(rawBodyText, anthropicReq.max_tokens);
+    const preQuotaSource =
+      auth.principal.isPlayground && !auth.principal.statelessProviderKey
+        ? ('sandbox' as const)
+        : (auth.principal.statelessProviderAuth ?? ('byok' as const));
+    const requestSha256Promise = sha256Hex(rawBodyText);
+
     let plan;
     try {
       plan = await planRouteExecution({
@@ -170,6 +185,19 @@ export const messagesRoute = new Hono<AppEnv>()
         principal: auth.principal,
         env: c.env,
         nowMs: runtime.now(),
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+        quotaInput: {
+          userId: auth.principal.userId,
+          estimatedTokens,
+          ttlMs: DEFAULT_LEASE_TTL_MS,
+          quotaSource: preQuotaSource,
+          nowMs: runtime.now(),
+          limits: {
+            ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+            ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+            ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+          },
+        },
         resolveProviderCredential: runtime.resolveProviderCredential,
         resolveUserCredentials: runtime.resolveUserCredentials,
       });
@@ -198,34 +226,8 @@ export const messagesRoute = new Hono<AppEnv>()
       throw err;
     }
 
-    const primaryQuotaSource = plan.candidates[0]!.quotaSource;
-    const estimatedTokens = estimateTokens(rawBodyText, anthropicReq.max_tokens);
-
-    const lease = await acquireQuotaLease(c.env, {
-      userId: auth.principal.userId,
-      modelId: plan.targetModel.id,
-      estimatedTokens,
-      ttlMs: DEFAULT_LEASE_TTL_MS,
-      quotaSource: primaryQuotaSource,
-      nowMs: runtime.now(),
-      limits: {
-        ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
-        ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
-        ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
-      },
-    });
-
-    if (!lease.allowed) {
-      return anthropicErrorResponse(
-        429,
-        'rate_limit_error',
-        `Quota exceeded (${lease.reason}). Retry after ${lease.retryAfterSeconds}s.`,
-        lease.retryAfterSeconds,
-        lease.reason,
-      );
-    }
-
-    const requestSha256 = await sha256Hex(rawBodyText);
+    const lease = plan.quotaLease!;
+    const requestSha256 = await requestSha256Promise;
     const receiptId = generateReceiptId();
     const shouldPersist = shouldPersistReceiptForRequest({
       headers: c.req.raw.headers,
@@ -243,6 +245,7 @@ export const messagesRoute = new Hono<AppEnv>()
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
         userId: auth.principal.userId,
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       });
     } catch (err) {
       safeWaitUntil(
@@ -371,13 +374,10 @@ export const messagesRoute = new Hono<AppEnv>()
       safeWaitUntil(
         c,
         Promise.all([
-          releaseQuotaLease(c.env, {
+          releaseQuotaAndRecordCall(c.env, {
             userId: auth.principal.userId,
             leaseId: lease.leaseId,
             actualTokens,
-          }),
-          recordUserCompletedCall(c.env, {
-            userId: auth.principal.userId,
             modelId: routed.servedModelId,
             provider: routed.candidate.route.provider,
             promptTokens,
@@ -574,13 +574,10 @@ export const messagesRoute = new Hono<AppEnv>()
           egress.silentSwapDetected;
 
         await Promise.all([
-          releaseQuotaLease(c.env, {
+          releaseQuotaAndRecordCall(c.env, {
             userId: auth.principal.userId,
             leaseId: lease.leaseId,
             actualTokens,
-          }),
-          recordUserCompletedCall(c.env, {
-            userId: auth.principal.userId,
             modelId: routed.servedModelId,
             provider: routed.candidate.route.provider,
             promptTokens: telemetry.promptTokens ?? 0,

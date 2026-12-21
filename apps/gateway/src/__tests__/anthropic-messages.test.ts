@@ -208,7 +208,7 @@ describe('Anthropic /v1/messages drop-in translator', () => {
     expect(parsedRes.model).toBe('z-ai/glm-5.3:free');
     expect(parsedRes.stop_reason).toBe('tool_use');
     expect(parsedRes.content).toEqual([
-      { type: 'thinking', thinking: 'Need to inspect the repository status first.' },
+      { type: 'thinking', thinking: 'Need to inspect the repository status first.', signature: '' },
       { type: 'text', text: 'Checking git status now.' },
       { type: 'tool_use', id: 'toolu_abc123', name: 'run_shell', input: { cmd: 'git status' } },
     ]);
@@ -309,10 +309,22 @@ describe('Anthropic /v1/messages drop-in translator', () => {
     expect(deltas).toEqual([
       { type: 'thinking_delta', thinking: 'Step 1: ' },
       { type: 'thinking_delta', thinking: 'analyze.' },
+      { type: 'signature_delta', signature: '' },
       { type: 'text_delta', text: 'Running tool' },
       { type: 'input_json_delta', partial_json: '{"path":' },
       { type: 'input_json_delta', partial_json: '"README.md"}' },
     ]);
+
+    const thinkingStart = events.find(
+      (e) =>
+        e.event === 'content_block_start' &&
+        (e.data.content_block as { type: string }).type === 'thinking',
+    );
+    expect(thinkingStart?.data.content_block).toEqual({
+      type: 'thinking',
+      thinking: '',
+      signature: '',
+    });
 
     const starts = events
       .filter((e) => e.event === 'content_block_start')

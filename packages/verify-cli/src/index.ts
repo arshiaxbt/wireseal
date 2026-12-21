@@ -2,6 +2,7 @@ export { runCli, CLI_VERSION, type CliIo } from './cli.js';
 export {
   runInit,
   formatInitResult,
+  deriveWebBaseUrl,
   detectGitRepository,
   detectInstalledClients,
   isSupportedInitClient,

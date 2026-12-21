@@ -56,8 +56,82 @@ export type AuthResult =
 
 const KV_API_KEY_PREFIX = 'apikey:sha256:';
 const API_KEY_KV_CACHE_TTL_SECONDS = 300;
+export const API_KEY_ISOLATE_TTL_MS = 15_000;
+const API_KEY_ISOLATE_MAX_ENTRIES = 512;
+
+export const KV_ENCRYPTED_CREDS_PREFIX = 'creds:v1:';
+export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 300;
+export const ENCRYPTED_CREDS_ISOLATE_TTL_MS = 30_000;
+const ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES = 256;
+
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_DEV_DUMMY_PASS_TOKEN = '1x00000000000000000000AA';
+
+/**
+ * Strictly ciphertext-only AES-256-GCM envelope shape stored in KV `creds:v1:${userId}`
+ * and isolate RAM cache. ZERO plaintext credentials are EVER stored in KV or isolate Maps!
+ */
+export interface EncryptedCredentialCacheRow {
+  readonly provider: string;
+  readonly keyLabel: string;
+  readonly credentialType: string;
+  readonly ciphertext: string;
+  readonly iv: string;
+  readonly authTag: string;
+  readonly expiresAt: string | null;
+  readonly createdAtMs: number;
+}
+
+interface EncryptedCredentialsKvEnvelope {
+  readonly version: 1;
+  readonly rows: readonly EncryptedCredentialCacheRow[];
+}
+
+interface IsolateApiKeyEntry {
+  readonly record: CachedApiKeyRecord;
+  readonly cachedAtMs: number;
+}
+
+interface IsolateEncryptedCredsEntry {
+  readonly rows: readonly EncryptedCredentialCacheRow[];
+  readonly cachedAtMs: number;
+}
+
+const apiKeyIsolateCache = new Map<string, IsolateApiKeyEntry>();
+const encryptedCredsIsolateCache = new Map<string, IsolateEncryptedCredsEntry>();
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) {
+      map.delete(oldest);
+    }
+  }
+  map.set(key, value);
+}
+
+export function invalidateApiKeyIsolateCache(keyHash?: string): void {
+  if (keyHash) {
+    apiKeyIsolateCache.delete(keyHash);
+  } else {
+    apiKeyIsolateCache.clear();
+  }
+}
+
+export function invalidateEncryptedCredsIsolateCache(userId?: string): void {
+  if (userId) {
+    encryptedCredsIsolateCache.delete(userId);
+  } else {
+    encryptedCredsIsolateCache.clear();
+  }
+}
+
+export function resetAuthCachesForTests(): void {
+  apiKeyIsolateCache.clear();
+  encryptedCredsIsolateCache.clear();
+}
 
 function extractBearerToken(authHeader: string | undefined): string | null {
   if (!authHeader) return null;
@@ -322,24 +396,50 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
     const kvKey = `${KV_API_KEY_PREFIX}${keyHash}`;
 
     let record: CachedApiKeyRecord | null = null;
-    if (env.GATEWAY_KV) {
-      record = await env.GATEWAY_KV.get<CachedApiKeyRecord>(kvKey, 'json');
-    }
+    const isolateHit = apiKeyIsolateCache.get(keyHash);
+    if (
+      isolateHit &&
+      nowMs >= isolateHit.cachedAtMs &&
+      nowMs - isolateHit.cachedAtMs < API_KEY_ISOLATE_TTL_MS &&
+      isApiKeyRecordActive(isolateHit.record, nowMs)
+    ) {
+      record = isolateHit.record;
+    } else {
+      if (isolateHit) {
+        apiKeyIsolateCache.delete(keyHash);
+      }
 
-    if (!record) {
-      record = await lookupApiKeyInPostgres(env, keyHash);
-      // Populate read-mostly KV cache ONLY on cold miss (never write on cache hits!)
-      if (record && env.GATEWAY_KV) {
-        safeWaitUntil(
-          c,
-          env.GATEWAY_KV.put(kvKey, JSON.stringify(record), {
-            expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
-          }),
+      if (env.GATEWAY_KV) {
+        record = await env.GATEWAY_KV.get<CachedApiKeyRecord>(kvKey, 'json');
+      }
+
+      if (!record) {
+        record = await lookupApiKeyInPostgres(env, keyHash);
+        // Populate read-mostly KV cache ONLY on cold miss (never write on cache hits!)
+        if (record && isApiKeyRecordActive(record, nowMs) && env.GATEWAY_KV) {
+          safeWaitUntil(
+            c,
+            env.GATEWAY_KV.put(kvKey, JSON.stringify(record), {
+              expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
+            }),
+          );
+        }
+      }
+
+      if (record && isApiKeyRecordActive(record, nowMs)) {
+        setBoundedMapEntry(
+          apiKeyIsolateCache,
+          keyHash,
+          { record, cachedAtMs: nowMs },
+          API_KEY_ISOLATE_MAX_ENTRIES,
         );
+      } else {
+        apiKeyIsolateCache.delete(keyHash);
       }
     }
 
     if (!record || !isApiKeyRecordActive(record, nowMs)) {
+      apiKeyIsolateCache.delete(keyHash);
       return {
         ok: false,
         status: 401,
@@ -497,6 +597,8 @@ export async function resolveAllUserProviderCredentials(options: {
   readonly env: GatewayBindings;
   readonly nowMs?: number;
   readonly defaultStatelessProvider?: UpstreamProviderId;
+  readonly skipVaultLookup?: boolean;
+  readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly runtimeResolver?: ProviderCredentialResolver;
   readonly runtimeListResolver?: UserCredentialsListResolver;
 }): Promise<Map<UpstreamProviderId, ResolvedProviderCredential[]>> {
@@ -504,6 +606,8 @@ export async function resolveAllUserProviderCredentials(options: {
     principal,
     env,
     defaultStatelessProvider,
+    skipVaultLookup,
+    onBackgroundWrite,
     runtimeResolver,
     runtimeListResolver,
   } = options;
@@ -574,59 +678,149 @@ export async function resolveAllUserProviderCredentials(options: {
     }
   }
 
-  // 4. Encrypted Neon Postgres multi-key vault (`user_provider_credentials`)
-  if (!principal.isPlayground && env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {
-    const db = openPostgresDb(env);
-    if (db) {
-      const rows = await db.query.userProviderCredentials.findMany({
-        where: (table, { eq }) => eq(table.userId, principal.userId),
-      });
+  // 4. Ciphertext-only cached encrypted vault (`creds:v1:${userId}` KV TTL 300s + 30s isolate RAM)
+  //    backed by Neon Postgres `user_provider_credentials` with parallel AES-256-GCM decryption.
+  //    Skipped completely when stateless `X-Provider-Key` already satisfies a pinned model!
+  if (!skipVaultLookup && !principal.isPlayground && env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {
+    let encryptedRows: readonly EncryptedCredentialCacheRow[] | null = null;
 
-      // Order 'primary' first, then by createdAt ascending
-      const sortedRows = [...rows].sort((a, b) => {
-        const aPrimary = (a.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
-        const bPrimary = (b.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
-        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
-        return a.createdAt.getTime() - b.createdAt.getTime();
-      });
+    const isolateEntry = encryptedCredsIsolateCache.get(principal.userId);
+    if (
+      isolateEntry &&
+      nowMs >= isolateEntry.cachedAtMs &&
+      nowMs - isolateEntry.cachedAtMs < ENCRYPTED_CREDS_ISOLATE_TTL_MS
+    ) {
+      encryptedRows = isolateEntry.rows;
+    } else {
+      if (isolateEntry) {
+        encryptedCredsIsolateCache.delete(principal.userId);
+      }
 
-      const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
-      for (const row of sortedRows) {
-        if (!VALID_PROVIDERS.has(row.provider)) continue;
-        if (isCredentialExpired(row.expiresAt, nowMs)) continue;
-
-        const provider = row.provider as UpstreamProviderId;
-        const keyLabel = row.keyLabel?.trim() || 'primary';
-        const envelope = {
-          algorithm: 'AES-256-GCM' as const,
-          ciphertext: row.ciphertext,
-          iv: row.iv,
-          authTag: row.authTag,
-        };
-
-        let decrypted: string | null = null;
+      const credsKvKey = `${KV_ENCRYPTED_CREDS_PREFIX}${principal.userId}`;
+      if (env.GATEWAY_KV) {
         try {
-          decrypted = await decryptSecret(envelope, masterKey, `${principal.userId}:${provider}`);
-        } catch {
-          try {
-            decrypted = await decryptSecret(
-              envelope,
-              masterKey,
-              `${principal.userId}:${provider}:${keyLabel}`,
+          const kvCached = await env.GATEWAY_KV.get<EncryptedCredentialsKvEnvelope>(
+            credsKvKey,
+            'json',
+          );
+          if (kvCached && kvCached.version === 1 && Array.isArray(kvCached.rows)) {
+            encryptedRows = kvCached.rows;
+            setBoundedMapEntry(
+              encryptedCredsIsolateCache,
+              principal.userId,
+              { rows: encryptedRows, cachedAtMs: nowMs },
+              ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
             );
-          } catch {
-            decrypted = null;
+          }
+        } catch {
+          // Non-fatal KV read error — fall through to Postgres
+        }
+      }
+
+      if (encryptedRows === null) {
+        const db = openPostgresDb(env);
+        if (db) {
+          const rows = await db.query.userProviderCredentials.findMany({
+            where: (table, { eq }) => eq(table.userId, principal.userId),
+          });
+
+          // Order 'primary' first, then by createdAt ascending
+          const sortedRows = [...rows].sort((a, b) => {
+            const aPrimary = (a.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
+            const bPrimary = (b.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
+            if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+            return a.createdAt.getTime() - b.createdAt.getTime();
+          });
+
+          // Strictly AES-256-GCM ciphertext envelopes ONLY — ZERO plaintext ever stored in KV!
+          encryptedRows = sortedRows.map((row) => ({
+            provider: row.provider,
+            keyLabel: row.keyLabel?.trim() || 'primary',
+            credentialType: row.credentialType,
+            ciphertext: row.ciphertext,
+            iv: row.iv,
+            authTag: row.authTag,
+            expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+            createdAtMs: row.createdAt.getTime(),
+          }));
+
+          setBoundedMapEntry(
+            encryptedCredsIsolateCache,
+            principal.userId,
+            { rows: encryptedRows, cachedAtMs: nowMs },
+            ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
+          );
+
+          if (env.GATEWAY_KV) {
+            const envelope: EncryptedCredentialsKvEnvelope = {
+              version: 1,
+              rows: encryptedRows,
+            };
+            const kvWrite = env.GATEWAY_KV
+              .put(credsKvKey, JSON.stringify(envelope), {
+                expirationTtl: ENCRYPTED_CREDS_KV_TTL_SECONDS,
+              })
+              .catch(() => {
+                // Non-fatal cache write failure
+              });
+            if (onBackgroundWrite) {
+              onBackgroundWrite(kvWrite);
+            } else {
+              await kvWrite;
+            }
           }
         }
+      }
+    }
 
-        if (!decrypted?.trim()) continue;
-        pushUnique({
-          provider,
-          keyLabel,
-          apiKey: decrypted.trim(),
-          quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
-          expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-        });
+    if (encryptedRows && encryptedRows.length > 0) {
+      const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
+      const eligibleRows = encryptedRows.filter(
+        (row) => VALID_PROVIDERS.has(row.provider) && !isCredentialExpired(row.expiresAt, nowMs),
+      );
+
+      // Parallelize AES-256-GCM decryption across all user credentials (uses cached CryptoKey in @wireseal/shared!)
+      const decryptedList = await Promise.all(
+        eligibleRows.map(async (row): Promise<ResolvedProviderCredential | null> => {
+          const provider = row.provider as UpstreamProviderId;
+          const keyLabel = row.keyLabel?.trim() || 'primary';
+          const envelope = {
+            algorithm: 'AES-256-GCM' as const,
+            ciphertext: row.ciphertext,
+            iv: row.iv,
+            authTag: row.authTag,
+          };
+
+          let decrypted: string | null = null;
+          try {
+            decrypted = await decryptSecret(envelope, masterKey, `${principal.userId}:${provider}`);
+          } catch {
+            try {
+              decrypted = await decryptSecret(
+                envelope,
+                masterKey,
+                `${principal.userId}:${provider}:${keyLabel}`,
+              );
+            } catch {
+              decrypted = null;
+            }
+          }
+
+          if (!decrypted?.trim()) return null;
+          return {
+            provider,
+            keyLabel,
+            apiKey: decrypted.trim(),
+            quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+            expiresAt: row.expiresAt,
+          };
+        }),
+      );
+
+      for (const cred of decryptedList) {
+        if (cred) {
+          pushUnique(cred);
+        }
       }
     }
   }

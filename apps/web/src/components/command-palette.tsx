@@ -16,6 +16,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { useWireseal } from './app-providers';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import {
   cn,
   formatModelMaker,
@@ -49,15 +50,26 @@ export function CommandPalette() {
 
   const [query, setQuery] = React.useState('');
   const [selectedIndex, setSelectedIndex] = React.useState(0);
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const listRef = React.useRef<HTMLDivElement | null>(null);
+
+  useDialogFocusTrap(dialogRef, paletteOpen, { initialFocusRef: inputRef });
 
   React.useEffect(() => {
     if (paletteOpen) {
       setQuery('');
       setSelectedIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [paletteOpen]);
+
+  React.useEffect(() => {
+    if (!paletteOpen) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-cmd-index="${selectedIndex}"]`,
+    );
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [paletteOpen, selectedIndex]);
 
   const actions = React.useMemo<PaletteAction[]>(() => {
     const baseUrl = `${getPublicApiBaseUrl()}/v1`;
@@ -268,10 +280,11 @@ export function CommandPalette() {
       onClick={() => setPaletteOpen(false)}
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
@@ -279,6 +292,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label="Search models, providers, or routes"
             placeholder={`Search ${directory.models.length} verified free models, providers, or routes...`}
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -287,7 +301,7 @@ export function CommandPalette() {
           </kbd>
         </div>
 
-        <div className="max-h-80 overflow-y-auto py-1.5">
+        <div ref={listRef} className="max-h-80 overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-muted-foreground">
               No matching commands or models.
@@ -300,6 +314,7 @@ export function CommandPalette() {
                 <button
                   key={item.id}
                   type="button"
+                  data-cmd-index={idx}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => executeItem(item)}
                   className={cn(

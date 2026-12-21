@@ -18,7 +18,9 @@ import {
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import type { IncidentRecord, QuantizationSummary, WiresealReceipt } from '@wireseal/shared';
+import { isValidReceiptModelMatch } from '@wireseal/shared/models';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
+import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared/trust-score';
 import {
   verifyReceiptInBrowser,
   verifyReceiptMerkleInclusionInBrowser,
@@ -105,7 +107,11 @@ function incidentBadgeLabel(type: IncidentRecord['type']): string {
   }
 }
 
-export function VerifyLedger() {
+export function VerifyLedger({
+  initialRecentReceipts,
+}: {
+  readonly initialRecentReceipts?: readonly WiresealReceipt[];
+} = {}) {
   const searchParams = useSearchParams();
   const { directory, openProofForModel } = useWireseal();
   const reduceMotion = useReducedMotion();
@@ -117,7 +123,7 @@ export function VerifyLedger() {
   // Receipt Lookup by ID (`rcpt_...`)
   const [lookupId, setLookupId] = React.useState('');
   const [lookupState, setLookupState] = React.useState<ReceiptLookupState>({ status: 'idle' });
-  const initialReceiptHandledRef = React.useRef(false);
+  const lastHandledReceiptRef = React.useRef<string | null>(null);
 
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
   const [incidents, setIncidents] = React.useState<readonly IncidentRecord[]>(directory.incidents);
@@ -205,11 +211,11 @@ export function VerifyLedger() {
     [directory.jwks],
   );
 
-  // Auto-lookup `?receipt=rcpt_...` query param (e.g. linked from /keys live ping)
+  // Auto-lookup `?receipt=rcpt_...` query param (supports client-side param changes cleanly)
   const receiptParam = searchParams.get('receipt')?.trim() ?? null;
   React.useEffect(() => {
-    if (!receiptParam || initialReceiptHandledRef.current) return;
-    initialReceiptHandledRef.current = true;
+    if (!receiptParam || lastHandledReceiptRef.current === receiptParam) return;
+    lastHandledReceiptRef.current = receiptParam;
     setLookupId(receiptParam);
     void runReceiptLookup(receiptParam);
   }, [receiptParam, runReceiptLookup]);
@@ -269,6 +275,7 @@ export function VerifyLedger() {
 
   const latestRealReceiptId =
     directory.recentReceipts[0]?.receiptId ??
+    initialRecentReceipts?.[0]?.receiptId ??
     directory.models.find((m) => m.latestReceiptId)?.latestReceiptId ??
     null;
 
@@ -355,7 +362,7 @@ export function VerifyLedger() {
         </div>
 
         <form onSubmit={handleLookupSubmit} className="flex flex-wrap items-center gap-2">
-          <div className="flex h-9 min-w-52 flex-1 items-center gap-2 rounded-xl border border-border bg-inset px-3 focus-within:border-border-strong">
+          <div className="flex h-9 min-w-52 flex-1 items-center gap-2 rounded-xl border border-border bg-inset px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50">
             <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
             <input
               type="text"
@@ -471,12 +478,25 @@ export function VerifyLedger() {
                         Pinned Origin: {lookupState.receipt.upstreamOrigin.replace(/^https?:\/\//, '')}
                       </Badge>
                     )}
-                    <Badge
-                      variant={lookupState.receipt.silentSwapDetected ? 'failed' : 'verified'}
-                      className="font-mono text-[10px]"
-                    >
-                      {lookupState.receipt.silentSwapDetected ? 'Silent Swap Detected' : 'Model Match ✓'}
-                    </Badge>
+                    {(() => {
+                      const matchRes = isValidReceiptModelMatch(lookupState.receipt);
+                      return (
+                        <Badge
+                          variant={
+                            lookupState.receipt.silentSwapDetected || !matchRes.ok
+                              ? 'failed'
+                              : 'verified'
+                          }
+                          className="font-mono text-[10px]"
+                        >
+                          {lookupState.receipt.silentSwapDetected
+                            ? 'Silent Swap Detected'
+                            : matchRes.ok
+                              ? 'Model Match ✓'
+                              : 'Model Mismatch'}
+                        </Badge>
+                      );
+                    })()}
                     <Badge
                       variant={
                         lookupState.receipt.toolCallSafety === 'blocked-undeclared'
@@ -697,12 +717,13 @@ export function VerifyLedger() {
           </div>
         </LayoutGroup>
 
-        <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl">
+        <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50">
           <Search className="size-3.5 text-muted-foreground" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Filter verified models"
             placeholder={`Filter ${directory.models.length} models...`}
             className="w-44 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -851,7 +872,7 @@ export function VerifyLedger() {
       {/* Independent CLI + Public JWKS / Checkpoint */}
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Independent CLI Verification */}
-        <section className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+        <section className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Terminal className="size-3.5 text-foreground" />
@@ -868,11 +889,14 @@ export function VerifyLedger() {
             {CLI_COMMANDS.map((item) => (
               <div
                 key={item.cmd}
-                className="flex flex-col gap-1 rounded-xl border border-border bg-inset px-3 py-2"
+                className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-inset px-3 py-2"
               >
                 <span className="text-[11px] text-muted-foreground">{item.label}</span>
-                <div className="flex items-center justify-between gap-2">
-                  <code dir="ltr" className="truncate font-mono text-[11px] text-foreground">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <code
+                    dir="ltr"
+                    className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground"
+                  >
                     {item.cmd}
                   </code>
                   <CopyButton value={item.cmd} iconOnly ariaLabel={`Copy ${item.label}`} />
@@ -883,7 +907,7 @@ export function VerifyLedger() {
         </section>
 
         {/* Public JWKS & Signed C2SP Checkpoint */}
-        <section className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+        <section className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
           <div className="flex items-center justify-between gap-2">
             <LayoutGroup id="verify-crypto-tabs">
               <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
@@ -958,6 +982,11 @@ export function VerifyLedger() {
                       }
                 }
                 dir="ltr"
+                tabIndex={0}
+                role="region"
+                aria-label={
+                  cryptoTab === 'jwks' ? 'Public Ed25519 JWKS JSON' : 'C2SP Signed Merkle Checkpoint'
+                }
                 className="max-h-52 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-secondary-foreground"
               >
                 {cryptoTab === 'jwks'

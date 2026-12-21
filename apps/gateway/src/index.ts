@@ -9,14 +9,6 @@ import type {
   UserCredentialsListResolver,
 } from './env.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
-import {
-  HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
-  HEADER_WIRESEAL_FAILOVER_COUNT,
-  HEADER_WIRESEAL_MAPPED_FROM,
-  HEADER_WIRESEAL_SILENT_SWAP,
-  HEADER_WIRESEAL_TOOL_SAFETY,
-  HEADER_WIRESEAL_ZDR_ENFORCED,
-} from './lib/receipt-stream.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { healthRoute } from './routes/health.js';
 import { jwksRoute } from './routes/jwks.js';
@@ -36,38 +28,7 @@ export interface CreateGatewayAppOptions {
   readonly now?: () => number;
 }
 
-const EXPOSED_CORS_HEADERS = [
-  ...Object.values(WIRESEAL_HEADERS),
-  HEADER_WIRESEAL_FAILOVER_COUNT,
-  HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
-  HEADER_WIRESEAL_ZDR_ENFORCED,
-  HEADER_WIRESEAL_TOOL_SAFETY,
-  HEADER_WIRESEAL_SILENT_SWAP,
-  HEADER_WIRESEAL_MAPPED_FROM,
-  'Retry-After',
-];
-
-const ALLOWED_CORS_HEADERS = [
-  'Authorization',
-  'Content-Type',
-  'Accept',
-  'x-api-key',
-  'anthropic-version',
-  'anthropic-beta',
-  'X-Wireseal-Allow-Fallback',
-  'X-Wireseal-Persist-Receipt',
-  'X-Wireseal-No-Training',
-  'X-Wireseal-Zdr-Only',
-  'X-Wireseal-Privacy',
-  'X-Wireseal-Live-Proof',
-  'X-Wireseal-Playground-Token',
-  'X-Wireseal-Provider',
-  'X-Wireseal-Provider-Auth',
-  'X-Wireseal-Internal-Secret',
-  'X-Turnstile-Token',
-  'cf-turnstile-response',
-  'X-Provider-Key',
-];
+const EXPOSED_CORS_HEADERS = [...new Set([...Object.values(WIRESEAL_HEADERS), 'Retry-After'])];
 
 export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   const runtimeDeps: GatewayRuntimeDeps = {
@@ -90,7 +51,6 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     cors({
       origin: '*',
       allowMethods: ['GET', 'POST', 'OPTIONS'],
-      allowHeaders: ALLOWED_CORS_HEADERS,
       exposeHeaders: EXPOSED_CORS_HEADERS,
       maxAge: 86400,
     }),

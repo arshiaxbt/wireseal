@@ -5,8 +5,9 @@ import {
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
+import { resetAuthCachesForTests } from '../lib/auth.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
-import { KV_MODELS_STATUS_KEY } from '../lib/router.js';
+import { KV_MODELS_STATUS_KEY, resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import {
   createBaseTestEnv,
@@ -20,6 +21,8 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
   beforeEach(() => {
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
+    resetModelStatusCacheForTests();
+    resetAuthCachesForTests();
   });
 
   it('returns honest 429 with Retry-After for pinned models when X-Wireseal-Allow-Fallback is absent, and falls back ONLY when explicitly opted in', async () => {

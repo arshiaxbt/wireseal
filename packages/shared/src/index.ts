@@ -1,4 +1,5 @@
 export * from './models.js';
+export * from './header-constants.js';
 export * from './headers.js';
 export * from './trust-score.js';
 export * from './fingerprint.js';

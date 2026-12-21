@@ -2,8 +2,10 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
+  ArrowDown,
   ArrowUpDown,
   Check,
   ChevronDown,
@@ -13,12 +15,16 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import type { ModelCategory } from '@wireseal/shared';
+import type { ModelCategory } from '@wireseal/shared/models';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { SealVisualizer, type LiveSealResult } from './seal-visualizer';
-import { CompareDrawer } from './compare-drawer';
 import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
+
+const LazyCompareDrawer = dynamic(
+  () => import('./compare-drawer').then((mod) => ({ default: mod.CompareDrawer })),
+  { ssr: false },
+);
 import { EASE_OUT, SPRING_CATEGORY, SPRING_CONTROL, getWaveDelay } from '@/lib/motion';
 import {
   cn,
@@ -57,6 +63,17 @@ const SORT_OPTIONS: readonly { readonly id: SortMode; readonly label: string }[]
 ];
 
 const MAX_PINNED = 3;
+
+const REDUNDANT_BRAND_PREFIX_RE =
+  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage)\s+/i;
+
+function splitBrandPrefix(name: string): { readonly prefix: string | null; readonly rest: string } {
+  const match = REDUNDANT_BRAND_PREFIX_RE.exec(name);
+  if (!match || match[0].length >= name.length) {
+    return { prefix: null, rest: name };
+  }
+  return { prefix: match[0], rest: name.slice(match[0].length) };
+}
 
 interface BrandGroup<T> {
   readonly brandKey: BrandKey;
@@ -115,14 +132,20 @@ export function BeamSplitModels() {
   const [collapsedBrands, setCollapsedBrands] = React.useState<Record<string, boolean>>({});
   const [pinnedIds, setPinnedIds] = React.useState<string[]>([]);
   const [compareOpen, setCompareOpen] = React.useState(false);
+  const [compareEverOpened, setCompareEverOpened] = React.useState(false);
   const [verifiedResults, setVerifiedResults] = React.useState<Record<string, LiveSealResult>>({});
   const [listDirection, setListDirection] = React.useState<1 | -1>(1);
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const inspectorRef = React.useRef<HTMLElement | null>(null);
   const lastTriggerRef = React.useRef<'filter' | 'search'>('filter');
   const urlHydratedRef = React.useRef(false);
   const hasUrlSyncIntentRef = React.useRef(false);
   const defaultModelIdRef = React.useRef<string>(directory.models[0]?.model.id ?? '');
+
+  React.useEffect(() => {
+    if (compareOpen) setCompareEverOpened(true);
+  }, [compareOpen]);
 
   const handleCategoryChange = React.useCallback(
     (next: CategoryFilter) => {
@@ -311,20 +334,20 @@ export function BeamSplitModels() {
 
   const primaryBrandGroups = React.useMemo(() => {
     if (!isBrandGroupedMode) return [] as readonly BrandGroup<(typeof allModels)[number]>[];
-    return groupModelsByBrand(isDefaultUnfilteredView ? featuredModels : filteredModels);
-  }, [isBrandGroupedMode, isDefaultUnfilteredView, featuredModels, filteredModels]);
+    return groupModelsByBrand(featuredModels);
+  }, [isBrandGroupedMode, featuredModels]);
 
   const specialistBrandGroups = React.useMemo(() => {
-    if (!isDefaultUnfilteredView) return [] as readonly BrandGroup<(typeof allModels)[number]>[];
+    if (!isBrandGroupedMode) return [] as readonly BrandGroup<(typeof allModels)[number]>[];
     return groupModelsByBrand(extraModels);
-  }, [isDefaultUnfilteredView, extraModels]);
+  }, [isBrandGroupedMode, extraModels]);
 
   const navigableModels = React.useMemo(() => {
     if (!isBrandGroupedMode) return visibleModels;
     const primaryNav = primaryBrandGroups.flatMap((group) =>
       collapsedBrands[group.brandKey] ? [] : group.models,
     );
-    if (!isDefaultUnfilteredView || !showAllModels) return primaryNav;
+    if (isDefaultUnfilteredView && !showAllModels) return primaryNav;
     const specialistNav = specialistBrandGroups.flatMap((group) =>
       collapsedBrands[group.brandKey] ? [] : group.models,
     );
@@ -489,37 +512,38 @@ export function BeamSplitModels() {
     const ctxLabel = formatContextLength(entry.model.contextLength);
     const speedTps = entry.model.typicalTokPerSec;
     const rowBrandKey = getModelBrandKey(entry.model);
+    const nameParts = !showInlineBrandIcon
+      ? splitBrandPrefix(entry.model.name)
+      : { prefix: null, rest: entry.model.name };
+    const subtleTextClass = isSelected
+      ? dark
+        ? 'text-[#08090C]/75'
+        : 'text-white/80'
+      : 'text-muted-foreground';
 
     return (
       <div
         key={entry.model.id}
-        role="option"
-        tabIndex={0}
-        aria-selected={isSelected}
+        role="listitem"
+        data-selected={isSelected ? 'true' : undefined}
         onPointerMove={handleRowPointerMove}
-        onClick={() => setActiveModelId(entry.model.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            setActiveModelId(entry.model.id);
-            openKeyModal(entry.model.id);
-          } else if (e.key === ' ') {
-            e.preventDefault();
-            setActiveModelId(entry.model.id);
-          }
-        }}
         className={cn(
-          'spot-row flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 transition-opacity',
+          'spot-row flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 transition-opacity',
           isSelected
             ? dark
               ? 'border-white bg-white text-[#08090C] shadow-[0_8px_28px_rgba(255,255,255,0.08)]'
               : 'border-[#111216] bg-[#111216] text-white shadow-md'
-            : 'border-border bg-surface text-foreground backdrop-blur-xl hover:border-border-strong',
-          isExtraRow && !isSelected && 'opacity-90 hover:opacity-100',
+            : 'border-border bg-surface-solid/95 text-foreground hover:border-border-strong',
+          isExtraRow && !isSelected && 'opacity-95 hover:opacity-100',
         )}
       >
-        {/* Left: Compact Brand Icon (Flat Mode only) or Live/Offline Status Dot (Grouped Mode) + Name + bestFor */}
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        {/* Left: Primary model-select <button> sibling to Pin & Get Key (zero nested-interactive!) */}
+        <button
+          type="button"
+          aria-pressed={isSelected}
+          onClick={() => setActiveModelId(entry.model.id)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg text-left"
+        >
           {showInlineBrandIcon ? (
             <span
               className={cn(
@@ -547,7 +571,10 @@ export function BeamSplitModels() {
           )}
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold">{entry.model.name}</span>
+              <span className="truncate text-sm font-semibold">
+                {nameParts.prefix && <span className="hidden sm:inline">{nameParts.prefix}</span>}
+                {nameParts.rest}
+              </span>
               {showInlineBrandIcon && (
                 <span
                   title={entry.liveAvailable ? 'Live upstream' : 'Upstream offline'}
@@ -573,12 +600,12 @@ export function BeamSplitModels() {
                 </span>
               )}
             </div>
-            <div className="truncate text-[11px] opacity-60">
+            <div className={cn('truncate text-[11px]', subtleTextClass)}>
               {entry.model.bestFor}
               {entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : ''}
             </div>
           </div>
-        </div>
+        </button>
 
         {/* Inline Visual Capability Spark-Bar (xl+) */}
         <div className="hidden shrink-0 items-center gap-2 xl:flex" aria-hidden="true">
@@ -606,8 +633,10 @@ export function BeamSplitModels() {
 
         {/* Right: Context, Speed, Pin (+/✓), Get Key */}
         <div className="flex shrink-0 items-center gap-2.5 font-mono text-xs tabular-nums sm:gap-3">
-          <span className="w-9 text-right opacity-70">{ctxLabel}</span>
-          <span className="hidden w-14 text-right opacity-70 sm:inline">{speedTps} t/s</span>
+          <span className={cn('w-9 text-right', subtleTextClass)}>{ctxLabel}</span>
+          <span className={cn('hidden w-14 text-right sm:inline', subtleTextClass)}>
+            {speedTps} t/s
+          </span>
           <button
             type="button"
             disabled={pinLimitReached}
@@ -626,10 +655,7 @@ export function BeamSplitModels() {
                   ? 'Max 3 models pinned'
                   : 'Pin to compare'
             }
-            onClick={(e) => {
-              e.stopPropagation();
-              togglePin(entry.model.id);
-            }}
+            onClick={() => togglePin(entry.model.id)}
             className={cn(
               'inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border instrument-press disabled:cursor-not-allowed disabled:opacity-35',
               isPinned
@@ -645,8 +671,7 @@ export function BeamSplitModels() {
           </button>
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={() => {
               setActiveModelId(entry.model.id);
               openKeyModal(entry.model.id);
             }}
@@ -731,7 +756,6 @@ export function BeamSplitModels() {
         <button
           type="button"
           aria-expanded={!isCollapsed}
-          aria-label={`${group.meta.name}, ${group.models.length} verified ${group.models.length === 1 ? 'model' : 'models'}`}
           onClick={() => toggleBrandCollapse(group.brandKey)}
           className={cn(
             'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 py-2 text-left instrument-press',
@@ -790,12 +814,12 @@ export function BeamSplitModels() {
               />
             </span>
             <span className="truncate">{group.meta.name}</span>
-            <span className="hidden truncate text-[11px] font-normal opacity-55 sm:inline">
+            <span className="hidden truncate text-[11px] font-normal text-muted-foreground sm:inline">
               · {group.meta.tagline}
             </span>
           </span>
 
-          <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums opacity-65">
+          <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
             <span>{group.models.length}</span>
             <ChevronDown
               aria-hidden="true"
@@ -834,7 +858,7 @@ export function BeamSplitModels() {
               className="overflow-hidden"
             >
               <motion.div
-                role="listbox"
+                role="list"
                 aria-label={`${group.meta.name} verified models`}
                 initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
                 animate={{
@@ -918,7 +942,7 @@ export function BeamSplitModels() {
 
               {/* Compact Inline Search + Subtle Secondary Bar (Access · Sort · Compare) */}
               <div className="space-y-2">
-                <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong">
+                <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface-solid/95 px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50">
                   <Search className="size-3.5 shrink-0 text-muted-foreground" />
                   <input
                     ref={searchInputRef}
@@ -932,6 +956,11 @@ export function BeamSplitModels() {
                     aria-label={`Search ${allModels.length} verified free models`}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
+                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                    {isDefaultUnfilteredView
+                      ? `${allModels.length} models`
+                      : `${filteredModels.length}/${allModels.length}`}
+                  </span>
                   {searchQuery ? (
                     <button
                       type="button"
@@ -962,7 +991,7 @@ export function BeamSplitModels() {
                           type="button"
                           onClick={() => handleAccessChange(chip.id)}
                           className={cn(
-                            'relative cursor-pointer rounded-lg border px-2.5 py-1 font-medium transition-colors instrument-press',
+                            'relative min-h-7 cursor-pointer rounded-lg border px-2.5 py-1 font-medium transition-colors instrument-press',
                             active
                               ? 'border-transparent text-foreground'
                               : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
@@ -990,7 +1019,7 @@ export function BeamSplitModels() {
                       }}
                       title="Filter to models with at least one Zero Data Retention (no-training) route"
                       className={cn(
-                        'inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 font-medium transition-colors instrument-press',
+                        'inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 font-medium transition-colors instrument-press',
                         zdrOnly
                           ? 'border-verified-border bg-verified-bg text-verified'
                           : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
@@ -999,10 +1028,6 @@ export function BeamSplitModels() {
                       <Shield className="size-2.5 shrink-0" />
                       <span>ZDR-Only</span>
                     </button>
-
-                    <span className="ms-1 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                      {visibleModels.length}/{allModels.length}
-                    </span>
                   </div>
 
                   {/* Sort Pills with spring-sliding pill + Compact Compare(N) */}
@@ -1020,7 +1045,7 @@ export function BeamSplitModels() {
                             type="button"
                             onClick={() => handleSortChange(opt.id)}
                             className={cn(
-                              'relative cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
+                              'relative min-h-7 cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
                               active
                                 ? 'text-foreground'
                                 : 'text-muted-foreground hover:text-foreground',
@@ -1112,7 +1137,7 @@ export function BeamSplitModels() {
                       )}
                     </div>
                   ) : (
-                    <div role="listbox" aria-label="Verified free models" className="space-y-1.5">
+                    <div role="list" aria-label="Verified free models" className="space-y-1.5">
                       {filteredModels.map((entry, idx) => {
                         const rowWaveDelay = getWaveDelay(idx, reduceMotion);
                         return (
@@ -1139,6 +1164,21 @@ export function BeamSplitModels() {
                       })}
                     </div>
                   )}
+
+                  {/* Filtered Brand-Grouped Mode: clear section divider for matching Specialist AI Labs */}
+                  {isBrandGroupedMode &&
+                    !isDefaultUnfilteredView &&
+                    specialistBrandGroups.length > 0 && (
+                      <div className="space-y-3 pt-2">
+                        <div className="flex items-center gap-2 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                          <span>Specialist AI Labs ({extraModels.length})</span>
+                          <span className="h-px flex-1 bg-border" aria-hidden="true" />
+                        </div>
+                        <div className="space-y-4">
+                          {specialistBrandGroups.map((group) => renderBrandGroup(group, true))}
+                        </div>
+                      </div>
+                    )}
 
                   {/* Option 3: Architectural Specialist AI Labs Toggle & Zero-Jump Accordion Underneath */}
                   {isDefaultUnfilteredView && specialistBrandGroups.length > 0 && (
@@ -1268,6 +1308,34 @@ export function BeamSplitModels() {
             </div>
           </div>
 
+          {/* Slim Sticky <lg Selected-Model Jump Bar (gives instant inspector feedback on phones & tablets) */}
+          <div className="sticky bottom-3 z-20 lg:hidden">
+            <button
+              type="button"
+              onClick={() =>
+                inspectorRef.current?.scrollIntoView({
+                  behavior: reduceMotion ? 'auto' : 'smooth',
+                  block: 'start',
+                })
+              }
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid/95 px-3.5 py-2.5 text-left text-xs shadow-lg backdrop-blur-md instrument-press"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
+                <span className="truncate text-muted-foreground">
+                  Selected:{' '}
+                  <strong className="font-semibold text-foreground">
+                    {selectedEntry.model.name}
+                  </strong>
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 font-medium text-verified">
+                View Seal &amp; Specs
+                <ArrowDown className="size-3.5" aria-hidden="true" />
+              </span>
+            </button>
+          </div>
+
           {/* Slim 1-Line Bottom Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 font-mono text-[11px] text-muted-foreground">
             <span>{apiHostDisplay}</span>
@@ -1293,7 +1361,10 @@ export function BeamSplitModels() {
         </section>
 
         {/* RIGHT SPLIT (~42%): Live Animated Seal Visualizer + Short Specs + Provider Badges + Get Key */}
-        <section className="flex flex-col justify-between gap-5 p-5 sm:p-7 lg:sticky lg:top-0 lg:col-span-5 lg:h-dvh lg:overflow-y-auto">
+        <section
+          ref={inspectorRef}
+          className="flex flex-col justify-between gap-5 p-5 sm:p-7 lg:sticky lg:top-0 lg:col-span-5 lg:h-dvh lg:overflow-y-auto"
+        >
           <div className="space-y-4">
             {/* Selected Model Header + Official Brand Tile + Animated SVG Radial Trust Ring */}
             <div className="flex items-start justify-between gap-3">
@@ -1529,15 +1600,17 @@ export function BeamSplitModels() {
         </section>
       </div>
 
-      {/* Zero-Clutter Side-by-Side Quick Compare Drawer */}
-      <CompareDrawer
-        open={compareOpen}
-        pinnedEntries={pinnedEntries}
-        onClose={() => setCompareOpen(false)}
-        onRemovePin={removePin}
-        onClearPins={() => setPinnedIds([])}
-        onAddPin={addPin}
-      />
+      {/* Zero-Clutter Side-by-Side Quick Compare Drawer (Lazy-loaded ONLY on first open) */}
+      {(compareOpen || compareEverOpened) && (
+        <LazyCompareDrawer
+          open={compareOpen}
+          pinnedEntries={pinnedEntries}
+          onClose={() => setCompareOpen(false)}
+          onRemovePin={removePin}
+          onClearPins={() => setPinnedIds([])}
+          onAddPin={addPin}
+        />
+      )}
     </>
   );
 }
@@ -1624,7 +1697,7 @@ function CapabilityMeter({
         <span className="text-muted-foreground">{label}</span>
         <span className="font-mono font-medium text-foreground tabular-nums">
           {clamped}
-          <span className="opacity-40">/100</span>
+          <span className="text-muted-foreground">/100</span>
         </span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">

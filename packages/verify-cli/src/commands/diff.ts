@@ -1,9 +1,12 @@
 import {
   computeJensenShannonDivergence,
+  HEADER_WIRESEAL_FAILOVER_COUNT,
   HEADER_WIRESEAL_MODEL_REQUESTED,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
+  HEADER_WIRESEAL_SILENT_SWAP,
+  isValidReceiptModelMatch,
   logprobsToDistribution,
   resolveModelOrAlias,
   sha256Hex,
@@ -382,10 +385,23 @@ async function callWiresealGateway(
   const receiptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
   const requested = res.headers.get(HEADER_WIRESEAL_MODEL_REQUESTED);
   const served = res.headers.get(HEADER_WIRESEAL_MODEL_SERVED);
-  const expectedServed = requested
-    ? (resolveModelOrAlias(requested)?.resolvedModelId ?? requested)
-    : null;
-  const silentFallbackDetected = Boolean(expectedServed && served && served !== expectedServed);
+  const silentSwapHeader = res.headers.get(HEADER_WIRESEAL_SILENT_SWAP);
+  const failoverCountHeader = res.headers.get(HEADER_WIRESEAL_FAILOVER_COUNT);
+  const parsedFailoverCount =
+    failoverCountHeader !== null ? Number.parseInt(failoverCountHeader, 10) : 0;
+  const silentSwapFromHeader = silentSwapHeader?.trim().toLowerCase() === 'true';
+
+  let silentFallbackDetected = false;
+  if (requested && served) {
+    const match = isValidReceiptModelMatch({
+      modelRequested: requested,
+      modelServed: served,
+      silentSwapDetected: silentSwapFromHeader,
+      failoverCount:
+        Number.isFinite(parsedFailoverCount) && parsedFailoverCount > 0 ? parsedFailoverCount : 0,
+    });
+    silentFallbackDetected = !match.ok;
+  }
 
   return {
     ok: res.ok,
@@ -450,7 +466,8 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
       ),
     ]);
 
-    if (wireseal.silentFallbackDetected) {
+    let promptSilentFallback = wireseal.silentFallbackDetected;
+    if (promptSilentFallback) {
       silentFallbackDetected = true;
       errors.push(`Silent fallback detected on prompt ${promptCase.id}`);
     }
@@ -472,6 +489,11 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
       });
       receiptSignatureValid = receiptResult.ok && receiptResult.signatureValid;
       if (receiptResult.receipt) {
+        if (!promptSilentFallback && receiptResult.silentFallbackDetected) {
+          promptSilentFallback = true;
+          silentFallbackDetected = true;
+          errors.push(`Silent fallback/swap detected in signed receipt on prompt ${promptCase.id}`);
+        }
         const localReqHash = await sha256Hex(wireseal.requestBody);
         if (receiptResult.receipt.requestSha256 !== localReqHash) {
           receiptSignatureValid = false;
@@ -542,7 +564,7 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
       toolSchemaConsistent,
       receiptId: wireseal.receiptId,
       receiptSignatureValid,
-      silentFallbackDetected: wireseal.silentFallbackDetected,
+      silentFallbackDetected: promptSilentFallback,
     });
   }
 

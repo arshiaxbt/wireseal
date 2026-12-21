@@ -13,7 +13,7 @@ import {
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
-import { getEdgeCache, safeWaitUntil, type AppEnv } from '../env.js';
+import { cloneMutableResponse, getEdgeCache, safeWaitUntil, type AppEnv } from '../env.js';
 import {
   authenticateRequest,
   hasAuthHeader,
@@ -123,6 +123,21 @@ function resolveQuantization(
   return entry?.v3Record?.quantization ?? catalogQuantization[modelId] ?? null;
 }
 
+function resolveAliasCategory(aliasId: string, targetCategory: ModelCategory): ModelCategory {
+  switch (aliasId) {
+    case 'wireseal/fast':
+      return 'fast';
+    case 'wireseal/coding':
+      return 'coding';
+    case 'wireseal/reasoning':
+      return 'reasoning';
+    case 'wireseal/vision':
+      return 'vision';
+    default:
+      return targetCategory;
+  }
+}
+
 function isModelAccessibleForUser(
   model: WiresealModel,
   connectedProviders: ReadonlySet<UpstreamProviderId>,
@@ -145,7 +160,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
-      return cached;
+      return cloneMutableResponse(cached);
     }
   }
 
@@ -186,7 +201,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       : undefined;
 
   const [statusMap, catalogSync, userCredsMap] = await Promise.all([
-    loadUnifiedModelStatusMap(c.env),
+    loadUnifiedModelStatusMap(c.env, runtime.now()),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
       fetchImpl: runtime.fetchImpl,
@@ -198,6 +213,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           principal,
           env: c.env,
           nowMs: runtime.now(),
+          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
           runtimeResolver: runtime.resolveProviderCredential,
           runtimeListResolver: runtime.resolveUserCredentials,
         })
@@ -300,8 +316,9 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const aliasEntries = SEMANTIC_ALIASES.map((alias) => {
     const target = getModelById(alias.targetModelId);
     if (!target) return null;
+    const aliasCategory = resolveAliasCategory(alias.id, target.category);
     if (zdrOnly && !target.routes.some((r) => r.privacyPolicy === 'zdr')) return null;
-    if (category && target.category !== category) return null;
+    if (category && aliasCategory !== category) return null;
     if (accessMode && target.accessMode !== accessMode) return null;
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
@@ -331,7 +348,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       owned_by: 'wireseal',
       name: alias.id,
       best_for: target.bestFor,
-      category: target.category,
+      category: aliasCategory,
       scores: target.scores,
       typical_tok_per_sec: target.typicalTokPerSec,
       access_mode: target.accessMode,

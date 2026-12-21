@@ -43,6 +43,25 @@ export interface MerkleReceiptUpdate {
   readonly merkleRoot: string;
 }
 
+export interface TileBatchEntry {
+  readonly tilePath: string;
+  readonly tileData: Uint8Array;
+}
+
+/**
+ * Minimal structural projection of a receipt required for 24h passive telemetry aggregation.
+ * Enables SQL-side lightweight column queries without deserializing or Zod-parsing `receipt_json`.
+ */
+export interface PassiveMetricSample {
+  readonly modelServed: string;
+  readonly issuedAt: string;
+  readonly ttftMs: number | null;
+  readonly latencyMs: number | null;
+  readonly completionTokens: number | null;
+  readonly silentSwapDetected?: boolean;
+  readonly toolCallSafety?: string | null;
+}
+
 /**
  * Pluggable storage seam isolating signed receipts & C2SP tlog-tiles from the underlying store.
  * Default V1/V3 driver is Cloudflare D1 Free (zero card / zero KYC); R2 is drop-in via 1 env var.
@@ -50,6 +69,8 @@ export interface MerkleReceiptUpdate {
 export interface ReceiptStore {
   putReceipt(receipt: WiresealReceipt, ttlSeconds?: number): Promise<void>;
   getReceipt(receiptId: string): Promise<WiresealReceipt | null>;
+  /** Batch-loads non-expired receipts by ID in a single query where supported. */
+  getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>>;
   deleteExpiredReceipts(nowIso?: string): Promise<number>;
 
   /** Returns persisted receipts where `merkleIndex IS NULL`, ordered oldest first for batch compaction. */
@@ -64,12 +85,16 @@ export interface ReceiptStore {
   listIncidents(limit?: number): Promise<IncidentRecord[]>;
 
   putTile(tilePath: string, data: Uint8Array): Promise<void>;
+  /** Batch-writes C2SP Merkle tiles in a single batched round-trip where supported. */
+  putTilesBatch(tiles: ReadonlyArray<TileBatchEntry>): Promise<void>;
   getTile(tilePath: string): Promise<Uint8Array | null>;
 
   putCheckpoint(checkpoint: StoredCheckpoint): Promise<void>;
   getCheckpoint(origin?: string): Promise<StoredCheckpoint | null>;
 
   appendLogEntry(entry: NewLogEntry): Promise<StoredLogEntry>;
+  /** Batch-appends Merkle log entries sequentially from the current tree size using batched DB ops. */
+  appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]>;
   getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null>;
   getTreeSize(): Promise<number>;
 }
@@ -89,11 +114,11 @@ function computeMedian(values: readonly number[]): number | null {
  * Shared across D1, R2, and InMemory ReceiptStore implementations for 100% parity.
  */
 export function aggregatePassiveMetrics24h(
-  receipts: readonly WiresealReceipt[],
+  receipts: readonly PassiveMetricSample[],
   sinceIso: string,
 ): Record<string, PassiveModelMetrics> {
   const sinceMs = Date.parse(sinceIso);
-  const grouped = new Map<string, WiresealReceipt[]>();
+  const grouped = new Map<string, PassiveMetricSample[]>();
 
   for (const receipt of receipts) {
     const issuedMs = Date.parse(receipt.issuedAt);
@@ -314,6 +339,19 @@ export class InMemoryReceiptStore implements ReceiptStore {
     return copy;
   }
 
+  async getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>> {
+    const result = new Map<string, WiresealReceipt>();
+    const uniqueIds = new Set(receiptIds);
+    for (const id of uniqueIds) {
+      if (!id) continue;
+      const found = await this.getReceipt(id);
+      if (found) {
+        result.set(found.receiptId, found);
+      }
+    }
+    return result;
+  }
+
   async deleteExpiredReceipts(nowIso?: string): Promise<number> {
     const cutoffMs = nowIso ? Date.parse(nowIso) : Date.now();
     let deleted = 0;
@@ -408,6 +446,12 @@ export class InMemoryReceiptStore implements ReceiptStore {
     this.tiles.set(tilePath, new Uint8Array(data));
   }
 
+  async putTilesBatch(tiles: ReadonlyArray<TileBatchEntry>): Promise<void> {
+    for (const tile of tiles) {
+      this.tiles.set(tile.tilePath, new Uint8Array(tile.tileData));
+    }
+  }
+
   async getTile(tilePath: string): Promise<Uint8Array | null> {
     const stored = this.tiles.get(tilePath);
     return stored ? new Uint8Array(stored) : null;
@@ -442,6 +486,37 @@ export class InMemoryReceiptStore implements ReceiptStore {
     };
     this.logEntries.push(stored);
     return { ...stored };
+  }
+
+  async appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]> {
+    if (entries.length === 0) return [];
+
+    const existingIds = new Set(this.logEntries.map((item) => item.receiptId));
+    const batchIds = new Set<string>();
+    for (const entry of entries) {
+      if (!/^[0-9a-f]{64}$/.test(entry.leafHashHex)) {
+        throw new Error('leafHashHex must be a 64-character lowercase SHA-256 hex string');
+      }
+      if (existingIds.has(entry.receiptId) || batchIds.has(entry.receiptId)) {
+        throw new Error(`Log entry already exists for receiptId ${entry.receiptId}`);
+      }
+      batchIds.add(entry.receiptId);
+    }
+
+    const appended: StoredLogEntry[] = [];
+    const fallbackNow = new Date().toISOString();
+    for (const entry of entries) {
+      const stored: StoredLogEntry = {
+        merkleIndex: this.logEntries.length,
+        receiptId: entry.receiptId,
+        leafHashHex: entry.leafHashHex,
+        payloadJson: entry.payloadJson,
+        createdAt: entry.createdAt ?? fallbackNow,
+      };
+      this.logEntries.push(stored);
+      appended.push({ ...stored });
+    }
+    return appended;
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

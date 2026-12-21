@@ -5,6 +5,7 @@ import {
   bytesToHex,
   canonicalReceiptPayload,
   computeMerkleRoot,
+  computeTrustScore,
   generateReceiptId,
   hashLeaf,
   ModelStatusRecordSchema,
@@ -260,16 +261,19 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       expect(await verifyInclusionProof(leafHash, idx!, 5, proof, verifiedCp.rootHash!)).toBe(true);
     }
 
-    // 5. Inspect consolidated `models:status:latest` KV payload across all 26 models
+    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 26 models + 1800s TTL!)
     const rawKv = await kv.get(KV_MODELS_STATUS_KEY);
     expect(rawKv).not.toBeNull();
     const published = JSON.parse(rawKv!) as Record<string, unknown>;
-    expect(Object.keys(published)).toHaveLength(ALL_MODELS.length);
+    expect(published['updatedAt']).toBe(nowIso);
+    expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(1800);
 
     const parsedById = new Map<string, ModelStatusRecord>();
     for (const [id, entry] of Object.entries(published)) {
+      if (id === 'updatedAt') continue;
       parsedById.set(id, ModelStatusRecordSchema.parse(entry));
     }
+    expect(parsedById.size).toBe(ALL_MODELS.length);
 
     // (a) 0 live samples + liveAvailable === true -> 'catalog-live' with trustScore: null (NEVER fabricated 85/100!)
     const catalogLiveModel = parsedById.get('nvidia/nemotron-3.5-super-vl:free')!;
@@ -414,6 +418,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       receiptIds.push(receipt.receiptId);
     }
 
+    const batchBeforeCompaction = d1.stats.batchCallCount;
+    const singleBeforeCompaction = d1.stats.singleExecCount;
+
     const summary = await runBatchCompaction({
       env: {
         ENVIRONMENT: 'test',
@@ -428,6 +435,13 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       signingKeys,
       batchLimit: 500,
     });
+
+    // P0-11: Batched compaction commits 260 log entries + tiles + merklized markers via d1.batch(...)
+    // rather than 260+ sequential single-row D1 round-trips!
+    const batchCallsUsed = d1.stats.batchCallCount - batchBeforeCompaction;
+    const singleCallsUsed = d1.stats.singleExecCount - singleBeforeCompaction;
+    expect(batchCallsUsed).toBeGreaterThanOrEqual(4); // appendLogEntriesBatch + putTilesBatch + markReceiptsMerklized
+    expect(singleCallsUsed).toBeLessThan(35); // far below 500+ sequential round-trips!
 
     expect(summary.receiptsCompacted).toBe(total);
     expect(summary.treeSize).toBe(total);
@@ -450,5 +464,191 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       expect(stored?.merkleRoot).toBe(bytesToBase64(expectedRoot));
       expect(bytesToHex(leafHashes[idx]!)).toHaveLength(64);
     }
+  });
+
+  it('BUG-HIGH-05 + P0-11: performs lightweight 0-token live GET /models fallback when catalog:live:v2 is absent and batches getReceiptsByIds for challenge-verified models', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const keyFixture = await createTestEd25519Fixture('wireseal-live-fallback-v31');
+    const nowMs = Date.parse('2026-12-21T14:00:00.000Z');
+    const nowIso = new Date(nowMs).toISOString();
+
+    // Seed two previous challenge-verified receipts + an existing models:status:latest without catalog:live:v2!
+    const rChallengeA = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'prime-intellect/intellect-4:free',
+      issuedAt: nowIso,
+    });
+    const rChallengeB = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'google/gemma-4-31b-it:free',
+      issuedAt: nowIso,
+    });
+    await store.putReceipt(rChallengeA);
+    await store.putReceipt(rChallengeB);
+
+    const verifiedTrustScore = computeTrustScore({
+      proofTier: 'T1-Audited',
+      passRate7d: 1,
+      toolCallF1: 1,
+      needleRecallScore: 1,
+      zeroSilentFallbackClean: true,
+      stalenessMinutes: 0,
+      merkleLogConsistent: true,
+      latestProbeFailed: false,
+    });
+
+    await kv.put(
+      KV_MODELS_STATUS_KEY,
+      JSON.stringify({
+        updatedAt: nowIso,
+        'prime-intellect/intellect-4:free': {
+          modelId: 'prime-intellect/intellect-4:free',
+          activeProvider: 'openrouter',
+          verificationState: 'challenge-verified',
+          liveAvailable: true,
+          trustScore: verifiedTrustScore,
+          passive: {
+            observedCalls24h: 1,
+            successCount24h: 1,
+            rateLimit429Count24h: 0,
+            modelMatchPct: 100,
+            toolSafetyPct: 100,
+            p50TtftMs: 55,
+            p50TokPerSec: 100,
+            silentSwapCount24h: 0,
+            toolBlockCount24h: 0,
+            lastObservedAt: nowIso,
+          },
+          quantization: null,
+          latestReceiptId: rChallengeA.receiptId,
+          latestReceiptAt: nowIso,
+        },
+        'google/gemma-4-31b-it:free': {
+          modelId: 'google/gemma-4-31b-it:free',
+          activeProvider: 'openrouter',
+          verificationState: 'challenge-verified',
+          liveAvailable: true,
+          trustScore: verifiedTrustScore,
+          passive: {
+            observedCalls24h: 1,
+            successCount24h: 1,
+            rateLimit429Count24h: 0,
+            modelMatchPct: 100,
+            toolSafetyPct: 100,
+            p50TtftMs: 60,
+            p50TokPerSec: 95,
+            silentSwapCount24h: 0,
+            toolBlockCount24h: 0,
+            lastObservedAt: nowIso,
+          },
+          quantization: null,
+          latestReceiptId: rChallengeB.receiptId,
+          latestReceiptAt: nowIso,
+        },
+      }),
+    );
+    kv.putCounts.clear();
+
+    // Verify getReceiptsByIds is used instead of sequential getReceipt calls
+    let getReceiptCalls = 0;
+    let getReceiptsByIdsCalls = 0;
+    const origGetReceipt = store.getReceipt.bind(store);
+    const origGetReceiptsByIds = store.getReceiptsByIds.bind(store);
+    store.getReceipt = async (id) => {
+      getReceiptCalls++;
+      return origGetReceipt(id);
+    };
+    store.getReceiptsByIds = async (ids) => {
+      getReceiptsByIdsCalls++;
+      return origGetReceiptsByIds(ids);
+    };
+
+    // Mock 0-token GET /models responses omitting `subquadratic/subq-savant-1.4` and `openai/gpt-6.2-astra`!
+    const fetchedUrls: string[] = [];
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      expect(init?.method ?? 'GET').toBe('GET');
+      fetchedUrls.push(url);
+      if (url.includes('openrouter')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 'prime-intellect/intellect-4:free', pricing: { prompt: '0', completion: '0' } },
+              { id: 'google/gemma-4-31b-it:free', pricing: { prompt: '0', completion: '0' } },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('pollinations')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'openai/gpt-6.2-sol',
+                community: false,
+                paid_only: false,
+                category: 'text',
+              },
+            ], // omits openai/gpt-6.2-astra!
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const summary = await runBatchCompaction({
+      env: {
+        ENVIRONMENT: 'test',
+        RECEIPT_STORE_DRIVER: 'd1',
+        RECEIPTS_D1: d1,
+        GATEWAY_KV: kv,
+        TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+        WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+      },
+      store,
+      nowMs,
+      fetchFn: mockFetch,
+    });
+
+    // Lightweight GET /models fetched across all 4 synced catalog providers (0 AI tokens, strictly 1 KV write!)
+    expect(fetchedUrls).toHaveLength(4);
+    expect(summary.kvWrites).toBe(1);
+    expect(kv.totalPuts()).toBe(1);
+    expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(1800);
+
+    // Batched getReceiptsByIds used instead of sequential getReceipt calls!
+    expect(getReceiptsByIdsCalls).toBe(1);
+    expect(getReceiptCalls).toBe(0);
+
+    const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    expect(published['updatedAt']).toBe(nowIso);
+
+    // Models omitted from live GET /models are honestly marked offline (NOT blindly marked online!)
+    const absentPollinations = ModelStatusRecordSchema.parse(published['openai/gpt-6.2-astra']);
+    expect(absentPollinations.liveAvailable).toBe(false);
+    expect(absentPollinations.verificationState).toBe('offline');
+
+    const absentOpenRouter = ModelStatusRecordSchema.parse(published['z-ai/glm-5.3:free']);
+    expect(absentOpenRouter.liveAvailable).toBe(false);
+    expect(absentOpenRouter.verificationState).toBe('offline');
+
+    // Present models retain challenge-verified status cleanly!
+    const presentChallengeA = ModelStatusRecordSchema.parse(
+      published['prime-intellect/intellect-4:free'],
+    );
+    const presentChallengeB = ModelStatusRecordSchema.parse(
+      published['google/gemma-4-31b-it:free'],
+    );
+    expect(presentChallengeA.verificationState).toBe('challenge-verified');
+    expect(presentChallengeB.verificationState).toBe('challenge-verified');
   });
 });

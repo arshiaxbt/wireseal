@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { PROVIDER_METADATA } from '@wireseal/shared';
+import { PROVIDER_METADATA } from '@wireseal/shared/models';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Badge } from './ui/badge';
@@ -179,7 +179,7 @@ export function StatusRegistry() {
                   type="button"
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    'relative cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+                    'relative min-h-7 cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
                     active
                       ? 'font-semibold text-primary-foreground'
                       : 'text-muted-foreground hover:text-foreground',
@@ -200,15 +200,15 @@ export function StatusRegistry() {
           </div>
         </LayoutGroup>
 
-        <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong">
+        <div className="flex h-9 w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50 sm:w-72">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search models, providers, reset schedule..."
+            placeholder="Search models, providers, limits..."
             aria-label="Filter status registry"
-            className="w-56 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           {searchQuery && (
             <button
@@ -229,7 +229,9 @@ export function StatusRegistry() {
           <table className="w-full min-w-[920px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                <th className="px-4 py-3 text-start font-medium">Model</th>
+                <th className="sticky left-0 z-10 border-r border-border/60 bg-surface-solid px-4 py-3 text-start font-medium lg:border-r-0">
+                  Model
+                </th>
                 <th className="px-3 py-3 text-start font-medium">Status</th>
                 <th className="px-3 py-3 text-start font-medium">Verification</th>
                 <th className="whitespace-nowrap px-3 py-3 text-end font-medium">TTFT / Speed</th>
@@ -247,8 +249,8 @@ export function StatusRegistry() {
 
                 return (
                   <tr key={entry.model.id} className="transition-colors hover:bg-surface-hover">
-                    {/* Model + BrandIcon */}
-                    <td className="px-4 py-3">
+                    {/* Model + BrandIcon (sticky first column on horizontal scroll) */}
+                    <td className="sticky left-0 z-10 border-r border-border/60 bg-surface-solid px-4 py-3 lg:border-r-0">
                       <div className="flex items-center gap-2.5">
                         <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
                           <BrandIcon brandKey={brandKey} size={14} />
@@ -290,7 +292,7 @@ export function StatusRegistry() {
                       <button
                         type="button"
                         onClick={() => openProofForModel(entry.model.id)}
-                        className="inline-flex cursor-pointer items-center gap-1 text-left font-mono text-[10.5px] hover:underline underline-offset-4"
+                        className="inline-flex min-h-7 cursor-pointer items-center gap-1 py-1 text-left font-mono text-[10.5px] hover:underline underline-offset-4"
                       >
                         {entry.verificationState === 'challenge-verified' ? (
                           <span className="inline-flex items-center gap-1 text-verified">
@@ -365,8 +367,8 @@ export function StatusRegistry() {
                             {formatProviderShort(r.provider)}
                           </span>
                         ))}
-                        <span className="font-mono text-[9.5px] text-muted-foreground">
-                          · {entry.model.resetSchedule}
+                        <span className="rounded border border-border/70 bg-surface px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
+                          {entry.model.resetSchedule}
                         </span>
                       </div>
                       <div className="mt-0.5 max-w-[190px] truncate text-[10px] text-muted-foreground" title={primaryMeta?.freeLimits}>

@@ -6,11 +6,13 @@ import {
   type IncidentRecord,
   type MerkleReceiptUpdate,
   type NewLogEntry,
+  type PassiveMetricSample,
   type PassiveModelMetrics,
   type ReceiptStore,
   type StoredCheckpoint,
   type StoredLogEntry,
   type StoredReceiptRecord,
+  type TileBatchEntry,
   type WiresealReceipt,
 } from '@wireseal/shared';
 
@@ -41,6 +43,7 @@ CREATE TABLE IF NOT EXISTS receipts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_receipts_expires_at ON receipts (expires_at);
+CREATE INDEX IF NOT EXISTS idx_receipts_issued_at ON receipts (issued_at DESC, expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_model_issued ON receipts (model_served, issued_at DESC);
 CREATE INDEX IF NOT EXISTS idx_receipts_merkle_null ON receipts (issued_at ASC, created_at ASC) WHERE merkle_index IS NULL;
 CREATE INDEX IF NOT EXISTS idx_receipts_model_created ON receipts (model_served, created_at DESC);
@@ -137,6 +140,18 @@ interface TreeSizeRow {
   readonly tree_size: number;
 }
 
+interface PassiveMetricColumnRow {
+  readonly model_served: string;
+  readonly ttft_ms: number | null;
+  readonly latency_ms: number | null;
+  readonly completion_tokens: number | null;
+  readonly silent_swap_detected: number | boolean | null;
+  readonly tool_call_safety: string | null;
+  readonly issued_at: string;
+}
+
+const D1_MAX_IN_PARAMS = 90;
+const D1_BATCH_CHUNK_SIZE = 100;
 const SAFE_TILE_PATH_REGEX = /^[A-Za-z0-9_./-]+$/;
 
 function assertSafeTilePath(tilePath: string): void {
@@ -279,6 +294,33 @@ export class D1ReceiptStore implements ReceiptStore {
     return parseReceiptRow(row);
   }
 
+  async getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>> {
+    const result = new Map<string, WiresealReceipt>();
+    const uniqueIds = [...new Set(receiptIds.filter((id) => id.length > 0))];
+    if (uniqueIds.length === 0) return result;
+
+    const nowIso = new Date().toISOString();
+    for (let i = 0; i < uniqueIds.length; i += D1_MAX_IN_PARAMS) {
+      const chunk = uniqueIds.slice(i, i + D1_MAX_IN_PARAMS);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const res = await this.db
+        .prepare(
+          `SELECT receipt_json, merkle_index, merkle_root
+           FROM receipts
+           WHERE receipt_id IN (${placeholders}) AND expires_at > ?`,
+        )
+        .bind(...chunk, nowIso)
+        .all<ReceiptRow>();
+
+      for (const row of res.results ?? []) {
+        const parsed = parseReceiptRow(row);
+        result.set(parsed.receiptId, parsed);
+      }
+    }
+
+    return result;
+  }
+
   async deleteExpiredReceipts(nowIso = new Date().toISOString()): Promise<number> {
     const result = await this.db
       .prepare(`DELETE FROM receipts WHERE expires_at <= ?`)
@@ -329,7 +371,9 @@ export class D1ReceiptStore implements ReceiptStore {
       const statements = updates.map((u) =>
         this.db.prepare(sql).bind(u.merkleIndex, u.merkleRoot, u.receiptId),
       );
-      await this.db.batch(statements);
+      for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+        await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
+      }
       return;
     }
 
@@ -350,16 +394,29 @@ export class D1ReceiptStore implements ReceiptStore {
     const nowIso = new Date().toISOString();
     const res = await this.db
       .prepare(
-        `SELECT receipt_json, merkle_index, merkle_root
+        `SELECT model_served, ttft_ms, latency_ms, completion_tokens, silent_swap_detected, tool_call_safety, issued_at
          FROM receipts
          WHERE issued_at >= ? AND expires_at > ?
          ORDER BY issued_at DESC`,
       )
       .bind(sinceIso, nowIso)
-      .all<ReceiptRow>();
+      .all<PassiveMetricColumnRow>();
 
-    const receipts = (res.results ?? []).map(parseReceiptRow);
-    return aggregatePassiveMetrics24h(receipts, sinceIso);
+    const samples: PassiveMetricSample[] = (res.results ?? []).map((row) => ({
+      modelServed: row.model_served,
+      issuedAt: row.issued_at,
+      ttftMs: row.ttft_ms === null || row.ttft_ms === undefined ? null : Number(row.ttft_ms),
+      latencyMs:
+        row.latency_ms === null || row.latency_ms === undefined ? null : Number(row.latency_ms),
+      completionTokens:
+        row.completion_tokens === null || row.completion_tokens === undefined
+          ? null
+          : Number(row.completion_tokens),
+      silentSwapDetected:
+        row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
+      toolCallSafety: row.tool_call_safety ?? undefined,
+    }));
+    return aggregatePassiveMetrics24h(samples, sinceIso);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {
@@ -398,6 +455,38 @@ export class D1ReceiptStore implements ReceiptStore {
       )
       .bind(tilePath, copy, updatedAt)
       .run();
+  }
+
+  async putTilesBatch(tiles: ReadonlyArray<TileBatchEntry>): Promise<void> {
+    if (tiles.length === 0) return;
+
+    const deduped = new Map<string, Uint8Array>();
+    for (const tile of tiles) {
+      assertSafeTilePath(tile.tilePath);
+      deduped.set(tile.tilePath, new Uint8Array(tile.tileData));
+    }
+
+    const updatedAt = new Date().toISOString();
+    const sql = `INSERT INTO tlog_tiles (tile_path, tile_data, updated_at)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT(tile_path) DO UPDATE SET
+                   tile_data = excluded.tile_data,
+                   updated_at = excluded.updated_at`;
+
+    const statements = Array.from(deduped.entries(), ([tilePath, data]) =>
+      this.db.prepare(sql).bind(tilePath, data, updatedAt),
+    );
+
+    if (typeof this.db.batch === 'function') {
+      for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+        await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
+      }
+      return;
+    }
+
+    for (const stmt of statements) {
+      await stmt.run();
+    }
   }
 
   async getTile(tilePath: string): Promise<Uint8Array | null> {
@@ -493,6 +582,52 @@ export class D1ReceiptStore implements ReceiptStore {
       payloadJson: row.payload_json,
       createdAt: row.created_at,
     };
+  }
+
+  async appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]> {
+    if (entries.length === 0) return [];
+
+    const seenReceiptIds = new Set<string>();
+    for (const entry of entries) {
+      if (!/^[0-9a-f]{64}$/.test(entry.leafHashHex)) {
+        throw new Error('leafHashHex must be a 64-character lowercase SHA-256 hex string');
+      }
+      if (seenReceiptIds.has(entry.receiptId)) {
+        throw new Error(`Duplicate receiptId in Merkle batch: ${entry.receiptId}`);
+      }
+      seenReceiptIds.add(entry.receiptId);
+    }
+
+    const baseTreeSize = await this.getTreeSize();
+    const fallbackNow = new Date().toISOString();
+    const sql = `INSERT INTO tlog_entries (merkle_index, receipt_id, leaf_hash_hex, payload_json, created_at)
+                 VALUES (?, ?, ?, ?, ?)`;
+
+    const planned: StoredLogEntry[] = entries.map((entry, idx) => ({
+      merkleIndex: baseTreeSize + idx,
+      receiptId: entry.receiptId,
+      leafHashHex: entry.leafHashHex,
+      payloadJson: entry.payloadJson,
+      createdAt: entry.createdAt ?? fallbackNow,
+    }));
+
+    const statements = planned.map((item) =>
+      this.db
+        .prepare(sql)
+        .bind(item.merkleIndex, item.receiptId, item.leafHashHex, item.payloadJson, item.createdAt),
+    );
+
+    if (typeof this.db.batch === 'function') {
+      for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+        await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
+      }
+    } else {
+      for (const stmt of statements) {
+        await stmt.run();
+      }
+    }
+
+    return planned;
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

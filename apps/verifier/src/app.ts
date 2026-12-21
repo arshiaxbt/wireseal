@@ -1,6 +1,6 @@
 import { createReceiptStore } from '@wireseal/db';
 import { buildJwks, type IncidentRecord, type ReceiptStore } from '@wireseal/shared';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 import {
@@ -87,14 +87,14 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
     c.json({
       ok: true,
       service: 'wireseal-verifier',
-      version: '3.0',
+      version: '3.1.0',
       environment: c.env.ENVIRONMENT ?? 'dev',
       driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
       tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
     }),
   );
 
-  app.get('/.well-known/wireseal-jwks.json', async (c) => {
+  const handleJwks = async (c: Context<VerifierAppEnv>) => {
     try {
       const signingKeys = await resolveSigningKeyMaterial(c.env);
       const jwks = buildJwks([signingKeys.publicJwk]);
@@ -114,7 +114,10 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
         503,
       );
     }
-  });
+  };
+
+  app.get('/.well-known/wireseal-jwks.json', handleJwks);
+  app.get('/v1/jwks', handleJwks);
 
   app.post('/internal/compact', requireInternalSecret, async (c) => {
     let rawBody: unknown = {};

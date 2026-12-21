@@ -1,8 +1,8 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env.js';
 import { getGatewayJwks, SigningKeyUnavailableError } from '../lib/signing.js';
 
-export const jwksRoute = new Hono<AppEnv>().get('/.well-known/wireseal-jwks.json', async (c) => {
+async function handleGetJwks(c: Context<AppEnv>): Promise<Response> {
   try {
     const jwks = await getGatewayJwks(c.env);
     return new Response(JSON.stringify(jwks), {
@@ -27,4 +27,8 @@ export const jwksRoute = new Hono<AppEnv>().get('/.well-known/wireseal-jwks.json
     }
     throw err;
   }
-});
+}
+
+export const jwksRoute = new Hono<AppEnv>()
+  .get('/.well-known/wireseal-jwks.json', handleGetJwks)
+  .get('/v1/jwks', handleGetJwks);

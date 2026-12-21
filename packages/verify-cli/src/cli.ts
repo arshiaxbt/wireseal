@@ -24,7 +24,7 @@ import {
   SUPPORTED_DIFF_PROVIDERS,
 } from './commands/diff.js';
 
-export const CLI_VERSION = '0.1.0';
+export const CLI_VERSION = '3.1.0';
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
@@ -38,7 +38,7 @@ export interface CliIo {
 const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup & Independent Cryptographic Verifier for Wireseal
 
 Usage:
-  wireseal init [--key wsl_live_...] [--base-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
+  wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
   wireseal-verify receipt <receipt-id> [--api URL] [--json]
   wireseal-verify log-verify [--api URL] [--state-file PATH] [--json]
   wireseal-verify probe <model> [--api URL] [--api-key KEY] [--json]
@@ -46,6 +46,7 @@ Usage:
 
 Options:
   --api, --base-url URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
+  --web-url URL          Wireseal web dashboard base URL for receipt verify links (derived automatically by default)
   --api-key, --key KEY   Wireseal API key (default: $WIRESEAL_API_KEY)
   --client TARGET        Target tool for init (${SUPPORTED_INIT_CLIENTS.join(' | ')})
   --zdr / --no-zdr       Force Zero Data Retention mode on/off (default: ON inside git repos)

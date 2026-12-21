@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { MotionConfig } from 'motion/react';
-import type { WiresealReceipt } from '@wireseal/shared';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
@@ -30,6 +30,8 @@ interface WiresealContextValue {
   readonly proofTarget: ProofDrawerTarget | null;
   readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
   readonly closeProof: () => void;
+  /** Updates in-memory model receipts immediately across `/verify`, `/status`, and `/` after a live BYOK proof. */
+  readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
   readonly paletteOpen: boolean;
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
   /** Strictly RAM-only plaintext key from the current session (NEVER stored in localStorage). */
@@ -59,14 +61,44 @@ function applyThemeToDocument(pref: ThemePreference, resolved: ThemeMode, persis
   }
 }
 
+function applyMintedReceiptToEntry(
+  entry: EnrichedModelEntry,
+  mintedByModel: Record<string, WiresealReceipt>,
+): EnrichedModelEntry {
+  const minted = mintedByModel[entry.model.id];
+  if (!minted) return entry;
+
+  const nextObservedCalls = Math.max(1, entry.passive.observedCalls24h);
+  const nextVerificationState =
+    entry.verificationState === 'challenge-verified'
+      ? 'challenge-verified'
+      : 'traffic-observed';
+
+  return {
+    ...entry,
+    liveAvailable: true,
+    verificationState: nextVerificationState,
+    passive: {
+      ...entry.passive,
+      observedCalls24h: nextObservedCalls,
+      lastObservedAt: minted.issuedAt,
+      p50TtftMs: entry.passive.p50TtftMs ?? minted.ttftMs ?? null,
+    },
+    latestReceiptId: minted.receiptId,
+    latestReceiptAt: minted.issuedAt,
+    latestReceipt: minted,
+  };
+}
+
 export function AppProviders({
-  directory,
+  directory: initialDirectory,
   children,
 }: {
   readonly directory: WiresealDirectoryPayload;
   readonly children: React.ReactNode;
 }) {
-  const defaultModelId = directory.models[0]?.model.id ?? directory.eliteModels[0]?.model.id ?? '';
+  const defaultModelId =
+    initialDirectory.models[0]?.model.id ?? initialDirectory.eliteModels[0]?.model.id ?? '';
   const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
   const [theme, setTheme] = React.useState<ThemeMode>('dark');
   const [zdrOnly, setZdrOnly] = React.useState(false);
@@ -75,6 +107,37 @@ export function AppProviders({
   const [proofTarget, setProofTarget] = React.useState<ProofDrawerTarget | null>(null);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
+  const [mintedReceiptsByModel, setMintedReceiptsByModel] = React.useState<
+    Record<string, WiresealReceipt>
+  >({});
+
+  const directory = React.useMemo<WiresealDirectoryPayload>(() => {
+    const mintedEntries = Object.values(mintedReceiptsByModel);
+    if (mintedEntries.length === 0) {
+      return initialDirectory;
+    }
+
+    const models = initialDirectory.models.map((entry) =>
+      applyMintedReceiptToEntry(entry, mintedReceiptsByModel),
+    );
+    const byId = new Map(models.map((m) => [m.model.id, m]));
+    const mapSubset = (subset: readonly EnrichedModelEntry[]) =>
+      subset.map((entry) => byId.get(entry.model.id) ?? entry);
+
+    const existingIds = new Set(initialDirectory.recentReceipts.map((r) => r.receiptId));
+    const newlyMinted = mintedEntries
+      .filter((r) => !existingIds.has(r.receiptId))
+      .sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
+
+    return {
+      ...initialDirectory,
+      models,
+      eliteModels: mapSubset(initialDirectory.eliteModels),
+      pollinationsModels: mapSubset(initialDirectory.pollinationsModels),
+      optionalByokModels: mapSubset(initialDirectory.optionalByokModels),
+      recentReceipts: [...newlyMinted, ...initialDirectory.recentReceipts],
+    };
+  }, [initialDirectory, mintedReceiptsByModel]);
 
   React.useEffect(() => {
     const rawPref = document.documentElement.dataset.themePref;
@@ -116,7 +179,10 @@ export function AppProviders({
   const toggleTheme = cycleTheme;
 
   const allModels = React.useMemo(
-    () => (directory.models.length > 0 ? directory.models : [...directory.eliteModels, ...directory.optionalByokModels]),
+    () =>
+      directory.models.length > 0
+        ? directory.models
+        : [...directory.eliteModels, ...directory.optionalByokModels],
     [directory.models, directory.eliteModels, directory.optionalByokModels],
   );
 
@@ -162,6 +228,17 @@ export function AppProviders({
     setProofTarget(null);
   }, []);
 
+  const onReceiptMinted = React.useCallback((modelId: string, receipt: WiresealReceipt) => {
+    const keysToUpdate = new Set<string>([modelId, receipt.modelServed]);
+    setMintedReceiptsByModel((prev) => {
+      const next = { ...prev };
+      for (const key of keysToUpdate) {
+        if (key) next[key] = receipt;
+      }
+      return next;
+    });
+  }, []);
+
   React.useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -200,6 +277,7 @@ export function AppProviders({
       proofTarget,
       openProofForModel,
       closeProof,
+      onReceiptMinted,
       paletteOpen,
       setPaletteOpen,
       lastMintedKey,
@@ -220,6 +298,7 @@ export function AppProviders({
       proofTarget,
       openProofForModel,
       closeProof,
+      onReceiptMinted,
       paletteOpen,
       lastMintedKey,
     ],

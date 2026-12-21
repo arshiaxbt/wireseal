@@ -15,12 +15,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import {
-  resolveModelOrAlias,
-  WIRESEAL_HEADERS,
-  type Ed25519PublicJwk,
-  type WiresealReceipt,
-} from '@wireseal/shared';
+import { isValidReceiptModelMatch } from '@wireseal/shared/models';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
+import type { Ed25519PublicJwk } from '@wireseal/shared/crypto/receipt';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import {
   createClientNonce,
   verifyReceiptInBrowser,
@@ -28,6 +26,7 @@ import {
   type BrowserMerkleVerifyResult,
   type LiveVerifyApiResponse,
 } from '@/lib/verify-client';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -67,8 +66,11 @@ function formatVerificationStateLabel(state: string): string {
 }
 
 export function ProofDrawer() {
-  const { proofTarget, closeProof, directory } = useWireseal();
+  const { proofTarget, closeProof, directory, onReceiptMinted } = useWireseal();
   const reduceMotion = useReducedMotion();
+  const drawerRef = React.useRef<HTMLElement | null>(null);
+
+  useDialogFocusTrap(drawerRef, Boolean(proofTarget));
 
   const [activeReceipt, setActiveReceipt] = React.useState<WiresealReceipt | null>(null);
   const [activePublicJwk, setActivePublicJwk] = React.useState<Ed25519PublicJwk | undefined>(
@@ -153,6 +155,7 @@ export function ProofDrawer() {
 
       setActiveReceipt(data.receipt);
       setActivePublicJwk(data.publicJwk);
+      onReceiptMinted(proofTarget.modelEntry.model.id, data.receipt);
       setLiveOutput(data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2));
       await runBrowserEd25519Verify(data.receipt, data.publicJwk);
     } catch {
@@ -208,6 +211,7 @@ export function ProofDrawer() {
           />
 
           <motion.aside
+            ref={drawerRef}
             initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
             animate={
               reduceMotion
@@ -467,17 +471,18 @@ export function ProofDrawer() {
                           status={
                             receipt.silentSwapDetected
                               ? 'failed'
-                              : (resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ??
-                                    receipt.modelRequested) === receipt.modelServed
+                              : isValidReceiptModelMatch(receipt).ok
                                 ? 'verified'
                                 : 'degraded'
                           }
                           badge={
                             receipt.silentSwapDetected
                               ? 'Silent Swap'
-                              : receipt.modelRequested === receipt.modelServed
-                                ? 'Exact'
-                                : 'Matched'
+                              : !isValidReceiptModelMatch(receipt).ok
+                                ? 'Mismatch'
+                                : receipt.modelRequested === receipt.modelServed
+                                  ? 'Exact'
+                                  : 'Matched'
                           }
                         />
                         {receipt.toolCallSafety && (
@@ -663,7 +668,7 @@ export function ProofDrawer() {
                         value={nonce}
                         onChange={(e) => setNonce(e.target.value)}
                         dir="ltr"
-                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
+                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                       />
                     </label>
 
@@ -677,7 +682,7 @@ export function ProofDrawer() {
                         onChange={(e) => setEphemeralProviderKey(e.target.value)}
                         dir="ltr"
                         placeholder="Leave blank if connected in /keys · or paste free provider key"
-                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                       />
                     </label>
 
@@ -689,7 +694,7 @@ export function ProofDrawer() {
                         rows={2}
                         value={customPrompt}
                         onChange={(e) => setCustomPrompt(e.target.value)}
-                        className="rounded-lg border border-border bg-inset px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
+                        className="rounded-lg border border-border bg-inset px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                       />
                     </label>
                   </div>
@@ -794,6 +799,9 @@ export function ProofDrawer() {
                           </div>
                           <pre
                             dir="ltr"
+                            tabIndex={0}
+                            role="region"
+                            aria-label="Live verification output"
                             className="overflow-x-auto font-mono text-[11px] text-secondary-foreground"
                           >
                             {liveOutput}

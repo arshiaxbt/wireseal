@@ -8,9 +8,8 @@ import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
 import {
-  acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
-  recordUserCompletedCall,
+  releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
 import {
@@ -145,20 +144,33 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
       }
 
       if (item.type === 'function_call' && item.name) {
-        messages.push({
-          role: 'assistant',
-          content: null,
-          tool_calls: [
-            {
-              id: item.call_id || `call_${messages.length}`,
-              type: 'function',
-              function: {
-                name: item.name,
-                arguments: item.arguments ?? '{}',
-              },
-            },
-          ],
-        });
+        const prev = messages[messages.length - 1];
+        const canCoalesce =
+          prev &&
+          prev.role === 'assistant' &&
+          prev.content === null &&
+          Array.isArray(prev.tool_calls) &&
+          prev.tool_calls.length > 0;
+        const toolCall = {
+          id: item.call_id || `call_${messages.length}_${canCoalesce ? prev.tool_calls!.length : 0}`,
+          type: 'function' as const,
+          function: {
+            name: item.name,
+            arguments: item.arguments ?? '{}',
+          },
+        };
+        if (canCoalesce) {
+          messages[messages.length - 1] = {
+            ...prev,
+            tool_calls: [...prev.tool_calls!, toolCall],
+          };
+        } else {
+          messages.push({
+            role: 'assistant',
+            content: null,
+            tool_calls: [toolCall],
+          });
+        }
         continue;
       }
 
@@ -433,6 +445,14 @@ function createOpenAiToResponsesSseStream(
 
     const outputItems: Array<Record<string, unknown>> = [];
     if (messageItemAdded) {
+      const completedPart = { type: 'output_text', text: fullText, annotations: [] };
+      const completedMessageItem = {
+        id: msgItemId,
+        type: 'message',
+        status: 'completed',
+        role: 'assistant',
+        content: [completedPart],
+      };
       emitSse(controller, 'response.output_text.done', {
         type: 'response.output_text.done',
         item_id: msgItemId,
@@ -440,24 +460,46 @@ function createOpenAiToResponsesSseStream(
         content_index: 0,
         text: fullText,
       });
-      outputItems.push({
-        id: msgItemId,
-        type: 'message',
-        status: 'completed',
-        role: 'assistant',
-        content: [{ type: 'output_text', text: fullText, annotations: [] }],
+      emitSse(controller, 'response.content_part.done', {
+        type: 'response.content_part.done',
+        item_id: msgItemId,
+        output_index: messageOutputIndex,
+        content_index: 0,
+        part: completedPart,
       });
+      emitSse(controller, 'response.output_item.done', {
+        type: 'response.output_item.done',
+        output_index: messageOutputIndex,
+        item: completedMessageItem,
+      });
+      outputItems.push(completedMessageItem);
     }
 
-    for (const tc of toolCalls.values()) {
-      outputItems.push({
+    const orderedTools = Array.from(toolCalls.values()).sort(
+      (a, b) => a.outputIndex - b.outputIndex,
+    );
+    for (const tc of orderedTools) {
+      const completedToolItem = {
         id: tc.id,
         type: 'function_call',
         status: 'completed',
         call_id: tc.callId,
         name: tc.name,
         arguments: tc.arguments,
+      };
+      emitSse(controller, 'response.function_call_arguments.done', {
+        type: 'response.function_call_arguments.done',
+        item_id: tc.id,
+        output_index: tc.outputIndex,
+        name: tc.name,
+        arguments: tc.arguments,
       });
+      emitSse(controller, 'response.output_item.done', {
+        type: 'response.output_item.done',
+        output_index: tc.outputIndex,
+        item: completedToolItem,
+      });
+      outputItems.push(completedToolItem);
     }
 
     emitSse(controller, 'response.completed', {
@@ -644,7 +686,13 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   const runtime = c.get('runtime');
   const startedAtMs = runtime.now();
 
-  const auth = await authenticateRequest(c);
+  const [auth, rawBodyResult] = await Promise.all([
+    authenticateRequest(c),
+    c.req.text().then(
+      (text) => ({ ok: true as const, text }),
+      () => ({ ok: false as const, text: '' }),
+    ),
+  ]);
   if (!auth.ok) {
     return responsesError(auth.status, 'authentication_error', auth.code, auth.message);
   }
@@ -652,7 +700,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   let rawBodyText: string;
   let parsedJson: unknown;
   try {
-    rawBodyText = await c.req.text();
+    if (!rawBodyResult.ok) {
+      throw new Error('Failed to read request body');
+    }
+    rawBodyText = rawBodyResult.text;
     parsedJson = JSON.parse(rawBodyText) as unknown;
   } catch {
     return responsesError(400, 'invalid_request_error', 'invalid_json', 'Request body must be valid JSON.');
@@ -674,6 +725,13 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
 
+  const estimatedTokens = estimateTokens(rawBodyText, normalizedRequest.max_tokens);
+  const preQuotaSource =
+    auth.principal.isPlayground && !auth.principal.statelessProviderKey
+      ? ('sandbox' as const)
+      : (auth.principal.statelessProviderAuth ?? ('byok' as const));
+  const requestSha256Promise = sha256Hex(rawBodyText);
+
   let plan;
   try {
     plan = await planRouteExecution({
@@ -682,6 +740,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       principal: auth.principal,
       env: c.env,
       nowMs: runtime.now(),
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      quotaInput: {
+        userId: auth.principal.userId,
+        estimatedTokens,
+        ttlMs: DEFAULT_LEASE_TTL_MS,
+        quotaSource: preQuotaSource,
+        nowMs: runtime.now(),
+        limits: {
+          ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+          ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+          ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+        },
+      },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
     });
@@ -702,34 +773,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     throw err;
   }
 
-  const primaryQuotaSource = plan.candidates[0]!.quotaSource;
-  const estimatedTokens = estimateTokens(rawBodyText, normalizedRequest.max_tokens);
-
-  const lease = await acquireQuotaLease(c.env, {
-    userId: auth.principal.userId,
-    modelId: plan.targetModel.id,
-    estimatedTokens,
-    ttlMs: DEFAULT_LEASE_TTL_MS,
-    quotaSource: primaryQuotaSource,
-    nowMs: runtime.now(),
-    limits: {
-      ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
-      ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
-      ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
-    },
-  });
-
-  if (!lease.allowed) {
-    return responsesError(
-      429,
-      'rate_limit_error',
-      lease.reason,
-      `Quota exceeded (${lease.reason}). Retry after ${lease.retryAfterSeconds}s.`,
-      lease.retryAfterSeconds,
-    );
-  }
-
-  const requestSha256 = await sha256Hex(rawBodyText);
+  const lease = plan.quotaLease!;
+  const requestSha256 = await requestSha256Promise;
   const receiptId = generateReceiptId();
   const responseId = `resp_${receiptId.slice(5)}`;
   const shouldPersist = shouldPersistReceiptForRequest({
@@ -748,6 +793,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       userId: auth.principal.userId,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     });
   } catch (err) {
     safeWaitUntil(
@@ -873,13 +919,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     safeWaitUntil(
       c,
       Promise.all([
-        releaseQuotaLease(c.env, {
+        releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
           actualTokens,
-        }),
-        recordUserCompletedCall(c.env, {
-          userId: auth.principal.userId,
           modelId: routed.servedModelId,
           provider: routed.candidate.route.provider,
           promptTokens: promptTokens ?? 0,
@@ -1072,13 +1115,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         egress.silentSwapDetected;
 
       await Promise.all([
-        releaseQuotaLease(c.env, {
+        releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
           actualTokens,
-        }),
-        recordUserCompletedCall(c.env, {
-          userId: auth.principal.userId,
           modelId: routed.servedModelId,
           provider: routed.candidate.route.provider,
           promptTokens: telemetry.promptTokens ?? 0,

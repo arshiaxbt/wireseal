@@ -1,4 +1,4 @@
-import { createReceiptStore } from '@wireseal/db';
+import { createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
   ELITE_MODELS,
@@ -26,11 +26,21 @@ import {
   type WiresealModel,
   type WiresealReceipt,
 } from '@wireseal/shared';
-import { getCloudflareEnv, readRuntimeEnvVar, type WiresealCloudflareEnv } from './runtime-env';
+import {
+  getCloudflareEnv,
+  getCloudflareExecutionContext,
+  readRuntimeEnvVar,
+  type WiresealCloudflareEnv,
+} from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
 
 const KV_MODELS_STATUS_KEY = 'models:status:latest';
 const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+
+const DIRECTORY_FRESH_TTL_MS = 20_000;
+const DIRECTORY_STALE_TTL_MS = 120_000;
+const JWKS_CACHE_TTL_MS = 5 * 60_000;
+const JWKS_EMPTY_CACHE_TTL_MS = 15_000;
 
 const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
   'openrouter',
@@ -39,7 +49,21 @@ const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
   'kilo-gateway',
 ]);
 
+declare global {
+  var __wiresealDirectoryCache:
+    | { readonly data: WiresealDirectoryPayload; readonly fetchedAt: number }
+    | undefined;
+  var __wiresealDirectoryInFlight: Promise<WiresealDirectoryPayload> | undefined;
+  var __wiresealJwksCache:
+    | { readonly jwks: WiresealJwks; readonly fetchedAt: number; readonly ttlMs: number }
+    | undefined;
+  var __wiresealJwksInFlight: Promise<WiresealJwks> | undefined;
+}
+
 export interface EnrichedModelEntry {
+  /** Top-level parity fields matching Gateway `/v1/models` (`id`) and `/v1/status` (`modelId`). */
+  readonly id: string;
+  readonly modelId: string;
   readonly model: WiresealModel;
   readonly aliasIds: readonly string[];
   readonly activeProvider: UpstreamProviderId;
@@ -117,12 +141,7 @@ function isValidJwks(raw: unknown): raw is WiresealJwks {
   });
 }
 
-/**
- * Proxies public Ed25519 JWKS cleanly from Verifier service binding or Gateway public endpoint.
- * NEVER reads any private key and NEVER signs inside `apps/web`.
- * Gracefully returns `{ keys: [] }` when unreachable.
- */
-export async function fetchPublicJwks(
+async function fetchPublicJwksUncached(
   cfEnvInput?: WiresealCloudflareEnv | null,
 ): Promise<WiresealJwks> {
   const cfEnv = cfEnvInput !== undefined ? cfEnvInput : await getCloudflareEnv();
@@ -179,6 +198,43 @@ export async function fetchPublicJwks(
   }
 
   return { keys: [] };
+}
+
+/**
+ * Proxies public Ed25519 JWKS cleanly from Verifier service binding or Gateway public endpoint
+ * with a 5-minute per-isolate memory cache and in-flight promise deduplication.
+ * NEVER reads any private key and NEVER signs inside `apps/web`.
+ */
+export async function fetchPublicJwks(
+  cfEnvInput?: WiresealCloudflareEnv | null,
+): Promise<WiresealJwks> {
+  const now = Date.now();
+  const cached = globalThis.__wiresealJwksCache;
+  if (cached && now - cached.fetchedAt < cached.ttlMs) {
+    return cached.jwks;
+  }
+
+  if (globalThis.__wiresealJwksInFlight) {
+    return globalThis.__wiresealJwksInFlight;
+  }
+
+  const inFlight = fetchPublicJwksUncached(cfEnvInput)
+    .then((jwks) => {
+      globalThis.__wiresealJwksCache = {
+        jwks,
+        fetchedAt: Date.now(),
+        ttlMs: jwks.keys.length > 0 ? JWKS_CACHE_TTL_MS : JWKS_EMPTY_CACHE_TTL_MS,
+      };
+      return jwks;
+    })
+    .finally(() => {
+      if (globalThis.__wiresealJwksInFlight === inFlight) {
+        globalThis.__wiresealJwksInFlight = undefined;
+      }
+    });
+
+  globalThis.__wiresealJwksInFlight = inFlight;
+  return inFlight;
 }
 
 function parseModelsStatusSnapshot(rawJson: string | null): Record<string, ModelStatusRecord> | null {
@@ -331,36 +387,79 @@ async function fetchGatewayStatusFallback(): Promise<Record<string, ModelStatusR
   }
 }
 
-interface D1TelemetryBundle {
-  readonly checkpoint: StoredCheckpoint | null;
-  readonly incidents: readonly IncidentRecord[];
-  readonly latestReceiptByModel: ReadonlyMap<string, WiresealReceipt>;
-  readonly recentReceipts: readonly WiresealReceipt[];
+async function fetchQuarantineIncidentsFromPostgres(limit: number): Promise<IncidentRecord[]> {
+  try {
+    const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+    if (!databaseUrl) {
+      return [];
+    }
+    const db = createNeonHttpDb(databaseUrl);
+    const rows = await db.query.modelQuarantineEvents.findMany({
+      limit,
+      orderBy: (table, { desc }) => [desc(table.createdAt)],
+    });
+    return rows.map((row) => ({
+      id: `inc_quarantine_${row.id}`,
+      type: 'drift-quarantine' as const,
+      modelId: row.modelId,
+      provider: row.upstreamProvider,
+      ...(row.triggerReceiptId ? { receiptId: row.triggerReceiptId } : {}),
+      detail: `[${row.action}] ${row.reason}`,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  } catch {
+    // Non-fatal: D1 incidents still served cleanly
+    return [];
+  }
 }
 
-async function readRealD1Telemetry(
-  cfEnv: WiresealCloudflareEnv | null,
-  statusByModel: Record<string, ModelStatusRecord> | null,
-): Promise<D1TelemetryBundle> {
-  const empty: D1TelemetryBundle = {
-    checkpoint: null,
-    incidents: [],
-    latestReceiptByModel: new Map(),
-    recentReceipts: [],
-  };
+function mergeIncidents(
+  receiptIncidents: readonly IncidentRecord[],
+  quarantineIncidents: readonly IncidentRecord[],
+  limit = 50,
+): IncidentRecord[] {
+  const deduped = new Map<string, IncidentRecord>();
+  for (const item of [...receiptIncidents, ...quarantineIncidents]) {
+    if (!deduped.has(item.id)) {
+      deduped.set(item.id, item);
+    }
+  }
+  return Array.from(deduped.values())
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, limit);
+}
 
-  if (cfEnv?.RECEIPTS_D1) {
-    try {
-      const store = createReceiptStore({
-        driver: 'd1',
-        d1: cfEnv.RECEIPTS_D1,
-      });
-      const nowIso = new Date().toISOString();
+interface RawRecentReceiptRow {
+  readonly receipt_json: string;
+  readonly merkle_index: number | null;
+  readonly merkle_root: string | null;
+}
 
-      const [checkpoint, incidents, recentRows] = await Promise.all([
-        store.getCheckpoint().catch(() => null),
-        store.listIncidents(50).catch((): IncidentRecord[] => []),
-        cfEnv.RECEIPTS_D1
+async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
+  const nowIso = new Date().toISOString();
+  const cfEnv = await getCloudflareEnv();
+
+  const d1Store = cfEnv?.RECEIPTS_D1
+    ? createReceiptStore({ driver: 'd1', d1: cfEnv.RECEIPTS_D1 })
+    : null;
+
+  // Phase 1: Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, and Neon quarantine incidents!
+  const [
+    rawStatusKv,
+    jwks,
+    d1Checkpoint,
+    d1Incidents,
+    d1RecentRows,
+    quarantineIncidents,
+  ] = await Promise.all([
+    cfEnv?.GATEWAY_KV
+      ? cfEnv.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    fetchPublicJwks(cfEnv),
+    d1Store ? d1Store.getCheckpoint().catch(() => null) : Promise.resolve(null),
+    d1Store ? d1Store.listIncidents(50).catch((): IncidentRecord[] => []) : Promise.resolve<IncidentRecord[]>([]),
+    cfEnv?.RECEIPTS_D1
+      ? cfEnv.RECEIPTS_D1
           .prepare(
             `SELECT receipt_json, merkle_index, merkle_root
              FROM receipts
@@ -369,171 +468,16 @@ async function readRealD1Telemetry(
              LIMIT 60`,
           )
           .bind(nowIso)
-          .all<{
-            readonly receipt_json: string;
-            readonly merkle_index: number | null;
-            readonly merkle_root: string | null;
-          }>()
-          .catch(() => ({ results: [] })),
-      ]);
-
-      const latestReceiptByModel = new Map<string, WiresealReceipt>();
-      const recentReceipts: WiresealReceipt[] = [];
-
-      for (const row of recentRows.results ?? []) {
-        try {
-          const parsedRaw: unknown = JSON.parse(row.receipt_json);
-          const merged =
-            parsedRaw && typeof parsedRaw === 'object'
-              ? {
-                  ...(parsedRaw as Record<string, unknown>),
-                  ...(row.merkle_index !== null ? { merkleIndex: row.merkle_index } : {}),
-                  ...(row.merkle_root !== null ? { merkleRoot: row.merkle_root } : {}),
-                }
-              : parsedRaw;
-          const validated = WiresealReceiptSchema.safeParse(merged);
-          if (!validated.success) continue;
-          const receipt = validated.data;
-          recentReceipts.push(receipt);
-          if (!latestReceiptByModel.has(receipt.modelServed)) {
-            latestReceiptByModel.set(receipt.modelServed, receipt);
-          }
-        } catch {
-          // Skip malformed stored row safely
-        }
-      }
-
-      // Also resolve any explicit `latestReceiptId` referenced in `models:status:latest`
-      if (statusByModel) {
-        const missingIds: Array<{ modelId: string; receiptId: string }> = [];
-        for (const [modelId, rec] of Object.entries(statusByModel)) {
-          if (rec.latestReceiptId && !latestReceiptByModel.has(modelId)) {
-            missingIds.push({ modelId, receiptId: rec.latestReceiptId });
-          }
-        }
-        if (missingIds.length > 0) {
-          const fetched = await Promise.all(
-            missingIds.slice(0, 12).map(async ({ modelId, receiptId }) => ({
-              modelId,
-              receipt: await store.getReceipt(receiptId).catch(() => null),
-            })),
-          );
-          for (const item of fetched) {
-            if (item.receipt) {
-              latestReceiptByModel.set(item.modelId, item.receipt);
-            }
-          }
-        }
-      }
-
-      return {
-        checkpoint,
-        incidents,
-        latestReceiptByModel,
-        recentReceipts,
-      };
-    } catch {
-      return empty;
-    }
-  }
-
-  // Fallback when running outside Workers (e.g. local Next.js dev): fetch real checkpoint + incidents from Gateway
-  const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
-  if (offlineDemo === 'true') {
-    return empty;
-  }
-
-  const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
-  const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-
-  const [checkpoint, incidents] = await Promise.all([
-    fetch(`${apiBase}/v1/transparency/checkpoint?format=json`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(1500),
-      next: { revalidate: 30 },
-    })
-      .then(async (res) => (res.ok ? ((await res.json()) as StoredCheckpoint) : null))
-      .catch(() => null),
-    fetch(`${apiBase}/v1/incidents?limit=50`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(1500),
-      next: { revalidate: 30 },
-    })
-      .then(async (res) => {
-        if (!res.ok) return [] as IncidentRecord[];
-        const json = (await res.json()) as { data?: IncidentRecord[] };
-        return Array.isArray(json.data) ? json.data : [];
-      })
-      .catch((): IncidentRecord[] => []),
+          .all<RawRecentReceiptRow>()
+          .catch(() => ({ results: [] as RawRecentReceiptRow[] }))
+      : Promise.resolve({ results: [] as RawRecentReceiptRow[] }),
+    fetchQuarantineIncidentsFromPostgres(50),
   ]);
 
-  // Fetch up to 6 real persisted receipts referenced by statusByModel so SSR has real receipt objects
-  const latestReceiptByModel = new Map<string, WiresealReceipt>();
-  const recentReceipts: WiresealReceipt[] = [];
-  if (statusByModel) {
-    const referenced = Object.entries(statusByModel)
-      .filter(([, rec]) => Boolean(rec.latestReceiptId))
-      .slice(0, 6);
-    if (referenced.length > 0) {
-      const results = await Promise.all(
-        referenced.map(async ([modelId, rec]) => {
-          try {
-            const res = await fetch(
-              `${apiBase}/v1/receipts/${encodeURIComponent(rec.latestReceiptId!)}`,
-              { signal: AbortSignal.timeout(1200), next: { revalidate: 60 } },
-            );
-            if (!res.ok) return { modelId, receipt: null };
-            const parsed = WiresealReceiptSchema.safeParse(await res.json());
-            return { modelId, receipt: parsed.success ? parsed.data : null };
-          } catch {
-            return { modelId, receipt: null };
-          }
-        }),
-      );
-      for (const item of results) {
-        if (item.receipt) {
-          latestReceiptByModel.set(item.modelId, item.receipt);
-          recentReceipts.push(item.receipt);
-        }
-      }
-    }
-  }
-
-  return {
-    checkpoint,
-    incidents,
-    latestReceiptByModel,
-    recentReceipts,
-  };
-}
-
-/**
- * V3.0 `<1ms` Real SSR Directory Loader:
- * - Reads ONE consolidated snapshot from `GATEWAY_KV.get('models:status:latest')`
- *   (falling back cleanly to `catalog:live:v2` or `${getPublicApiBaseUrl()}/v1/status`).
- * - Attaches ONLY real persisted D1/Gateway receipts (`latestReceipt: null` when none exist).
- * - Fetches real public Ed25519 JWKS via Verifier binding or Gateway (ZERO private key, ZERO SSR signing!).
- * - NEVER fabricates `85/100` trust scores, fake Merkle indices, or fake drift receipts.
- */
-export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPayload> {
-  const nowIso = new Date().toISOString();
-  const cfEnv = await getCloudflareEnv();
-
-  // 1. Read consolidated KV snapshot + public JWKS concurrently
   let source: WiresealDirectoryPayload['source'] = 'static-catalog';
-  let statusByModel: Record<string, ModelStatusRecord> | null = null;
+  let statusByModel: Record<string, ModelStatusRecord> | null = parseModelsStatusSnapshot(rawStatusKv);
   let catalogFallback: ParsedCatalogFallback | null = null;
 
-  const [rawStatusKv, jwks] = await Promise.all([
-    cfEnv?.GATEWAY_KV
-      ? cfEnv.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
-    fetchPublicJwks(cfEnv),
-  ]);
-
-  statusByModel = parseModelsStatusSnapshot(rawStatusKv);
   if (statusByModel) {
     source = 'kv-snapshot';
   } else {
@@ -556,17 +500,130 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     }
   }
 
-  // 2. Read real persisted D1 / Gateway checkpoint, incidents, and latest persisted receipts
-  const d1Telemetry = await readRealD1Telemetry(cfEnv, statusByModel);
+  let checkpoint: StoredCheckpoint | null = d1Checkpoint;
+  let incidents: IncidentRecord[] = mergeIncidents(d1Incidents, quarantineIncidents, 50);
+  const latestReceiptByModel = new Map<string, WiresealReceipt>();
+  const recentReceipts: WiresealReceipt[] = [];
 
-  // 3. Assemble honest EnrichedModelEntry across all 26 curated models
+  if (d1Store) {
+    for (const row of d1RecentRows.results ?? []) {
+      try {
+        const parsedRaw: unknown = JSON.parse(row.receipt_json);
+        const merged =
+          parsedRaw && typeof parsedRaw === 'object'
+            ? {
+                ...(parsedRaw as Record<string, unknown>),
+                ...(row.merkle_index !== null ? { merkleIndex: row.merkle_index } : {}),
+                ...(row.merkle_root !== null ? { merkleRoot: row.merkle_root } : {}),
+              }
+            : parsedRaw;
+        const validated = WiresealReceiptSchema.safeParse(merged);
+        if (!validated.success) continue;
+        const receipt = validated.data;
+        recentReceipts.push(receipt);
+        if (!latestReceiptByModel.has(receipt.modelServed)) {
+          latestReceiptByModel.set(receipt.modelServed, receipt);
+        }
+      } catch {
+        // Skip malformed stored row safely
+      }
+    }
+
+    // Batched single lookup for any `latestReceiptId` referenced in `models:status:latest`
+    if (statusByModel) {
+      const missingPairs: Array<{ readonly modelId: string; readonly receiptId: string }> = [];
+      for (const [modelId, rec] of Object.entries(statusByModel)) {
+        if (rec.latestReceiptId && !latestReceiptByModel.has(modelId)) {
+          missingPairs.push({ modelId, receiptId: rec.latestReceiptId });
+        }
+      }
+      if (missingPairs.length > 0) {
+        const uniqueMissingIds = Array.from(new Set(missingPairs.map((p) => p.receiptId)));
+        const batchedReceipts = await d1Store
+          .getReceiptsByIds(uniqueMissingIds)
+          .catch(() => new Map<string, WiresealReceipt>());
+        for (const pair of missingPairs) {
+          const found = batchedReceipts.get(pair.receiptId);
+          if (found) {
+            latestReceiptByModel.set(pair.modelId, found);
+          }
+        }
+      }
+    }
+  } else {
+    // Outside Cloudflare Workers (e.g. local Next.js dev): fetch real checkpoint + incidents from Gateway
+    const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
+    if (offlineDemo !== 'true') {
+      const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
+      const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+
+      const [gwCheckpoint, gwIncidents] = await Promise.all([
+        fetch(`${apiBase}/v1/transparency/checkpoint?format=json`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(1500),
+          next: { revalidate: 30 },
+        })
+          .then(async (res) => (res.ok ? ((await res.json()) as StoredCheckpoint) : null))
+          .catch(() => null),
+        fetch(`${apiBase}/v1/incidents?limit=50`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(1500),
+          next: { revalidate: 30 },
+        })
+          .then(async (res) => {
+            if (!res.ok) return [] as IncidentRecord[];
+            const json = (await res.json()) as { data?: IncidentRecord[] };
+            return Array.isArray(json.data) ? json.data : [];
+          })
+          .catch((): IncidentRecord[] => []),
+      ]);
+
+      checkpoint = gwCheckpoint;
+      incidents = mergeIncidents(gwIncidents, quarantineIncidents, 50);
+
+      if (statusByModel) {
+        const referenced = Object.entries(statusByModel)
+          .filter(([, rec]) => Boolean(rec.latestReceiptId))
+          .slice(0, 6);
+        if (referenced.length > 0) {
+          const results = await Promise.all(
+            referenced.map(async ([modelId, rec]) => {
+              try {
+                const res = await fetch(
+                  `${apiBase}/v1/receipts/${encodeURIComponent(rec.latestReceiptId!)}`,
+                  { signal: AbortSignal.timeout(1200), next: { revalidate: 60 } },
+                );
+                if (!res.ok) return { modelId, receipt: null };
+                const parsed = WiresealReceiptSchema.safeParse(await res.json());
+                return { modelId, receipt: parsed.success ? parsed.data : null };
+              } catch {
+                return { modelId, receipt: null };
+              }
+            }),
+          );
+          for (const item of results) {
+            if (item.receipt) {
+              latestReceiptByModel.set(item.modelId, item.receipt);
+              recentReceipts.push(item.receipt);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Assemble honest EnrichedModelEntry across all 26 curated models
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const rec = statusByModel?.[model.id];
-    const realReceipt = d1Telemetry.latestReceiptByModel.get(model.id) ?? null;
+    const realReceipt = latestReceiptByModel.get(model.id) ?? null;
 
     if (rec) {
       const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model, rec.activeProvider);
       return {
+        id: model.id,
+        modelId: model.id,
         model,
         aliasIds: aliasesForModel(model.id),
         activeProvider,
@@ -595,6 +652,8 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
           ? 'traffic-observed'
           : 'catalog-live';
       return {
+        id: model.id,
+        modelId: model.id,
         model,
         aliasIds: aliasesForModel(model.id),
         activeProvider,
@@ -613,6 +672,8 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
 
     const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
     return {
+      id: model.id,
+      modelId: model.id,
       model,
       aliasIds: aliasesForModel(model.id),
       activeProvider,
@@ -638,16 +699,70 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     generatedAt: nowIso,
     keyId: jwks.keys[0]?.kid ?? null,
     jwks,
-    checkpoint: d1Telemetry.checkpoint,
+    checkpoint,
     models,
     eliteModels: models.filter((e) => eliteIds.has(e.model.id)),
     pollinationsModels: models.filter((e) => pollinationsIds.has(e.model.id)),
     optionalByokModels: models.filter((e) => optionalByokIds.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
-    incidents: d1Telemetry.incidents,
-    recentReceipts: d1Telemetry.recentReceipts,
+    incidents,
+    recentReceipts,
   };
+}
+
+function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
+  if (globalThis.__wiresealDirectoryInFlight) {
+    return globalThis.__wiresealDirectoryInFlight;
+  }
+
+  const refreshPromise = loadWiresealDirectoryFresh()
+    .then((data) => {
+      globalThis.__wiresealDirectoryCache = {
+        data,
+        fetchedAt: Date.now(),
+      };
+      return data;
+    })
+    .finally(() => {
+      if (globalThis.__wiresealDirectoryInFlight === refreshPromise) {
+        globalThis.__wiresealDirectoryInFlight = undefined;
+      }
+    });
+
+  globalThis.__wiresealDirectoryInFlight = refreshPromise;
+  return refreshPromise;
+}
+
+/**
+ * V3.1 Ultra-Fast Real SSR Directory Loader:
+ * - 20s per-isolate SWR memory cache + 5-minute JWKS cache with in-flight promise deduplication.
+ * - Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, and Neon quarantine events.
+ * - Batched `D1ReceiptStore.getReceiptsByIds` (zero N+1 D1 queries).
+ * - Attaches ONLY real persisted D1/Gateway receipts (`latestReceipt: null` when none exist).
+ * - NEVER fabricates `85/100` trust scores, fake Merkle indices, or fake drift receipts.
+ */
+export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPayload> {
+  const now = Date.now();
+  const cached = globalThis.__wiresealDirectoryCache;
+  if (cached) {
+    const ageMs = now - cached.fetchedAt;
+    if (ageMs < DIRECTORY_FRESH_TTL_MS) {
+      return cached.data;
+    }
+    if (ageMs < DIRECTORY_STALE_TTL_MS) {
+      const refreshPromise = startDirectoryRefresh().catch(() => cached.data);
+      const ctx = await getCloudflareExecutionContext();
+      if (ctx) {
+        ctx.waitUntil(refreshPromise);
+      } else {
+        void refreshPromise;
+      }
+      return cached.data;
+    }
+  }
+
+  return startDirectoryRefresh();
 }
 
 /**

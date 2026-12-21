@@ -59,6 +59,11 @@ export interface VerifierEnv {
   readonly GITHUB_AUDIT_REPO?: string;
   readonly GITHUB_AUDIT_BRANCH?: string;
   readonly GITHUB_AUDIT_PATH?: string;
+
+  readonly OPENROUTER_MODELS_URL?: string;
+  readonly POLLINATIONS_MODELS_URL?: string;
+  readonly NVIDIA_NIM_MODELS_URL?: string;
+  readonly KILO_GATEWAY_MODELS_URL?: string;
 }
 
 export type CallerProviderKeys = Partial<Record<UpstreamProviderId, string>>;

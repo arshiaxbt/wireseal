@@ -8,9 +8,8 @@ import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
 import {
-  acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
-  recordUserCompletedCall,
+  releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
 import {
@@ -167,7 +166,13 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   const runtime = c.get('runtime');
   const startedAtMs = runtime.now();
 
-  const auth = await authenticateRequest(c);
+  const [auth, rawBodyResult] = await Promise.all([
+    authenticateRequest(c),
+    c.req.text().then(
+      (text) => ({ ok: true as const, text }),
+      () => ({ ok: false as const, text: '' }),
+    ),
+  ]);
   if (!auth.ok) {
     return openAiErrorResponse(auth.status, 'authentication_error', auth.code, auth.message);
   }
@@ -175,7 +180,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   let rawBodyText: string;
   let parsedJson: unknown;
   try {
-    rawBodyText = await c.req.text();
+    if (!rawBodyResult.ok) {
+      throw new Error('Failed to read request body');
+    }
+    rawBodyText = rawBodyResult.text;
     parsedJson = JSON.parse(rawBodyText) as unknown;
   } catch {
     return openAiErrorResponse(
@@ -223,6 +231,13 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     ...(reqData.user !== undefined ? { user: reqData.user } : {}),
   };
 
+  const estimatedTokens = estimateTokens(rawBodyText, maxTokens);
+  const preQuotaSource =
+    auth.principal.isPlayground && !auth.principal.statelessProviderKey
+      ? ('sandbox' as const)
+      : (auth.principal.statelessProviderAuth ?? ('byok' as const));
+  const requestSha256Promise = sha256Hex(rawBodyText);
+
   let plan;
   try {
     plan = await planRouteExecution({
@@ -231,6 +246,19 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       principal: auth.principal,
       env: c.env,
       nowMs: runtime.now(),
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      quotaInput: {
+        userId: auth.principal.userId,
+        estimatedTokens,
+        ttlMs: DEFAULT_LEASE_TTL_MS,
+        quotaSource: preQuotaSource,
+        nowMs: runtime.now(),
+        limits: {
+          ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+          ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+          ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+        },
+      },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
     });
@@ -251,34 +279,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     throw err;
   }
 
-  const primaryQuotaSource = plan.candidates[0]!.quotaSource;
-  const estimatedTokens = estimateTokens(rawBodyText, maxTokens);
-
-  const lease = await acquireQuotaLease(c.env, {
-    userId: auth.principal.userId,
-    modelId: plan.targetModel.id,
-    estimatedTokens,
-    ttlMs: DEFAULT_LEASE_TTL_MS,
-    quotaSource: primaryQuotaSource,
-    nowMs: runtime.now(),
-    limits: {
-      ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
-      ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
-      ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
-    },
-  });
-
-  if (!lease.allowed) {
-    return openAiErrorResponse(
-      429,
-      'rate_limit_error',
-      lease.reason,
-      `Quota exceeded (${lease.reason}). Retry after ${lease.retryAfterSeconds}s.`,
-      lease.retryAfterSeconds,
-    );
-  }
-
-  const requestSha256 = await sha256Hex(rawBodyText);
+  const lease = plan.quotaLease!;
+  const requestSha256 = await requestSha256Promise;
   const receiptId = generateReceiptId();
   const shouldPersist = shouldPersistReceiptForRequest({
     headers: c.req.raw.headers,
@@ -296,6 +298,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       userId: auth.principal.userId,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     });
   } catch (err) {
     safeWaitUntil(
@@ -416,13 +419,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     safeWaitUntil(
       c,
       Promise.all([
-        releaseQuotaLease(c.env, {
+        releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
           actualTokens,
-        }),
-        recordUserCompletedCall(c.env, {
-          userId: auth.principal.userId,
           modelId: routed.servedModelId,
           provider: routed.candidate.route.provider,
           promptTokens: promptTokens ?? 0,
@@ -611,13 +611,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         egress.silentSwapDetected;
 
       await Promise.all([
-        releaseQuotaLease(c.env, {
+        releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
           actualTokens,
-        }),
-        recordUserCompletedCall(c.env, {
-          userId: auth.principal.userId,
           modelId: routed.servedModelId,
           provider: routed.candidate.route.provider,
           promptTokens: telemetry.promptTokens ?? 0,

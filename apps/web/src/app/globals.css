@@ -52,15 +52,15 @@
   --border-strong: rgba(17, 18, 22, 0.17);
   --text-primary: #111216;
   --text-secondary: #3f3f46;
-  --text-muted: #71717a;
+  --text-muted: #52525b;
   --cta-primary: #111216;
   --cta-primary-ink: #ffffff;
   --spot-color: rgba(15, 23, 42, 0.055);
 
-  --status-verified: #059669;
+  --status-verified: #065f46;
   --status-verified-bg: rgba(16, 185, 129, 0.10);
   --status-verified-border: rgba(16, 185, 129, 0.26);
-  --status-degraded: #b45309;
+  --status-degraded: #92400e;
   --status-degraded-bg: rgba(217, 119, 6, 0.10);
   --status-degraded-border: rgba(217, 119, 6, 0.28);
   --status-failed: #dc2626;
@@ -123,6 +123,14 @@
   :focus-visible {
     outline: 1.5px solid var(--text-primary);
     outline-offset: 2px;
+  }
+
+  .seal-hub-focus:focus-visible {
+    outline: none;
+  }
+
+  .seal-hub-focus:focus-visible .seal-hub-focus-ring {
+    opacity: 1;
   }
 
   code,
@@ -223,17 +231,17 @@
   animation: packetFlow 0.7s linear infinite;
 }
 
-@keyframes slowSpin {
+@keyframes haloOrbit {
   from {
-    transform: rotate(0deg);
+    stroke-dashoffset: 0;
   }
   to {
-    transform: rotate(360deg);
+    stroke-dashoffset: -189;
   }
 }
 
 .spin-halo {
-  animation: slowSpin 16s linear infinite;
+  animation: haloOrbit 12s linear infinite;
 }
 
 /* Brand Logo Draw & Living Emerald Seal Dot */
@@ -254,17 +262,14 @@
 @keyframes sealBreathe {
   0%,
   100% {
-    transform: scale(1);
-    opacity: 0.72;
+    opacity: 0.85;
   }
   50% {
-    transform: scale(1.85);
-    opacity: 0;
+    opacity: 0.2;
   }
 }
 
 .seal-breathe {
-  transform-origin: 20px 20px;
   animation: sealBreathe 2.3s var(--ease-out) infinite;
 }
 
@@ -360,7 +365,7 @@
     opacity: 1;
   }
 
-  .spot-row:not([aria-selected="true"]):hover {
+  .spot-row:not([data-selected="true"]):not([aria-selected="true"]):hover {
     transform: translateY(-1px);
   }
 
@@ -452,7 +457,7 @@
     transition-duration: 0.01ms !important;
   }
 
-  .spot-row:not([aria-selected="true"]):hover,
+  .spot-row:not([data-selected="true"]):not([aria-selected="true"]):hover,
   .hover-lift:hover,
   .instrument-press:active:not(:disabled) {
     transform: none !important;

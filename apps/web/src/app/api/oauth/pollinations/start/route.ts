@@ -27,6 +27,8 @@ export async function GET(request: Request) {
 
   const isDemo = actor ? actor.isDemo : demoAllowed;
   const returnModel = sanitizeReturnModel(requestUrl.searchParams.get('model'));
+  const zdrParam = requestUrl.searchParams.get('zdr')?.trim().toLowerCase();
+  const zdrOnly = zdrParam === '1' || zdrParam === 'true';
 
   const { codeVerifier, codeChallenge, state } = await generatePkceMaterial();
   const sealedCookie = await sealPkceStateCookie({
@@ -36,6 +38,7 @@ export async function GET(request: Request) {
     state,
     codeVerifier,
     returnModel,
+    zdrOnly,
   });
 
   if (!sealedCookie) {

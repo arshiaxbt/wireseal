@@ -279,6 +279,8 @@ export function createSafeEgressOpenAiSseStream(options: {
   let buffer = '';
   let upstreamModelReturned: string | null = null;
   let blocked = false;
+  let cancelled = false;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const blockedToolNames: string[] = [];
   const toolAccumulators = new Map<string, StreamToolAccumulator>();
   const pendingFrames: string[] = [];
@@ -368,6 +370,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     controller: ReadableStreamDefaultController<Uint8Array>,
     toolNames: readonly string[],
   ): void {
+    if (cancelled) return;
     const errPayload = {
       error: {
         type: 'security_policy_error',
@@ -404,8 +407,9 @@ export function createSafeEgressOpenAiSseStream(options: {
   function flushPendingFrames(
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): void {
-    if (pendingFrames.length === 0) return;
+    if (pendingFrames.length === 0 || cancelled) return;
     for (const pending of pendingFrames) {
+      if (cancelled) break;
       controller.enqueue(encoder.encode(`${pending}\n\n`));
     }
     pendingFrames.length = 0;
@@ -479,7 +483,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     frame: string,
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): boolean {
-    if (blocked) return false;
+    if (blocked || cancelled) return false;
 
     const lines = frame.split(/\r?\n/);
     let dataContent: string | null = null;
@@ -496,7 +500,9 @@ export function createSafeEgressOpenAiSseStream(options: {
         return false;
       }
       void finalizeReport();
-      controller.enqueue(encoder.encode(`${frame}\n\n`));
+      if (!cancelled) {
+        controller.enqueue(encoder.encode(`${frame}\n\n`));
+      }
       return true;
     }
 
@@ -576,31 +582,42 @@ export function createSafeEgressOpenAiSseStream(options: {
     }
 
     flushPendingFrames(controller);
-    controller.enqueue(encoder.encode(`${frame}\n\n`));
+    if (!cancelled) {
+      controller.enqueue(encoder.encode(`${frame}\n\n`));
+    }
     return true;
   }
 
   const readable = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const reader = options.source.getReader();
+      if (cancelled) {
+        await options.source.cancel().catch(() => {});
+        await finalizeReport();
+        return;
+      }
+      reader = options.source.getReader();
       try {
         for (;;) {
+          if (cancelled) break;
           const { done, value } = await reader.read();
+          if (cancelled) break;
           if (done) {
             buffer += decoder.decode();
-            if (!blocked && buffer.trim().length > 0) {
+            if (!blocked && !cancelled && buffer.trim().length > 0) {
               processSseFrame(buffer.replace(/\r?\n+$/, ''), controller);
               buffer = '';
             }
-            if (!blocked) {
+            if (!blocked && !cancelled) {
               validateAllAccumulatorsAtEnd(controller);
             }
             await finalizeReport();
-            controller.close();
+            if (!cancelled) {
+              controller.close();
+            }
             break;
           }
 
-          if (blocked) {
+          if (blocked || cancelled) {
             await reader.cancel().catch(() => {});
             break;
           }
@@ -608,6 +625,7 @@ export function createSafeEgressOpenAiSseStream(options: {
           buffer += decoder.decode(value, { stream: true });
           // Split on blank line delimiter (\n\n or \r\n\r\n)
           for (;;) {
+            if (cancelled) break;
             const match = /\r?\n\r?\n/.exec(buffer);
             if (!match || match.index === undefined) break;
             const frame = buffer.slice(0, match.index);
@@ -617,19 +635,36 @@ export function createSafeEgressOpenAiSseStream(options: {
             if (!ok) {
               await reader.cancel().catch(() => {});
               await finalizeReport();
-              controller.close();
+              if (!cancelled) {
+                controller.close();
+              }
               return;
             }
           }
         }
       } catch (err) {
         await finalizeReport();
-        controller.error(err);
+        if (!cancelled) {
+          controller.error(err);
+        }
       } finally {
-        reader.releaseLock();
+        const activeReader = reader;
+        reader = null;
+        try {
+          activeReader?.releaseLock();
+        } catch {
+          // ignore if already released
+        }
       }
     },
-    async cancel() {
+    async cancel(reason) {
+      cancelled = true;
+      const activeReader = reader;
+      if (activeReader) {
+        await activeReader.cancel(reason).catch(() => {});
+      } else {
+        await options.source.cancel(reason).catch(() => {});
+      }
       await finalizeReport();
     },
   });

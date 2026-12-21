@@ -1,21 +1,279 @@
 'use client';
 
+import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import {
   buildInclusionProofFromTiles,
-  bytesToBase64,
-  canonicalReceiptPayload,
   hashLeaf,
-  importPublicKeyFromJwk,
-  resolveModelOrAlias,
   verifyCheckpoint,
   verifyInclusionProof,
-  verifyReceipt,
-  type Ed25519PublicJwk,
-  type StoredCheckpoint,
-  type WiresealJwks,
-  type WiresealReceipt,
-} from '@wireseal/shared';
+} from '@wireseal/shared/crypto/merkle';
+import type { Ed25519PublicJwk, WiresealJwks } from '@wireseal/shared/crypto/receipt';
+import type { StoredCheckpoint } from '@wireseal/shared/storage/receipt-store';
+import type { WiresealReceipt, WiresealReceiptPayload } from '@wireseal/shared/headers';
 import { getPublicApiBaseUrl } from './utils';
+
+const ED25519_ALGORITHM = { name: 'Ed25519' } as const;
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
+
+const ALLOWED_RECEIPT_CORE_KEYS = new Set<string>([
+  'version',
+  'receiptId',
+  'issuedAt',
+  'keyId',
+  'modelRequested',
+  'modelServed',
+  'upstreamProvider',
+  'upstreamRequestId',
+  'proofTier',
+  'quotaSource',
+  'stream',
+  'requestSha256',
+  'responseSha256',
+  'promptTokens',
+  'completionTokens',
+  'ttftMs',
+  'latencyMs',
+  'upstreamOrigin',
+  'upstreamModelRequested',
+  'upstreamModelReturned',
+  'silentSwapDetected',
+  'toolCallSafety',
+  'zdrEnforced',
+  'privacyPolicy',
+  'failoverCount',
+  'attemptedProviders',
+]);
+
+const ALLOWED_PROOF_TIERS = new Set(['T1-Audited', 'T2-Proven', 'T3-Attested']);
+const ALLOWED_QUOTA_SOURCES = new Set(['sandbox', 'byok', 'oauth-openrouter', 'oauth-pollinations']);
+const ALLOWED_TOOL_SAFETY = new Set([
+  'no-tools',
+  'schema-valid',
+  'malformed-json',
+  'blocked-undeclared',
+]);
+const ALLOWED_PRIVACY = new Set(['zdr', 'upstream-trains']);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const out = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function utf8ToBytes(str: string): Uint8Array<ArrayBuffer> {
+  const encoded = new TextEncoder().encode(str);
+  const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+  out.set(encoded);
+  return out;
+}
+
+async function importPublicKeyFromJwk(jwk: Ed25519PublicJwk): Promise<CryptoKey> {
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || !jwk.x) {
+    throw new Error('Invalid Ed25519 public JWK');
+  }
+  return globalThis.crypto.subtle.importKey(
+    'jwk',
+    {
+      kty: jwk.kty,
+      crv: jwk.crv,
+      x: jwk.x,
+      ext: true,
+    },
+    ED25519_ALGORITHM,
+    true,
+    ['verify'],
+  );
+}
+
+function canonicalizeValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  const sorted: Record<string, unknown> = {};
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  for (const [k, v] of entries) {
+    if (v !== undefined) {
+      sorted[k] = canonicalizeValue(v);
+    }
+  }
+  return sorted;
+}
+
+/**
+ * Pure zero-Zod strict validator mirroring `WiresealReceiptPayloadSchema.strict()`
+ * so browser verification never ships `zod` in client chunks while preserving
+ * strict rejection of plaintext prompt/response fields.
+ */
+function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_RECEIPT_CORE_KEYS.has(key)) {
+      return false;
+    }
+  }
+
+  if (obj.version !== '1') return false;
+  if (typeof obj.receiptId !== 'string' || !RECEIPT_ID_REGEX.test(obj.receiptId)) return false;
+  if (typeof obj.issuedAt !== 'string' || Number.isNaN(Date.parse(obj.issuedAt))) return false;
+  if (typeof obj.keyId !== 'string' || obj.keyId.length < 1 || obj.keyId.length > 128) return false;
+  if (
+    typeof obj.modelRequested !== 'string' ||
+    obj.modelRequested.length < 1 ||
+    obj.modelRequested.length > 200
+  ) {
+    return false;
+  }
+  if (
+    typeof obj.modelServed !== 'string' ||
+    obj.modelServed.length < 1 ||
+    obj.modelServed.length > 200
+  ) {
+    return false;
+  }
+  if (
+    typeof obj.upstreamProvider !== 'string' ||
+    obj.upstreamProvider.length < 1 ||
+    obj.upstreamProvider.length > 100
+  ) {
+    return false;
+  }
+  if (
+    obj.upstreamRequestId !== null &&
+    (typeof obj.upstreamRequestId !== 'string' ||
+      obj.upstreamRequestId.length < 1 ||
+      obj.upstreamRequestId.length > 256)
+  ) {
+    return false;
+  }
+  if (typeof obj.proofTier !== 'string' || !ALLOWED_PROOF_TIERS.has(obj.proofTier)) return false;
+  if (typeof obj.quotaSource !== 'string' || !ALLOWED_QUOTA_SOURCES.has(obj.quotaSource)) {
+    return false;
+  }
+  if (typeof obj.stream !== 'boolean') return false;
+  if (typeof obj.requestSha256 !== 'string' || !SHA256_HEX_REGEX.test(obj.requestSha256)) {
+    return false;
+  }
+  if (typeof obj.responseSha256 !== 'string' || !SHA256_HEX_REGEX.test(obj.responseSha256)) {
+    return false;
+  }
+  if (
+    obj.promptTokens !== null &&
+    (typeof obj.promptTokens !== 'number' || !Number.isInteger(obj.promptTokens) || obj.promptTokens < 0)
+  ) {
+    return false;
+  }
+  if (
+    obj.completionTokens !== null &&
+    (typeof obj.completionTokens !== 'number' ||
+      !Number.isInteger(obj.completionTokens) ||
+      obj.completionTokens < 0)
+  ) {
+    return false;
+  }
+  if (
+    obj.ttftMs !== null &&
+    (typeof obj.ttftMs !== 'number' || !Number.isFinite(obj.ttftMs) || obj.ttftMs < 0)
+  ) {
+    return false;
+  }
+  if (
+    obj.latencyMs !== null &&
+    (typeof obj.latencyMs !== 'number' || !Number.isFinite(obj.latencyMs) || obj.latencyMs < 0)
+  ) {
+    return false;
+  }
+  if (obj.silentSwapDetected !== undefined && typeof obj.silentSwapDetected !== 'boolean') {
+    return false;
+  }
+  if (
+    obj.toolCallSafety !== undefined &&
+    (typeof obj.toolCallSafety !== 'string' || !ALLOWED_TOOL_SAFETY.has(obj.toolCallSafety))
+  ) {
+    return false;
+  }
+  if (obj.zdrEnforced !== undefined && typeof obj.zdrEnforced !== 'boolean') return false;
+  if (
+    obj.privacyPolicy !== undefined &&
+    (typeof obj.privacyPolicy !== 'string' || !ALLOWED_PRIVACY.has(obj.privacyPolicy))
+  ) {
+    return false;
+  }
+  if (
+    obj.failoverCount !== undefined &&
+    (typeof obj.failoverCount !== 'number' ||
+      !Number.isInteger(obj.failoverCount) ||
+      obj.failoverCount < 0)
+  ) {
+    return false;
+  }
+  if (
+    obj.attemptedProviders !== undefined &&
+    (!Array.isArray(obj.attemptedProviders) ||
+      !obj.attemptedProviders.every((p) => typeof p === 'string' && p.length >= 1 && p.length <= 100))
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function canonicalReceiptPayload(payload: WiresealReceiptPayload): string {
+  if (!isValidReceiptCorePayload(payload)) {
+    throw new Error('Receipt payload failed strict schema validation.');
+  }
+  return JSON.stringify(canonicalizeValue(payload));
+}
+
+async function verifyReceiptEd25519(
+  receipt: WiresealReceipt,
+  publicKey: CryptoKey,
+): Promise<boolean> {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
+  if (typeof receipt.signature !== 'string' || receipt.signature.length === 0) return false;
+
+  const { signature, merkleIndex: _merkleIndex, merkleRoot: _merkleRoot, ...corePayload } =
+    receipt;
+  if (!isValidReceiptCorePayload(corePayload)) {
+    return false;
+  }
+
+  try {
+    const signatureBytes = base64UrlToBytes(signature);
+    if (signatureBytes.byteLength !== 64) {
+      return false;
+    }
+    const canonical = canonicalReceiptPayload(corePayload);
+    return await globalThis.crypto.subtle.verify(
+      ED25519_ALGORITHM,
+      publicKey,
+      signatureBytes,
+      utf8ToBytes(canonical),
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type BrowserVerifyResult =
   | { readonly ok: true; readonly durationMs: number; readonly kid: string }
@@ -135,6 +393,7 @@ async function resolveCandidatePublicJwks(
 /**
  * Performs real local browser WebCrypto Ed25519 signature verification against
  * runtime `/api/jwks`, optional inline publicJwk, and SSR hydrated JWKS fallback.
+ * Uses OmniRoute-aware `isValidReceiptModelMatch` from `@wireseal/shared/models`.
  */
 export async function verifyReceiptInBrowser(
   receiptToVerify: WiresealReceipt,
@@ -159,7 +418,7 @@ export async function verifyReceiptInBrowser(
     for (const candidate of candidates) {
       try {
         const publicKey = await importPublicKeyFromJwk(candidate);
-        if (await verifyReceipt(receiptToVerify, publicKey)) {
+        if (await verifyReceiptEd25519(receiptToVerify, publicKey)) {
           verifiedJwk = candidate;
           break;
         }
@@ -168,14 +427,10 @@ export async function verifyReceiptInBrowser(
       }
     }
 
-    const expectedServed =
-      resolveModelOrAlias(receiptToVerify.modelRequested)?.resolvedModelId ??
-      receiptToVerify.modelRequested;
-    const modelMatches =
-      receiptToVerify.modelServed === expectedServed || receiptToVerify.silentSwapDetected === true;
     const durationMs = Math.max(0.1, Number((performance.now() - started).toFixed(1)));
+    const modelCheck = isValidReceiptModelMatch(receiptToVerify);
 
-    if (verifiedJwk && !receiptToVerify.silentSwapDetected && receiptToVerify.modelServed === expectedServed) {
+    if (verifiedJwk && modelCheck.ok) {
       return { ok: true, durationMs, kid: verifiedJwk.kid };
     }
     if (verifiedJwk && receiptToVerify.silentSwapDetected) {
@@ -184,10 +439,12 @@ export async function verifyReceiptInBrowser(
         reason: `Signed incident receipt: upstream silent swap detected (requested ${receiptToVerify.upstreamModelRequested ?? receiptToVerify.modelRequested}, returned ${receiptToVerify.upstreamModelReturned ?? receiptToVerify.modelServed}).`,
       };
     }
-    if (!modelMatches) {
+    if (!modelCheck.ok) {
       return {
         ok: false,
-        reason: `Model mismatch: requested ${receiptToVerify.modelRequested}, served ${receiptToVerify.modelServed}.`,
+        reason:
+          modelCheck.reason ??
+          `Model mismatch: requested ${receiptToVerify.modelRequested}, served ${receiptToVerify.modelServed}.`,
       };
     }
     return {

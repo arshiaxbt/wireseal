@@ -73,6 +73,10 @@ export interface VerifierServiceBinding {
   runLiveProof?: (input: VerifierLiveProofRpcRequest) => Promise<VerifierLiveProofRpcResponse>;
 }
 
+export interface CloudflareExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 export interface WiresealCloudflareEnv {
   readonly GATEWAY_KV?: CloudflareKvBinding;
   readonly RECEIPTS_D1?: D1DatabaseLike;
@@ -93,6 +97,22 @@ export async function getCloudflareEnv(): Promise<WiresealCloudflareEnv | null> 
     }
   } catch {
     // Non-Cloudflare runtime (Next.js dev/start/build)
+  }
+  return null;
+}
+
+/**
+ * Safely returns Cloudflare Workers `ExecutionContext` (`ctx.waitUntil`) when available.
+ */
+export async function getCloudflareExecutionContext(): Promise<CloudflareExecutionContextLike | null> {
+  try {
+    const cf = await import('@opennextjs/cloudflare');
+    const { ctx } = cf.getCloudflareContext();
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      return ctx as CloudflareExecutionContextLike;
+    }
+  } catch {
+    // Non-Cloudflare runtime
   }
   return null;
 }

@@ -12,6 +12,8 @@ import {
 } from './types.js';
 
 const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const DEFAULT_GEMINI_TTFB_TIMEOUT_MS = 15_000;
+const REASONING_GEMINI_TTFB_TIMEOUT_MS = 25_000;
 
 /**
  * FAIL-CLOSED security rule:
@@ -443,17 +445,26 @@ function toGeminiPayload(request: NormalizedChatRequest): Record<string, unknown
       const name =
         msg.name || (msg.tool_call_id ? toolNameByCallId.get(msg.tool_call_id) : undefined) || 'tool';
       const contentText = extractMessageText(msg);
-      contents.push({
-        role: 'user',
-        parts: [
-          {
-            functionResponse: {
-              name,
-              response: safeJsonParseObject(contentText),
-            },
-          },
-        ],
-      });
+      const functionResponsePart: GeminiPart = {
+        functionResponse: {
+          name,
+          response: safeJsonParseObject(contentText),
+        },
+      };
+      const prevContent = contents[contents.length - 1];
+      if (
+        prevContent &&
+        prevContent.role === 'user' &&
+        prevContent.parts.length > 0 &&
+        prevContent.parts.every((p) => p.functionResponse !== undefined)
+      ) {
+        prevContent.parts.push(functionResponsePart);
+      } else {
+        contents.push({
+          role: 'user',
+          parts: [functionResponsePart],
+        });
+      }
       continue;
     }
 
@@ -797,6 +808,7 @@ export interface InvokeGoogleGeminiOptions {
   readonly request: NormalizedChatRequest;
   readonly apiKey: string;
   readonly baseUrlOverride?: string;
+  readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
 }
@@ -825,6 +837,18 @@ export async function invokeGoogleGemini(
 
   const geminiBody = toGeminiPayload(options.request);
 
+  const ttfbTimeoutMs =
+    options.ttfbTimeoutMs ??
+    (options.request.reasoning_effort
+      ? REASONING_GEMINI_TTFB_TIMEOUT_MS
+      : DEFAULT_GEMINI_TTFB_TIMEOUT_MS);
+  const abortController = new AbortController();
+  let timedOut = false;
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    abortController.abort(new Error(`Google Gemini TTFB timeout after ${ttfbTimeoutMs}ms`));
+  }, ttfbTimeoutMs);
+
   let response: Response;
   try {
     response = await options.fetchImpl(url, {
@@ -834,8 +858,19 @@ export async function invokeGoogleGemini(
         'x-goog-api-key': options.apiKey.trim(),
       },
       body: JSON.stringify(geminiBody),
+      signal: abortController.signal,
     });
   } catch (err) {
+    clearTimeout(timeoutHandle);
+    if (timedOut || abortController.signal.aborted) {
+      throw new UpstreamHttpError({
+        status: 503,
+        message: `Google Gemini TTFB timeout after ${ttfbTimeoutMs}ms`,
+        provider: 'google-ai-studio',
+        retryAfterSeconds: 30,
+        code: 'upstream_ttfb_timeout',
+      });
+    }
     throw new UpstreamHttpError({
       status: 503,
       message:
@@ -845,6 +880,9 @@ export async function invokeGoogleGemini(
       provider: 'google-ai-studio',
       retryAfterSeconds: 15,
     });
+  } finally {
+    // Clear headers/TTFB timeout immediately once response headers arrive so long SSE streams never abort!
+    clearTimeout(timeoutHandle);
   }
 
   const upstreamRequestId = extractUpstreamRequestId(response.headers);

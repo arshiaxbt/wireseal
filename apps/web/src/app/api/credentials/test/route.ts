@@ -194,33 +194,51 @@ async function probeProviderCredential(
     }
 
     case 'kilo-gateway': {
-      const res = await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'subquadratic/subq-savant-1.4',
-          messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
-        }),
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Kilo Gateway token verified ($0.00 free tier).' };
+      const candidateModels = [
+        'prime-intellect/intellect-4:free',
+        'nvidia/nemotron-3.5-super-vl:free',
+        'subquadratic/subq-savant-1.4',
+      ] as const;
+      let lastFailureStatus: number | null = null;
+
+      for (const candidateModel of candidateModels) {
+        const res = await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: candidateModel,
+            messages: [{ role: 'user', content: 'hi' }],
+            max_tokens: 1,
+          }),
+          signal,
+        });
+        if (res.status === 200) {
+          return { valid: true, detail: 'Kilo Gateway token verified ($0.00 free tier).' };
+        }
+        if (res.status === 429) {
+          return {
+            valid: true,
+            warning: 'rate_limited',
+            detail: 'Kilo Gateway token authenticated (free-tier quota busy — HTTP 429).',
+          };
+        }
+        if (res.status === 401 || res.status === 403) {
+          return { valid: false, error: 'Invalid Kilo Gateway token (INVALID_TOKEN).' };
+        }
+        lastFailureStatus = res.status;
+        if (res.status === 404 || res.status === 503 || res.status === 400) {
+          continue;
+        }
+        return { valid: false, error: `Kilo Gateway check failed (HTTP ${res.status}).` };
       }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Kilo Gateway token authenticated (free-tier quota busy — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Kilo Gateway token (INVALID_TOKEN).' };
-      }
-      return { valid: false, error: `Kilo Gateway check failed (HTTP ${res.status}).` };
+
+      return {
+        valid: false,
+        error: `Kilo Gateway check failed (HTTP ${lastFailureStatus ?? 503}).`,
+      };
     }
 
     case 'sambanova': {

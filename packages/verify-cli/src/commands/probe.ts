@@ -1,11 +1,13 @@
 import {
+  HEADER_WIRESEAL_FAILOVER_COUNT,
   HEADER_WIRESEAL_MODEL_REQUESTED,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_PROOF_TIER,
   HEADER_WIRESEAL_RECEIPT_ID,
+  HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
-  resolveModelOrAlias,
+  isValidReceiptModelMatch,
   sha256Hex,
 } from '@wireseal/shared';
 import {
@@ -154,16 +156,30 @@ export async function runProbe(options: ProbeCommandOptions): Promise<ProbeResul
     const modelServed = res.headers.get(HEADER_WIRESEAL_MODEL_SERVED);
     const upstreamProvider = res.headers.get(HEADER_WIRESEAL_UPSTREAM_PROVIDER);
     const proofTier = res.headers.get(HEADER_WIRESEAL_PROOF_TIER);
+    const silentSwapHeader = res.headers.get(HEADER_WIRESEAL_SILENT_SWAP);
+    const failoverCountHeader = res.headers.get(HEADER_WIRESEAL_FAILOVER_COUNT);
+    const parsedFailoverCount =
+      failoverCountHeader !== null ? Number.parseInt(failoverCountHeader, 10) : 0;
+    const silentSwapFromHeader = silentSwapHeader?.trim().toLowerCase() === 'true';
 
-    const expectedModelServed = modelRequested
-      ? (resolveModelOrAlias(modelRequested)?.resolvedModelId ?? modelRequested)
-      : null;
-
-    if (expectedModelServed && modelServed && modelServed !== expectedModelServed) {
-      silentFallbackDetected = true;
-      errors.push(
-        `Silent fallback detected on ${probeCase.kind} probe: requested "${modelRequested}" (expected "${expectedModelServed}"), served "${modelServed}"`,
-      );
+    let probeSilentFallback = false;
+    if (modelRequested && modelServed) {
+      const match = isValidReceiptModelMatch({
+        modelRequested,
+        modelServed,
+        silentSwapDetected: silentSwapFromHeader,
+        failoverCount:
+          Number.isFinite(parsedFailoverCount) && parsedFailoverCount > 0
+            ? parsedFailoverCount
+            : 0,
+      });
+      if (!match.ok) {
+        probeSilentFallback = true;
+        silentFallbackDetected = true;
+        errors.push(
+          `Silent fallback detected on ${probeCase.kind} probe: ${match.reason ?? `requested "${modelRequested}", served "${modelServed}"`}`,
+        );
+      }
     }
 
     // Optional logprobs probe gracefully reports unsupported if upstream rejects logprobs (e.g. Groq HTTP 400)
@@ -204,6 +220,13 @@ export async function runProbe(options: ProbeCommandOptions): Promise<ProbeResul
       }
 
       if (receiptCheck.receipt) {
+        if (!probeSilentFallback && receiptCheck.silentFallbackDetected) {
+          probeSilentFallback = true;
+          silentFallbackDetected = true;
+          errors.push(
+            `Silent fallback/swap detected in signed receipt ${receiptId} (${probeCase.kind}): requested "${receiptCheck.receipt.modelRequested}", served "${receiptCheck.receipt.modelServed}"`,
+          );
+        }
         const localReqHash = await sha256Hex(requestBody);
         requestHashMatches = receiptCheck.receipt.requestSha256 === localReqHash;
         if (!requestHashMatches) {

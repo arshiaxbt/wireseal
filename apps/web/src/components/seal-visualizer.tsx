@@ -2,7 +2,8 @@
 
 import * as React from 'react';
 import { ArrowUpRight, Loader2 } from 'lucide-react';
-import type { WiresealModel, WiresealReceipt } from '@wireseal/shared';
+import type { WiresealModel } from '@wireseal/shared/models';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
@@ -36,6 +37,37 @@ interface MotionConfig {
   readonly typicalTokPerSec: number;
   readonly seed: ModelSeed;
 }
+
+// Static preallocated reasoning tree topologies (zero per-frame array allocations)
+const REASONING_IN: readonly (readonly [number, number])[] = [
+  [0.11, 0.24],
+  [0.11, 0.5],
+  [0.11, 0.76],
+];
+const REASONING_MID_EVEN: readonly (readonly [number, number])[] = [
+  [0.37, 0.18],
+  [0.37, 0.4],
+  [0.37, 0.62],
+  [0.37, 0.84],
+];
+const REASONING_MID_ODD: readonly (readonly [number, number])[] = [
+  [0.36, 0.22],
+  [0.36, 0.5],
+  [0.36, 0.78],
+];
+const REASONING_THIRD_MOD0: readonly (readonly [number, number])[] = [
+  [0.63, 0.26],
+  [0.63, 0.5],
+  [0.63, 0.74],
+];
+const REASONING_THIRD_OTHER: readonly (readonly [number, number])[] = [
+  [0.63, 0.31],
+  [0.63, 0.69],
+];
+const REASONING_OUT: readonly (readonly [number, number])[] = [[0.89, 0.5]];
+
+// Preallocated flat scratch buffer for up to 16 reasoning nodes (x, y pairs)
+const REASONING_POS_BUF = new Float32Array(32);
 
 export function getModelMotionSignature(model: WiresealModel): MotionSignature {
   const id = model.id.toLowerCase();
@@ -111,67 +143,56 @@ function drawSignatureFrame(
 ): void {
   ctx.clearRect(0, 0, w, h);
 
-  const ink = (a: number) => (dark ? `rgba(244,244,246,${a})` : `rgba(17,18,22,${a})`);
-  const em = (a: number) => `rgba(16,185,129,${a})`;
+  const inkLow = dark ? 'rgba(244,244,246,0.14)' : 'rgba(17,18,22,0.14)';
+  const inkMid = dark ? 'rgba(244,244,246,0.42)' : 'rgba(17,18,22,0.42)';
+  const inkHigh = dark ? 'rgba(244,244,246,0.62)' : 'rgba(17,18,22,0.62)';
+  const emSoft = 'rgba(16,185,129,0.52)';
+  const emBright = 'rgba(16,185,129,0.92)';
+  const emFull = 'rgba(16,185,129,1)';
+
   const { seed, signature, typicalTokPerSec } = cfg;
   const st = t * seed.cadence + seed.phase;
   const boosted = surge > 0.15 || emeraldActive;
 
   if (signature === 'reasoning') {
-    // 1. THOUGHT-CONSTELLATION CONVERGENCE TREE
-    const midLayer: readonly [number, number][] =
-      seed.variant % 2 === 0
-        ? [
-            [0.37, 0.18],
-            [0.37, 0.4],
-            [0.37, 0.62],
-            [0.37, 0.84],
-          ]
-        : [
-            [0.36, 0.22],
-            [0.36, 0.5],
-            [0.36, 0.78],
-          ];
-    const thirdLayer: readonly [number, number][] =
-      seed.variant % 3 === 0
-        ? [
-            [0.63, 0.26],
-            [0.63, 0.5],
-            [0.63, 0.74],
-          ]
-        : [
-            [0.63, 0.31],
-            [0.63, 0.69],
-          ];
-    const layers: readonly (readonly [number, number][])[] = [
-      [
-        [0.11, 0.24],
-        [0.11, 0.5],
-        [0.11, 0.76],
-      ],
-      midLayer,
-      thirdLayer,
-      [[0.89, 0.5]],
-    ];
+    // 1. THOUGHT-CONSTELLATION CONVERGENCE TREE (zero per-frame array/tuple churn)
+    const midLayer = seed.variant % 2 === 0 ? REASONING_MID_EVEN : REASONING_MID_ODD;
+    const thirdLayer = seed.variant % 3 === 0 ? REASONING_THIRD_MOD0 : REASONING_THIRD_OTHER;
+    const layers = [REASONING_IN, midLayer, thirdLayer, REASONING_OUT];
 
-    const pos = (pt: readonly [number, number], idx: number): [number, number] => [
-      pt[0] * w,
-      (pt[1] + Math.sin(st * 0.9 + idx * 0.9) * 0.028) * h,
-    ];
+    // Precompute all node positions into flat Float32Array
+    const layerOffsets = [0, 0, 0, 0];
+    let cursor = 0;
+    for (let li = 0; li < 4; li++) {
+      layerOffsets[li] = cursor;
+      const lay = layers[li]!;
+      for (let pi = 0; pi < lay.length; pi++) {
+        const pt = lay[pi]!;
+        REASONING_POS_BUF[cursor * 2] = pt[0] * w;
+        REASONING_POS_BUF[cursor * 2 + 1] =
+          (pt[1] + Math.sin(st * 0.9 + (pi + li * 3) * 0.9) * 0.028) * h;
+        cursor++;
+      }
+    }
 
     ctx.lineWidth = 1.1 * dpr;
-    for (let l = 0; l < layers.length - 1; l++) {
-      const curr = layers[l]!;
-      const next = layers[l + 1]!;
-      for (let ai = 0; ai < curr.length; ai++) {
-        for (let bi = 0; bi < next.length; bi++) {
-          const [x1, y1] = pos(curr[ai]!, ai + l * 3);
-          const [x2, y2] = pos(next[bi]!, bi + (l + 1) * 3);
+    for (let l = 0; l < 3; l++) {
+      const currLen = layers[l]!.length;
+      const nextLen = layers[l + 1]!.length;
+      const currOff = layerOffsets[l]!;
+      const nextOff = layerOffsets[l + 1]!;
+      for (let ai = 0; ai < currLen; ai++) {
+        const x1 = REASONING_POS_BUF[(currOff + ai) * 2]!;
+        const y1 = REASONING_POS_BUF[(currOff + ai) * 2 + 1]!;
+        for (let bi = 0; bi < nextLen; bi++) {
+          const x2 = REASONING_POS_BUF[(nextOff + bi) * 2]!;
+          const y2 = REASONING_POS_BUF[(nextOff + bi) * 2 + 1]!;
           const pulse = Math.sin(st * 1.45 - l * 1.15 + ai * 0.65 + bi * 0.45) * 0.5 + 0.5;
-          ctx.strokeStyle = pulse > 0.76 || boosted ? em(0.52) : ink(0.14);
+          ctx.strokeStyle = pulse > 0.76 || boosted ? emSoft : inkLow;
           ctx.beginPath();
           ctx.moveTo(x1, y1);
-          ctx.bezierCurveTo((x1 + x2) / 2, y1, (x1 + x2) / 2, y2, x2, y2);
+          const midX = (x1 + x2) * 0.5;
+          ctx.bezierCurveTo(midX, y1, midX, y2, x2, y2);
           ctx.stroke();
 
           if ((ai + bi + seed.variant) % 2 === 0) {
@@ -179,7 +200,7 @@ function drawSignatureFrame(
             const p = prog < 0 ? prog + 1 : prog;
             const px = x1 + (x2 - x1) * p;
             const py = y1 + (y2 - y1) * (p * p * (3 - 2 * p));
-            ctx.fillStyle = em(0.92);
+            ctx.fillStyle = emBright;
             ctx.beginPath();
             ctx.arc(px, py, 1.9 * dpr, 0, Math.PI * 2);
             ctx.fill();
@@ -188,24 +209,31 @@ function drawSignatureFrame(
       }
     }
 
-    for (let li = 0; li < layers.length; li++) {
-      const lay = layers[li]!;
-      for (let pi = 0; pi < lay.length; pi++) {
-        const [x, y] = pos(lay[pi]!, pi + li * 3);
-        const isFinal = li === layers.length - 1;
-        ctx.beginPath();
-        ctx.arc(x, y, (isFinal ? 5.1 : 2.5) * dpr, 0, Math.PI * 2);
-        ctx.fillStyle = isFinal ? em(1) : ink(0.62);
-        ctx.fill();
-        if (isFinal) {
-          ctx.beginPath();
-          ctx.arc(x, y, (8.5 + Math.sin(st * 2.1) * 2.8) * dpr, 0, Math.PI * 2);
-          ctx.strokeStyle = em(boosted ? 0.62 : 0.38);
-          ctx.lineWidth = 1.2 * dpr;
-          ctx.stroke();
-        }
-      }
+    // Batch non-final nodes into one path
+    const finalIdx = cursor - 1;
+    ctx.fillStyle = inkHigh;
+    ctx.beginPath();
+    const nodeR = 2.5 * dpr;
+    for (let i = 0; i < finalIdx; i++) {
+      const x = REASONING_POS_BUF[i * 2]!;
+      const y = REASONING_POS_BUF[i * 2 + 1]!;
+      ctx.moveTo(x + nodeR, y);
+      ctx.arc(x, y, nodeR, 0, Math.PI * 2);
     }
+    ctx.fill();
+
+    // Final convergence node + emerald halo
+    const fx = REASONING_POS_BUF[finalIdx * 2]!;
+    const fy = REASONING_POS_BUF[finalIdx * 2 + 1]!;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 5.1 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = emFull;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(fx, fy, (8.5 + Math.sin(st * 2.1) * 2.8) * dpr, 0, Math.PI * 2);
+    ctx.strokeStyle = boosted ? 'rgba(16,185,129,0.62)' : 'rgba(16,185,129,0.38)';
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.stroke();
     return;
   }
 
@@ -230,12 +258,12 @@ function drawSignatureFrame(
 
         ctx.fillStyle =
           isRowActive && s === segs - 1
-            ? em(0.92)
+            ? emBright
             : isRowActive
-              ? ink(0.64)
+              ? inkHigh
               : boosted && s === segs - 1
-                ? em(0.45)
-                : ink(0.16);
+                ? 'rgba(16,185,129,0.45)'
+                : inkLow;
         ctx.beginPath();
         const barY = y - 2.4 * dpr;
         const barH = 4.8 * dpr;
@@ -248,17 +276,16 @@ function drawSignatureFrame(
         cx += len + 7.5 * dpr;
       }
 
-      // Right-hand emerald execution lock tick
       ctx.beginPath();
       ctx.arc(w - 13 * dpr, y, (isRowActive ? 2.8 : 2.1) * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = isRowActive || boosted ? em(0.95) : ink(0.2);
+      ctx.fillStyle = isRowActive || boosted ? 'rgba(16,185,129,0.95)' : inkLow;
       ctx.fill();
     }
     return;
   }
 
   if (signature === 'vision') {
-    // 3. OPTICAL APERTURE IRIS & SCANLINE SWEEP
+    // 3. OPTICAL APERTURE IRIS & SCANLINE SWEEP (zero per-frame gradient allocation)
     const cx = w * 0.5;
     const cy = h * 0.5;
     const radius = Math.min(w, h) * 0.39;
@@ -268,58 +295,49 @@ function drawSignatureFrame(
     const bh = h * 0.74;
     const corner = 9 * dpr;
 
-    // Subtle viewfinder frame
-    ctx.strokeStyle = ink(0.11);
+    ctx.strokeStyle = dark ? 'rgba(244,244,246,0.11)' : 'rgba(17,18,22,0.11)';
     ctx.lineWidth = 1 * dpr;
     ctx.strokeRect(bx, by, bw, bh);
 
-    // Crisp viewfinder corner brackets
-    ctx.strokeStyle = ink(0.48);
+    ctx.strokeStyle = dark ? 'rgba(244,244,246,0.48)' : 'rgba(17,18,22,0.48)';
     ctx.lineWidth = 1.4 * dpr;
     ctx.beginPath();
-    // Top-left
     ctx.moveTo(bx, by + corner);
     ctx.lineTo(bx, by);
     ctx.lineTo(bx + corner, by);
-    // Top-right
     ctx.moveTo(bx + bw - corner, by);
     ctx.lineTo(bx + bw, by);
     ctx.lineTo(bx + bw, by + corner);
-    // Bottom-right
     ctx.moveTo(bx + bw, by + bh - corner);
     ctx.lineTo(bx + bw, by + bh);
     ctx.lineTo(bx + bw - corner, by + bh);
-    // Bottom-left
     ctx.moveTo(bx + corner, by + bh);
     ctx.lineTo(bx, by + bh);
     ctx.lineTo(bx, by + bh - corner);
     ctx.stroke();
 
-    // Horizontal emerald scanbeam
+    // Layered emerald optical scanbeam (avoids createLinearGradient every frame)
     const scanX = bx + (Math.sin(st * 0.92) * 0.5 + 0.5) * bw;
-    const sg = ctx.createLinearGradient(scanX - 24 * dpr, 0, scanX + 24 * dpr, 0);
-    sg.addColorStop(0, 'transparent');
-    sg.addColorStop(0.5, em(boosted ? 0.38 : 0.26));
-    sg.addColorStop(1, 'transparent');
-    ctx.fillStyle = sg;
-    ctx.fillRect(scanX - 24 * dpr, by, 48 * dpr, bh);
-    ctx.strokeStyle = em(0.8);
+    ctx.fillStyle = boosted ? 'rgba(16,185,129,0.12)' : 'rgba(16,185,129,0.08)';
+    ctx.fillRect(scanX - 22 * dpr, by, 44 * dpr, bh);
+    ctx.fillStyle = boosted ? 'rgba(16,185,129,0.22)' : 'rgba(16,185,129,0.15)';
+    ctx.fillRect(scanX - 9 * dpr, by, 18 * dpr, bh);
+    ctx.strokeStyle = 'rgba(16,185,129,0.82)';
     ctx.lineWidth = 1.15 * dpr;
     ctx.beginPath();
     ctx.moveTo(scanX, by);
     ctx.lineTo(scanX, by + bh);
     ctx.stroke();
 
-    // Rotating 6-blade optical aperture iris
     const rotDir = seed.variant % 2 === 0 ? 1 : -1;
+    ctx.lineWidth = 1.3 * dpr;
     for (let i = 0; i < 6; i++) {
       const ang = (i * Math.PI) / 3 + st * 0.36 * rotDir;
       const x1 = cx + Math.cos(ang) * radius;
       const y1 = cy + Math.sin(ang) * radius;
       const x2 = cx + Math.cos(ang + 1.15) * (radius * 0.44);
       const y2 = cy + Math.sin(ang + 1.15) * (radius * 0.44);
-      ctx.strokeStyle = i % 2 === 0 ? ink(0.42) : em(0.6);
-      ctx.lineWidth = 1.3 * dpr;
+      ctx.strokeStyle = i % 2 === 0 ? inkMid : 'rgba(16,185,129,0.6)';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -328,17 +346,18 @@ function drawSignatureFrame(
 
     ctx.beginPath();
     ctx.arc(cx, cy, radius * (0.34 + Math.sin(st * 1.65) * 0.055), 0, Math.PI * 2);
-    ctx.strokeStyle = em(0.95);
+    ctx.strokeStyle = 'rgba(16,185,129,0.95)';
     ctx.lineWidth = 1.75 * dpr;
     ctx.stroke();
     return;
   }
 
   if (signature === 'speed') {
-    // 4. HYPERSONIC LAMINAR VELOCITY STREAM (scales dynamically with typicalTokPerSec)
+    // 4. HYPERSONIC LAMINAR VELOCITY STREAM (zero createLinearGradient allocations per frame!)
     const vel = Math.max(0.8, Math.min(4.2, typicalTokPerSec / 140));
     const lanes = 7;
     const heroLane = 2 + (seed.variant % 3);
+    ctx.lineCap = 'round';
 
     for (let i = 0; i < lanes; i++) {
       const y = ((i + 1) / (lanes + 1)) * h;
@@ -348,15 +367,26 @@ function drawSignatureFrame(
       const span = w + len * 2;
       const x = (((travel % span) + span) % span) - len;
 
-      const grad = ctx.createLinearGradient(x, y, x + len, y);
       const isEm = i === heroLane || (boosted && i % 2 === 1);
-      grad.addColorStop(0, 'transparent');
-      grad.addColorStop(1, isEm ? em(0.95) : ink(0.6));
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = (isEm ? 2.3 : 1.3) * dpr;
-      ctx.lineCap = 'round';
+      const splitX = x + len * 0.58;
+
+      // Soft trailing wake
+      ctx.strokeStyle = isEm
+        ? 'rgba(16,185,129,0.28)'
+        : dark
+          ? 'rgba(244,244,246,0.18)'
+          : 'rgba(17,18,22,0.16)';
+      ctx.lineWidth = (isEm ? 1.7 : 1.0) * dpr;
       ctx.beginPath();
       ctx.moveTo(x, y);
+      ctx.lineTo(splitX, y);
+      ctx.stroke();
+
+      // Bright leading velocity dart
+      ctx.strokeStyle = isEm ? 'rgba(16,185,129,0.95)' : inkHigh;
+      ctx.lineWidth = (isEm ? 2.3 : 1.35) * dpr;
+      ctx.beginPath();
+      ctx.moveTo(splitX, y);
       ctx.lineTo(x + len, y);
       ctx.stroke();
     }
@@ -377,7 +407,13 @@ function drawSignatureFrame(
     const bh = (11 + focus * 34 + Math.sin(i * harmonicScale + st) * 5) * dpr;
     const isLocked = dist < 1.1;
 
-    ctx.strokeStyle = isLocked ? em(1) : boosted && focus > 0.35 ? em(0.55) : ink(0.16 + focus * 0.48);
+    ctx.strokeStyle = isLocked
+      ? emFull
+      : boosted && focus > 0.35
+        ? 'rgba(16,185,129,0.55)'
+        : dark
+          ? `rgba(244,244,246,${(0.16 + focus * 0.48).toFixed(2)})`
+          : `rgba(17,18,22,${(0.16 + focus * 0.48).toFixed(2)})`;
     ctx.lineWidth = (isLocked ? 2.4 : 1.35) * dpr;
     ctx.beginPath();
     ctx.moveTo(x, h / 2 - bh / 2);
@@ -387,7 +423,7 @@ function drawSignatureFrame(
     if (isLocked) {
       ctx.beginPath();
       ctx.arc(x, h / 2 - bh / 2 - 3.5 * dpr, 1.9 * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = em(0.95);
+      ctx.fillStyle = 'rgba(16,185,129,0.95)';
       ctx.fill();
     }
   }
@@ -449,7 +485,9 @@ export function SealVisualizer({
     };
   }, []);
 
-  // Persistent 60fps Per-Model Motion Visualizer Canvas (zero React re-renders per frame)
+  // Persistent 60fps Per-Model Motion Visualizer Canvas:
+  // - Zero forced layout reads in RAF (caches dimensions via ResizeObserver)
+  // - Pauses automatically on `document.hidden` AND when scrolled offscreen (`IntersectionObserver`)
   React.useEffect(() => {
     const canvas = motionCanvasRef.current;
     if (!canvas) return;
@@ -458,18 +496,26 @@ export function SealVisualizer({
 
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reducedMotion = motionQuery.matches;
+    let isHidden = document.hidden;
+    let isInViewport = true;
     let phase = 2.4;
     let rafId: number | null = null;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const renderFrame = (advance: boolean) => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const nw = Math.max(1, Math.floor(canvas.offsetWidth * dpr));
-      const nh = Math.max(1, Math.floor(canvas.offsetHeight * dpr));
+    const syncSize = (cssW: number, cssH: number) => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nw = Math.max(1, Math.floor(cssW * dpr));
+      const nh = Math.max(1, Math.floor(cssH * dpr));
       if (canvas.width !== nw || canvas.height !== nh) {
         canvas.width = nw;
         canvas.height = nh;
       }
+    };
 
+    syncSize(canvas.clientWidth || 320, canvas.clientHeight || 88);
+
+    const renderFrame = (advance: boolean) => {
+      if (canvas.width <= 0 || canvas.height <= 0) return;
       if (advance) {
         phase += 0.032 + surgeRef.current * 0.045;
         surgeRef.current *= 0.94;
@@ -488,14 +534,15 @@ export function SealVisualizer({
       );
     };
 
-    redrawStaticRef.current = () => {
-      if (reducedMotion) {
-        renderFrame(false);
+    const stopLoop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
       }
     };
 
     const tick = () => {
-      if (reducedMotion) {
+      if (reducedMotion || isHidden || !isInViewport) {
         rafId = null;
         return;
       }
@@ -503,39 +550,83 @@ export function SealVisualizer({
       rafId = requestAnimationFrame(tick);
     };
 
-    const onMotionChange = (e: MediaQueryListEvent) => {
-      reducedMotion = e.matches;
-      if (reducedMotion) {
-        if (rafId !== null) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        renderFrame(false);
-      } else if (rafId === null) {
+    const startLoopIfAllowed = () => {
+      if (reducedMotion || isHidden || !isInViewport) return;
+      if (rafId === null) {
         rafId = requestAnimationFrame(tick);
       }
     };
 
-    const onResize = () => {
+    redrawStaticRef.current = () => {
       if (reducedMotion) {
         renderFrame(false);
       }
     };
 
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+      if (reducedMotion) {
+        stopLoop();
+        renderFrame(false);
+      } else {
+        startLoopIfAllowed();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      isHidden = document.hidden;
+      if (isHidden) {
+        stopLoop();
+      } else {
+        startLoopIfAllowed();
+      }
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (!rect || rect.width <= 0 || rect.height <= 0) return;
+        syncSize(rect.width, rect.height);
+        if (reducedMotion) {
+          renderFrame(false);
+        }
+      });
+      resizeObserver.observe(canvas);
+    }
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          isInViewport = Boolean(entries[0]?.isIntersecting);
+          if (!isInViewport) {
+            stopLoop();
+          } else if (!reducedMotion && !isHidden) {
+            startLoopIfAllowed();
+          }
+        },
+        { threshold: 0.01 },
+      );
+      intersectionObserver.observe(canvas);
+    }
+
     motionQuery.addEventListener('change', onMotionChange);
-    window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     if (reducedMotion) {
       renderFrame(false);
     } else {
-      rafId = requestAnimationFrame(tick);
+      startLoopIfAllowed();
     }
 
     return () => {
       redrawStaticRef.current = null;
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      stopLoop();
+      resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
       motionQuery.removeEventListener('change', onMotionChange);
-      window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 
@@ -590,6 +681,14 @@ export function SealVisualizer({
   const nodeFill = dark ? '#18181E' : '#F4F4F5';
   const hubFill = dark ? '#101116' : '#FFFFFF';
   const hubAccent = !entry.liveAvailable ? '#EF4444' : '#10B981';
+  // WCAG AA compliant text color inside Light-mode SVG hub (#047857 = 5.48:1 on #FFFFFF)
+  const hubTextAccent = !entry.liveAvailable
+    ? dark
+      ? '#EF4444'
+      : '#DC2626'
+    : dark
+      ? '#10B981'
+      : '#047857';
 
   const statusText = checking
     ? 'CHECKING ED25519...'
@@ -693,76 +792,94 @@ export function SealVisualizer({
             API Key
           </text>
 
-          {/* Rotating decorative halo kept outside interactive button so hit-box stays rock-solid */}
-          <g
-            className="spin-halo"
+          {/* Orbiting decorative dashed halo (pure stroke-dashoffset, zero SVG transform layout thrash) */}
+          <circle
+            cx="180"
+            cy="37"
+            r="30"
             pointerEvents="none"
-            style={{ transformOrigin: '180px 37px' }}
-          >
-            <circle
-              cx="180"
-              cy="37"
-              r="30"
-              stroke={hubAccent}
-              strokeOpacity={isSurging || liveResult ? '0.78' : '0.36'}
-              strokeWidth="1.25"
-              strokeDasharray="4 5"
-            />
-          </g>
+            className="spin-halo"
+            stroke={hubAccent}
+            strokeOpacity={isSurging || liveResult ? '0.78' : '0.36'}
+            strokeWidth="1.25"
+            strokeDasharray="4 5"
+          />
 
           {/* Interactive Clickable SEAL Ed25519 Hub */}
-          <g
-            role="button"
-            tabIndex={0}
-            aria-label={
-              entry.latestReceipt
-                ? `Verify Ed25519 receipt in browser WebCrypto for ${entry.model.name}`
-                : `Open cryptographic proof drawer for ${entry.model.name}`
-            }
-            onClick={() => void handleRunSealCheck()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                void handleRunSealCheck();
-              }
-            }}
-            className="cursor-pointer focus:outline-none"
-          >
-            <circle
-              cx="180"
-              cy="37"
-              r="22"
-              fill={hubFill}
-              stroke={hubAccent}
-              strokeWidth={isSurging || liveResult ? '2.2' : '1.6'}
-            />
-            <text
-              x="180"
-              y="35"
-              textAnchor="middle"
-              fill="currentColor"
-              fontSize="9.5"
-              fontWeight="700"
-            >
-              {checking ? 'CHECK' : liveResult ? 'REAL ✓' : !entry.liveAvailable ? 'OFF' : 'SEAL'}
-            </text>
-            <text
-              x="180"
-              y="46"
-              textAnchor="middle"
-              fill={hubAccent}
-              fontSize="8"
-              fontFamily="ui-monospace, monospace"
-            >
-              {checking
-                ? '...'
-                : liveResult
-                  ? `${liveResult.durationMs}ms`
-                  : entry.latestReceipt
-                    ? 'Verify'
-                    : 'Proof'}
-            </text>
-          </g>
+          {(() => {
+            const hubTitle = checking
+              ? 'CHECK'
+              : liveResult
+                ? 'REAL ✓'
+                : !entry.liveAvailable
+                  ? 'OFF'
+                  : 'SEAL';
+            const hubSub = checking
+              ? '...'
+              : liveResult
+                ? `${liveResult.durationMs}ms`
+                : entry.latestReceipt
+                  ? 'Verify'
+                  : 'Proof';
+            const hubAriaLabel = entry.latestReceipt
+              ? `${hubTitle} ${hubSub} — Verify Ed25519 receipt in browser WebCrypto for ${entry.model.name}`
+              : `${hubTitle} ${hubSub} — Open cryptographic proof drawer for ${entry.model.name}`;
+            return (
+              <g
+                role="button"
+                tabIndex={0}
+                aria-label={hubAriaLabel}
+                onClick={() => void handleRunSealCheck()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void handleRunSealCheck();
+                  }
+                }}
+                className="seal-hub-focus cursor-pointer"
+              >
+                {/* High-contrast keyboard :focus-visible ring */}
+                <circle
+                  cx="180"
+                  cy="37"
+                  r="26"
+                  fill="none"
+                  stroke={primaryStroke}
+                  strokeWidth="2"
+                  className="seal-hub-focus-ring opacity-0 transition-opacity"
+                />
+                <circle
+                  cx="180"
+                  cy="37"
+                  r="22"
+                  fill={hubFill}
+                  stroke={hubAccent}
+                  strokeWidth={isSurging || liveResult ? '2.2' : '1.6'}
+                />
+                <text
+                  x="180"
+                  y="35"
+                  textAnchor="middle"
+                  fill="currentColor"
+                  fontSize="9.5"
+                  fontWeight="700"
+                >
+                  {`${hubTitle} `}
+                </text>
+                <text
+                  x="180"
+                  y="46"
+                  textAnchor="middle"
+                  fill={hubTextAccent}
+                  fontSize="8"
+                  fontWeight="600"
+                  fontFamily="ui-monospace, monospace"
+                >
+                  {hubSub}
+                </text>
+              </g>
+            );
+          })()}
 
           {/* Right Node: Selected Model + Official Maker SVG Glyph */}
           <rect

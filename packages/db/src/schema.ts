@@ -237,7 +237,10 @@ export const modelQuarantineEvents = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   },
-  (table) => [index('idx_quarantine_model_created').on(table.modelId, table.createdAt)],
+  (table) => [
+    index('idx_quarantine_model_created').on(table.modelId, table.createdAt),
+    index('idx_quarantine_created_at').on(table.createdAt),
+  ],
 );
 
 export const schema = {

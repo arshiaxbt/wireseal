@@ -35,8 +35,8 @@ import {
   PROVIDER_METADATA,
   type ProviderMetadata,
   type UpstreamProviderId,
-  type WiresealReceipt,
-} from '@wireseal/shared';
+} from '@wireseal/shared/models';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import { useWireseal } from './app-providers';
@@ -797,7 +797,7 @@ export function KeysConsole({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@domain.dev"
-                className="h-10 w-full rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                className="h-10 w-full rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
               />
               <div className="grid gap-2 sm:grid-cols-2">
                 <button
@@ -1019,7 +1019,7 @@ export function KeysConsole({
                     value={newKeyName}
                     onChange={(e) => setNewKeyName(e.target.value)}
                     placeholder="Key label (Cursor, Claude Code)"
-                    className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                    className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                   />
                   <button
                     type="submit"
@@ -1459,7 +1459,7 @@ export function KeysConsole({
                                   }
                                   placeholder={`Slot: ${suggestedLabel}`}
                                   aria-label={`${meta.name} key label`}
-                                  className="h-8 w-28 rounded-lg border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                                  className="h-8 w-28 rounded-lg border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                                 />
                                 <input
                                   type="password"
@@ -1472,7 +1472,7 @@ export function KeysConsole({
                                   }
                                   placeholder={meta.keyPrefixHint}
                                   aria-label={`${meta.name} backup API key`}
-                                  className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                                  className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                                 />
                               </div>
 
@@ -2061,7 +2061,7 @@ function ProviderVaultCard({
             placeholder={suggestedLabel}
             aria-label={`${providerMeta.name} key slot label`}
             title="Key slot label for multi-key 429 rotation (e.g. primary, backup-2)"
-            className="h-9 w-24 shrink-0 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+            className="h-9 w-24 shrink-0 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
           />
           <input
             type="password"
@@ -2073,7 +2073,7 @@ function ProviderVaultCard({
                 : providerMeta.keyPrefixHint
             }
             aria-label={`${providerMeta.name} API key`}
-            className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+            className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
           />
         </div>
 

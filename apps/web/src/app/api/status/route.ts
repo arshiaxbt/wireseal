@@ -1,7 +1,21 @@
 import { NextResponse } from 'next/server';
+import {
+  cloneMutableCachedResponse,
+  getEdgeCache,
+  putEdgeCacheAsync,
+} from '@/lib/edge-cache';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 
-export async function GET() {
+export async function GET(request: Request) {
+  const edgeCache = getEdgeCache();
+  const cacheKey = new Request(request.url, { method: 'GET' });
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey).catch(() => undefined);
+    if (cached) {
+      return cloneMutableCachedResponse(cached);
+    }
+  }
+
   const data = await getWiresealDirectoryData();
 
   let liveModels = 0;
@@ -18,7 +32,7 @@ export async function GET() {
     totalObservedCalls24h += entry.passive.observedCalls24h;
   }
 
-  return NextResponse.json(
+  const response = NextResponse.json(
     {
       generatedAt: data.generatedAt,
       source: data.source,
@@ -43,4 +57,10 @@ export async function GET() {
       },
     },
   );
+
+  if (edgeCache) {
+    await putEdgeCacheAsync(edgeCache, cacheKey, response.clone());
+  }
+
+  return response;
 }

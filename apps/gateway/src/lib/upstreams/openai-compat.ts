@@ -12,6 +12,9 @@ import {
 
 export type OpenAiCompatProviderId = Exclude<UpstreamProviderId, 'google-ai-studio'>;
 
+export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 15_000;
+export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 25_000;
+
 const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   'pollinations-byop': 'https://gen.pollinations.ai/v1/chat/completions',
@@ -30,6 +33,7 @@ export interface InvokeOpenAiCompatOptions {
   /** Strictly controls whether `logprobs`/`top_logprobs` may be forwarded upstream. */
   readonly supportsLogprobs?: boolean;
   readonly baseUrlOverride?: string;
+  readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
 }
@@ -154,6 +158,18 @@ export async function invokeOpenAiCompat(
     headers['X-Title'] = 'Wireseal Gateway';
   }
 
+  const ttfbTimeoutMs =
+    options.ttfbTimeoutMs ??
+    (options.request.reasoning_effort
+      ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
+      : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
+  const abortController = new AbortController();
+  let timedOut = false;
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    abortController.abort(new Error(`Upstream TTFB timeout after ${ttfbTimeoutMs}ms`));
+  }, ttfbTimeoutMs);
+
   let response: Response;
   try {
     response = await options.fetchImpl(endpoint, {
@@ -162,8 +178,19 @@ export async function invokeOpenAiCompat(
       body: JSON.stringify(
         buildPayload(options.request, options.upstreamModelId, options.supportsLogprobs === true),
       ),
+      signal: abortController.signal,
     });
   } catch (err) {
+    clearTimeout(timeoutHandle);
+    if (timedOut || abortController.signal.aborted) {
+      throw new UpstreamHttpError({
+        status: 503,
+        message: `Upstream TTFB timeout (${options.provider}) after ${ttfbTimeoutMs}ms`,
+        provider: options.provider,
+        retryAfterSeconds: 30,
+        code: 'upstream_ttfb_timeout',
+      });
+    }
     throw new UpstreamHttpError({
       status: 503,
       message:
@@ -174,6 +201,9 @@ export async function invokeOpenAiCompat(
       retryAfterSeconds: 15,
       code: 'upstream_network_error',
     });
+  } finally {
+    // Clear headers/TTFB timeout immediately once response headers arrive so long SSE streams never abort mid-generation!
+    clearTimeout(timeoutHandle);
   }
 
   const upstreamRequestId = extractUpstreamRequestId(response.headers);

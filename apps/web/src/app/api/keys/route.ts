@@ -332,6 +332,7 @@ export async function POST(request: Request) {
         const errCode =
           typeof attempt.rawJson.error === 'object' ? attempt.rawJson.error?.code : undefined;
         if (
+          errCode === 'user_credential_required' ||
           errCode === 'missing_provider_credential' ||
           errCode === 'zdr_route_unavailable' ||
           attempt.res.status === 400 ||
@@ -375,8 +376,8 @@ export async function POST(request: Request) {
       const receiptId = attempt.res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID) ?? null;
       const upstreamProvider = attempt.res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER) ?? null;
       const modelServed = attempt.res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED) ?? null;
-      const toolCallSafety = attempt.res.headers.get('X-Wireseal-Tool-Safety') ?? 'no-tools';
-      const zdrEnforced = attempt.res.headers.get('X-Wireseal-Zdr-Enforced') === 'true';
+      const toolCallSafety = attempt.res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY) ?? 'no-tools';
+      const zdrEnforced = attempt.res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED) === 'true';
 
       let persistedReceipt: WiresealReceipt | null = null;
       if (receiptId) {

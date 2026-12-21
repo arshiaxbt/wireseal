@@ -23,12 +23,26 @@ const D1_SCHEMA_SQL = readFileSync(
   'utf8',
 );
 
+export interface InstrumentedSqliteD1 extends D1DatabaseLike {
+  readonly stats: {
+    singleExecCount: number;
+    batchCallCount: number;
+    batchedStatementCount: number;
+  };
+}
+
 /**
- * Real SQLite-backed Cloudflare D1 binding executing packages/db/src/d1-receipt-schema.sql.
+ * Real SQLite-backed Cloudflare D1 binding executing packages/db/src/d1-receipt-schema.sql
+ * with full `d1.batch(...)` support and call-count instrumentation.
  */
-export function createSqliteBackedD1(): D1DatabaseLike {
+export function createSqliteBackedD1(): InstrumentedSqliteD1 {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(D1_SCHEMA_SQL);
+  const stats = {
+    singleExecCount: 0,
+    batchCallCount: 0,
+    batchedStatementCount: 0,
+  };
 
   function makePrepared(query: string, params: unknown[] = []): D1PreparedStatementLike {
     const sqlParams = (): SQLInputValue[] => params as SQLInputValue[];
@@ -37,6 +51,7 @@ export function createSqliteBackedD1(): D1DatabaseLike {
         return makePrepared(query, values);
       },
       async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+        stats.singleExecCount++;
         const stmt = sqlite.prepare(query);
         const row = stmt.get(...sqlParams()) as Record<string, unknown> | undefined;
         if (!row) return null;
@@ -46,6 +61,7 @@ export function createSqliteBackedD1(): D1DatabaseLike {
         return row as T;
       },
       async run<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
+        stats.singleExecCount++;
         const stmt = sqlite.prepare(query);
         const info = stmt.run(...sqlParams());
         return {
@@ -57,6 +73,7 @@ export function createSqliteBackedD1(): D1DatabaseLike {
         };
       },
       async all<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
+        stats.singleExecCount++;
         const stmt = sqlite.prepare(query);
         const rows = stmt.all(...sqlParams()) as T[];
         return { success: true, results: rows };
@@ -65,14 +82,35 @@ export function createSqliteBackedD1(): D1DatabaseLike {
   }
 
   return {
+    stats,
     prepare(query: string) {
       return makePrepared(query);
+    },
+    async batch<T = Record<string, unknown>>(
+      statements: readonly D1PreparedStatementLike[],
+    ): Promise<D1ResultLike<T>[]> {
+      stats.batchCallCount++;
+      stats.batchedStatementCount += statements.length;
+      const results: D1ResultLike<T>[] = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const stmt of statements) {
+          // Run statement inside single batch transaction without counting as separate network round-trips
+          stats.singleExecCount--;
+          results.push(await stmt.run<T>());
+        }
+        sqlite.exec('COMMIT');
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+      return results;
     },
   };
 }
 
 export function createTestD1ReceiptStore(): {
-  readonly d1: D1DatabaseLike;
+  readonly d1: InstrumentedSqliteD1;
   readonly store: D1ReceiptStore;
 } {
   const d1 = createSqliteBackedD1();
@@ -82,16 +120,22 @@ export function createTestD1ReceiptStore(): {
 export interface InstrumentedKV extends KVNamespaceLike {
   readonly store: Map<string, string>;
   readonly putCounts: Map<string, number>;
+  readonly lastPutOptions: Map<string, { expirationTtl?: number; metadata?: Record<string, unknown> } | undefined>;
   totalPuts(): number;
 }
 
 export function createInstrumentedKV(): InstrumentedKV {
   const store = new Map<string, string>();
   const putCounts = new Map<string, number>();
+  const lastPutOptions = new Map<
+    string,
+    { expirationTtl?: number; metadata?: Record<string, unknown> } | undefined
+  >();
 
   return {
     store,
     putCounts,
+    lastPutOptions,
     totalPuts() {
       let sum = 0;
       for (const count of putCounts.values()) sum += count;
@@ -100,9 +144,10 @@ export function createInstrumentedKV(): InstrumentedKV {
     async get(key: string) {
       return store.get(key) ?? null;
     },
-    async put(key: string, value: string) {
+    async put(key: string, value: string, options?) {
       store.set(key, value);
       putCounts.set(key, (putCounts.get(key) ?? 0) + 1);
+      lastPutOptions.set(key, options);
     },
     async delete(key: string) {
       store.delete(key);

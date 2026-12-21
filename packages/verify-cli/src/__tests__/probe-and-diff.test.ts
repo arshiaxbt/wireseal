@@ -4,11 +4,13 @@ import {
   exportPublicJwk,
   generateEd25519KeyPair,
   generateReceiptId,
+  HEADER_WIRESEAL_FAILOVER_COUNT,
   HEADER_WIRESEAL_MODEL_REQUESTED,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_PROOF_TIER,
   HEADER_WIRESEAL_RECEIPT_ID,
+  HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   sha256Hex,
   signReceipt,
@@ -34,6 +36,8 @@ async function createMockGatewayServer(options?: {
   readonly modelServedOverride?: string;
   readonly rejectLogprobs?: boolean;
   readonly replayDifferentRequestHash?: boolean;
+  readonly failoverCount?: number;
+  readonly silentSwapDetected?: boolean;
 }) {
   const keyPair = await generateEd25519KeyPair(true);
   const kid = 'wireseal-gw-key-1';
@@ -146,6 +150,10 @@ async function createMockGatewayServer(options?: {
         completionTokens: 10,
         ttftMs: 40,
         latencyMs: 90,
+        ...(options?.failoverCount !== undefined ? { failoverCount: options.failoverCount } : {}),
+        ...(options?.silentSwapDetected !== undefined
+          ? { silentSwapDetected: options.silentSwapDetected }
+          : {}),
       },
       keyPair.privateKey,
     );
@@ -163,6 +171,12 @@ async function createMockGatewayServer(options?: {
         [HEADER_WIRESEAL_MODEL_SERVED]: modelServed,
         [HEADER_WIRESEAL_UPSTREAM_PROVIDER]: 'openai',
         [HEADER_WIRESEAL_PROOF_TIER]: 'T1-Audited',
+        ...(options?.failoverCount !== undefined
+          ? { [HEADER_WIRESEAL_FAILOVER_COUNT]: String(options.failoverCount) }
+          : {}),
+        ...(options?.silentSwapDetected !== undefined
+          ? { [HEADER_WIRESEAL_SILENT_SWAP]: String(options.silentSwapDetected) }
+          : {}),
       },
     });
   }
@@ -378,6 +392,65 @@ describe('wireseal-verify probe', () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.silentFallbackDetected).toBe(false);
     expect(parsed.receiptVerified).toBe(true);
+  });
+
+  it('passes (exit 0) for OmniRoute dynamic alias targets & explicit failover, and fails on silentSwapDetected', async () => {
+    // 1. wireseal/coding dynamically served openai/gpt-6.2-sol (OmniRoute Pollinations user)
+    const gwOmni = await createMockGatewayServer({ modelServedOverride: 'openai/gpt-6.2-sol' });
+    const makeFetch = (gw: Awaited<ReturnType<typeof createMockGatewayServer>>): FetchLike => async (
+      input,
+      init,
+    ) => {
+      const url = String(input);
+      const headers = normalizeHeaders(init?.headers);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(gw.jwks), { status: 200 });
+      }
+      if (url.includes('/v1/receipts/')) {
+        const id = url.split('/v1/receipts/')[1]!;
+        return new Response(JSON.stringify(gw.receipts.get(id)), { status: 200 });
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        return gw.handleGatewayChat(String(init?.body ?? ''), headers);
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const omniCap = captureCli();
+    expect(
+      await runCli(
+        ['probe', 'wireseal/coding', '--api', 'https://api.wireseal.dev', '--json'],
+        { ...omniCap.io, fetchFn: makeFetch(gwOmni), env: { NO_COLOR: '1' } },
+      ),
+    ).toBe(0);
+
+    // 2. Pinned model with explicit failoverCount: 1 to known catalog model passes
+    const gwFailover = await createMockGatewayServer({
+      modelServedOverride: 'prime-intellect/intellect-4:free',
+      failoverCount: 1,
+    });
+    const failoverCap = captureCli();
+    expect(
+      await runCli(
+        ['probe', 'z-ai/glm-5.3:free', '--api', 'https://api.wireseal.dev', '--json'],
+        { ...failoverCap.io, fetchFn: makeFetch(gwFailover), env: { NO_COLOR: '1' } },
+      ),
+    ).toBe(0);
+
+    // 3. Upstream silent swap always fails even on semantic alias
+    const gwSwap = await createMockGatewayServer({
+      modelServedOverride: 'openai/gpt-6.2-astra',
+      silentSwapDetected: true,
+    });
+    const swapCap = captureCli();
+    expect(
+      await runCli(
+        ['probe', 'wireseal/auto', '--api', 'https://api.wireseal.dev', '--json'],
+        { ...swapCap.io, fetchFn: makeFetch(gwSwap), env: { NO_COLOR: '1' } },
+      ),
+    ).toBe(1);
+    const swapParsed = JSON.parse(swapCap.out.join('\n')) as { silentFallbackDetected: boolean };
+    expect(swapParsed.silentFallbackDetected).toBe(true);
   });
 });
 

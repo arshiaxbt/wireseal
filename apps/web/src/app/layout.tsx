@@ -5,9 +5,7 @@ import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 import { getPublicAppUrl } from '@/lib/utils';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
-import { GetKeyModal } from '@/components/get-key-modal';
-import { ProofDrawer } from '@/components/proof-drawer';
-import { CommandPalette } from '@/components/command-palette';
+import { LazyOverlays } from '@/components/lazy-overlays';
 
 const geistSans = Geist({
   variable: '--font-geist',
@@ -56,7 +54,12 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const directory = await getWiresealDirectoryData();
+  const fullDirectory = await getWiresealDirectoryData();
+  // Trim up to 60 full JSON receipts from RootLayout Flight payload (passed directly in /verify/page.tsx)
+  const directory = {
+    ...fullDirectory,
+    recentReceipts: [] as const,
+  };
 
   return (
     <html lang="en" data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
@@ -72,9 +75,7 @@ export default async function RootLayout({
             Skip to main content
           </a>
           <AppShell>{children}</AppShell>
-          <GetKeyModal />
-          <ProofDrawer />
-          <CommandPalette />
+          <LazyOverlays />
         </AppProviders>
       </body>
     </html>

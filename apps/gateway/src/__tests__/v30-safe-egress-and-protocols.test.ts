@@ -15,10 +15,12 @@ import {
   OPENROUTER_MODELS_API_URL,
   resetCatalogSyncCacheForTests,
 } from '../lib/catalog-sync.js';
-import { verifyInternalSecretHeader } from '../lib/auth.js';
+import { resetAuthCachesForTests, verifyInternalSecretHeader } from '../lib/auth.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
+import { resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
+import { resetStatusRouteCacheForTests } from '../routes/status.js';
 import {
   createSafeEgressOpenAiSseStream,
   detectSilentModelSwap,
@@ -45,6 +47,9 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
     resetCatalogSyncCacheForTests();
+    resetModelStatusCacheForTests();
+    resetAuthCachesForTests();
+    resetStatusRouteCacheForTests();
   });
 
   it('detects genuine silent model swaps without false-positiving benign vendor prefixes or :free suffixes', () => {
@@ -570,7 +575,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
       content: Array<{ type: string; thinking?: string; text?: string }>;
     };
     expect(msgBody.content).toEqual([
-      { type: 'thinking', thinking: 'Fast internal thought via message.reasoning.' },
+      { type: 'thinking', thinking: 'Fast internal thought via message.reasoning.', signature: '' },
       { type: 'text', text: 'Quick answer from fast route.' },
     ]);
   });
@@ -923,6 +928,10 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
         activeProvider: 'openrouter',
       } satisfies ModelStatusRecord,
     });
+
+    // Reset isolate caches after out-of-band KV mutation at identical frozen timestamp
+    resetStatusRouteCacheForTests();
+    resetModelStatusCacheForTests();
 
     const statusKvRes = await app.request('http://api.wireseal.dev/v1/status', {}, env);
     const statusKv = (await statusKvRes.json()) as {

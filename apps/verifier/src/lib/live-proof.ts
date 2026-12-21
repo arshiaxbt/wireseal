@@ -16,7 +16,7 @@ import {
   type ToolCallSafety,
   type UpstreamProviderId,
 } from '@wireseal/shared';
-import { loadModelStatusRecords } from '../cron/compactor.js';
+import { KV_MODELS_STATUS_TTL_SECONDS, loadModelStatusRecords } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './crypto-keys.js';
 import { createUpstreamInvoker, type FetchLike } from './upstream-client.js';
 import {
@@ -467,7 +467,14 @@ export async function executeLiveProof(
       });
 
       existingMap[model.id] = updatedRecord;
-      await options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(existingMap));
+      await options.env.GATEWAY_KV.put(
+        KV_MODELS_STATUS_KEY,
+        JSON.stringify({ updatedAt: checkedAt, ...existingMap }),
+        {
+          expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
+          metadata: { updatedAt: checkedAt },
+        },
+      );
     } catch {
       // Non-fatal KV refresh failure — signed receipt & Merkle checkpoint are already persisted
     }

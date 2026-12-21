@@ -9,7 +9,13 @@ import {
   type ComplianceGate,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
-import { account, apikey, createNeonHttpDb, user as userTable } from '@wireseal/db';
+import {
+  account,
+  apikey,
+  createNeonHttpDb,
+  serializeApiKeyMetadata,
+  user as userTable,
+} from '@wireseal/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import { getAuth } from './auth';
 import {
@@ -17,6 +23,7 @@ import {
   getDemoKeysStore,
   getVaultMasterKey,
   isLocalDemoAllowed,
+  purgeUserCredentialCache,
   readRuntimeEnvVar,
   upsertEncryptedCredential,
   type CredentialActor,
@@ -735,8 +742,10 @@ async function createBetterAuthSessionForUser(
 async function maybeAutoMintFirstApiKey(
   actor: CredentialActor,
   databaseUrl: string | undefined,
+  zdrOnly: boolean,
 ): Promise<string | null> {
   const now = new Date();
+  const serializedMetadata = zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null;
 
   if (!actor.isDemo) {
     if (!databaseUrl) {
@@ -778,6 +787,7 @@ async function maybeAutoMintFirstApiKey(
       rateLimitTimeWindow: 60_000,
       rateLimitMax: 60,
       requestCount: 0,
+      metadata: serializedMetadata,
       createdAt: now,
       updatedAt: now,
     });
@@ -805,7 +815,7 @@ async function maybeAutoMintFirstApiKey(
     createdAt: now.toISOString(),
     lastRequest: null,
     requestCount: 0,
-    zdrOnly: false,
+    zdrOnly,
   };
   demoStore.set(actor.userId, [record]);
 
@@ -824,6 +834,7 @@ export interface CompleteOAuthLoginInput {
   readonly cookieUserId: string | null;
   readonly currentActor: CredentialActor | null;
   readonly returnModel: string | null;
+  readonly zdrOnly?: boolean;
   readonly resolveIdentity: () => Promise<ExternalOAuthIdentity>;
 }
 
@@ -936,9 +947,17 @@ export async function completeOAuthLoginAndProvision(
     return oauthFailure('vault_unavailable');
   }
 
+  if (!actor.isDemo) {
+    await purgeUserCredentialCache(actor.userId);
+  }
+
   let autoKeyMinted = false;
   try {
-    const newPlaintextKey = await maybeAutoMintFirstApiKey(actor, databaseUrl);
+    const newPlaintextKey = await maybeAutoMintFirstApiKey(
+      actor,
+      databaseUrl,
+      Boolean(input.zdrOnly),
+    );
     if (newPlaintextKey) {
       const sealedReveal = await sealNewKeyRevealCookie({
         userId: actor.userId,

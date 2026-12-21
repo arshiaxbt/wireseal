@@ -19,7 +19,8 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { WIRESEAL_HEADERS, type WiresealReceipt } from '@wireseal/shared';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
@@ -217,6 +218,9 @@ interface DirectTestResult {
     readonly upstreamProvider: string | null;
     readonly proofTier: string | null;
     readonly quotaSource: string | null;
+    readonly zdrEnforced: string | null;
+    readonly toolSafety: string | null;
+    readonly failoverCount: string | null;
   };
   readonly verifiedReceipt?: {
     readonly receipt: WiresealReceipt;
@@ -366,8 +370,8 @@ export function ConnectGuide() {
   });
 
   const initCliCommand = zdrHeaderEnabled
-    ? `npx wireseal init --zdr${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`
-    : `npx wireseal init${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`;
+    ? `npx --package=wireseal-verify wireseal init --zdr${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`
+    : `npx --package=wireseal-verify wireseal init${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`;
 
   function handleDownloadEnv() {
     const envLines = [
@@ -434,6 +438,9 @@ export function ConnectGuide() {
         upstreamProvider: res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER),
         proofTier: res.headers.get(WIRESEAL_HEADERS.PROOF_TIER),
         quotaSource: res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE),
+        zdrEnforced: res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED),
+        toolSafety: res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY),
+        failoverCount: res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT),
       };
 
       const rawJson = (await res.json().catch(() => ({}))) as {
@@ -518,6 +525,9 @@ export function ConnectGuide() {
           upstreamProvider: null,
           proofTier: null,
           quotaSource: null,
+          zdrEnforced: null,
+          toolSafety: null,
+          failoverCount: null,
         },
       });
     } finally {
@@ -553,7 +563,7 @@ export function ConnectGuide() {
           </button>
           <button
             type="button"
-            onClick={() => openKeyModal(selectedEntry?.model.id)}
+            onClick={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
             <KeyRound className="size-3.5" />
@@ -585,8 +595,8 @@ export function ConnectGuide() {
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-border-strong bg-surface-solid px-3 py-2">
-          <code dir="ltr" className="max-w-[260px] truncate font-mono text-xs text-foreground">
+        <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid px-3 py-2 sm:shrink-0">
+          <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground sm:max-w-[260px]">
             {initCliCommand}
           </code>
           <CopyButton
@@ -603,7 +613,7 @@ export function ConnectGuide() {
         <div
           ref={pickerRef}
           className={cn(
-            'relative z-30 flex flex-col gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl',
+            'relative z-30 flex min-w-0 flex-col gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl',
             pickerOpen && 'z-40',
           )}
         >
@@ -616,7 +626,7 @@ export function ConnectGuide() {
             onClick={() => setPickerOpen((prev) => !prev)}
             aria-expanded={pickerOpen}
             aria-haspopup="listbox"
-            className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 text-start text-xs text-foreground hover:border-border-strong focus:border-border-strong focus:outline-none"
+            className="flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 text-start text-xs text-foreground hover:border-border-strong focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/60"
           >
             <span className="flex min-w-0 items-center gap-2">
               <span
@@ -669,13 +679,14 @@ export function ConnectGuide() {
                 style={{ transformOrigin: 'top center' }}
                 className="absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
               >
-                <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+                <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
                   <Search className="size-3.5 shrink-0 text-muted-foreground" />
                   <input
                     ref={pickerInputRef}
                     type="text"
                     value={pickerQuery}
                     onChange={(e) => setPickerQuery(e.target.value)}
+                    aria-label="Filter models or providers"
                     placeholder={`Search all ${directory.models.length} models or providers...`}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
@@ -763,15 +774,20 @@ export function ConnectGuide() {
           </AnimatePresence>
         </div>
 
-        <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
+        <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             Gateway Base URL
           </span>
-          <div className="flex h-9 items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3">
-            <code dir="ltr" className="truncate font-mono text-xs text-foreground">
+          <div className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3">
+            <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
               {apiBase}/v1
             </code>
-            <CopyButton value={`${apiBase}/v1`} label="Copy" copiedLabel="Copied" />
+            <CopyButton
+              value={`${apiBase}/v1`}
+              label="Copy"
+              copiedLabel="Copied"
+              className="shrink-0"
+            />
           </div>
         </div>
       </div>
@@ -784,7 +800,7 @@ export function ConnectGuide() {
               layoutScroll
               role="tablist"
               aria-label="Client language or IDE"
-              className="relative inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border border-border bg-inset p-1"
+              className="relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-border bg-inset p-1 sm:flex-nowrap sm:overflow-x-auto"
             >
               {TARGET_TABS.map((tab) => {
                 const active = target === tab.id;
@@ -876,6 +892,9 @@ export function ConnectGuide() {
               animate="animate"
               exit="exit"
               dir="ltr"
+              tabIndex={0}
+              role="region"
+              aria-label={`${target} integration code snippet`}
               className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-foreground"
             >
               {snippet}
@@ -979,7 +998,7 @@ export function ConnectGuide() {
                       value={userApiKey}
                       onChange={(e) => setUserApiKey(e.target.value)}
                       placeholder="wsl_live_..."
-                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                     />
                   </label>
 
@@ -992,7 +1011,7 @@ export function ConnectGuide() {
                       value={statelessProviderKey}
                       onChange={(e) => setStatelessProviderKey(e.target.value)}
                       placeholder="sk-or-v1-... / sk_... / nvapi-... (optional)"
-                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                     />
                   </label>
                 </div>
@@ -1004,7 +1023,7 @@ export function ConnectGuide() {
                     onChange={(e) => setTestPrompt(e.target.value)}
                     aria-label="Test prompt"
                     placeholder="Short verification prompt..."
-                    className="h-9 min-w-52 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                    className="h-9 min-w-52 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                   />
                   <button
                     type="submit"
@@ -1109,11 +1128,23 @@ export function ConnectGuide() {
                             value={testResult.headers.upstreamProvider ?? '—'}
                           />
                           <HeaderLine
-                            name="X-Wireseal-Quota-Source"
+                            name={WIRESEAL_HEADERS.QUOTA_SOURCE}
                             value={testResult.headers.quotaSource ?? '—'}
                           />
                           <HeaderLine
-                            name="X-Wireseal-Signature"
+                            name={WIRESEAL_HEADERS.ZDR_ENFORCED}
+                            value={testResult.headers.zdrEnforced ?? '—'}
+                          />
+                          <HeaderLine
+                            name={WIRESEAL_HEADERS.TOOL_SAFETY}
+                            value={testResult.headers.toolSafety ?? '—'}
+                          />
+                          <HeaderLine
+                            name={WIRESEAL_HEADERS.FAILOVER_COUNT}
+                            value={testResult.headers.failoverCount ?? '0'}
+                          />
+                          <HeaderLine
+                            name={WIRESEAL_HEADERS.SIGNATURE}
                             value={
                               testResult.headers.signature
                                 ? truncateMiddle(testResult.headers.signature, 16, 10)

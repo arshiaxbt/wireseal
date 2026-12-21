@@ -7,7 +7,14 @@ import {
   FEATURED_TOP_MODELS,
   getModelById,
   getProviderMetadata,
+  HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
+  HEADER_WIRESEAL_FAILOVER_COUNT,
+  HEADER_WIRESEAL_MAPPED_FROM,
+  HEADER_WIRESEAL_SILENT_SWAP,
+  HEADER_WIRESEAL_TOOL_SAFETY,
+  HEADER_WIRESEAL_ZDR_ENFORCED,
   InMemoryReceiptStore,
+  isValidReceiptModelMatch,
   listPublicModels,
   OPTIONAL_BYOK_MODELS,
   POLLINATIONS_BYOP_MODELS,
@@ -339,11 +346,23 @@ describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases
     ]);
   });
 
-  it('exposes all canonical X-Wireseal-* headers and works with InMemoryReceiptStore', async () => {
+  it('exposes all canonical X-Wireseal-* headers (including V3.0 headers) and works with InMemoryReceiptStore', async () => {
     expect(WIRESEAL_HEADERS.RECEIPT_ID).toBe('X-Wireseal-Receipt-Id');
     expect(WIRESEAL_HEADERS.ALLOW_FALLBACK).toBe('X-Wireseal-Allow-Fallback');
     expect(WIRESEAL_HEADERS.ZDR_ONLY).toBe('X-Wireseal-Zdr-Only');
     expect(WIRESEAL_HEADERS.PROVIDER_KEY).toBe('X-Provider-Key');
+    expect(WIRESEAL_HEADERS.FAILOVER_COUNT).toBe('X-Wireseal-Failover-Count');
+    expect(WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS).toBe('X-Wireseal-Attempted-Providers');
+    expect(WIRESEAL_HEADERS.ZDR_ENFORCED).toBe('X-Wireseal-Zdr-Enforced');
+    expect(WIRESEAL_HEADERS.TOOL_SAFETY).toBe('X-Wireseal-Tool-Safety');
+    expect(WIRESEAL_HEADERS.SILENT_SWAP).toBe('X-Wireseal-Silent-Swap');
+    expect(WIRESEAL_HEADERS.MAPPED_FROM).toBe('X-Wireseal-Mapped-From');
+    expect(HEADER_WIRESEAL_FAILOVER_COUNT).toBe('X-Wireseal-Failover-Count');
+    expect(HEADER_WIRESEAL_ATTEMPTED_PROVIDERS).toBe('X-Wireseal-Attempted-Providers');
+    expect(HEADER_WIRESEAL_ZDR_ENFORCED).toBe('X-Wireseal-Zdr-Enforced');
+    expect(HEADER_WIRESEAL_TOOL_SAFETY).toBe('X-Wireseal-Tool-Safety');
+    expect(HEADER_WIRESEAL_SILENT_SWAP).toBe('X-Wireseal-Silent-Swap');
+    expect(HEADER_WIRESEAL_MAPPED_FROM).toBe('X-Wireseal-Mapped-From');
 
     // Every model and provider has honest resetSchedule and estimatedListPricePer1M
     const validSchedules = new Set([
@@ -375,5 +394,83 @@ describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases
     expect(entry.merkleIndex).toBe(0);
     expect(await store.getTreeSize()).toBe(1);
     expect((await store.getLogEntry(0))?.receiptId).toBe('rcpt_abcdefghijklmnopqrstuvwx');
+  });
+
+  it('validates receipt model matches cleanly for OmniRoute aliases, Claude-Haiku, failover, pinned models, and silent swaps', () => {
+    // 1. Silent swap always fails regardless of alias or failoverCount
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/auto',
+        modelServed: 'openai/gpt-6.2-astra',
+        silentSwapDetected: true,
+        failoverCount: 1,
+      }),
+    ).toEqual({ ok: false, reason: 'Upstream silent model swap detected.' });
+
+    // 2. Semantic aliases accept any known canonical catalog model
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/auto',
+        modelServed: 'openai/gpt-6.2-astra',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/coding',
+        modelServed: 'openai/gpt-6.2-sol',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/auto',
+        modelServed: 'cheap/spoofed-7b',
+      }).ok,
+    ).toBe(false);
+
+    // 3. Claude-Haiku auto-mapped requests accept any known catalog model
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'claude-3-5-haiku-20241022',
+        modelServed: 'openai/gpt-oss-120b',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'claude-haiku-4-5',
+        modelServed: 'unknown/spoofed',
+      }).ok,
+    ).toBe(false);
+
+    // 4. Explicit failover (failoverCount > 0) accepts known catalog models
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free',
+        modelServed: 'prime-intellect/intellect-4:free',
+        failoverCount: 1,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free',
+        modelServed: 'cheap/spoofed-7b',
+        failoverCount: 1,
+      }).ok,
+    ).toBe(false);
+
+    // 5. Pinned canonical model with 0 failovers requires exact match
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free',
+        modelServed: 'prime-intellect/intellect-4:free',
+        failoverCount: 0,
+      }).ok,
+    ).toBe(false);
   });
 });

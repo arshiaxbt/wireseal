@@ -12,9 +12,26 @@ import {
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
 import { getAuth } from './auth';
-import { readRuntimeEnvVar } from './runtime-env';
+import { getCloudflareEnv, readRuntimeEnvVar } from './runtime-env';
 
 export { readRuntimeEnvVar };
+
+/**
+ * Purges Gateway's encrypted user credential KV cache (`creds:v1:${userId}`) immediately
+ * on credential create/update/delete or OAuth callback so Gateway never serves stale credentials.
+ */
+export async function purgeUserCredentialCache(userId: string): Promise<void> {
+  if (!userId) return;
+  try {
+    const cfEnv = await getCloudflareEnv();
+    const kv = cfEnv?.GATEWAY_KV;
+    if (kv && typeof kv.delete === 'function') {
+      await kv.delete(`creds:v1:${userId}`);
+    }
+  } catch {
+    // Non-fatal: Gateway cache TTL expires cleanly
+  }
+}
 
 export type StoredCredentialType = 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
 
@@ -391,6 +408,7 @@ export async function upsertEncryptedCredential(
           updatedAt: now,
         },
       });
+    await purgeUserCredentialCache(input.actor.userId);
   } else {
     const existing = (getDemoCredsStore().get(input.actor.userId) ?? []).filter(
       (c) => !(c.provider === input.provider && c.keyLabel === keyLabel),
@@ -459,6 +477,7 @@ export async function deleteUserCredential(
           ),
         );
     }
+    await purgeUserCredentialCache(actor.userId);
   } else {
     const existing = getDemoCredsStore().get(actor.userId) ?? [];
     getDemoCredsStore().set(

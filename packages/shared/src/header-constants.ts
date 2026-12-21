@@ -1,0 +1,48 @@
+/**
+ * Pure zero-Zod canonical Wireseal HTTP headers.
+ * Safe for client bundles without pulling in Zod schemas.
+ *
+ * Response headers are emitted on every inference call; X-Wireseal-Signature is emitted
+ * directly in the HTTP response header only when stream === false.
+ */
+export const WIRESEAL_HEADERS = {
+  RECEIPT_ID: 'X-Wireseal-Receipt-Id',
+  SIGNATURE: 'X-Wireseal-Signature',
+  MODEL_REQUESTED: 'X-Wireseal-Model-Requested',
+  MODEL_SERVED: 'X-Wireseal-Model-Served',
+  UPSTREAM_PROVIDER: 'X-Wireseal-Upstream-Provider',
+  UPSTREAM_REQUEST_ID: 'X-Wireseal-Upstream-Request-Id',
+  PROOF_TIER: 'X-Wireseal-Proof-Tier',
+  QUOTA_SOURCE: 'X-Wireseal-Quota-Source',
+  ALLOW_FALLBACK: 'X-Wireseal-Allow-Fallback',
+  PERSIST_RECEIPT: 'X-Wireseal-Persist-Receipt',
+  ZDR_ONLY: 'X-Wireseal-Zdr-Only',
+  PROVIDER_KEY: 'X-Provider-Key',
+  FAILOVER_COUNT: 'X-Wireseal-Failover-Count',
+  ATTEMPTED_PROVIDERS: 'X-Wireseal-Attempted-Providers',
+  ZDR_ENFORCED: 'X-Wireseal-Zdr-Enforced',
+  TOOL_SAFETY: 'X-Wireseal-Tool-Safety',
+  SILENT_SWAP: 'X-Wireseal-Silent-Swap',
+  MAPPED_FROM: 'X-Wireseal-Mapped-From',
+} as const;
+
+export type WiresealHeaderName = (typeof WIRESEAL_HEADERS)[keyof typeof WIRESEAL_HEADERS];
+
+export const HEADER_WIRESEAL_RECEIPT_ID = WIRESEAL_HEADERS.RECEIPT_ID;
+export const HEADER_WIRESEAL_SIGNATURE = WIRESEAL_HEADERS.SIGNATURE;
+export const HEADER_WIRESEAL_MODEL_REQUESTED = WIRESEAL_HEADERS.MODEL_REQUESTED;
+export const HEADER_WIRESEAL_MODEL_SERVED = WIRESEAL_HEADERS.MODEL_SERVED;
+export const HEADER_WIRESEAL_UPSTREAM_PROVIDER = WIRESEAL_HEADERS.UPSTREAM_PROVIDER;
+export const HEADER_WIRESEAL_UPSTREAM_REQUEST_ID = WIRESEAL_HEADERS.UPSTREAM_REQUEST_ID;
+export const HEADER_WIRESEAL_PROOF_TIER = WIRESEAL_HEADERS.PROOF_TIER;
+export const HEADER_WIRESEAL_QUOTA_SOURCE = WIRESEAL_HEADERS.QUOTA_SOURCE;
+export const HEADER_WIRESEAL_ALLOW_FALLBACK = WIRESEAL_HEADERS.ALLOW_FALLBACK;
+export const HEADER_WIRESEAL_PERSIST_RECEIPT = WIRESEAL_HEADERS.PERSIST_RECEIPT;
+export const HEADER_WIRESEAL_ZDR_ONLY = WIRESEAL_HEADERS.ZDR_ONLY;
+export const HEADER_PROVIDER_KEY = WIRESEAL_HEADERS.PROVIDER_KEY;
+export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
+export const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS;
+export const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
+export const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
+export const HEADER_WIRESEAL_SILENT_SWAP = WIRESEAL_HEADERS.SILENT_SWAP;
+export const HEADER_WIRESEAL_MAPPED_FROM = WIRESEAL_HEADERS.MAPPED_FROM;

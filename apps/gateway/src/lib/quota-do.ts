@@ -73,6 +73,28 @@ export interface ReleaseQuotaResult {
   readonly globalDayTokens: number;
 }
 
+export interface AcquireWithCooldownsResult {
+  readonly lease: AcquireQuotaResult;
+  readonly activeCooldowns: readonly CooldownRecord[];
+}
+
+export interface ReleaseAndRecordCallInput {
+  readonly userId: string;
+  readonly leaseId: string;
+  readonly actualTokens: number;
+  readonly modelId: string;
+  readonly provider: string;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly failoversDodged?: number;
+  readonly nowMs?: number;
+}
+
+export interface ReleaseAndRecordCallResult {
+  readonly release: ReleaseQuotaResult;
+  readonly telemetry: UserDailyTelemetry;
+}
+
 export interface SetCooldownInput {
   readonly userId: string;
   readonly provider: string;
@@ -353,7 +375,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.sql.exec('DELETE FROM quota_leases WHERE expires_at_ms <= ?', nowMs);
     this.sql.exec('DELETE FROM quota_user_minute WHERE minute_bucket < ?', minute - 5);
 
-    // 2. Read current user minute + day counters and active reserved tokens
+    // 2. Read current user minute + conditional daily/sandbox counters (skip wasted sandbox queries on BYOK/OAuth!)
     const userMinRows = this.sql
       .exec<{ requests: number }>(
         'SELECT requests FROM quota_user_minute WHERE user_id = ? AND minute_bucket = ?',
@@ -363,43 +385,53 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       .toArray();
     const userRpmUsed = Number(userMinRows[0]?.requests ?? 0);
 
-    const userDayRows = this.sql
-      .exec<{ requests: number; tokens: number }>(
-        'SELECT requests, tokens FROM quota_user_day WHERE user_id = ? AND day_bucket = ?',
-        input.userId,
-        day,
-      )
-      .toArray();
-    const userRpdUsed = Number(userDayRows[0]?.requests ?? 0);
-    const userDayTokensCommitted = Number(userDayRows[0]?.tokens ?? 0);
+    let userRpdUsed = 0;
+    let userDayTokensCommitted = 0;
+    let userReservedTokens = 0;
+    if (limits.enforceDailyUserCaps) {
+      const userDayRows = this.sql
+        .exec<{ requests: number; tokens: number }>(
+          'SELECT requests, tokens FROM quota_user_day WHERE user_id = ? AND day_bucket = ?',
+          input.userId,
+          day,
+        )
+        .toArray();
+      userRpdUsed = Number(userDayRows[0]?.requests ?? 0);
+      userDayTokensCommitted = Number(userDayRows[0]?.tokens ?? 0);
 
-    const userReservedRows = this.sql
-      .exec<{ reserved: number | null }>(
-        'SELECT COALESCE(SUM(estimated_tokens), 0) AS reserved FROM quota_leases WHERE user_id = ? AND day_bucket = ?',
-        input.userId,
-        day,
-      )
-      .toArray();
-    const userReservedTokens = Number(userReservedRows[0]?.reserved ?? 0);
+      const userReservedRows = this.sql
+        .exec<{ reserved: number | null }>(
+          'SELECT COALESCE(SUM(estimated_tokens), 0) AS reserved FROM quota_leases WHERE user_id = ? AND day_bucket = ?',
+          input.userId,
+          day,
+        )
+        .toArray();
+      userReservedTokens = Number(userReservedRows[0]?.reserved ?? 0);
+    }
 
-    const globalDayRows = this.sql
-      .exec<{ requests: number; tokens: number }>(
-        'SELECT requests, tokens FROM quota_global_day WHERE day_bucket = ?',
-        day,
-      )
-      .toArray();
-    const globalRpdUsed = Number(globalDayRows[0]?.requests ?? 0);
-    const globalTokensCommitted = Number(globalDayRows[0]?.tokens ?? 0);
+    let globalRpdUsed = 0;
+    let globalTokensCommitted = 0;
+    let globalReservedTokens = 0;
+    if (quotaSource === 'sandbox') {
+      const globalDayRows = this.sql
+        .exec<{ requests: number; tokens: number }>(
+          'SELECT requests, tokens FROM quota_global_day WHERE day_bucket = ?',
+          day,
+        )
+        .toArray();
+      globalRpdUsed = Number(globalDayRows[0]?.requests ?? 0);
+      globalTokensCommitted = Number(globalDayRows[0]?.tokens ?? 0);
 
-    const globalReservedRows = this.sql
-      .exec<{ reserved: number | null }>(
-        `SELECT COALESCE(SUM(estimated_tokens), 0) AS reserved
-         FROM quota_leases
-         WHERE quota_source = 'sandbox' AND day_bucket = ?`,
-        day,
-      )
-      .toArray();
-    const globalReservedTokens = Number(globalReservedRows[0]?.reserved ?? 0);
+      const globalReservedRows = this.sql
+        .exec<{ reserved: number | null }>(
+          `SELECT COALESCE(SUM(estimated_tokens), 0) AS reserved
+           FROM quota_leases
+           WHERE quota_source = 'sandbox' AND day_bucket = ?`,
+          day,
+        )
+        .toArray();
+      globalReservedTokens = Number(globalReservedRows[0]?.reserved ?? 0);
+    }
 
     const remainingBefore: QuotaRemainingSnapshot = {
       rpm: Math.max(0, limits.rpm - userRpmUsed),
@@ -592,19 +624,64 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         lease.day_bucket,
       )
       .toArray();
-    const globalDayRows = this.sql
-      .exec<{ tokens: number }>(
-        'SELECT tokens FROM quota_global_day WHERE day_bucket = ?',
-        lease.day_bucket,
-      )
-      .toArray();
+    let globalDayTokens = 0;
+    if (lease.quota_source === 'sandbox') {
+      const globalDayRows = this.sql
+        .exec<{ tokens: number }>(
+          'SELECT tokens FROM quota_global_day WHERE day_bucket = ?',
+          lease.day_bucket,
+        )
+        .toArray();
+      globalDayTokens = Number(globalDayRows[0]?.tokens ?? 0);
+    }
 
     return {
       released: true,
       reconciledTokens: actualTokens,
       userDayTokens: Number(userDayRows[0]?.tokens ?? actualTokens),
-      globalDayTokens: Number(globalDayRows[0]?.tokens ?? 0),
+      globalDayTokens,
     };
+  }
+
+  /**
+   * Coalesced pre-upstream RPC: acquires a TTL quota lease AND fetches active provider
+   * 429 cooldowns in a single Durable Object invocation (2 -> 1 DO RPC).
+   */
+  async acquireWithCooldowns(input: AcquireQuotaInput): Promise<AcquireWithCooldownsResult> {
+    const lease = await this.acquire(input);
+    if (!lease.allowed) {
+      return { lease, activeCooldowns: [] };
+    }
+    const activeCooldowns = await this.getActiveCooldowns({
+      userId: input.userId,
+      nowMs: input.nowMs,
+    });
+    return { lease, activeCooldowns };
+  }
+
+  /**
+   * Coalesced post-upstream RPC: releases the quota lease AND records completed-call daily
+   * telemetry in a single Durable Object invocation (2 -> 1 DO RPC).
+   */
+  async releaseAndRecordCall(
+    input: ReleaseAndRecordCallInput,
+  ): Promise<ReleaseAndRecordCallResult> {
+    const release = await this.release({
+      userId: input.userId,
+      leaseId: input.leaseId,
+      actualTokens: input.actualTokens,
+      nowMs: input.nowMs,
+    });
+    const telemetry = await this.recordCompletedCall({
+      userId: input.userId,
+      modelId: input.modelId,
+      provider: input.provider,
+      promptTokens: input.promptTokens,
+      completionTokens: input.completionTokens,
+      failoversDodged: input.failoversDodged,
+      nowMs: input.nowMs,
+    });
+    return { release, telemetry };
   }
 
   async setCooldown(input: SetCooldownInput): Promise<CooldownRecord> {
@@ -797,9 +874,17 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       const payload = (await request.json()) as AcquireQuotaInput;
       return Response.json(await this.acquire(payload));
     }
+    if (request.method === 'POST' && url.pathname === '/acquire-with-cooldowns') {
+      const payload = (await request.json()) as AcquireQuotaInput;
+      return Response.json(await this.acquireWithCooldowns(payload));
+    }
     if (request.method === 'POST' && url.pathname === '/release') {
       const payload = (await request.json()) as ReleaseQuotaInput;
       return Response.json(await this.release(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/release-and-record') {
+      const payload = (await request.json()) as ReleaseAndRecordCallInput;
+      return Response.json(await this.releaseAndRecordCall(payload));
     }
     if (request.method === 'POST' && url.pathname === '/cooldown/set') {
       const payload = (await request.json()) as SetCooldownInput;
@@ -1024,6 +1109,36 @@ export class FallbackInMemoryQuotaLimiter {
     };
   }
 
+  acquireWithCooldowns(env: GatewayBindings, input: AcquireQuotaInput): AcquireWithCooldownsResult {
+    const lease = this.acquire(env, input);
+    if (!lease.allowed) {
+      return { lease, activeCooldowns: [] };
+    }
+    return {
+      lease,
+      activeCooldowns: this.getActiveCooldowns({ userId: input.userId, nowMs: input.nowMs }),
+    };
+  }
+
+  releaseAndRecordCall(input: ReleaseAndRecordCallInput): ReleaseAndRecordCallResult {
+    const release = this.release({
+      userId: input.userId,
+      leaseId: input.leaseId,
+      actualTokens: input.actualTokens,
+      nowMs: input.nowMs,
+    });
+    const telemetry = this.recordCompletedCall({
+      userId: input.userId,
+      modelId: input.modelId,
+      provider: input.provider,
+      promptTokens: input.promptTokens,
+      completionTokens: input.completionTokens,
+      failoversDodged: input.failoversDodged,
+      nowMs: input.nowMs,
+    });
+    return { release, telemetry };
+  }
+
   setCooldown(input: SetCooldownInput): CooldownRecord {
     const nowMs = input.nowMs ?? Date.now();
     const keyLabel = input.keyLabel?.trim() || 'primary';
@@ -1172,6 +1287,72 @@ export async function acquireQuotaLease(
     body: JSON.stringify(input),
   });
   return (await response.json()) as AcquireQuotaResult;
+}
+
+export async function acquireQuotaWithCooldowns(
+  env: GatewayBindings,
+  input: AcquireQuotaInput,
+): Promise<AcquireWithCooldownsResult> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.acquireWithCooldowns(env, input);
+  }
+  if (typeof stub.acquireWithCooldowns === 'function') {
+    return (await stub.acquireWithCooldowns(input)) as AcquireWithCooldownsResult;
+  }
+  const response = await stub.fetch('https://quota-do/acquire-with-cooldowns', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (response.status === 404) {
+    // Graceful backward compatibility for custom test stubs without /acquire-with-cooldowns
+    const lease = await acquireQuotaLease(env, input);
+    const activeCooldowns = lease.allowed
+      ? await getActiveProviderCooldowns(env, { userId: input.userId, nowMs: input.nowMs })
+      : [];
+    return { lease, activeCooldowns };
+  }
+  return (await response.json()) as AcquireWithCooldownsResult;
+}
+
+export async function releaseQuotaAndRecordCall(
+  env: GatewayBindings,
+  input: ReleaseAndRecordCallInput,
+): Promise<ReleaseAndRecordCallResult> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.releaseAndRecordCall(input);
+  }
+  if (typeof stub.releaseAndRecordCall === 'function') {
+    return (await stub.releaseAndRecordCall(input)) as ReleaseAndRecordCallResult;
+  }
+  const response = await stub.fetch('https://quota-do/release-and-record', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (response.status === 404) {
+    const [release, telemetry] = await Promise.all([
+      releaseQuotaLease(env, {
+        userId: input.userId,
+        leaseId: input.leaseId,
+        actualTokens: input.actualTokens,
+        nowMs: input.nowMs,
+      }),
+      recordUserCompletedCall(env, {
+        userId: input.userId,
+        modelId: input.modelId,
+        provider: input.provider,
+        promptTokens: input.promptTokens,
+        completionTokens: input.completionTokens,
+        failoversDodged: input.failoversDodged,
+        nowMs: input.nowMs,
+      }),
+    ]);
+    return { release, telemetry };
+  }
+  return (await response.json()) as ReleaseAndRecordCallResult;
 }
 
 export async function releaseQuotaLease(

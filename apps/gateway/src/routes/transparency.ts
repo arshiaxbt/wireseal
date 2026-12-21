@@ -1,5 +1,11 @@
 import { Hono } from 'hono';
-import { getEdgeCache, resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+import {
+  cloneMutableResponse,
+  getEdgeCache,
+  resolveReceiptStore,
+  safeWaitUntil,
+  type AppEnv,
+} from '../env.js';
 
 const C2SP_TILE_PATH_REGEX =
   /^tile\/(data|[0-9]{1,2})\/(x[0-9]{3}\/)*[0-9]{3}(\.p\/[1-9][0-9]{0,2})?$/;
@@ -17,7 +23,7 @@ export const transparencyRoute = new Hono<AppEnv>()
     if (edgeCache) {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {
-        return cached;
+        return cloneMutableResponse(cached);
       }
     }
 
@@ -95,7 +101,7 @@ export const transparencyRoute = new Hono<AppEnv>()
     if (edgeCache) {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {
-        return cached;
+        return cloneMutableResponse(cached);
       }
     }
 

@@ -33,18 +33,25 @@ import {
   type MultiProviderCatalogSyncResult,
 } from './catalog-sync.js';
 import {
+  acquireQuotaWithCooldowns,
   getActiveProviderCooldowns,
+  releaseQuotaLease,
   setProviderCooldown,
+  type AcquireQuotaInput,
+  type AcquireQuotaResult,
   type CooldownRecord,
 } from './quota-do.js';
 import {
+  DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS,
   dispatchToUpstream,
+  REASONING_UPSTREAM_TTFB_TIMEOUT_MS,
   UpstreamHttpError,
   type NormalizedChatRequest,
   type UpstreamInvocationResult,
 } from './upstreams/index.js';
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
+export const MODEL_STATUS_ISOLATE_TTL_MS = 15_000;
 const RETRYABLE_UPSTREAM_STATUSES = new Set([429, 502, 503]);
 
 export class RouteResolutionError extends Error {
@@ -95,6 +102,35 @@ export interface NormalizedModelStatusEntry {
   readonly legacySnapshot?: ModelStatusSnapshot;
 }
 
+export interface UnifiedModelStatusSnapshot {
+  readonly entries: Map<string, NormalizedModelStatusEntry>;
+  readonly updatedAtMs: number | null;
+  readonly newestEntryTimestampMs: number | null;
+}
+
+interface IsolateModelStatusCacheEntry {
+  readonly snapshot: UnifiedModelStatusSnapshot;
+  readonly cachedAtMs: number;
+}
+
+const modelStatusIsolateCache = new Map<string, IsolateModelStatusCacheEntry>();
+
+export function resetModelStatusCacheForTests(): void {
+  modelStatusIsolateCache.clear();
+}
+
+function parseIsoTimestampMs(value: unknown): number | null {
+  if (typeof value !== 'string' || value.trim().length === 0) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function extractRootUpdatedAtMs(raw: unknown): number | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  return parseIsoTimestampMs(obj.updatedAt ?? obj.updated_at);
+}
+
 function extractKvStatusItems(raw: unknown): unknown[] {
   if (!raw || typeof raw !== 'object') return [];
   if (Array.isArray(raw)) return raw;
@@ -108,27 +144,53 @@ function extractKvStatusItems(raw: unknown): unknown[] {
 }
 
 /**
- * Loads `models:status:latest` from `GATEWAY_KV` supporting BOTH V3.0 `ModelStatusRecord`
- * and legacy V1/V2 `ModelStatusSnapshot` entries seamlessly.
+ * Loads `models:status:latest` from `GATEWAY_KV` with a 15s per-isolate memory cache
+ * (eliminating 26x Zod parses on every request) while capturing root `updatedAt` and
+ * newest entry timestamps for freshness enforcement.
  */
-export async function loadUnifiedModelStatusMap(
+export async function loadUnifiedModelStatusSnapshot(
   env: GatewayBindings,
-): Promise<Map<string, NormalizedModelStatusEntry>> {
-  const result = new Map<string, NormalizedModelStatusEntry>();
+  nowMs = Date.now(),
+): Promise<UnifiedModelStatusSnapshot> {
   if (!env.GATEWAY_KV) {
-    return result;
+    return { entries: new Map(), updatedAtMs: null, newestEntryTimestampMs: null };
   }
 
+  const cacheScope = env.WIRESEAL_ORIGIN?.trim() || 'default';
+  const cached = modelStatusIsolateCache.get(cacheScope);
+  if (
+    cached &&
+    nowMs >= cached.cachedAtMs &&
+    nowMs - cached.cachedAtMs < MODEL_STATUS_ISOLATE_TTL_MS
+  ) {
+    return cached.snapshot;
+  }
+
+  const result = new Map<string, NormalizedModelStatusEntry>();
   let raw: unknown;
   try {
     raw = await env.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'json');
   } catch {
-    return result;
+    return { entries: result, updatedAtMs: null, newestEntryTimestampMs: null };
   }
 
+  const updatedAtMs = extractRootUpdatedAtMs(raw);
+  let newestEntryTimestampMs: number | null = null;
+  const considerTimestamp = (ts: string | null | undefined) => {
+    const ms = parseIsoTimestampMs(ts);
+    if (ms !== null && (newestEntryTimestampMs === null || ms > newestEntryTimestampMs)) {
+      newestEntryTimestampMs = ms;
+    }
+  };
+
   for (const item of extractKvStatusItems(raw)) {
+    if (!item || typeof item !== 'object') continue;
+
     const v3 = ModelStatusRecordSchema.safeParse(item);
     if (v3.success) {
+      considerTimestamp(v3.data.latestReceiptAt);
+      considerTimestamp(v3.data.passive.lastObservedAt);
+      considerTimestamp(v3.data.quantization?.updatedAt);
       result.set(v3.data.modelId, {
         modelId: v3.data.modelId,
         proofTier: v3.data.trustScore?.proofTier ?? 'T1-Audited',
@@ -142,6 +204,7 @@ export async function loadUnifiedModelStatusMap(
 
     const legacy = ModelStatusSnapshotSchema.safeParse(item);
     if (legacy.success) {
+      considerTimestamp(legacy.data.lastProbedAt);
       result.set(legacy.data.modelId, {
         modelId: legacy.data.modelId,
         proofTier: legacy.data.proofTier,
@@ -153,7 +216,32 @@ export async function loadUnifiedModelStatusMap(
     }
   }
 
-  return result;
+  const snapshot: UnifiedModelStatusSnapshot = {
+    entries: result,
+    updatedAtMs,
+    newestEntryTimestampMs,
+  };
+
+  // Never negative-cache empty/absent KV snapshots
+  if (result.size > 0) {
+    modelStatusIsolateCache.set(cacheScope, { snapshot, cachedAtMs: nowMs });
+  } else {
+    modelStatusIsolateCache.delete(cacheScope);
+  }
+
+  return snapshot;
+}
+
+/**
+ * Loads `models:status:latest` from `GATEWAY_KV` supporting BOTH V3.0 `ModelStatusRecord`
+ * and legacy V1/V2 `ModelStatusSnapshot` entries seamlessly (cached 15s per isolate).
+ */
+export async function loadUnifiedModelStatusMap(
+  env: GatewayBindings,
+  nowMs = Date.now(),
+): Promise<Map<string, NormalizedModelStatusEntry>> {
+  const snapshot = await loadUnifiedModelStatusSnapshot(env, nowMs);
+  return snapshot.entries;
 }
 
 /**
@@ -199,9 +287,69 @@ function cooldownKey(provider: string, keyLabel: string): string {
   return `${provider}:${keyLabel}`;
 }
 
-function scoreModelForSemanticAlias(model: WiresealModel, alias: SemanticAlias): number {
+function computeLiveLatencyBonus(
+  aliasId: string,
+  status: NormalizedModelStatusEntry | undefined,
+): number {
+  const passive = status?.v3Record?.passive;
+  if (!passive || passive.observedCalls24h < 3) {
+    return 0;
+  }
+  if (aliasId !== 'wireseal/fast' && aliasId !== 'wireseal/auto') {
+    return 0;
+  }
+
+  let delta = 0;
+  const successRate = Math.min(1, Math.max(0, passive.successCount24h / passive.observedCalls24h));
+  const modelMatchRate =
+    passive.modelMatchPct !== null ? Math.min(1, Math.max(0, passive.modelMatchPct / 100)) : 1;
+
+  if (aliasId === 'wireseal/fast') {
+    if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
+      if (passive.p50TtftMs <= 300) delta += 18;
+      else if (passive.p50TtftMs <= 600) delta += 12;
+      else if (passive.p50TtftMs <= 1200) delta += 5;
+      else if (passive.p50TtftMs >= 3000) delta -= 18;
+      else if (passive.p50TtftMs >= 2000) delta -= 10;
+    }
+    if (passive.p50TokPerSec !== null && Number.isFinite(passive.p50TokPerSec)) {
+      delta += Math.min(15, passive.p50TokPerSec / 30);
+    }
+    if (successRate < 0.9) {
+      delta -= (1 - successRate) * 40;
+    }
+    if (modelMatchRate < 0.95) {
+      delta -= (1 - modelMatchRate) * 30;
+    }
+  } else if (aliasId === 'wireseal/auto') {
+    if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
+      if (passive.p50TtftMs <= 400) delta += 6;
+      else if (passive.p50TtftMs <= 800) delta += 3;
+      else if (passive.p50TtftMs >= 3500) delta -= 8;
+      else if (passive.p50TtftMs >= 2000) delta -= 4;
+    }
+    if (passive.p50TokPerSec !== null && Number.isFinite(passive.p50TokPerSec)) {
+      delta += Math.min(5, passive.p50TokPerSec / 60);
+    }
+    if (successRate < 0.9) {
+      delta -= (1 - successRate) * 25;
+    }
+    if (modelMatchRate < 0.95) {
+      delta -= (1 - modelMatchRate) * 25;
+    }
+  }
+
+  return delta;
+}
+
+function scoreModelForSemanticAlias(
+  model: WiresealModel,
+  alias: SemanticAlias,
+  status?: NormalizedModelStatusEntry,
+): number {
   const isTarget = model.id === alias.targetModelId;
   const flagshipBonus = model.isFlagship ? 3 : 0;
+  const liveBonus = computeLiveLatencyBonus(alias.id, status);
 
   switch (alias.id) {
     case 'wireseal/coding':
@@ -230,7 +378,8 @@ function scoreModelForSemanticAlias(model: WiresealModel, alias: SemanticAlias):
         (model.category === 'fast' ? 10 : 0) +
         model.scores.speed +
         Math.min(25, model.typicalTokPerSec / 20) +
-        (isTarget ? 5 : 0)
+        (isTarget ? 5 : 0) +
+        liveBonus
       );
     case 'wireseal/flagship':
       return (
@@ -245,7 +394,8 @@ function scoreModelForSemanticAlias(model: WiresealModel, alias: SemanticAlias):
         model.scores.reasoning * 0.45 +
         model.scores.coding * 0.45 +
         model.scores.speed * 0.1 +
-        (isTarget ? 4 : 0)
+        (isTarget ? 4 : 0) +
+        liveBonus
       );
   }
 }
@@ -374,13 +524,18 @@ export interface RoutePlan {
   readonly allowFallback: boolean;
   readonly zdrOnly: boolean;
   readonly candidates: readonly RouteCandidate[];
+  /** Populated when `quotaInput` is supplied to `planRouteExecution` (coalesced 1-RPC acquire+cooldowns). */
+  readonly quotaLease?: Extract<AcquireQuotaResult, { readonly allowed: true }>;
 }
 
 /**
  * OmniRoute-in-the-Cloud Route Planner:
- * - Loads ALL user provider credentials across all 7 providers including multi-key labels (`keyLabel`).
+ * - Loads ALL user provider credentials across all 7 providers including multi-key labels (`keyLabel`),
+ *   skipping Postgres/KV vault lookup completely when stateless `X-Provider-Key` already satisfies a pinned model.
+ * - Coalesces `acquireQuotaWithCooldowns` into the single pre-upstream `Promise.all` (2 -> 1 DO RPC).
  * - Semantic aliases (`wireseal/auto`, `wireseal/flagship`, `wireseal/coding`, `wireseal/reasoning`,
- *   `wireseal/vision`, `wireseal/fast`): dynamically rank ALL user-connected matching models while
+ *   `wireseal/vision`, `wireseal/fast`): dynamically rank ALL user-connected matching models (incorporating
+ *   live observed `p50TtftMs`, `p50TokPerSec`, and 24h success rate when `observedCalls24h >= 3`!) while
  *   filtering out offline models, quarantined routes, active DO 429 cooldowns, and non-ZDR routes.
  * - Pinned model IDs: maintain strict Zero-Silent-Swap (same-model cross-provider & multi-key rotation
  *   only; sibling fallback models ONLY when caller explicitly passes `X-Wireseal-Allow-Fallback: true`).
@@ -392,6 +547,8 @@ export async function planRouteExecution(options: {
   readonly principal: AuthenticatedPrincipal;
   readonly env: GatewayBindings;
   readonly nowMs?: number;
+  readonly quotaInput?: Omit<AcquireQuotaInput, 'modelId'> & { readonly modelId?: string };
+  readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;
 }): Promise<RoutePlan> {
@@ -419,27 +576,79 @@ export async function planRouteExecution(options: {
     inferProviderFromKeyPrefix(options.principal.statelessProviderKey) ??
     sortedPrimaryRoutes[0]?.provider;
 
-  const [statusMap, cachedCatalog, userCreds, activeCooldowns] = await Promise.all([
-    loadUnifiedModelStatusMap(options.env),
+  // Skip Postgres/KV credential vault fetch entirely when stateless X-Provider-Key already satisfies a pinned model!
+  const skipVaultLookup =
+    !alias &&
+    !options.allowFallback &&
+    Boolean(options.principal.statelessProviderKey) &&
+    Boolean(defaultStatelessProvider) &&
+    resolved.model.routes.some(
+      (r) => r.provider === defaultStatelessProvider && (!zdrOnly || r.privacyPolicy === 'zdr'),
+    );
+
+  const [statusMap, cachedCatalog, userCreds, doResult] = await Promise.all([
+    loadUnifiedModelStatusMap(options.env, nowMs),
     readCachedCatalogSyncV2(options.env, nowMs),
     resolveAllUserProviderCredentials({
       principal: options.principal,
       env: options.env,
       nowMs,
       defaultStatelessProvider,
+      skipVaultLookup,
+      onBackgroundWrite: options.onBackgroundWrite,
       runtimeResolver: options.resolveProviderCredential,
       runtimeListResolver: options.resolveUserCredentials,
     }),
-    getActiveProviderCooldowns(options.env, {
-      userId: options.principal.userId,
-      nowMs,
-    }),
+    options.quotaInput
+      ? acquireQuotaWithCooldowns(options.env, {
+          ...options.quotaInput,
+          modelId: options.quotaInput.modelId ?? resolved.model.id,
+        }).then((res) => ({ kind: 'coalesced' as const, res }))
+      : getActiveProviderCooldowns(options.env, {
+          userId: options.principal.userId,
+          nowMs,
+        }).then((activeCooldowns) => ({ kind: 'cooldowns-only' as const, activeCooldowns })),
   ]);
+
+  let acquiredLease: Extract<AcquireQuotaResult, { readonly allowed: true }> | undefined;
+  let activeCooldowns: readonly CooldownRecord[];
+  if (doResult.kind === 'coalesced') {
+    if (!doResult.res.lease.allowed) {
+      throw new RouteResolutionError({
+        status: 429,
+        code: doResult.res.lease.reason,
+        message: `Quota exceeded (${doResult.res.lease.reason}). Retry after ${doResult.res.lease.retryAfterSeconds}s.`,
+        retryAfterSeconds: doResult.res.lease.retryAfterSeconds,
+      });
+    }
+    acquiredLease = doResult.res.lease;
+    activeCooldowns = doResult.res.activeCooldowns;
+  } else {
+    activeCooldowns = doResult.activeCooldowns;
+  }
+
+  const releaseAcquiredLeaseOnAbort = (): void => {
+    if (!acquiredLease) return;
+    const rel = releaseQuotaLease(options.env, {
+      userId: options.principal.userId,
+      leaseId: acquiredLease.leaseId,
+      actualTokens: 0,
+      nowMs,
+    }).catch(() => {
+      // non-fatal cleanup
+    });
+    if (options.onBackgroundWrite) {
+      options.onBackgroundWrite(rel);
+    } else {
+      void rel;
+    }
+  };
 
   const cooldownMap = new Map<string, CooldownRecord>(
     activeCooldowns.map((cd) => [cooldownKey(cd.provider, cd.keyLabel), cd]),
   );
 
+  try {
   // === Branch A: Semantic Alias (OmniRoute-in-the-Cloud Dynamic Auto-Router) ===
   if (alias) {
     const eligibleModels = ALL_MODELS.filter((model) => {
@@ -449,7 +658,8 @@ export async function planRouteExecution(options: {
       return true;
     }).sort((a, b) => {
       const scoreDiff =
-        scoreModelForSemanticAlias(b, alias) - scoreModelForSemanticAlias(a, alias);
+        scoreModelForSemanticAlias(b, alias, statusMap.get(b.id)) -
+        scoreModelForSemanticAlias(a, alias, statusMap.get(a.id));
       if (scoreDiff !== 0) return scoreDiff;
       return a.popularityRank - b.popularityRank;
     });
@@ -527,6 +737,7 @@ export async function planRouteExecution(options: {
       allowFallback: true,
       zdrOnly,
       candidates: allCandidates,
+      ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
     };
   }
 
@@ -644,7 +855,12 @@ export async function planRouteExecution(options: {
     allowFallback: options.allowFallback,
     zdrOnly,
     candidates: allCandidates,
+    ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
   };
+  } catch (err) {
+    releaseAcquiredLeaseOnAbort();
+    throw err;
+  }
 }
 
 /**
@@ -663,8 +879,10 @@ export async function executeRoutedInference(options: {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
   readonly userId?: string;
+  readonly ttfbTimeoutMs?: number;
+  readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
 }): Promise<RoutedExecutionResult> {
-  const { plan, request, env, fetchImpl, nowMs, userId } = options;
+  const { plan, request, env, fetchImpl, nowMs, userId, ttfbTimeoutMs, onBackgroundWrite } = options;
   let lastError: UpstreamHttpError | null = null;
   const attemptedProviders: string[] = [];
   const attemptedErrors: Array<{
@@ -693,6 +911,11 @@ export async function executeRoutedInference(options: {
     }
 
     try {
+      const candidateTtfbTimeoutMs =
+        ttfbTimeoutMs ??
+        (candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
+          ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
+          : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
       const upstream = await dispatchToUpstream({
         route: candidate.route,
         servedModelId: candidate.model.id,
@@ -702,6 +925,7 @@ export async function executeRoutedInference(options: {
         },
         env,
         apiKey: candidate.apiKey,
+        ttfbTimeoutMs: candidateTtfbTimeoutMs,
         fetchImpl,
         nowMs,
       });
@@ -728,18 +952,23 @@ export async function executeRoutedInference(options: {
         message: err.message,
       });
 
-      // Record short-TTL (30s–90s) cooldown in per-user DO for 429/502/503
+      // Record short-TTL (30s–90s) cooldown in per-user DO non-blockingly via waitUntil so failover is instant!
       if (RETRYABLE_UPSTREAM_STATUSES.has(err.status) && userId) {
-        await setProviderCooldown(env, {
+        const cooldownPromise = setProviderCooldown(env, {
           userId,
           provider: candidate.route.provider,
           keyLabel: candidate.keyLabel,
           durationSeconds: err.retryAfterSeconds ?? undefined,
-          reason: `upstream_${err.status}`,
+          reason: err.code === 'upstream_ttfb_timeout' ? 'upstream_timeout' : `upstream_${err.status}`,
           nowMs,
         }).catch(() => {
           // Non-fatal DO cooldown write error
         });
+        if (onBackgroundWrite) {
+          onBackgroundWrite(cooldownPromise);
+        } else {
+          void cooldownPromise;
+        }
       }
 
       // On 4xx client errors (other than 429), do not mask caller/key errors with failover/fallback

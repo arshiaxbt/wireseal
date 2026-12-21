@@ -19,6 +19,7 @@ export interface DispatchUpstreamOptions {
   readonly env: GatewayBindings;
   /** Strictly user-owned OAuth PKCE or BYOK credential (NEVER an operator env secret). */
   readonly apiKey?: string;
+  readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
 }
@@ -26,7 +27,7 @@ export interface DispatchUpstreamOptions {
 export async function dispatchToUpstream(
   options: DispatchUpstreamOptions,
 ): Promise<UpstreamInvocationResult> {
-  const { route, servedModelId, request, env, apiKey, fetchImpl, nowMs } = options;
+  const { route, servedModelId, request, env, apiKey, ttfbTimeoutMs, fetchImpl, nowMs } = options;
 
   const userKey = apiKey?.trim();
   if (!userKey) {
@@ -46,6 +47,7 @@ export async function dispatchToUpstream(
         request,
         apiKey: userKey,
         baseUrlOverride: env.GOOGLE_GEMINI_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });
@@ -60,6 +62,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.OPENROUTER_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });
@@ -74,6 +77,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.POLLINATIONS_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });
@@ -88,6 +92,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.NVIDIA_NIM_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });
@@ -102,6 +107,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.GROQ_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });
@@ -116,6 +122,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.KILO_GATEWAY_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });
@@ -130,6 +137,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.SAMBANOVA_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
       });

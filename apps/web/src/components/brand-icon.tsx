@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { WiresealModel } from '@wireseal/shared';
+import type { WiresealModel } from '@wireseal/shared/models';
 import { cn } from '@/lib/utils';
 
 export type BrandKey =

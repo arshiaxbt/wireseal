@@ -8,7 +8,13 @@ import {
   type VerificationState,
 } from '@wireseal/shared';
 import { Hono } from 'hono';
-import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+import {
+  cloneMutableResponse,
+  getEdgeCache,
+  resolveReceiptStore,
+  safeWaitUntil,
+  type AppEnv,
+} from '../env.js';
 import { authenticateRequest, verifyInternalSecretHeader } from '../lib/auth.js';
 import {
   fetchLiveMultiProviderCatalogSync,
@@ -16,9 +22,26 @@ import {
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
 import { getUserDailyTelemetry } from '../lib/quota-do.js';
-import { loadUnifiedModelStatusMap } from '../lib/router.js';
+import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+export const MODELS_STATUS_MAX_AGE_MS = 30 * 60 * 1000; // 30 minutes
+export const STATUS_ISOLATE_CACHE_TTL_MS = 15_000; // 15 seconds
+const STATUS_CACHE_CONTROL = 'public, max-age=15, s-maxage=30, stale-while-revalidate=60';
+const INCIDENTS_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
+
+interface IsolateJsonCacheEntry {
+  readonly body: string;
+  readonly cachedAtMs: number;
+}
+
+const statusIsolateCache = new Map<string, IsolateJsonCacheEntry>();
+const incidentsIsolateCache = new Map<string, IsolateJsonCacheEntry>();
+
+export function resetStatusRouteCacheForTests(): void {
+  statusIsolateCache.clear();
+  incidentsIsolateCache.clear();
+}
 
 async function fetchQuarantineIncidentsFromPostgres(
   env: AppEnv['Bindings'],
@@ -59,17 +82,55 @@ export const statusRoute = new Hono<AppEnv>()
   .get('/v1/status', async (c) => {
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
+
+    const edgeCache = getEdgeCache();
+    const cacheKey = new Request(c.req.url, { method: 'GET' });
+    if (edgeCache) {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        return cloneMutableResponse(cached);
+      }
+    }
+
+    const isolateKey = c.env.WIRESEAL_ORIGIN?.trim() || 'default';
+    const isolateHit = statusIsolateCache.get(isolateKey);
+    if (
+      isolateHit &&
+      nowMs >= isolateHit.cachedAtMs &&
+      nowMs - isolateHit.cachedAtMs < STATUS_ISOLATE_CACHE_TTL_MS
+    ) {
+      const hitRes = new Response(isolateHit.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': STATUS_CACHE_CONTROL,
+        },
+      });
+      if (edgeCache) {
+        safeWaitUntil(c, edgeCache.put(cacheKey, hitRes.clone()));
+      }
+      return hitRes;
+    }
+
     const generatedAt = new Date(nowMs).toISOString();
     const since24hIso = new Date(nowMs - TWENTY_FOUR_HOURS_MS).toISOString();
     const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
-    const statusMap = await loadUnifiedModelStatusMap(c.env);
+    const snapshot = await loadUnifiedModelStatusSnapshot(c.env, nowMs);
+    const statusMap = snapshot.entries;
     const hasV3Snapshot = Array.from(statusMap.values()).some((entry) => Boolean(entry.v3Record));
+    const effectiveUpdatedAtMs = snapshot.updatedAtMs ?? snapshot.newestEntryTimestampMs;
+    const hasFreshV3Snapshot =
+      hasV3Snapshot &&
+      effectiveUpdatedAtMs !== null &&
+      nowMs - effectiveUpdatedAtMs <= MODELS_STATUS_MAX_AGE_MS;
 
-    let source: 'kv-snapshot' | 'live-fallback' = hasV3Snapshot ? 'kv-snapshot' : 'live-fallback';
+    let source: 'kv-snapshot' | 'live-fallback' = hasFreshV3Snapshot
+      ? 'kv-snapshot'
+      : 'live-fallback';
     const records: ModelStatusRecord[] = [];
 
-    if (hasV3Snapshot) {
+    if (hasFreshV3Snapshot) {
       for (const model of ALL_MODELS) {
         const entry = statusMap.get(model.id);
         if (entry?.v3Record) {
@@ -155,37 +216,75 @@ export const statusRoute = new Hono<AppEnv>()
       totalToolBlocks24h += rec.passive.toolBlockCount24h;
     }
 
-    return new Response(
-      JSON.stringify({
-        object: 'status_list',
-        generated_at: generatedAt,
-        source,
-        summary: {
-          total_models: records.length,
-          live_models: liveModels,
-          offline_models: offlineModels,
-          traffic_observed_models: trafficObservedModels,
-          challenge_verified_models: challengeVerifiedModels,
-          total_observed_calls_24h: totalObservedCalls24h,
-          total_silent_swaps_24h: totalSilentSwaps24h,
-          total_tool_blocks_24h: totalToolBlocks24h,
-        },
-        models: modelsById,
-        data: records,
-      }),
-      {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=60',
-        },
+    const responseBody = JSON.stringify({
+      object: 'status_list',
+      generated_at: generatedAt,
+      source,
+      summary: {
+        total_models: records.length,
+        live_models: liveModels,
+        offline_models: offlineModels,
+        traffic_observed_models: trafficObservedModels,
+        challenge_verified_models: challengeVerifiedModels,
+        total_observed_calls_24h: totalObservedCalls24h,
+        total_silent_swaps_24h: totalSilentSwaps24h,
+        total_tool_blocks_24h: totalToolBlocks24h,
       },
-    );
+      models: modelsById,
+      data: records,
+    });
+
+    statusIsolateCache.set(isolateKey, { body: responseBody, cachedAtMs: nowMs });
+
+    const response = new Response(responseBody, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': STATUS_CACHE_CONTROL,
+      },
+    });
+
+    if (edgeCache) {
+      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+    }
+
+    return response;
   })
   .get('/v1/incidents', async (c) => {
     const runtime = c.get('runtime');
+    const nowMs = runtime.now();
     const rawLimit = Number.parseInt(c.req.query('limit') ?? '50', 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 50;
+
+    const edgeCache = getEdgeCache();
+    const cacheKey = new Request(c.req.url, { method: 'GET' });
+    if (edgeCache) {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        return cloneMutableResponse(cached);
+      }
+    }
+
+    const isolateKey = `${c.env.WIRESEAL_ORIGIN?.trim() || 'default'}:${limit}`;
+    const isolateHit = incidentsIsolateCache.get(isolateKey);
+    if (
+      isolateHit &&
+      nowMs >= isolateHit.cachedAtMs &&
+      nowMs - isolateHit.cachedAtMs < STATUS_ISOLATE_CACHE_TTL_MS
+    ) {
+      const hitRes = new Response(isolateHit.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': INCIDENTS_CACHE_CONTROL,
+        },
+      });
+      if (edgeCache) {
+        safeWaitUntil(c, edgeCache.put(cacheKey, hitRes.clone()));
+      }
+      return hitRes;
+    }
+
     const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
     const [receiptIncidents, quarantineIncidents] = await Promise.all([
@@ -206,21 +305,28 @@ export const statusRoute = new Hono<AppEnv>()
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
       .slice(0, limit);
 
-    return new Response(
-      JSON.stringify({
-        object: 'list',
-        generated_at: new Date(runtime.now()).toISOString(),
-        count: sorted.length,
-        data: sorted,
-      }),
-      {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=15, s-maxage=30',
-        },
+    const responseBody = JSON.stringify({
+      object: 'list',
+      generated_at: new Date(nowMs).toISOString(),
+      count: sorted.length,
+      data: sorted,
+    });
+
+    incidentsIsolateCache.set(isolateKey, { body: responseBody, cachedAtMs: nowMs });
+
+    const response = new Response(responseBody, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': INCIDENTS_CACHE_CONTROL,
       },
-    );
+    });
+
+    if (edgeCache) {
+      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+    }
+
+    return response;
   })
   .get('/v1/account/telemetry', async (c) => {
     const runtime = c.get('runtime');

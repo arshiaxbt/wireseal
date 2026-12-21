@@ -21,7 +21,12 @@ export async function GET(
     );
   }
 
+  const isCompacted = typeof receipt.merkleIndex === 'number';
   return NextResponse.json(receipt, {
-    headers: { 'Cache-Control': 'public, s-maxage=300' },
+    headers: {
+      'Cache-Control': isCompacted
+        ? 'public, max-age=3600, s-maxage=86400, immutable'
+        : 'no-store',
+    },
   });
 }

@@ -24,8 +24,15 @@ import {
 import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.js';
 
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+export const KV_MODELS_STATUS_TTL_SECONDS = 1800; // 30 minutes
 export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
+
+const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
+const POLLINATIONS_MODELS_API_URL = 'https://gen.pollinations.ai/v1/models';
+const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
+const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
+const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 4000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STALENESS_CAP_MINUTES = 60;
@@ -172,6 +179,175 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
   return { providers, modelLiveOverrides, quantizations };
 }
 
+function isZeroPrice(value: unknown): boolean {
+  if (value === 0) return true;
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed === '0') return true;
+  const numeric = Number(trimmed);
+  return Number.isFinite(numeric) && numeric === 0;
+}
+
+function hasPositiveNonZeroPrice(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
+  if (typeof value === 'string') {
+    const numeric = Number(value.trim());
+    return Number.isFinite(numeric) && numeric > 0;
+  }
+  return false;
+}
+
+function extractFreePricingModelIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const data = (payload as { data?: unknown }).data;
+  if (!Array.isArray(data)) return [];
+  const ids: string[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as {
+      id?: unknown;
+      pricing?: { prompt?: unknown; completion?: unknown; request?: unknown };
+      architecture?: { output_modalities?: unknown };
+    };
+    if (typeof record.id !== 'string') continue;
+    const id = record.id.trim();
+    if (!id || id.toLowerCase().includes('lyria')) continue;
+    if (hasPositiveNonZeroPrice(record.pricing?.request)) continue;
+    if (!isZeroPrice(record.pricing?.prompt) || !isZeroPrice(record.pricing?.completion)) continue;
+    const outMods = record.architecture?.output_modalities;
+    if (Array.isArray(outMods) && outMods.length > 0) {
+      const hasTextOut = outMods.some(
+        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
+      );
+      if (!hasTextOut) continue;
+    }
+    ids.push(id);
+  }
+  return ids;
+}
+
+function extractPollinationsModelIds(payload: unknown): string[] {
+  const items = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
+      ? (payload as { data: unknown[] }).data
+      : null;
+  if (!items) return [];
+  const ids: string[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as {
+      id?: unknown;
+      name?: unknown;
+      community?: unknown;
+      paid_only?: unknown;
+      category?: unknown;
+      output_modalities?: unknown;
+    };
+    if (record.community !== false || record.paid_only !== false) continue;
+    if (typeof record.category === 'string' && record.category.trim().toLowerCase() !== 'text') {
+      continue;
+    }
+    if (Array.isArray(record.output_modalities) && record.output_modalities.length > 0) {
+      const hasTextOut = record.output_modalities.some(
+        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
+      );
+      if (!hasTextOut) continue;
+    }
+    const rawId =
+      typeof record.id === 'string' && record.id.trim().length > 0
+        ? record.id.trim()
+        : typeof record.name === 'string' && record.name.trim().length > 0
+          ? record.name.trim()
+          : null;
+    if (rawId) ids.push(rawId);
+  }
+  return ids;
+}
+
+function extractNvidiaNimModelIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const data = (payload as { data?: unknown }).data;
+  if (!Array.isArray(data)) return [];
+  const ids: string[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const id = (item as { id?: unknown }).id;
+    if (typeof id === 'string' && id.trim().length > 0) {
+      ids.push(id.trim());
+    }
+  }
+  return ids;
+}
+
+/**
+ * Lightweight zero-token fallback catalog fetch (`GET /models` only — 0 AI tokens spent!)
+ * executed ONLY when `catalog:live:v2` is absent during compaction so offline models are
+ * never blindly marked online.
+ */
+async function fetchLightweightLiveCatalogFallback(
+  env: VerifierEnv,
+  fetchFn: FetchLike,
+): Promise<ParsedCatalogLiveV2> {
+  const providers = new Map<UpstreamProviderId, ParsedProviderCatalogEntry>();
+  const modelLiveOverrides = new Map<string, boolean>();
+  const quantizations = new Map<string, QuantizationSummary>();
+
+  const targets: ReadonlyArray<{
+    readonly provider: UpstreamProviderId;
+    readonly url: string;
+    readonly extract: (payload: unknown) => string[];
+  }> = [
+    {
+      provider: 'openrouter',
+      url: env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL,
+      extract: extractFreePricingModelIds,
+    },
+    {
+      provider: 'pollinations-byop',
+      url: env.POLLINATIONS_MODELS_URL?.trim() || POLLINATIONS_MODELS_API_URL,
+      extract: extractPollinationsModelIds,
+    },
+    {
+      provider: 'nvidia-nim',
+      url: env.NVIDIA_NIM_MODELS_URL?.trim() || NVIDIA_NIM_MODELS_API_URL,
+      extract: extractNvidiaNimModelIds,
+    },
+    {
+      provider: 'kilo-gateway',
+      url: env.KILO_GATEWAY_MODELS_URL?.trim() || KILO_GATEWAY_MODELS_API_URL,
+      extract: extractFreePricingModelIds,
+    },
+  ];
+
+  await Promise.all(
+    targets.map(async (target) => {
+      try {
+        const res = await fetchFn(target.url, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(LIGHTWEIGHT_CATALOG_TIMEOUT_MS),
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as unknown;
+        const ids = target.extract(json);
+        if (ids.length > 0) {
+          providers.set(target.provider, {
+            ids: new Set(ids),
+            liveChecked: true,
+          });
+        }
+      } catch {
+        // Non-fatal network/timeout fallback per provider
+      }
+    }),
+  );
+
+  return { providers, modelLiveOverrides, quantizations };
+}
+
 function resolveModelCatalogState(
   model: WiresealModel,
   catalog: ParsedCatalogLiveV2,
@@ -298,9 +474,16 @@ async function queryLatestReceiptsByModelFromD1(
     const res = await env.RECEIPTS_D1
       .prepare(
         `SELECT model_served, receipt_id, issued_at
-         FROM receipts
-         WHERE issued_at >= ? AND expires_at > ?
-         ORDER BY issued_at DESC`,
+         FROM (
+           SELECT
+             model_served,
+             receipt_id,
+             issued_at,
+             ROW_NUMBER() OVER (PARTITION BY model_served ORDER BY issued_at DESC, created_at DESC) AS rn
+           FROM receipts
+           WHERE issued_at >= ? AND expires_at > ?
+         )
+         WHERE rn = 1`,
       )
       .bind(sinceIso, nowIso)
       .all<{ readonly model_served: string; readonly receipt_id: string; readonly issued_at: string }>();
@@ -448,8 +631,23 @@ export async function runBatchCompaction(
     }
   }
 
-  // 5. Build honest Record<string, ModelStatusRecord> across all 26 curated models
-  const catalog = parseCatalogLiveV2(rawCatalogJson);
+  // 5. Build honest Record<string, ModelStatusRecord> across all 26 curated models.
+  //    If `catalog:live:v2` is absent on compaction, perform a lightweight 0-token GET /models fetch
+  //    instead of blindly marking offline models online!
+  let catalog = parseCatalogLiveV2(rawCatalogJson);
+  const catalogIsEmpty =
+    catalog.providers.size === 0 && catalog.modelLiveOverrides.size === 0;
+  if (catalogIsEmpty) {
+    const fallbackFetch: FetchLike | undefined =
+      options.fetchFn ??
+      ((options.env.ENVIRONMENT ?? '').trim().toLowerCase() !== 'test'
+        ? (input, init) => globalThis.fetch(input, init)
+        : undefined);
+    if (fallbackFetch) {
+      catalog = await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch);
+    }
+  }
+
   const records: Record<string, ModelStatusRecord> = {};
   const stateCounts: Record<VerificationState, number> = {
     'catalog-live': 0,
@@ -459,6 +657,27 @@ export async function runBatchCompaction(
   };
 
   const challengeCutoffMs = nowMs - DAY_MS;
+
+  // Batch-load all candidate persisted challenge receipts in ONE query instead of up to 26 sequential getReceipt calls!
+  const candidateChallengeIds: string[] = [];
+  for (const model of ALL_MODELS) {
+    const existing = existingRecords[model.id];
+    if (
+      existing &&
+      existing.verificationState === 'challenge-verified' &&
+      existing.latestReceiptId &&
+      existing.latestReceiptAt
+    ) {
+      const challengeMs = Date.parse(existing.latestReceiptAt);
+      if (Number.isFinite(challengeMs) && challengeMs >= challengeCutoffMs) {
+        candidateChallengeIds.push(existing.latestReceiptId);
+      }
+    }
+  }
+  const challengeReceiptsById =
+    candidateChallengeIds.length > 0
+      ? await store.getReceiptsByIds(candidateChallengeIds)
+      : new Map();
 
   for (const model of ALL_MODELS) {
     const { liveAvailable, activeProvider, quantization } = resolveModelCatalogState(model, catalog);
@@ -481,7 +700,7 @@ export async function runBatchCompaction(
     ) {
       const challengeMs = Date.parse(existing.latestReceiptAt);
       if (Number.isFinite(challengeMs) && challengeMs >= challengeCutoffMs) {
-        const persistedChallenge = await store.getReceipt(existing.latestReceiptId);
+        const persistedChallenge = challengeReceiptsById.get(existing.latestReceiptId);
         if (persistedChallenge) {
           validChallengeRecord = {
             receiptId: persistedChallenge.receiptId,
@@ -598,10 +817,18 @@ export async function runBatchCompaction(
     stateCounts[verificationState]++;
   }
 
-  // 6. Write ONE consolidated KV key `models:status:latest` (96 writes/day << 1,000 KV Free cap!)
+  // 6. Write ONE consolidated KV key `models:status:latest` with root `updatedAt` ISO timestamp
+  //    and 30m `expirationTtl: 1800` so Gateway `/v1/status` never serves frozen snapshots!
   let kvWrites = 0;
   if (options.env.GATEWAY_KV) {
-    await options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(records));
+    const payload = {
+      updatedAt: startedAt,
+      ...records,
+    };
+    await options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(payload), {
+      expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
+      metadata: { updatedAt: startedAt },
+    });
     kvWrites = 1;
   }
 

@@ -1664,3 +1664,65 @@ export function estimateListPriceSavingsUsd(
   const usd = (safePrompt * price.input + safeCompletion * price.output) / 1_000_000;
   return Number(usd.toFixed(6));
 }
+
+export interface ReceiptModelMatchInput {
+  readonly modelRequested: string;
+  readonly modelServed: string;
+  readonly silentSwapDetected?: boolean;
+  readonly failoverCount?: number;
+}
+
+export interface ReceiptModelMatchResult {
+  readonly ok: boolean;
+  readonly reason?: string;
+}
+
+const CLAUDE_HAIKU_MODEL_REGEX = /^claude-[a-z0-9._-]*haiku[a-z0-9._-]*$/i;
+
+/**
+ * Validates that a signed receipt's `modelServed` legitimately satisfies `modelRequested`:
+ * 1. Any receipt flagged with `silentSwapDetected === true` fails immediately.
+ * 2. Dynamic routing (semantic aliases like `wireseal/auto` or `wireseal/coding`,
+ *    Claude-Haiku auto-mapped calls, or explicit failover with `failoverCount > 0`)
+ *    accepts any known canonical model from the Wireseal catalog.
+ * 3. Pinned canonical model requests with 0 failovers must match `resolveModelOrAlias` strictly.
+ */
+export function isValidReceiptModelMatch(
+  receipt: ReceiptModelMatchInput,
+): ReceiptModelMatchResult {
+  if (receipt.silentSwapDetected === true) {
+    return { ok: false, reason: 'Upstream silent model swap detected.' };
+  }
+
+  const requested = receipt.modelRequested.trim();
+  const served = receipt.modelServed.trim();
+  if (!requested || !served) {
+    return { ok: false, reason: 'Missing requested or served model identifier.' };
+  }
+
+  const isDynamicRouting =
+    Boolean(getAliasById(requested)) ||
+    CLAUDE_HAIKU_MODEL_REGEX.test(requested) ||
+    (typeof receipt.failoverCount === 'number' && receipt.failoverCount > 0);
+
+  if (isDynamicRouting) {
+    if (getModelById(served) !== undefined) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      reason: `Model mismatch: requested ${requested}, served unknown model ${served}.`,
+    };
+  }
+
+  const resolved = resolveModelOrAlias(requested);
+  const expectedServed = resolved ? resolved.resolvedModelId : requested;
+  if (served === expectedServed) {
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    reason: `Model mismatch: requested ${requested}, served ${served}.`,
+  };
+}

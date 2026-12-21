@@ -27,6 +27,7 @@ interface SealedPkceCookiePayload {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnModel: string | null;
+  readonly zdrOnly?: boolean;
   readonly exp: number;
 }
 
@@ -138,6 +139,7 @@ export async function sealPkceStateCookie(input: {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnModel?: string | null;
+  readonly zdrOnly?: boolean;
 }): Promise<string | null> {
   const masterKey = await getVaultMasterKey(input.isDemo);
   if (!masterKey) return null;
@@ -149,6 +151,7 @@ export async function sealPkceStateCookie(input: {
     state: input.state,
     codeVerifier: input.codeVerifier,
     returnModel: sanitizeReturnModel(input.returnModel),
+    ...(input.zdrOnly ? { zdrOnly: true } : {}),
     exp: Date.now() + PKCE_COOKIE_TTL_MS,
   };
 
@@ -167,6 +170,7 @@ export type VerifyPkceCookieResult =
       readonly codeVerifier: string;
       readonly cookieUserId: string | null;
       readonly returnModel: string | null;
+      readonly zdrOnly: boolean;
     }
   | {
       readonly ok: false;
@@ -262,6 +266,7 @@ export async function verifyPkceStateCookie(input: {
       returnModel: sanitizeReturnModel(
         typeof parsed.returnModel === 'string' ? parsed.returnModel : null,
       ),
+      zdrOnly: Boolean(parsed.zdrOnly),
     };
   } catch {
     return { ok: false, reason: 'state_mismatch' };

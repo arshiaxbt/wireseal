@@ -15,7 +15,8 @@ import {
   type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import { getTableName } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { getTableConfig } from 'drizzle-orm/pg-core';
+import { describe, expect, it, vi } from 'vitest';
 import {
   apikey,
   createReceiptStore,
@@ -48,7 +49,7 @@ const D1_SCHEMA_SQL = readFileSync(
  * Executes the real src/d1-receipt-schema.sql in Node 24's built-in SQLite engine
  * behind the exact D1DatabaseLike structural interface.
  */
-function createSqliteBackedD1(): D1DatabaseLike {
+function createSqliteBackedD1(): D1DatabaseLike & Required<Pick<D1DatabaseLike, 'batch'>> {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(D1_SCHEMA_SQL);
 
@@ -425,6 +426,225 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     const limited = await store.listIncidents(1);
     expect(limited).toHaveLength(1);
   });
+
+  it('batch-loads receipts via getReceiptsByIds, batch-appends log entries, and batch-writes C2SP tiles', async () => {
+    const store = create();
+    const [r1, r2, r3] = await Promise.all([
+      makeSignedReceipt({ modelServed: 'z-ai/glm-5.3:free' }),
+      makeSignedReceipt({ modelServed: 'openai/gpt-oss-120b' }),
+      makeSignedReceipt({ modelServed: 'google/gemma-4-31b-it:free' }),
+    ]);
+
+    await store.putReceipt(r1.receipt, 3600);
+    await store.putReceipt(r2.receipt, 3600);
+    // r3 is inserted with 1s TTL then expired via deleteExpiredReceipts
+    await store.putReceipt(r3.receipt, 1);
+    await store.deleteExpiredReceipts(new Date(Date.now() + 5_000).toISOString());
+
+    const emptyMap = await store.getReceiptsByIds([]);
+    expect(emptyMap.size).toBe(0);
+
+    const fetched = await store.getReceiptsByIds([
+      r1.receipt.receiptId,
+      r2.receipt.receiptId,
+      r1.receipt.receiptId, // duplicate ID
+      r3.receipt.receiptId, // deleted/expired
+      'rcpt_missing00000000000000000',
+    ]);
+    expect(fetched.size).toBe(2);
+    expect(fetched.get(r1.receipt.receiptId)).toEqual(r1.receipt);
+    expect(fetched.get(r2.receipt.receiptId)).toEqual(r2.receipt);
+    expect(fetched.has(r3.receipt.receiptId)).toBe(false);
+
+    // Seed 1 entry then batch-append 3 more entries
+    const seed = await store.appendLogEntry({
+      receiptId: 'rcpt_batch_seed_0000000000000',
+      leafHashHex: '0'.repeat(64),
+      payloadJson: '{"seed":true}',
+      createdAt: '2026-12-20T22:00:00.000Z',
+    });
+    expect(seed.merkleIndex).toBe(0);
+
+    const batchAppended = await store.appendLogEntriesBatch([
+      {
+        receiptId: 'rcpt_batch_item_0000000000001',
+        leafHashHex: '1'.repeat(64),
+        payloadJson: '{"i":1}',
+        createdAt: '2026-12-20T22:01:00.000Z',
+      },
+      {
+        receiptId: 'rcpt_batch_item_0000000000002',
+        leafHashHex: '2'.repeat(64),
+        payloadJson: '{"i":2}',
+        createdAt: '2026-12-20T22:02:00.000Z',
+      },
+      {
+        receiptId: 'rcpt_batch_item_0000000000003',
+        leafHashHex: '3'.repeat(64),
+        payloadJson: '{"i":3}',
+        createdAt: '2026-12-20T22:03:00.000Z',
+      },
+    ]);
+    expect(batchAppended.map((e) => [e.merkleIndex, e.receiptId])).toEqual([
+      [1, 'rcpt_batch_item_0000000000001'],
+      [2, 'rcpt_batch_item_0000000000002'],
+      [3, 'rcpt_batch_item_0000000000003'],
+    ]);
+    expect(await store.getTreeSize()).toBe(4);
+    expect(await store.getLogEntry(2)).toEqual(batchAppended[1]);
+
+    // Reject duplicate receiptId within batch or already present in log
+    await expect(
+      store.appendLogEntriesBatch([
+        {
+          receiptId: 'rcpt_batch_item_0000000000001',
+          leafHashHex: '4'.repeat(64),
+          payloadJson: '{}',
+          createdAt: '2026-12-20T22:04:00.000Z',
+        },
+      ]),
+    ).rejects.toThrow();
+
+    // Batch-write C2SP tiles (with overwrite dedupe)
+    const t0 = tilePathFor(0, 0, 2);
+    const t1 = tilePathFor(0, 1, 1);
+    const dataA = new Uint8Array(32).fill(0xaa);
+    const dataB = new Uint8Array(64).fill(0xbb);
+    const dataC = new Uint8Array(32).fill(0xcc);
+    await store.putTilesBatch([
+      { tilePath: t0, tileData: dataA },
+      { tilePath: t0, tileData: dataB },
+      { tilePath: t1, tileData: dataC },
+    ]);
+    expect(Array.from((await store.getTile(t0))!)).toEqual(Array.from(dataB));
+    expect(Array.from((await store.getTile(t1))!)).toEqual(Array.from(dataC));
+  });
+});
+
+describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', () => {
+  it('queries only lightweight columns (never receipt_json) in getPassiveMetrics24h with exact InMemoryReceiptStore parity', async () => {
+    const d1 = createSqliteBackedD1();
+    const prepareSpy = vi.spyOn(d1, 'prepare');
+    const d1Store = new D1ReceiptStore(d1);
+    const memStore = new InMemoryReceiptStore();
+
+    const now = Date.now();
+    const sinceIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const fixtures = await Promise.all([
+      makeSignedReceipt({
+        modelServed: 'z-ai/glm-5.3:free',
+        issuedAt: new Date(now - 60_000).toISOString(),
+        ttftMs: 120,
+        latencyMs: 620,
+        completionTokens: 100,
+        silentSwapDetected: false,
+        toolCallSafety: 'schema-valid',
+      }),
+      makeSignedReceipt({
+        modelServed: 'z-ai/glm-5.3:free',
+        issuedAt: new Date(now - 30_000).toISOString(),
+        ttftMs: null,
+        latencyMs: 500,
+        completionTokens: 50,
+        silentSwapDetected: true,
+        toolCallSafety: 'blocked-undeclared',
+      }),
+      makeSignedReceipt({
+        modelServed: 'openai/gpt-oss-120b',
+        issuedAt: new Date(now - 10_000).toISOString(),
+        ttftMs: 40,
+        latencyMs: 240,
+        completionTokens: 100,
+        toolCallSafety: 'no-tools',
+      }),
+    ]);
+
+    for (const f of fixtures) {
+      await d1Store.putReceipt(f.receipt, 3600);
+      await memStore.putReceipt(f.receipt, 3600);
+    }
+
+    prepareSpy.mockClear();
+    const [d1Metrics, memMetrics] = await Promise.all([
+      d1Store.getPassiveMetrics24h(sinceIso),
+      memStore.getPassiveMetrics24h(sinceIso),
+    ]);
+
+    expect(d1Metrics).toEqual(memMetrics);
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    const sql = prepareSpy.mock.calls[0]?.[0] ?? '';
+    expect(sql).not.toContain('receipt_json');
+    expect(sql).toContain('model_served');
+    expect(sql).toContain('ttft_ms');
+    expect(sql).toContain('silent_swap_detected');
+    expect(sql).toContain('tool_call_safety');
+  });
+
+  it('uses single WHERE receipt_id IN (...) query and d1.batch(...) for Merkle compaction batches', async () => {
+    const d1 = createSqliteBackedD1();
+    const prepareSpy = vi.spyOn(d1, 'prepare');
+    const batchSpy = vi.spyOn(d1, 'batch');
+    const store = new D1ReceiptStore(d1);
+
+    const receipts = await Promise.all([
+      makeSignedReceipt(),
+      makeSignedReceipt(),
+      makeSignedReceipt(),
+    ]);
+    for (const r of receipts) {
+      await store.putReceipt(r.receipt, 3600);
+    }
+
+    prepareSpy.mockClear();
+    const loaded = await store.getReceiptsByIds(receipts.map((r) => r.receipt.receiptId));
+    expect(loaded.size).toBe(3);
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    expect(prepareSpy.mock.calls[0]?.[0]).toContain('WHERE receipt_id IN (?, ?, ?)');
+
+    // Append 250 log entries -> should chunk into ceil(250 / 100) = 3 d1.batch calls!
+    batchSpy.mockClear();
+    const entries = Array.from({ length: 250 }, (_, i) => ({
+      receiptId: `rcpt_perfbatch_${String(i).padStart(16, '0')}`,
+      leafHashHex: String(i % 10).repeat(64),
+      payloadJson: `{"idx":${i}}`,
+      createdAt: '2026-12-20T22:00:00.000Z',
+    }));
+    const appended = await store.appendLogEntriesBatch(entries);
+    expect(appended).toHaveLength(250);
+    expect(appended[0]?.merkleIndex).toBe(0);
+    expect(appended[249]?.merkleIndex).toBe(249);
+    expect(batchSpy).toHaveBeenCalledTimes(3);
+    expect(await store.getTreeSize()).toBe(250);
+
+    // Put 5 tiles in a single d1.batch call
+    batchSpy.mockClear();
+    await store.putTilesBatch(
+      Array.from({ length: 5 }, (_, i) => ({
+        tilePath: tilePathFor(0, i, 1),
+        tileData: new Uint8Array(32).fill(i + 1),
+      })),
+    );
+    expect(batchSpy).toHaveBeenCalledTimes(1);
+
+    // Graceful fallback when D1 binding omits optional batch()
+    const d1NoBatchBase = createSqliteBackedD1();
+    const d1NoBatch: D1DatabaseLike = { prepare: (q) => d1NoBatchBase.prepare(q) };
+    const fallbackStore = new D1ReceiptStore(d1NoBatch);
+    const fbAppended = await fallbackStore.appendLogEntriesBatch([
+      {
+        receiptId: 'rcpt_nobatch_0000000000000001',
+        leafHashHex: 'a'.repeat(64),
+        payloadJson: '{}',
+        createdAt: '2026-12-20T22:00:00.000Z',
+      },
+    ]);
+    expect(fbAppended).toHaveLength(1);
+    expect(fbAppended[0]?.merkleIndex).toBe(0);
+    await fallbackStore.putTilesBatch([
+      { tilePath: tilePathFor(0, 0, 1), tileData: new Uint8Array(32).fill(7) },
+    ]);
+    expect((await fallbackStore.getTile(tilePathFor(0, 0, 1)))?.[0]).toBe(7);
+  });
 });
 
 describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
@@ -462,8 +682,21 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
 
     // D1_RECEIPTS_SCHEMA_SQL stays byte-identical to src/d1-receipt-schema.sql
     expect(D1_RECEIPTS_SCHEMA_SQL.trim()).toBe(D1_SCHEMA_SQL.trim());
+    expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_issued_at');
     expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_merkle_null');
     expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_model_created');
+
+    // Postgres quarantine index exists in Drizzle schema & idempotent V3.1 migration SQL
+    const quarantineConfig = getTableConfig(modelQuarantineEvents);
+    expect(quarantineConfig.indexes.map((idx) => idx.config.name)).toContain(
+      'idx_quarantine_created_at',
+    );
+    const v31MigrationSql = readFileSync(
+      resolve(import.meta.dirname, '../../drizzle/0004_v31_perf_indexes.sql'),
+      'utf8',
+    );
+    expect(v31MigrationSql).toContain('CREATE INDEX IF NOT EXISTS "idx_quarantine_created_at"');
+    expect(v31MigrationSql).toContain('"model_quarantine_events" ("created_at" DESC)');
 
     // Idempotent Postgres migration SQL exists with key_label, expires_at, and 3-col unique index
     const migrationSql = readFileSync(

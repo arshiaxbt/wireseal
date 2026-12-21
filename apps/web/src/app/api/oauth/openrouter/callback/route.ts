@@ -1,4 +1,8 @@
-import { isLocalDemoAllowed, resolveCredentialActor } from '@/lib/credentials-store';
+import {
+  isLocalDemoAllowed,
+  purgeUserCredentialCache,
+  resolveCredentialActor,
+} from '@/lib/credentials-store';
 import { redirectToKeys, verifyPkceStateCookie } from '@/lib/oauth-pkce';
 import {
   completeOAuthLoginAndProvision,
@@ -110,6 +114,7 @@ export async function GET(request: Request) {
     cookieUserId: verified.cookieUserId,
     currentActor,
     returnModel: verified.returnModel,
+    zdrOnly: verified.zdrOnly,
     resolveIdentity: () => resolveOpenRouterIdentity(exchangedKey, exchangeUserId),
   });
 
@@ -119,6 +124,10 @@ export async function GET(request: Request) {
       { oauth_error: provisioned.errorCode },
       { clearPkceCookie: true },
     );
+  }
+
+  if (!provisioned.actor.isDemo) {
+    await purgeUserCredentialCache(provisioned.actor.userId);
   }
 
   const redirectParams: Record<string, string> = { connected: 'openrouter' };

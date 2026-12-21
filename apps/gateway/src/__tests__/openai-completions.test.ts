@@ -28,8 +28,10 @@ import {
 } from '../lib/openrouter-sync.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
-import { KV_MODELS_STATUS_KEY } from '../lib/router.js';
+import { resetAuthCachesForTests } from '../lib/auth.js';
+import { KV_MODELS_STATUS_KEY, resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
+import { resetStatusRouteCacheForTests } from '../routes/status.js';
 import { dispatchToUpstream } from '../lib/upstreams/index.js';
 import {
   createBaseTestEnv,
@@ -47,6 +49,9 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
     resetOpenRouterSyncCacheForTests();
+    resetModelStatusCacheForTests();
+    resetAuthCachesForTests();
+    resetStatusRouteCacheForTests();
   });
 
   it('serves GET /health, GET /v1/models, and GET /api/models merged with KV status and live OpenRouter :free sync', async () => {

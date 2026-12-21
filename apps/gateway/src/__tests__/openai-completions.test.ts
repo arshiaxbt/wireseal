@@ -20,11 +20,14 @@ import {
   extractLivePollinationsByopIds,
   fetchLiveMultiProviderCatalogSync,
   fetchLiveOpenRouterFreeIds,
+  KV_CATALOG_LIVE_KEY,
   KV_OPENROUTER_FREE_SYNC_KEY,
+  OPENROUTER_MODELS_API_URL,
   resetCatalogSyncCacheForTests,
   resetOpenRouterSyncCacheForTests,
 } from '../lib/openrouter-sync.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
+import { stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
 import { KV_MODELS_STATUS_KEY } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import { dispatchToUpstream } from '../lib/upstreams/index.js';
@@ -79,7 +82,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     let openRouterSyncFetches = 0;
     const mockFetch: typeof globalThis.fetch = async (input) => {
       const url = String(input);
-      if (url.includes('openrouter.ai/api/v1/models')) {
+      if (url === OPENROUTER_MODELS_API_URL) {
         openRouterSyncFetches++;
         return new Response(
           JSON.stringify({
@@ -106,6 +109,19 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
                 pricing: { prompt: '0.0000001', completion: '0.0000002' },
               },
             ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/endpoints') && url.includes('intellect-4')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              endpoints: [
+                { quantization: 'fp8', uptime_last_30m: 99.8 },
+                { quantization: 'unknown', uptime_last_30m: 98.2 },
+              ],
+            },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
@@ -139,6 +155,9 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       'public, s-maxage=30, stale-while-revalidate=60',
     );
     expect(openRouterSyncFetches).toBe(1);
+    // Consolidated 1-key KV sync: exactly 1 KV write (`catalog:live:v2`) for all 4 providers + endpoints!
+    expect(kv.putCount).toBe(1);
+    expect(await kv.get(KV_CATALOG_LIVE_KEY, 'json')).toBeTruthy();
 
     const payload = (await modelsRes.json()) as {
       object: string;
@@ -869,7 +888,11 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     const streamedText = await res.text();
     expect(streamedText).toContain('"content":"Wire"');
     expect(streamedText).toContain('"content":"seal"');
+    expect(streamedText).toContain(': wireseal-receipt ');
     expect(streamedText).toContain('data: [DONE]');
+    expect(streamedText.indexOf(': wireseal-receipt ')).toBeLessThan(
+      streamedText.indexOf('data: [DONE]'),
+    );
 
     await flushWaitUntil();
 
@@ -891,16 +914,16 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
 
     expect(receipt.stream).toBe(true);
     expect(receipt.requestSha256).toBe(await sha256Hex(requestBody));
-    expect(receipt.responseSha256).toBe(await sha256Hex(streamedText));
+    expect(receipt.responseSha256).toBe(await sha256Hex(stripWiresealReceiptTrailer(streamedText)));
     expect(receipt.promptTokens).toBe(11);
     expect(receipt.completionTokens).toBe(2);
     expect(await verifyReceipt(receipt, publicKey)).toBe(true);
   });
 
-  it('does NOT persist receipt to D1 when X-Wireseal-Persist-Receipt is omitted on standard API key calls, but DOES persist for Turnstile Playground', async () => {
+  it('persists digest-only receipts by default on V3.0 authenticated calls and honors explicit X-Wireseal-Persist-Receipt: false opt-out', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
-    const rawKey = 'wsl_live_test_no_persist_999';
+    const rawKey = 'wsl_live_test_default_persist_999';
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
@@ -927,7 +950,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Standard API key call WITHOUT X-Wireseal-Persist-Receipt
+    // 1. Standard authenticated API key call WITHOUT X-Wireseal-Persist-Receipt -> V3.0 default persists digest-only receipt!
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -951,9 +974,36 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     await ctx1.flushWaitUntil();
 
     const lookup1 = await app.request(`http://api.wireseal.dev/v1/receipts/${id1}`, {}, env);
-    expect(lookup1.status).toBe(404);
+    expect(lookup1.status).toBe(200);
 
-    // 2. Anonymous Turnstile playground token with user PKCE key -> persists receipt automatically!
+    // 2. Explicit opt-out via X-Wireseal-Persist-Receipt: false -> NOT persisted to D1!
+    const ctxOptOut = createMockExecutionContext();
+    const resOptOut = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'false',
+        },
+        body: JSON.stringify({
+          model: 'google/gemma-4-31b-it:free',
+          messages: [{ role: 'user', content: 'opt out' }],
+        }),
+      },
+      env,
+      ctxOptOut.executionCtx,
+    );
+    expect(resOptOut.status).toBe(200);
+    const idOptOut = resOptOut.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)!;
+    await ctxOptOut.flushWaitUntil();
+
+    const lookupOptOut = await app.request(`http://api.wireseal.dev/v1/receipts/${idOptOut}`, {}, env);
+    expect(lookupOptOut.status).toBe(404);
+
+    // 3. Anonymous Turnstile playground token with user PKCE key -> persists receipt automatically!
     const ctx2 = createMockExecutionContext();
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',

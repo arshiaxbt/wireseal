@@ -1,0 +1,464 @@
+'use client';
+
+import * as React from 'react';
+import Link from 'next/link';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import {
+  Activity,
+  ExternalLink,
+  KeyRound,
+  Rss,
+  Search,
+  Shield,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { PROVIDER_METADATA } from '@wireseal/shared';
+import { useWireseal } from './app-providers';
+import { BrandIcon, getModelBrandKey } from './brand-icon';
+import { Badge } from './ui/badge';
+import { SPRING_CONTROL } from '@/lib/motion';
+import {
+  cn,
+  formatContextLength,
+  formatModelMaker,
+  formatProviderShort,
+  isModelOAuthAccessible,
+} from '@/lib/utils';
+
+type StatusFilter = 'all' | 'online' | 'zdr' | 'oauth';
+
+const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'online', label: 'Online' },
+  { id: 'zdr', label: 'ZDR-Only' },
+  { id: 'oauth', label: '1-Click OAuth' },
+];
+
+export function StatusRegistry() {
+  const { directory, openKeyModal, openProofForModel } = useWireseal();
+  const reduceMotion = useReducedMotion();
+
+  const [filter, setFilter] = React.useState<StatusFilter>('all');
+  const [searchQuery, setSearchQuery] = React.useState('');
+
+  const summary = React.useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    let zdr = 0;
+    let oauth = 0;
+    let observedCalls = 0;
+    for (const entry of directory.models) {
+      if (entry.liveAvailable) online++;
+      else offline++;
+      if (entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) zdr++;
+      if (isModelOAuthAccessible(entry.model)) oauth++;
+      observedCalls += entry.passive.observedCalls24h;
+    }
+    return { online, offline, zdr, oauth, observedCalls };
+  }, [directory.models]);
+
+  const filteredModels = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return directory.models.filter((entry) => {
+      if (filter === 'online' && !entry.liveAvailable) return false;
+      if (filter === 'zdr' && !entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) {
+        return false;
+      }
+      if (filter === 'oauth' && !isModelOAuthAccessible(entry.model)) return false;
+
+      if (q) {
+        const maker = formatModelMaker(entry.model).toLowerCase();
+        const hit =
+          entry.model.name.toLowerCase().includes(q) ||
+          entry.model.id.toLowerCase().includes(q) ||
+          maker.includes(q) ||
+          entry.model.resetSchedule.toLowerCase().includes(q) ||
+          entry.model.routes.some(
+            (r) =>
+              r.provider.toLowerCase().includes(q) ||
+              formatProviderShort(r.provider).toLowerCase().includes(q),
+          );
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [directory.models, filter, searchQuery]);
+
+  return (
+    <div className="mx-auto w-full max-w-7xl space-y-6 p-5 sm:p-8">
+      {/* Header */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-[11px] font-mono text-verified">
+            <Activity className="size-3.5" />
+            <span>LIVE EXECUTABLE FREE LLM REGISTRY</span>
+          </div>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            Live Free LLM Status
+          </h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {directory.models.length} curated free frontier models · {directory.providers.length}{' '}
+            zero-card providers · real upstream availability, p50 latency, quantization &amp; exact
+            free limits.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <a
+            href="/api/status"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+          >
+            JSON /api/status
+            <ExternalLink className="size-3" />
+          </a>
+          <a
+            href="/api/incidents?format=rss"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+          >
+            <Rss className="size-3 text-verified" />
+            Incidents RSS
+          </a>
+        </div>
+      </header>
+
+      {/* Summary Strip */}
+      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+          <div className="text-[11px] text-muted-foreground">Live Models</div>
+          <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+            <span className="text-verified">
+              {summary.online}/{directory.models.length}
+            </span>
+            {summary.offline > 0 && (
+              <span className="text-xs font-normal text-failed">{summary.offline} offline</span>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+          <div className="text-[11px] text-muted-foreground">ZDR-Capable Models</div>
+          <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+            {summary.zdr}
+            <span className="ms-1.5 text-xs font-normal text-muted-foreground">no-training</span>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+          <div className="text-[11px] text-muted-foreground">1-Click OAuth Models</div>
+          <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+            {summary.oauth}
+            <span className="ms-1.5 text-xs font-normal text-muted-foreground">zero card</span>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+          <div className="text-[11px] text-muted-foreground">24h Observed Calls</div>
+          <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+            <span className="text-foreground">{summary.observedCalls}</span>
+            <span className="text-xs font-normal text-verified">
+              {directory.incidents.length} swaps
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Filter Tabs + Inline Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <LayoutGroup id="status-filter-tabs">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
+            {FILTER_TABS.map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={cn(
+                    'relative cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+                    active
+                      ? 'font-semibold text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="status-filter-pill"
+                      aria-hidden="true"
+                      transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
+
+        <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search models, providers, reset schedule..."
+            aria-label="Filter status registry"
+            className="w-56 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear filter"
+              className="cursor-pointer text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main 26-Model Live Registry Table */}
+      <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[920px] border-collapse text-start text-xs">
+            <thead>
+              <tr className="border-b border-border text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                <th className="px-4 py-3 text-start font-medium">Model</th>
+                <th className="px-3 py-3 text-start font-medium">Status</th>
+                <th className="px-3 py-3 text-start font-medium">Verification</th>
+                <th className="whitespace-nowrap px-3 py-3 text-end font-medium">TTFT / Speed</th>
+                <th className="px-3 py-3 text-start font-medium">Quantization</th>
+                <th className="px-3 py-3 text-start font-medium">Privacy</th>
+                <th className="px-3 py-3 text-start font-medium">Free Limits &amp; Reset</th>
+                <th className="whitespace-nowrap px-4 py-3 text-end font-medium">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredModels.map((entry) => {
+                const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+                const hasZdrRoute = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+                const brandKey = getModelBrandKey(entry.model);
+
+                return (
+                  <tr key={entry.model.id} className="transition-colors hover:bg-surface-hover">
+                    {/* Model + BrandIcon */}
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
+                          <BrandIcon brandKey={brandKey} size={14} />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-semibold text-foreground">
+                              {entry.model.name}
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {formatContextLength(entry.model.contextLength)}
+                            </span>
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="truncate font-mono text-[10px] text-muted-foreground"
+                          >
+                            {entry.model.id}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Live Online / Offline Badge */}
+                    <td className="px-3 py-3">
+                      <Badge variant={entry.liveAvailable ? 'verified' : 'failed'}>
+                        <span
+                          className={cn(
+                            'size-1.5 rounded-full',
+                            entry.liveAvailable ? 'bg-verified' : 'bg-failed',
+                          )}
+                        />
+                        {entry.liveAvailable ? 'Online' : 'Offline'}
+                      </Badge>
+                    </td>
+
+                    {/* Verification State */}
+                    <td className="px-3 py-3">
+                      <button
+                        type="button"
+                        onClick={() => openProofForModel(entry.model.id)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-left font-mono text-[10.5px] hover:underline underline-offset-4"
+                      >
+                        {entry.verificationState === 'challenge-verified' ? (
+                          <span className="inline-flex items-center gap-1 text-verified">
+                            <ShieldCheck className="size-3" />
+                            Challenge-Verified
+                            {entry.trustScore ? ` (${entry.trustScore.total})` : ''}
+                          </span>
+                        ) : entry.verificationState === 'traffic-observed' ? (
+                          <span className="text-verified">
+                            Traffic-Observed ({entry.passive.observedCalls24h})
+                          </span>
+                        ) : entry.verificationState === 'offline' ? (
+                          <span className="text-failed">Offline</span>
+                        ) : (
+                          <span className="text-muted-foreground">Catalog Live</span>
+                        )}
+                      </button>
+                    </td>
+
+                    {/* Real p50 TTFT & tok/s */}
+                    <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-[11px] tabular-nums">
+                      <div className="text-foreground">
+                        {entry.passive.p50TtftMs !== null
+                          ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                          : '—'}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">
+                        {entry.passive.p50TokPerSec !== null
+                          ? `${Math.round(entry.passive.p50TokPerSec)} t/s obs`
+                          : `${entry.model.typicalTokPerSec} t/s ref`}
+                      </div>
+                    </td>
+
+                    {/* Quantization */}
+                    <td className="px-3 py-3 font-mono text-[10.5px] text-secondary-foreground tabular-nums">
+                      {entry.quantization ? (
+                        <div>
+                          <span className="text-verified">
+                            FP8+ {Math.round(entry.quantization.fp8PlusPct)}%
+                          </span>
+                          {entry.quantization.fourBitPct > 0 && (
+                            <span className="ms-1 text-degraded">
+                              4b {Math.round(entry.quantization.fourBitPct)}%
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+
+                    {/* Privacy: ZDR vs Logs/Trains */}
+                    <td className="px-3 py-3">
+                      {hasZdrRoute ? (
+                        <Badge variant="verified" className="gap-1">
+                          <Shield className="size-2.5" />
+                          ZDR
+                        </Badge>
+                      ) : (
+                        <Badge variant="degraded">Logs/Trains</Badge>
+                      )}
+                    </td>
+
+                    {/* Exact Free Limits + Reset Schedule */}
+                    <td className="max-w-[200px] px-3 py-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {entry.model.routes.map((r) => (
+                          <span
+                            key={`${entry.model.id}-${r.provider}`}
+                            className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[9.5px] text-foreground"
+                          >
+                            {formatProviderShort(r.provider)}
+                          </span>
+                        ))}
+                        <span className="font-mono text-[9.5px] text-muted-foreground">
+                          · {entry.model.resetSchedule}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 max-w-[190px] truncate text-[10px] text-muted-foreground" title={primaryMeta?.freeLimits}>
+                        {primaryMeta?.freeLimits}
+                      </div>
+                    </td>
+
+                    {/* 1-Click Get Key CTA */}
+                    <td className="whitespace-nowrap px-4 py-3 text-end">
+                      <button
+                        type="button"
+                        onClick={() => openKeyModal(entry.model.id)}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                      >
+                        <KeyRound className="size-3 shrink-0" />
+                        Get Key
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {filteredModels.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-5 py-8 text-center text-xs text-muted-foreground">
+                    No models match your filter criteria.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 7 Approved Zero-Card Providers Reference Grid */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {directory.providers.length} Zero-Card Free Upstream Providers
+          </h2>
+          <Link
+            href="/keys"
+            className="text-xs font-medium text-foreground underline underline-offset-4 hover:opacity-85"
+          >
+            Connect Providers in /keys →
+          </Link>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {directory.providers.map((provider) => {
+            const count = directory.models.filter((e) =>
+              e.model.routes.some((r) => r.provider === provider.id),
+            ).length;
+            return (
+              <div
+                key={provider.id}
+                className="flex flex-col justify-between gap-2.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">{provider.name}</span>
+                    <div className="flex items-center gap-1">
+                      <Badge variant="neutral" className="font-mono text-[9.5px]">
+                        {count} models
+                      </Badge>
+                      <Badge
+                        variant={provider.privacyPolicy === 'zdr' ? 'verified' : 'degraded'}
+                        className="text-[9.5px]"
+                      >
+                        {provider.privacyPolicy === 'zdr' ? 'ZDR' : 'Logs/Trains'}
+                      </Badge>
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    {provider.freeLimits}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-border pt-2 font-mono text-[10px] text-muted-foreground">
+                  <span>Reset: {provider.resetSchedule}</span>
+                  <Link
+                    href={`/keys?provider=${encodeURIComponent(provider.id)}`}
+                    className="font-sans text-[11px] font-medium text-foreground hover:underline underline-offset-4"
+                  >
+                    {provider.oauthSupported ? '1-Click OAuth →' : 'Add Key →'}
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,6 +1,8 @@
 import { WiresealReceiptSchema, type WiresealReceipt } from '../headers.js';
+import type { IncidentRecord, PassiveModelMetrics } from '../trust-score.js';
 
 export const DEFAULT_RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+export const DEFAULT_V30_RECEIPT_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days (D1 Free 5GB cap safety)
 
 export interface StoredCheckpoint {
   readonly origin: string;
@@ -25,14 +27,41 @@ export interface StoredLogEntry {
   readonly createdAt: string;
 }
 
+export interface StoredReceiptRecord {
+  readonly receiptId: string;
+  readonly receipt: WiresealReceipt;
+  readonly merkleIndex: number | null;
+  readonly merkleRoot: string | null;
+  readonly issuedAt: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface MerkleReceiptUpdate {
+  readonly receiptId: string;
+  readonly merkleIndex: number;
+  readonly merkleRoot: string;
+}
+
 /**
  * Pluggable storage seam isolating signed receipts & C2SP tlog-tiles from the underlying store.
- * Default V1 driver is Cloudflare D1 Free (zero card / zero KYC); V2 can flip to R2 in 1 env var.
+ * Default V1/V3 driver is Cloudflare D1 Free (zero card / zero KYC); R2 is drop-in via 1 env var.
  */
 export interface ReceiptStore {
   putReceipt(receipt: WiresealReceipt, ttlSeconds?: number): Promise<void>;
   getReceipt(receiptId: string): Promise<WiresealReceipt | null>;
   deleteExpiredReceipts(nowIso?: string): Promise<number>;
+
+  /** Returns persisted receipts where `merkleIndex IS NULL`, ordered oldest first for batch compaction. */
+  listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]>;
+  /** Attaches C2SP Merkle coordinates to persisted receipts after batch compaction. */
+  markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void>;
+  /** Prunes receipts older than `olderThanIso` (or already expired) to enforce 7-day retention under D1 Free 5GB. */
+  pruneExpiredReceipts(olderThanIso: string): Promise<number>;
+  /** Aggregates real 24h passive telemetry per model from persisted receipts since `sinceIso`. */
+  getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>>;
+  /** Returns real incident records derived from receipts with silent swaps or unsafe tool calls. */
+  listIncidents(limit?: number): Promise<IncidentRecord[]>;
 
   putTile(tilePath: string, data: Uint8Array): Promise<void>;
   getTile(tilePath: string): Promise<Uint8Array | null>;
@@ -45,9 +74,190 @@ export interface ReceiptStore {
   getTreeSize(): Promise<number>;
 }
 
+function computeMedian(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) {
+    return sorted[mid]!;
+  }
+  return (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * Pure deterministic aggregator for 24h passive model telemetry from signed receipts.
+ * Shared across D1, R2, and InMemory ReceiptStore implementations for 100% parity.
+ */
+export function aggregatePassiveMetrics24h(
+  receipts: readonly WiresealReceipt[],
+  sinceIso: string,
+): Record<string, PassiveModelMetrics> {
+  const sinceMs = Date.parse(sinceIso);
+  const grouped = new Map<string, WiresealReceipt[]>();
+
+  for (const receipt of receipts) {
+    const issuedMs = Date.parse(receipt.issuedAt);
+    if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
+      continue;
+    }
+    const bucket = grouped.get(receipt.modelServed);
+    if (bucket) {
+      bucket.push(receipt);
+    } else {
+      grouped.set(receipt.modelServed, [receipt]);
+    }
+  }
+
+  const out: Record<string, PassiveModelMetrics> = {};
+
+  for (const [modelId, items] of grouped.entries()) {
+    const ttfts: number[] = [];
+    const tokPerSecSamples: number[] = [];
+    let silentSwapCount = 0;
+    let toolBlockCount = 0;
+    let toolCheckedCount = 0;
+    let toolSafeCount = 0;
+    let lastObservedAt: string | null = null;
+    let lastObservedMs = Number.NEGATIVE_INFINITY;
+
+    for (const r of items) {
+      const issuedMs = Date.parse(r.issuedAt);
+      if (Number.isFinite(issuedMs) && issuedMs >= lastObservedMs) {
+        lastObservedMs = issuedMs;
+        lastObservedAt = r.issuedAt;
+      } else if (lastObservedAt === null) {
+        lastObservedAt = r.issuedAt;
+      }
+
+      if (typeof r.ttftMs === 'number' && Number.isFinite(r.ttftMs) && r.ttftMs >= 0) {
+        ttfts.push(r.ttftMs);
+      }
+
+      if (
+        typeof r.completionTokens === 'number' &&
+        Number.isFinite(r.completionTokens) &&
+        r.completionTokens > 0 &&
+        typeof r.latencyMs === 'number' &&
+        Number.isFinite(r.latencyMs) &&
+        r.latencyMs > 0
+      ) {
+        const effectiveMs =
+          typeof r.ttftMs === 'number' && Number.isFinite(r.ttftMs) && r.latencyMs > r.ttftMs
+            ? r.latencyMs - r.ttftMs
+            : r.latencyMs;
+        if (effectiveMs > 0) {
+          tokPerSecSamples.push((r.completionTokens / effectiveMs) * 1000);
+        }
+      }
+
+      if (r.silentSwapDetected === true) {
+        silentSwapCount++;
+      }
+
+      if (
+        r.toolCallSafety === 'schema-valid' ||
+        r.toolCallSafety === 'malformed-json' ||
+        r.toolCallSafety === 'blocked-undeclared'
+      ) {
+        toolCheckedCount++;
+        if (r.toolCallSafety === 'schema-valid') {
+          toolSafeCount++;
+        } else if (r.toolCallSafety === 'blocked-undeclared') {
+          toolBlockCount++;
+        }
+      }
+    }
+
+    const observedCalls24h = items.length;
+    const medianTtft = computeMedian(ttfts);
+    const medianTps = computeMedian(tokPerSecSamples);
+
+    out[modelId] = {
+      observedCalls24h,
+      successCount24h: observedCalls24h,
+      rateLimit429Count24h: 0,
+      p50TtftMs: medianTtft === null ? null : Number(medianTtft.toFixed(1)),
+      p50TokPerSec: medianTps === null ? null : Number(medianTps.toFixed(1)),
+      modelMatchPct:
+        observedCalls24h > 0
+          ? Number((((observedCalls24h - silentSwapCount) / observedCalls24h) * 100).toFixed(1))
+          : null,
+      toolSafetyPct:
+        toolCheckedCount > 0 ? Number(((toolSafeCount / toolCheckedCount) * 100).toFixed(1)) : null,
+      silentSwapCount24h: silentSwapCount,
+      toolBlockCount24h: toolBlockCount,
+      lastObservedAt,
+    };
+  }
+
+  return out;
+}
+
+/**
+ * Extracts real public incident records from receipts exhibiting silent model swaps,
+ * blocked undeclared tool calls, or malformed tool-call JSON. Ordered newest first.
+ */
+export function extractIncidentsFromReceipts(
+  receipts: readonly WiresealReceipt[],
+  limit = 50,
+): IncidentRecord[] {
+  const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
+  const incidents: IncidentRecord[] = [];
+
+  for (const r of receipts) {
+    const common = {
+      modelId: r.modelServed,
+      provider: r.upstreamProvider,
+      ...(r.upstreamOrigin ? { upstreamOrigin: r.upstreamOrigin } : {}),
+      ...(r.upstreamModelRequested ? { upstreamModelRequested: r.upstreamModelRequested } : {}),
+      ...(r.upstreamModelReturned ? { upstreamModelReturned: r.upstreamModelReturned } : {}),
+      receiptId: r.receiptId,
+      createdAt: r.issuedAt,
+    };
+
+    if (r.silentSwapDetected === true) {
+      incidents.push({
+        id: `inc_swap_${r.receiptId}`,
+        type: 'silent-swap',
+        ...common,
+        detail: `Upstream provider "${r.upstreamProvider}" returned "${r.upstreamModelReturned ?? 'unknown'}" instead of requested "${r.upstreamModelRequested ?? r.modelServed}"`,
+      });
+    }
+
+    if (r.toolCallSafety === 'blocked-undeclared') {
+      incidents.push({
+        id: `inc_tool_block_${r.receiptId}`,
+        type: 'forged-tool-blocked',
+        ...common,
+        detail: `Blocked undeclared tool call emitted by upstream provider "${r.upstreamProvider}" for "${r.modelServed}"`,
+      });
+    } else if (r.toolCallSafety === 'malformed-json') {
+      incidents.push({
+        id: `inc_tool_json_${r.receiptId}`,
+        type: 'malformed-tool-json',
+        ...common,
+        detail: `Malformed tool call JSON arguments returned by upstream provider "${r.upstreamProvider}" for "${r.modelServed}"`,
+      });
+    }
+  }
+
+  incidents.sort((a, b) => {
+    const diff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    if (diff !== 0) return diff;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+
+  return incidents.slice(0, safeLimit);
+}
+
 interface InMemoryReceiptRecord {
-  readonly receipt: WiresealReceipt;
+  receipt: WiresealReceipt;
+  merkleIndex: number | null;
+  merkleRoot: string | null;
+  readonly createdAt: string;
+  readonly createdSeq: number;
   readonly expiresAtMs: number;
+  readonly expiresAt: string;
 }
 
 export class InMemoryReceiptStore implements ReceiptStore {
@@ -56,16 +266,33 @@ export class InMemoryReceiptStore implements ReceiptStore {
   private readonly checkpoints = new Map<string, StoredCheckpoint>();
   private readonly logEntries: StoredLogEntry[] = [];
   private latestCheckpointOrigin: string | null = null;
+  private insertSeq = 0;
 
   async putReceipt(
     receipt: WiresealReceipt,
     ttlSeconds = DEFAULT_RECEIPT_TTL_SECONDS,
   ): Promise<void> {
     const validated = WiresealReceiptSchema.parse(receipt);
-    const expiresAtMs = Date.now() + Math.max(1, ttlSeconds) * 1000;
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + Math.max(1, ttlSeconds) * 1000;
+    const existing = this.receipts.get(validated.receiptId);
+    const merkleIndex =
+      validated.merkleIndex !== undefined && validated.merkleIndex !== null
+        ? validated.merkleIndex
+        : (existing?.merkleIndex ?? null);
+    const merkleRoot =
+      validated.merkleRoot !== undefined && validated.merkleRoot !== null
+        ? validated.merkleRoot
+        : (existing?.merkleRoot ?? null);
+
     this.receipts.set(validated.receiptId, {
       receipt: structuredClone(validated),
+      merkleIndex,
+      merkleRoot,
+      createdAt: existing?.createdAt ?? new Date(nowMs).toISOString(),
+      createdSeq: existing?.createdSeq ?? this.insertSeq++,
       expiresAtMs,
+      expiresAt: new Date(expiresAtMs).toISOString(),
     });
   }
 
@@ -76,7 +303,15 @@ export class InMemoryReceiptStore implements ReceiptStore {
       this.receipts.delete(receiptId);
       return null;
     }
-    return structuredClone(record.receipt);
+    const copy = structuredClone(record.receipt);
+    if (record.merkleIndex !== null) {
+      return {
+        ...copy,
+        merkleIndex: record.merkleIndex,
+        ...(record.merkleRoot !== null ? { merkleRoot: record.merkleRoot } : {}),
+      };
+    }
+    return copy;
   }
 
   async deleteExpiredReceipts(nowIso?: string): Promise<number> {
@@ -89,6 +324,84 @@ export class InMemoryReceiptStore implements ReceiptStore {
       }
     }
     return deleted;
+  }
+
+  async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {
+    const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
+    if (safeLimit === 0) return [];
+
+    const nowMs = Date.now();
+    const pending: InMemoryReceiptRecord[] = [];
+    for (const record of this.receipts.values()) {
+      if (record.expiresAtMs > nowMs && record.merkleIndex === null) {
+        pending.push(record);
+      }
+    }
+
+    pending.sort((a, b) => {
+      const issuedDiff = Date.parse(a.receipt.issuedAt) - Date.parse(b.receipt.issuedAt);
+      if (issuedDiff !== 0) return issuedDiff;
+      return a.createdSeq - b.createdSeq;
+    });
+
+    return pending.slice(0, safeLimit).map((record) => ({
+      receiptId: record.receipt.receiptId,
+      receipt: structuredClone(record.receipt),
+      merkleIndex: record.merkleIndex,
+      merkleRoot: record.merkleRoot,
+      issuedAt: record.receipt.issuedAt,
+      createdAt: record.createdAt,
+      expiresAt: record.expiresAt,
+    }));
+  }
+
+  async markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void> {
+    for (const update of updates) {
+      const record = this.receipts.get(update.receiptId);
+      if (!record) continue;
+      record.merkleIndex = update.merkleIndex;
+      record.merkleRoot = update.merkleRoot;
+      record.receipt = {
+        ...record.receipt,
+        merkleIndex: update.merkleIndex,
+        merkleRoot: update.merkleRoot,
+      };
+    }
+  }
+
+  async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
+    const cutoffMs = Date.parse(olderThanIso);
+    let deleted = 0;
+    for (const [id, record] of this.receipts.entries()) {
+      const issuedMs = Date.parse(record.receipt.issuedAt);
+      if (record.expiresAtMs <= cutoffMs || (Number.isFinite(issuedMs) && issuedMs < cutoffMs)) {
+        this.receipts.delete(id);
+        deleted++;
+      }
+    }
+    return deleted;
+  }
+
+  async getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>> {
+    const nowMs = Date.now();
+    const active: WiresealReceipt[] = [];
+    for (const record of this.receipts.values()) {
+      if (record.expiresAtMs > nowMs) {
+        active.push(record.receipt);
+      }
+    }
+    return aggregatePassiveMetrics24h(active, sinceIso);
+  }
+
+  async listIncidents(limit = 50): Promise<IncidentRecord[]> {
+    const nowMs = Date.now();
+    const active: WiresealReceipt[] = [];
+    for (const record of this.receipts.values()) {
+      if (record.expiresAtMs > nowMs) {
+        active.push(record.receipt);
+      }
+    }
+    return extractIncidentsFromReceipts(active, limit);
   }
 
   async putTile(tilePath: string, data: Uint8Array): Promise<void> {
@@ -143,3 +456,6 @@ export class InMemoryReceiptStore implements ReceiptStore {
     return this.logEntries.length;
   }
 }
+
+/** Alias for V3.0 consumers referencing MemoryReceiptStore. */
+export const MemoryReceiptStore = InMemoryReceiptStore;

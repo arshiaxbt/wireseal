@@ -1,8 +1,18 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { ArrowUpDown, Check, ChevronDown, Columns3, Plus, Search, X } from 'lucide-react';
+import {
+  ArrowUpDown,
+  Check,
+  ChevronDown,
+  Columns3,
+  Plus,
+  Search,
+  Shield,
+  X,
+} from 'lucide-react';
 import type { ModelCategory } from '@wireseal/shared';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
@@ -86,6 +96,8 @@ export function BeamSplitModels() {
   const {
     directory,
     theme,
+    zdrOnly,
+    setZdrOnly,
     activeModelId,
     setActiveModelId,
     openKeyModal,
@@ -108,6 +120,9 @@ export function BeamSplitModels() {
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const lastTriggerRef = React.useRef<'filter' | 'search'>('filter');
+  const urlHydratedRef = React.useRef(false);
+  const hasUrlSyncIntentRef = React.useRef(false);
+  const defaultModelIdRef = React.useRef<string>(directory.models[0]?.model.id ?? '');
 
   const handleCategoryChange = React.useCallback(
     (next: CategoryFilter) => {
@@ -148,7 +163,76 @@ export function BeamSplitModels() {
   const allModels = directory.models;
   const isBrandGroupedMode =
     category === 'all' && sortMode === 'top' && searchQuery.trim() === '';
-  const isDefaultUnfilteredView = isBrandGroupedMode && accessFilter === 'all';
+  const isDefaultUnfilteredView = isBrandGroupedMode && accessFilter === 'all' && !zdrOnly;
+
+  // Hydrate `?model=...&compare=a,b,c` safely on client mount (zero React #418 SSR mismatch)
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || urlHydratedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const modelParam = params.get('model')?.trim();
+    const compareParam = params.get('compare')?.trim();
+
+    if (modelParam) {
+      const matched = allModels.find((m) => m.model.id === modelParam);
+      if (matched) {
+        hasUrlSyncIntentRef.current = true;
+        setActiveModelId(matched.model.id);
+        if (!matched.model.isFeaturedTop) {
+          setShowAllModels(true);
+        }
+      }
+    }
+
+    if (compareParam) {
+      const validIds: string[] = [];
+      for (const rawId of compareParam.split(',')) {
+        const clean = rawId.trim();
+        if (!clean || validIds.includes(clean)) continue;
+        if (allModels.some((m) => m.model.id === clean)) {
+          validIds.push(clean);
+          if (validIds.length >= MAX_PINNED) break;
+        }
+      }
+      if (validIds.length > 0) {
+        hasUrlSyncIntentRef.current = true;
+        setPinnedIds(validIds);
+        setCompareOpen(true);
+      }
+    }
+
+    urlHydratedRef.current = true;
+  }, [allModels, setActiveModelId]);
+
+  // Sync active model & pinned compare models cleanly to URL via window.history.replaceState
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !urlHydratedRef.current) return;
+    if (
+      !hasUrlSyncIntentRef.current &&
+      pinnedIds.length === 0 &&
+      activeModelId === defaultModelIdRef.current
+    ) {
+      return;
+    }
+
+    hasUrlSyncIntentRef.current = true;
+    const url = new URL(window.location.href);
+    if (activeModelId) {
+      url.searchParams.set('model', activeModelId);
+    } else {
+      url.searchParams.delete('model');
+    }
+    if (pinnedIds.length > 0) {
+      url.searchParams.set('compare', pinnedIds.join(','));
+    } else {
+      url.searchParams.delete('compare');
+    }
+
+    const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+    const currRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextRelative !== currRelative) {
+      window.history.replaceState(null, '', nextRelative);
+    }
+  }, [activeModelId, pinnedIds]);
 
   const filteredModels = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -160,16 +244,17 @@ export function BeamSplitModels() {
       }
 
       if (accessFilter === 'oauth') {
-        if (
-          entry.model.accessMode !== 'openrouter-free' &&
-          entry.model.accessMode !== 'pollinations-byop'
-        ) {
+        if (!isModelOAuthAccessible(entry.model)) {
           return false;
         }
       } else if (accessFilter === 'byok') {
         if (entry.model.accessMode !== 'free-byok') {
           return false;
         }
+      }
+
+      if (zdrOnly && !entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) {
+        return false;
       }
 
       if (q) {
@@ -207,7 +292,7 @@ export function BeamSplitModels() {
       );
     }
     return [...list].sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [allModels, category, accessFilter, searchQuery, sortMode]);
+  }, [allModels, category, accessFilter, zdrOnly, searchQuery, sortMode]);
 
   const featuredModels = React.useMemo(
     () => filteredModels.filter((entry) => entry.model.isFeaturedTop),
@@ -433,7 +518,7 @@ export function BeamSplitModels() {
           isExtraRow && !isSelected && 'opacity-90 hover:opacity-100',
         )}
       >
-        {/* Left: Compact Brand Icon (Flat Mode only) or Emerald Dot (Grouped Mode) + Name + bestFor */}
+        {/* Left: Compact Brand Icon (Flat Mode only) or Live/Offline Status Dot (Grouped Mode) + Name + bestFor */}
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {showInlineBrandIcon ? (
             <span
@@ -451,13 +536,41 @@ export function BeamSplitModels() {
               <BrandIcon brandKey={rowBrandKey} size={15} />
             </span>
           ) : (
-            <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
+            <span
+              title={entry.liveAvailable ? 'Live upstream' : 'Upstream offline'}
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                entry.liveAvailable ? 'bg-verified' : 'bg-failed/80',
+              )}
+              aria-hidden="true"
+            />
           )}
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold">{entry.model.name}</span>
               {showInlineBrandIcon && (
-                <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
+                <span
+                  title={entry.liveAvailable ? 'Live upstream' : 'Upstream offline'}
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    entry.liveAvailable ? 'bg-verified' : 'bg-failed/80',
+                  )}
+                  aria-hidden="true"
+                />
+              )}
+              {!entry.liveAvailable && (
+                <span
+                  className={cn(
+                    'shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none',
+                    isSelected
+                      ? dark
+                        ? 'bg-red-500/15 text-red-700'
+                        : 'bg-red-500/20 text-red-300'
+                      : 'border border-failed-border bg-failed-bg text-failed',
+                  )}
+                >
+                  Offline
+                </span>
               )}
             </div>
             <div className="truncate text-[11px] opacity-60">
@@ -557,7 +670,7 @@ export function BeamSplitModels() {
 
   const isSearching = searchQuery.trim().length > 0;
   const shouldPlayWave = !reduceMotion && !isSearching && lastTriggerRef.current === 'filter';
-  const listViewKey = `${category}:${accessFilter}:${sortMode}`;
+  const listViewKey = `${category}:${accessFilter}:${zdrOnly ? 'zdr' : 'any'}:${sortMode}`;
 
   const listViewVariants = {
     initial: (dir: number) =>
@@ -867,7 +980,27 @@ export function BeamSplitModels() {
                         </button>
                       );
                     })}
-                    <span className="ms-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+
+                    <button
+                      type="button"
+                      aria-pressed={zdrOnly}
+                      onClick={() => {
+                        lastTriggerRef.current = 'filter';
+                        setZdrOnly((prev) => !prev);
+                      }}
+                      title="Filter to models with at least one Zero Data Retention (no-training) route"
+                      className={cn(
+                        'inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 font-medium transition-colors instrument-press',
+                        zdrOnly
+                          ? 'border-verified-border bg-verified-bg text-verified'
+                          : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                      )}
+                    >
+                      <Shield className="size-2.5 shrink-0" />
+                      <span>ZDR-Only</span>
+                    </button>
+
+                    <span className="ms-1 font-mono text-[10.5px] text-muted-foreground tabular-nums">
                       {visibleModels.length}/{allModels.length}
                     </span>
                   </div>
@@ -1121,6 +1254,7 @@ export function BeamSplitModels() {
                           lastTriggerRef.current = 'filter';
                           setCategory('all');
                           setAccessFilter('all');
+                          setZdrOnly(false);
                           setSearchQuery('');
                         }}
                         className="cursor-pointer rounded-lg border border-border-strong bg-inset px-3 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
@@ -1142,6 +1276,9 @@ export function BeamSplitModels() {
               <span aria-hidden="true" className="opacity-35">
                 ·
               </span>
+              <Link href="/status" className="text-foreground/80 hover:text-foreground">
+                Live Status
+              </Link>
               <a href="/llms.txt" className="hover:text-foreground">
                 /llms.txt
               </a>
@@ -1226,11 +1363,19 @@ export function BeamSplitModels() {
               </div>
 
               <TrustRing
-                score={selectedEntry.snapshot.trustScore.total}
+                score={selectedEntry.trustScore?.total ?? null}
+                verificationState={selectedEntry.verificationState}
+                liveAvailable={selectedEntry.liveAvailable}
                 subLabel={
                   activeLiveResult
                     ? `${activeLiveResult.durationMs}ms`
-                    : `${selectedEntry.snapshot.trustScore.total}/100`
+                    : !selectedEntry.liveAvailable
+                      ? 'offline'
+                      : selectedEntry.trustScore
+                        ? `${selectedEntry.trustScore.total}/100`
+                        : selectedEntry.passive.p50TtftMs !== null
+                          ? `${Math.round(selectedEntry.passive.p50TtftMs)}ms`
+                          : `${selectedEntry.passive.observedCalls24h} calls`
                 }
               />
             </div>

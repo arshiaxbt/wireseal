@@ -13,25 +13,6 @@ export async function GET(
     );
   }
 
-  // Try live gateway first if configured
-  const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (apiBase && process.env.WIRESEAL_OFFLINE_DEMO !== 'true') {
-    try {
-      const upstream = await fetch(
-        `${apiBase.replace(/\/+$/, '')}/v1/receipts/${encodeURIComponent(id)}`,
-        { signal: AbortSignal.timeout(2500) },
-      );
-      if (upstream.ok) {
-        const body = await upstream.json();
-        return NextResponse.json(body, {
-          headers: { 'Cache-Control': 'public, s-maxage=300' },
-        });
-      }
-    } catch {
-      // Fall through cleanly to local signed receipt store
-    }
-  }
-
   const receipt = await findReceiptById(id);
   if (!receipt) {
     return NextResponse.json(
@@ -41,6 +22,6 @@ export async function GET(
   }
 
   return NextResponse.json(receipt, {
-    headers: { 'Cache-Control': 'public, s-maxage=60' },
+    headers: { 'Cache-Control': 'public, s-maxage=300' },
   });
 }

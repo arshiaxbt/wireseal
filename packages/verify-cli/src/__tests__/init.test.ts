@@ -1,0 +1,301 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  buildJwks,
+  exportPublicJwk,
+  generateEd25519KeyPair,
+  generateReceiptId,
+  HEADER_WIRESEAL_MODEL_SERVED,
+  HEADER_WIRESEAL_PERSIST_RECEIPT,
+  HEADER_WIRESEAL_RECEIPT_ID,
+  HEADER_WIRESEAL_UPSTREAM_PROVIDER,
+  HEADER_WIRESEAL_ZDR_ONLY,
+  sha256Hex,
+  signReceipt,
+  type WiresealReceipt,
+} from '@wireseal/shared';
+import { runCli } from '../cli.js';
+import type { FetchLike } from '../lib/http.js';
+
+const tempDirs: string[] = [];
+
+async function makeTempSandbox(options?: { readonly withGit?: boolean }) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wireseal-init-test-'));
+  tempDirs.push(root);
+  const cwd = path.join(root, 'project');
+  const homeDir = path.join(root, 'home');
+  await fs.mkdir(cwd, { recursive: true });
+  await fs.mkdir(homeDir, { recursive: true });
+  if (options?.withGit) {
+    await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
+  }
+  return { root, cwd, homeDir };
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+function captureCli() {
+  const out: string[] = [];
+  const err: string[] = [];
+  return {
+    out,
+    err,
+    io: {
+      stdout: (text: string) => out.push(text),
+      stderr: (text: string) => err.push(text),
+    },
+  };
+}
+
+describe('wireseal init', () => {
+  it('auto-enables --zdr inside a git repo and previews all configs in --dry-run without writing files or making network calls', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
+    let networkCalls = 0;
+    const mockFetch: FetchLike = async () => {
+      networkCalls++;
+      return new Response('unexpected', { status: 500 });
+    };
+
+    const cap = captureCli();
+    const code = await runCli(
+      [
+        'init',
+        '--key',
+        'wsl_live_dryrun_key_123456',
+        '--base-url',
+        'https://api.wireseal.dev',
+        '--client',
+        'all',
+        '--non-interactive',
+        '--dry-run',
+        '--json',
+      ],
+      { ...cap.io, cwd, homeDir, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(code).toBe(0);
+    expect(networkCalls).toBe(0);
+
+    const parsed = JSON.parse(cap.out.join('\n')) as {
+      ok: boolean;
+      dryRun: boolean;
+      inGitRepo: boolean;
+      zdrOnly: boolean;
+      files: Array<{ client: string; filePath: string; written: boolean; content: string }>;
+      instructions: Array<{ client: string; snippet: string }>;
+      smokeTest: { ran: boolean; skippedReason: string };
+    };
+
+    expect(parsed.ok).toBe(true);
+    expect(parsed.dryRun).toBe(true);
+    expect(parsed.inGitRepo).toBe(true);
+    expect(parsed.zdrOnly).toBe(true);
+    expect(parsed.smokeTest.ran).toBe(false);
+    expect(parsed.files.every((f) => f.written === false)).toBe(true);
+    expect(parsed.files.map((f) => f.client)).toEqual(['claude-code', 'opencode', 'env']);
+    expect(parsed.instructions.map((i) => i.client)).toEqual(['cursor', 'cline']);
+
+    // Verify zero files were written to disk in dry-run
+    await expect(fs.access(path.join(cwd, '.env'))).rejects.toThrow();
+    await expect(fs.access(path.join(cwd, 'opencode.json'))).rejects.toThrow();
+    await expect(fs.access(path.join(homeDir, '.claude', 'settings.json'))).rejects.toThrow();
+
+    // Verify generated contents
+    const claudePreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'claude-code')!.content,
+    ) as { env: Record<string, string> };
+    expect(claudePreview.env['ANTHROPIC_BASE_URL']).toBe('https://api.wireseal.dev');
+    expect(claudePreview.env['ANTHROPIC_AUTH_TOKEN']).toBe('wsl_live_dryrun_key_123456');
+    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/coding');
+    expect(claudePreview.env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('wireseal/fast');
+    expect(claudePreview.env['WIRESEAL_ZDR_ONLY']).toBe('true');
+
+    const opencodePreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'opencode')!.content,
+    ) as {
+      provider: { wireseal: { options: { baseURL: string; apiKey: string; headers?: Record<string, string> } } };
+    };
+    expect(opencodePreview.provider.wireseal.options.baseURL).toBe('https://api.wireseal.dev/v1');
+    expect(opencodePreview.provider.wireseal.options.apiKey).toBe('{env:WIRESEAL_API_KEY}');
+    expect(opencodePreview.provider.wireseal.options.headers?.[HEADER_WIRESEAL_ZDR_ONLY]).toBe('true');
+
+    const envPreview = parsed.files.find((f) => f.client === 'env')!.content;
+    expect(envPreview).toContain('OPENAI_BASE_URL=https://api.wireseal.dev/v1');
+    expect(envPreview).toContain('OPENAI_API_KEY=wsl_live_dryrun_key_123456');
+    expect(envPreview).toContain('ANTHROPIC_BASE_URL=https://api.wireseal.dev');
+    expect(envPreview).toContain('ANTHROPIC_AUTH_TOKEN=wsl_live_dryrun_key_123456');
+    expect(envPreview).toContain('WIRESEAL_ZDR_ONLY=true');
+  });
+
+  it('merges into existing Claude Code, OpenCode, and .env files cleanly and runs a verified 4-token smoke test', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
+
+    // Pre-populate existing configs to verify non-destructive merging
+    await fs.mkdir(path.join(homeDir, '.claude'), { recursive: true });
+    await fs.writeFile(
+      path.join(homeDir, '.claude', 'settings.json'),
+      JSON.stringify({ theme: 'dark', env: { EXISTING_VAR: 'keep-me' } }, null, 2),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(cwd, 'opencode.json'),
+      JSON.stringify({ provider: { other: { name: 'Other' } } }, null, 2),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(cwd, '.env'),
+      '# Local app config\nAPP_PORT=3000\nOPENAI_BASE_URL=https://old.example/v1\n',
+      'utf8',
+    );
+
+    const keyPair = await generateEd25519KeyPair(true);
+    const kid = 'wireseal-init-key-1';
+    const jwks = buildJwks([await exportPublicJwk(keyPair.publicKey, kid)]);
+    const receipts = new Map<string, WiresealReceipt>();
+    let smokeRequestBody: Record<string, unknown> | null = null;
+    let smokeHeaders: Record<string, string> = {};
+
+    const mockFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+        return new Response(JSON.stringify(jwks), { status: 200 });
+      }
+      if (url.endsWith('/v1/chat/completions')) {
+        const bodyText = String(init?.body ?? '');
+        smokeRequestBody = JSON.parse(bodyText) as Record<string, unknown>;
+        const h = new Headers(init?.headers);
+        h.forEach((v, k) => {
+          smokeHeaders[k.toLowerCase()] = v;
+        });
+
+        const receiptId = generateReceiptId();
+        const responseText = JSON.stringify({
+          id: 'chatcmpl-smoke-1',
+          model: 'openai/gpt-oss-120b',
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }],
+        });
+        const receipt = await signReceipt(
+          {
+            version: '1',
+            receiptId,
+            issuedAt: new Date().toISOString(),
+            keyId: kid,
+            modelRequested: 'wireseal/fast',
+            modelServed: 'openai/gpt-oss-120b',
+            upstreamProvider: 'groq',
+            upstreamRequestId: 'groq-smoke-1',
+            proofTier: 'T1-Audited',
+            quotaSource: 'byok',
+            stream: false,
+            requestSha256: await sha256Hex(bodyText),
+            responseSha256: await sha256Hex(responseText),
+            promptTokens: 6,
+            completionTokens: 1,
+            ttftMs: 42,
+            latencyMs: 68,
+            upstreamOrigin: 'https://api.groq.com',
+            upstreamModelRequested: 'openai/gpt-oss-120b',
+            upstreamModelReturned: 'openai/gpt-oss-120b',
+            silentSwapDetected: false,
+            zdrEnforced: true,
+            privacyPolicy: 'zdr',
+          },
+          keyPair.privateKey,
+        );
+        receipts.set(receiptId, receipt);
+
+        return new Response(responseText, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            [HEADER_WIRESEAL_RECEIPT_ID]: receiptId,
+            [HEADER_WIRESEAL_MODEL_SERVED]: 'openai/gpt-oss-120b',
+            [HEADER_WIRESEAL_UPSTREAM_PROVIDER]: 'groq',
+          },
+        });
+      }
+      if (url.includes('/v1/receipts/')) {
+        const id = url.split('/v1/receipts/')[1]!;
+        const found = receipts.get(id);
+        return found
+          ? new Response(JSON.stringify(found), { status: 200 })
+          : new Response('Not found', { status: 404 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const cap = captureCli();
+    const code = await runCli(
+      [
+        'init',
+        '--key',
+        'wsl_live_real_test_key_99999',
+        '--base-url',
+        'https://api.wireseal.dev',
+        '--non-interactive',
+      ],
+      { ...cap.io, cwd, homeDir, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(code).toBe(0);
+    const output = cap.out.join('\n');
+    expect(output).toContain('[READY]');
+    expect(output).toContain('Ed25519 VALID');
+    expect(output).toMatch(/https:\/\/wireseal\.dev\/verify\?receipt=rcpt_/);
+
+    // Confirm 4-token smoke test payload & headers
+    expect(smokeRequestBody?.['max_tokens']).toBe(4);
+    expect(smokeHeaders['authorization']).toBe('Bearer wsl_live_real_test_key_99999');
+    expect(smokeHeaders[HEADER_WIRESEAL_PERSIST_RECEIPT.toLowerCase()]).toBe('true');
+    expect(smokeHeaders[HEADER_WIRESEAL_ZDR_ONLY.toLowerCase()]).toBe('true');
+
+    // Verify merged files preserved existing unrelated keys
+    const claudeSaved = JSON.parse(
+      await fs.readFile(path.join(homeDir, '.claude', 'settings.json'), 'utf8'),
+    ) as { theme: string; env: Record<string, string> };
+    expect(claudeSaved.theme).toBe('dark');
+    expect(claudeSaved.env['EXISTING_VAR']).toBe('keep-me');
+    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/coding');
+
+    const opencodeSaved = JSON.parse(
+      await fs.readFile(path.join(cwd, 'opencode.json'), 'utf8'),
+    ) as { provider: Record<string, unknown> };
+    expect(opencodeSaved.provider['other']).toEqual({ name: 'Other' });
+    expect(opencodeSaved.provider['wireseal']).toBeDefined();
+
+    const envSaved = await fs.readFile(path.join(cwd, '.env'), 'utf8');
+    expect(envSaved).toContain('# Local app config');
+    expect(envSaved).toContain('APP_PORT=3000');
+    expect(envSaved).toContain('OPENAI_BASE_URL=https://api.wireseal.dev/v1');
+    expect(envSaved).not.toContain('https://old.example/v1');
+  });
+
+  it('respects --no-zdr inside a git repo and rejects unknown --client targets', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
+
+    const cap = captureCli();
+    const code = await runCli(
+      ['init', '--client', 'env', '--no-zdr', '--dry-run', '--json'],
+      { ...cap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
+    );
+    expect(code).toBe(0);
+    const parsed = JSON.parse(cap.out.join('\n')) as { inGitRepo: boolean; zdrOnly: boolean };
+    expect(parsed.inGitRepo).toBe(true);
+    expect(parsed.zdrOnly).toBe(false);
+
+    const badCap = captureCli();
+    const badCode = await runCli(
+      ['init', '--client', 'unsupported-ide', '--dry-run'],
+      { ...badCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
+    );
+    expect(badCode).toBe(1);
+    expect(badCap.err.join('\n')).toMatch(/invalid --client/i);
+  });
+});

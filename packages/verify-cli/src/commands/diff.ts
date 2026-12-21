@@ -1,8 +1,10 @@
 import {
+  computeJensenShannonDivergence,
   HEADER_WIRESEAL_MODEL_REQUESTED,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
+  logprobsToDistribution,
   resolveModelOrAlias,
   sha256Hex,
 } from '@wireseal/shared';
@@ -67,6 +69,7 @@ export interface DiffPromptComparison {
   readonly textJaccard: number | null;
   readonly logprobOverlapRatio: number | null;
   readonly logprobMeanAbsDelta: number | null;
+  readonly logprobJsDivergence: number | null;
   readonly toolSchemaConsistent: boolean | null;
   readonly receiptId: string | null;
   readonly receiptSignatureValid: boolean | null;
@@ -490,6 +493,14 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
       official.parsed.topLogprobs,
       wireseal.parsed.topLogprobs,
     );
+    const logprobJsDivergence = logprobComp.available
+      ? Number(
+          computeJensenShannonDivergence(
+            logprobsToDistribution(official.parsed.topLogprobs),
+            logprobsToDistribution(wireseal.parsed.topLogprobs),
+          ).toFixed(4),
+        )
+      : null;
 
     let toolSchemaConsistent: boolean | null = null;
     if (promptCase.kind === 'tool-call' && official.ok && wireseal.ok) {
@@ -527,6 +538,7 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
       textJaccard,
       logprobOverlapRatio: logprobComp.overlapRatio,
       logprobMeanAbsDelta: logprobComp.meanAbsDelta,
+      logprobJsDivergence,
       toolSchemaConsistent,
       receiptId: wireseal.receiptId,
       receiptSignatureValid,
@@ -616,6 +628,9 @@ export function formatDiffResult(result: DiffResult, noColor?: boolean): string 
     const metrics: string[] = [];
     if (c.logprobOverlapRatio !== null) {
       metrics.push(`logprob-overlap=${(c.logprobOverlapRatio * 100).toFixed(0)}%`);
+    }
+    if (c.logprobJsDivergence !== null) {
+      metrics.push(`d_js=${c.logprobJsDivergence.toFixed(4)}`);
     }
     if (c.toolSchemaConsistent !== null) {
       metrics.push(`tool-schema=${c.toolSchemaConsistent ? 'match' : 'mismatch'}`);

@@ -5,14 +5,14 @@ import {
   type UpstreamRoute,
   type WiresealModel,
 } from '@wireseal/shared';
-import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
 import {
-  createUpstreamInvoker,
-  isProviderConfigured,
-  type FetchLike,
-} from './lib/upstream-client.js';
-import { MerkleAuditPublisher, type TelemetryDbWriter } from './merkle-publisher.js';
-import { runModelProbe } from './probes/runner.js';
+  DEFAULT_COMPACT_BATCH_LIMIT,
+  DEFAULT_RECEIPT_RETENTION_DAYS,
+  runBatchCompaction,
+} from './cron/compactor.js';
+import type { VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
+import { isProviderConfigured, type FetchLike } from './lib/upstream-client.js';
+import type { TelemetryDbWriter } from './merkle-publisher.js';
 import type {
   CallerProviderKeys,
   CronRunSummary,
@@ -20,6 +20,7 @@ import type {
   VerifierEnv,
 } from './types.js';
 
+export const CRON_COMPACT_BATCH = '*/15 * * * *';
 export const CRON_PRUNE_RECEIPTS = '0 3 * * *';
 export const DEFAULT_PROBE_BATCH_SIZE = 2;
 
@@ -41,20 +42,16 @@ export interface RunScheduledTaskOptions {
   readonly maxLogprobProbes?: number;
   readonly includeToolProbe?: boolean;
   readonly includeNeedleProbe?: boolean;
-}
-
-function parseBatchSize(raw: string | undefined): number {
-  const parsed = raw ? Number.parseInt(raw, 10) : DEFAULT_PROBE_BATCH_SIZE;
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    return DEFAULT_PROBE_BATCH_SIZE;
-  }
-  return Math.min(16, parsed);
+  readonly batchLimit?: number;
+  readonly retentionDays?: number;
+  readonly nowMs?: number;
+  readonly challengeReceiptIds?: ReadonlySet<string>;
 }
 
 /**
- * Builds the deterministic staggered probe queue across the 8 curated 1-Click OpenRouter `:free` models.
- * Enforces Zero-Operator-AI-Spend: never reads operator env API keys — requires either a mock invoker
- * (`requireConfigured === false`) or explicit caller-provided `providerKeys`.
+ * Builds the deterministic probe target list across curated Zero-KYC routes.
+ * Enforces Zero-Operator-AI-Spend: never reads operator env API keys — requires either
+ * an explicit caller-provided key map or a test mock invoker.
  */
 export function buildProbeTargets(
   providerKeys: CallerProviderKeys | undefined,
@@ -74,7 +71,6 @@ export function buildProbeTargets(
       }
 
       targets.push({ model, route });
-      // Pick top eligible route per model in staggered round-robin to keep Free-tier CPU tiny
       break;
     }
   }
@@ -83,15 +79,16 @@ export function buildProbeTargets(
 }
 
 /**
- * Executes either:
- * - Daily `0 3 * * *` expired-receipt pruning in ReceiptStore (D1 Free / R2), OR
- * - Staggered `every 15 min` authenticity probing (`PROBE_BATCH_SIZE` models/tick)
- *   committing EVERY pass AND fail to the C2SP Merkle log and flushing KV in 1 batched write.
+ * Executes zero-token scheduled maintenance:
+ * - Every 15 minutes (`* / 15 * * * *`): runs the V3.0 Batch C2SP Merkle Compactor,
+ *   7-day receipt pruner, and passive telemetry publisher (`0` AI tokens spent, `1` KV write).
+ * - Legacy daily (`0 3 * * *`): prunes expired/old receipts in D1 (`0` AI tokens spent).
  */
 export async function runScheduledTask(
   options: RunScheduledTaskOptions,
 ): Promise<CronRunSummary> {
-  const startedAt = new Date().toISOString();
+  const nowMs = options.nowMs ?? Date.now();
+  const startedAt = new Date(nowMs).toISOString();
   const normalizedCron = options.cron.trim();
 
   if (normalizedCron === CRON_PRUNE_RECEIPTS) {
@@ -102,7 +99,9 @@ export async function runScheduledTask(
         d1: options.env.RECEIPTS_D1,
         r2: options.env.RECEIPTS_R2,
       });
-    const deleted = await store.deleteExpiredReceipts(startedAt);
+    const retentionDays = Math.max(1, options.retentionDays ?? DEFAULT_RECEIPT_RETENTION_DAYS);
+    const cutoffIso = new Date(nowMs - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+    const deleted = await store.pruneExpiredReceipts(cutoffIso);
     const treeSize = await store.getTreeSize();
     return {
       cron: normalizedCron,
@@ -114,91 +113,38 @@ export async function runScheduledTask(
       probesFailed: 0,
       quarantinedEvents: 0,
       deletedExpiredReceipts: deleted,
+      receiptsCompacted: 0,
       treeSize,
       kvWrites: 0,
     };
   }
 
-  const batchSize = parseBatchSize(options.env.PROBE_BATCH_SIZE);
-  const targets =
-    options.targetsOverride ?? buildProbeTargets(options.providerKeys, !options.invoker);
-
-  const signingKeys =
-    options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-  const publisher = await MerkleAuditPublisher.create({
+  const compaction = await runBatchCompaction({
     env: options.env,
     store: options.store,
-    signingKeys,
-    dbWriter: options.dbWriter,
+    signingKeys: options.signingKeys,
     fetchFn: options.fetchFn,
+    batchLimit: options.batchLimit ?? DEFAULT_COMPACT_BATCH_LIMIT,
+    retentionDays: options.retentionDays ?? DEFAULT_RECEIPT_RETENTION_DAYS,
+    nowMs,
+    challengeReceiptIds: options.challengeReceiptIds,
   });
-
-  if (targets.length === 0) {
-    return {
-      cron: normalizedCron,
-      action: 'probe-batch',
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      probesExecuted: 0,
-      probesPassed: 0,
-      probesFailed: 0,
-      quarantinedEvents: 0,
-      deletedExpiredReceipts: 0,
-      treeSize: await publisher.getReceiptStore().getTreeSize(),
-      kvWrites: 0,
-    };
-  }
-
-  const invoker =
-    options.invoker ?? createUpstreamInvoker(options.env, options.fetchFn, options.providerKeys);
-  const startCursor = publisher.getCursor() % targets.length;
-  const count = Math.min(batchSize, targets.length);
-
-  let probesPassed = 0;
-  let probesFailed = 0;
-  let quarantinedEvents = 0;
-  let lastTreeSize: number | null = null;
-
-  for (let i = 0; i < count; i++) {
-    const target = targets[(startCursor + i) % targets.length]!;
-    const execution = await runModelProbe({
-      modelId: target.model.id,
-      routeOverride: target.route,
-      env: options.env,
-      providerKeys: options.providerKeys,
-      invoker,
-      signingKeys,
-      maxLogprobProbes: options.maxLogprobProbes ?? 4,
-      includeToolProbe: options.includeToolProbe ?? true,
-      includeNeedleProbe: options.includeNeedleProbe ?? false,
-    });
-
-    const published = await publisher.publishProbeExecution(execution);
-    lastTreeSize = published.treeSize;
-    if (published.probeResult.passed) {
-      probesPassed++;
-    } else {
-      probesFailed++;
-    }
-    if (published.quarantineTransition?.action === 'quarantined') {
-      quarantinedEvents++;
-    }
-  }
-
-  publisher.setCursor((startCursor + count) % targets.length);
-  const kvWrites = await publisher.flush();
 
   return {
     cron: normalizedCron,
-    action: 'probe-batch',
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    probesExecuted: count,
-    probesPassed,
-    probesFailed,
-    quarantinedEvents,
-    deletedExpiredReceipts: 0,
-    treeSize: lastTreeSize,
-    kvWrites,
+    action: 'compact-batch',
+    startedAt: compaction.startedAt,
+    finishedAt: compaction.finishedAt,
+    probesExecuted: 0,
+    probesPassed: 0,
+    probesFailed: 0,
+    quarantinedEvents: 0,
+    deletedExpiredReceipts: compaction.receiptsPruned,
+    receiptsCompacted: compaction.receiptsCompacted,
+    modelsPublished: compaction.modelsPublished,
+    incidentsObserved: compaction.incidentsObserved,
+    treeSize: compaction.treeSize,
+    kvWrites: compaction.kvWrites,
+    compaction,
   };
 }

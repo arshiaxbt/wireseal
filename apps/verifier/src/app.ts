@@ -1,16 +1,18 @@
 import { createReceiptStore } from '@wireseal/db';
-import type { ReceiptStore } from '@wireseal/shared';
+import { buildJwks, type IncidentRecord, type ReceiptStore } from '@wireseal/shared';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
-import { timingSafeSecretEqual } from './lib/crypto-keys.js';
-import type { FetchLike } from './lib/upstream-client.js';
-import { executeLiveProof } from './live-proof.js';
 import {
-  DEFAULT_TLOG_ORIGIN,
-  loadVerifierState,
-  type TelemetryDbWriter,
-} from './merkle-publisher.js';
+  DEFAULT_COMPACT_BATCH_LIMIT,
+  DEFAULT_RECEIPT_RETENTION_DAYS,
+  loadModelStatusRecords,
+  runBatchCompaction,
+} from './cron/compactor.js';
+import { resolveSigningKeyMaterial, timingSafeSecretEqual } from './lib/crypto-keys.js';
+import { executeLiveProof, LiveProofError } from './lib/live-proof.js';
+import type { FetchLike } from './lib/upstream-client.js';
+import { DEFAULT_TLOG_ORIGIN, type TelemetryDbWriter } from './merkle-publisher.js';
 import { runScheduledTask } from './scheduler.js';
 import {
   LiveProofRequestSchema,
@@ -71,6 +73,13 @@ const CronTriggerBodySchema = z
   })
   .strict();
 
+const CompactRequestBodySchema = z
+  .object({
+    batchLimit: z.number().int().min(1).max(500).optional(),
+    retentionDays: z.number().int().min(1).max(30).optional(),
+  })
+  .strict();
+
 export function createVerifierApp(deps: VerifierAppDependencies = {}) {
   const app = new Hono<VerifierAppEnv>();
 
@@ -78,11 +87,60 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
     c.json({
       ok: true,
       service: 'wireseal-verifier',
+      version: '3.0',
       environment: c.env.ENVIRONMENT ?? 'dev',
       driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
       tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
     }),
   );
+
+  app.get('/.well-known/wireseal-jwks.json', async (c) => {
+    try {
+      const signingKeys = await resolveSigningKeyMaterial(c.env);
+      const jwks = buildJwks([signingKeys.publicJwk]);
+      return new Response(JSON.stringify(jwks), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=300, s-maxage=3600',
+        },
+      });
+    } catch (err) {
+      return c.json(
+        {
+          error: 'signing_key_unavailable',
+          message: err instanceof Error ? err.message : 'Signing key unavailable',
+        },
+        503,
+      );
+    }
+  });
+
+  app.post('/internal/compact', requireInternalSecret, async (c) => {
+    let rawBody: unknown = {};
+    try {
+      const text = await c.req.text();
+      if (text.trim().length > 0) {
+        rawBody = JSON.parse(text);
+      }
+    } catch {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = CompactRequestBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid compact request body', issues: parsed.error.issues }, 400);
+    }
+
+    const summary = await runBatchCompaction({
+      env: c.env,
+      store: deps.store,
+      fetchFn: deps.fetchFn,
+      batchLimit: parsed.data.batchLimit ?? DEFAULT_COMPACT_BATCH_LIMIT,
+      retentionDays: parsed.data.retentionDays ?? DEFAULT_RECEIPT_RETENTION_DAYS,
+    });
+    return c.json({ ok: true, summary }, 200, { 'Cache-Control': 'no-store' });
+  });
 
   app.post('/internal/live-proof', requireInternalSecret, async (c) => {
     let rawBody: unknown;
@@ -121,18 +179,25 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
         'Cache-Control': 'no-store',
       });
     } catch (err) {
+      if (err instanceof LiveProofError) {
+        return c.json(
+          {
+            error: err.code,
+            code: err.code,
+            message: err.message,
+          },
+          err.status,
+        );
+      }
       const message = err instanceof Error ? err.message : String(err);
-      const status =
-        message.startsWith('Unknown Wireseal model') || message.startsWith('No eligible Zero-KYC')
-          ? 400
-          : 502;
-      return c.json({ error: message }, status);
+      return c.json({ error: 'upstream_error', code: 'upstream_error', message }, 502);
     }
   });
 
   app.get('/internal/status', requireInternalSecret, async (c) => {
-    const { statuses, state } = await loadVerifierState(c.env.GATEWAY_KV);
+    const models = await loadModelStatusRecords(c.env.GATEWAY_KV);
     let checkpoint = null;
+    let incidents: IncidentRecord[] = [];
     try {
       const store =
         deps.store ??
@@ -141,17 +206,21 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
           d1: c.env.RECEIPTS_D1,
           r2: c.env.RECEIPTS_R2,
         });
-      checkpoint = await store.getCheckpoint(c.env.TLOG_ORIGIN);
+      [checkpoint, incidents] = await Promise.all([
+        store.getCheckpoint(c.env.TLOG_ORIGIN),
+        store.listIncidents(50),
+      ]);
     } catch {
       checkpoint = null;
+      incidents = [];
     }
 
     return c.json({
       ok: true,
-      cursor: state.cursor,
-      lastUpdatedAt: state.lastUpdatedAt,
-      models: statuses,
+      models,
       checkpoint,
+      incidentsCount: incidents.length,
+      incidents,
     });
   });
 

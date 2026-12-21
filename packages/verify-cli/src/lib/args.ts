@@ -4,7 +4,17 @@ export interface ParsedArgs {
   readonly flags: Readonly<Record<string, string | boolean>>;
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'version', 'v']);
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'help',
+  'h',
+  'version',
+  'v',
+  'zdr',
+  'no-zdr',
+  'non-interactive',
+  'dry-run',
+]);
 
 /**
  * Lightweight zero-dependency CLI argument parser.
@@ -97,4 +107,11 @@ export function getBooleanFlag(
   name: string,
 ): boolean {
   return flags[name] === true || flags[name] === 'true';
+}
+
+export function hasFlag(
+  flags: Readonly<Record<string, string | boolean>>,
+  name: string,
+): boolean {
+  return Object.prototype.hasOwnProperty.call(flags, name);
 }

@@ -1,13 +1,18 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { QuotaSource } from '@wireseal/shared';
+import { estimateListPriceSavingsUsd, type QuotaSource } from '@wireseal/shared';
 import { parsePositiveInt, type GatewayBindings } from '../env.js';
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
-const DEFAULT_USER_RPM = 20;
+const DEFAULT_SANDBOX_USER_RPM = 20;
+export const DEFAULT_BYOK_USER_RPM = 120;
 const DEFAULT_USER_RPD = 200;
 const DEFAULT_USER_TPD = 250_000;
 const DEFAULT_GLOBAL_DAILY_REQUEST_BUDGET = 50_000;
 const DEFAULT_GLOBAL_DAILY_TOKEN_BUDGET = 50_000_000;
+
+export const MIN_COOLDOWN_SECONDS = 30;
+export const MAX_COOLDOWN_SECONDS = 90;
+export const DEFAULT_COOLDOWN_SECONDS = 45;
 
 export interface QuotaLimitsOverride {
   readonly rpm?: number;
@@ -55,6 +60,7 @@ export type AcquireQuotaResult =
     };
 
 export interface ReleaseQuotaInput {
+  readonly userId?: string;
   readonly leaseId: string;
   readonly actualTokens: number;
   readonly nowMs?: number;
@@ -67,19 +73,116 @@ export interface ReleaseQuotaResult {
   readonly globalDayTokens: number;
 }
 
+export interface SetCooldownInput {
+  readonly userId: string;
+  readonly provider: string;
+  readonly keyLabel?: string;
+  readonly durationSeconds?: number;
+  readonly reason?: string;
+  readonly nowMs?: number;
+}
+
+export interface CooldownRecord {
+  readonly provider: string;
+  readonly keyLabel: string;
+  readonly reason: string;
+  readonly cooldownUntilMs: number;
+  readonly remainingSeconds: number;
+}
+
+export interface GetCooldownsInput {
+  readonly userId: string;
+  readonly nowMs?: number;
+}
+
+export interface RecordCompletedCallInput {
+  readonly userId: string;
+  readonly modelId: string;
+  readonly provider: string;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly failoversDodged?: number;
+  readonly nowMs?: number;
+}
+
+export interface RecordFailoverInput {
+  readonly userId: string;
+  readonly provider?: string;
+  readonly count?: number;
+  readonly nowMs?: number;
+}
+
+export interface GetDailyTelemetryInput {
+  readonly userId: string;
+  readonly day?: string;
+  readonly nowMs?: number;
+}
+
+export interface UserDailyTelemetry {
+  readonly userId: string;
+  readonly day: string;
+  readonly requestsToday: number;
+  readonly promptTokensToday: number;
+  readonly completionTokensToday: number;
+  readonly failoversDodgedToday: number;
+  readonly estimatedUsdSavedToday: number;
+  readonly byProvider: Record<string, number>;
+  readonly activeCooldowns: readonly CooldownRecord[];
+}
+
 interface ResolvedLimits {
   readonly rpm: number;
   readonly rpd: number;
   readonly tpd: number;
+  readonly enforceDailyUserCaps: boolean;
   readonly globalDailyRequests: number;
   readonly globalDailyTokens: number;
 }
 
-function resolveLimits(env: GatewayBindings, overrides?: QuotaLimitsOverride): ResolvedLimits {
+function isUserOwnedQuotaSource(quotaSource: QuotaSource): boolean {
+  return (
+    quotaSource === 'byok' ||
+    quotaSource === 'oauth-openrouter' ||
+    quotaSource === 'oauth-pollinations'
+  );
+}
+
+function resolveLimits(
+  env: GatewayBindings,
+  quotaSource: QuotaSource,
+  overrides?: QuotaLimitsOverride,
+): ResolvedLimits {
+  const userOwned = isUserOwnedQuotaSource(quotaSource);
+
+  if (userOwned) {
+    // Lift artificial 200 RPD / 250K TPD caps on user-owned OAuth & BYOK keys so
+    // 1M/4M context prompts never hit user_tpd_exceeded; retain clean 120 RPM anti-abuse burst cap.
+    const defaultRpm = env.USER_BYOK_RPM
+      ? parsePositiveInt(env.USER_BYOK_RPM, DEFAULT_BYOK_USER_RPM)
+      : env.USER_DEFAULT_RPM
+        ? parsePositiveInt(env.USER_DEFAULT_RPM, DEFAULT_BYOK_USER_RPM)
+        : DEFAULT_BYOK_USER_RPM;
+    const hasExplicitDailyOverrides =
+      overrides?.rpd !== undefined || overrides?.tpd !== undefined;
+    return {
+      rpm: overrides?.rpm ?? defaultRpm,
+      rpd: overrides?.rpd ?? Number.MAX_SAFE_INTEGER,
+      tpd: overrides?.tpd ?? Number.MAX_SAFE_INTEGER,
+      enforceDailyUserCaps: hasExplicitDailyOverrides,
+      globalDailyRequests:
+        overrides?.globalDailyRequests ??
+        parsePositiveInt(env.GLOBAL_DAILY_REQUEST_BUDGET, DEFAULT_GLOBAL_DAILY_REQUEST_BUDGET),
+      globalDailyTokens:
+        overrides?.globalDailyTokens ??
+        parsePositiveInt(env.GLOBAL_DAILY_TOKEN_BUDGET, DEFAULT_GLOBAL_DAILY_TOKEN_BUDGET),
+    };
+  }
+
   return {
-    rpm: overrides?.rpm ?? parsePositiveInt(env.USER_DEFAULT_RPM, DEFAULT_USER_RPM),
+    rpm: overrides?.rpm ?? parsePositiveInt(env.USER_DEFAULT_RPM, DEFAULT_SANDBOX_USER_RPM),
     rpd: overrides?.rpd ?? parsePositiveInt(env.USER_DEFAULT_RPD, DEFAULT_USER_RPD),
     tpd: overrides?.tpd ?? parsePositiveInt(env.USER_DEFAULT_TPD, DEFAULT_USER_TPD),
+    enforceDailyUserCaps: true,
     globalDailyRequests:
       overrides?.globalDailyRequests ??
       parsePositiveInt(env.GLOBAL_DAILY_REQUEST_BUDGET, DEFAULT_GLOBAL_DAILY_REQUEST_BUDGET),
@@ -89,8 +192,22 @@ function resolveLimits(env: GatewayBindings, overrides?: QuotaLimitsOverride): R
   };
 }
 
+export function clampCooldownSeconds(durationSeconds?: number): number {
+  if (durationSeconds === undefined || !Number.isFinite(durationSeconds)) {
+    return DEFAULT_COOLDOWN_SECONDS;
+  }
+  return Math.max(MIN_COOLDOWN_SECONDS, Math.min(MAX_COOLDOWN_SECONDS, Math.round(durationSeconds)));
+}
+
 function utcDayBucket(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function normalizeDayBucket(day: string | undefined, nowMs: number): string {
+  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day.trim())) {
+    return day.trim();
+  }
+  return utcDayBucket(nowMs);
 }
 
 function minuteBucket(nowMs: number): number {
@@ -128,10 +245,10 @@ export interface SqlStorageLike {
 }
 
 /**
- * SQLite-backed Durable Object implementing the Short-RPC TTL-Lease Pattern.
- * - `acquire()` checks per-user RPM/RPD/TPD + global hard-capped pool budget and returns immediately
- *   so the DO hibernates while the stateless SSE stream runs in the gateway isolate.
- * - `release()` reconciles actual tokens inside `ctx.waitUntil()` after stream completion.
+ * Per-User Sharded SQLite-backed Durable Object implementing:
+ * - Short-RPC TTL-Lease limiter (unthrottled RPD/TPD for 1M/4M BYOK/OAuth with 120 RPM burst guard)
+ * - Persistent per-user UTC-day telemetry rollups (`requestsToday`, tokens, `failoversDodgedToday`, `$ Saved`, `byProvider`)
+ * - Short-TTL `(provider, keyLabel)` `429` cooldown windows (`30s–90s`) for OmniRoute rotation
  */
 export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private schemaReady = false;
@@ -186,6 +303,38 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         tokens INTEGER NOT NULL DEFAULT 0
       )
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS user_daily_telemetry (
+        user_id TEXT NOT NULL,
+        day_bucket TEXT NOT NULL,
+        requests_today INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens_today INTEGER NOT NULL DEFAULT 0,
+        completion_tokens_today INTEGER NOT NULL DEFAULT 0,
+        failovers_dodged_today INTEGER NOT NULL DEFAULT 0,
+        estimated_usd_saved_today REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, day_bucket)
+      )
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS user_daily_provider_counts (
+        user_id TEXT NOT NULL,
+        day_bucket TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, day_bucket, provider)
+      )
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS provider_key_cooldowns (
+        user_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        key_label TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        cooldown_until_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, provider, key_label)
+      )
+    `);
     this.schemaReady = true;
   }
 
@@ -198,7 +347,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const quotaSource: QuotaSource = input.quotaSource ?? 'sandbox';
     const day = utcDayBucket(nowMs);
     const minute = minuteBucket(nowMs);
-    const limits = resolveLimits(this.env, input.limits);
+    const limits = resolveLimits(this.env, quotaSource, input.limits);
 
     // 1. Prune expired leases and stale minute buckets
     this.sql.exec('DELETE FROM quota_leases WHERE expires_at_ms <= ?', nowMs);
@@ -254,8 +403,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const remainingBefore: QuotaRemainingSnapshot = {
       rpm: Math.max(0, limits.rpm - userRpmUsed),
-      rpd: Math.max(0, limits.rpd - userRpdUsed),
-      tpd: Math.max(0, limits.tpd - (userDayTokensCommitted + userReservedTokens)),
+      rpd: limits.enforceDailyUserCaps
+        ? Math.max(0, limits.rpd - userRpdUsed)
+        : Number.MAX_SAFE_INTEGER,
+      tpd: limits.enforceDailyUserCaps
+        ? Math.max(0, limits.tpd - (userDayTokensCommitted + userReservedTokens))
+        : Number.MAX_SAFE_INTEGER,
       globalRpd: Math.max(0, limits.globalDailyRequests - globalRpdUsed),
       globalTpd: Math.max(
         0,
@@ -263,7 +416,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       ),
     };
 
-    // 3. Enforce per-user RPM / RPD / TPD
+    // 3. Enforce per-user RPM (anti-abuse burst cap)
     if (userRpmUsed + 1 > limits.rpm) {
       return {
         allowed: false,
@@ -273,25 +426,28 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       };
     }
 
-    if (userRpdUsed + 1 > limits.rpd) {
-      return {
-        allowed: false,
-        reason: 'user_rpd_exceeded',
-        retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
-        remaining: remainingBefore,
-      };
+    // 4. Enforce per-user RPD / TPD ONLY when daily caps apply (sandbox / explicit overrides)
+    if (limits.enforceDailyUserCaps) {
+      if (userRpdUsed + 1 > limits.rpd) {
+        return {
+          allowed: false,
+          reason: 'user_rpd_exceeded',
+          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          remaining: remainingBefore,
+        };
+      }
+
+      if (userDayTokensCommitted + userReservedTokens + estimatedTokens > limits.tpd) {
+        return {
+          allowed: false,
+          reason: 'user_tpd_exceeded',
+          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          remaining: remainingBefore,
+        };
+      }
     }
 
-    if (userDayTokensCommitted + userReservedTokens + estimatedTokens > limits.tpd) {
-      return {
-        allowed: false,
-        reason: 'user_tpd_exceeded',
-        retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
-        remaining: remainingBefore,
-      };
-    }
-
-    // 4. Enforce global hard-capped sandbox pool budget
+    // 5. Enforce global hard-capped sandbox pool budget
     if (quotaSource === 'sandbox') {
       if (globalRpdUsed + 1 > limits.globalDailyRequests) {
         return {
@@ -311,7 +467,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     }
 
-    // 5. Commit lease & increment counters
+    // 6. Commit lease & increment counters
     const leaseId = generateLeaseId();
     const expiresAtMs = nowMs + ttlMs;
 
@@ -362,11 +518,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       expiresAtMs,
       remaining: {
         rpm: Math.max(0, limits.rpm - (userRpmUsed + 1)),
-        rpd: Math.max(0, limits.rpd - (userRpdUsed + 1)),
-        tpd: Math.max(
-          0,
-          limits.tpd - (userDayTokensCommitted + userReservedTokens + estimatedTokens),
-        ),
+        rpd: limits.enforceDailyUserCaps
+          ? Math.max(0, limits.rpd - (userRpdUsed + 1))
+          : Number.MAX_SAFE_INTEGER,
+        tpd: limits.enforceDailyUserCaps
+          ? Math.max(0, limits.tpd - (userDayTokensCommitted + userReservedTokens + estimatedTokens))
+          : Number.MAX_SAFE_INTEGER,
         globalRpd:
           quotaSource === 'sandbox'
             ? Math.max(0, limits.globalDailyRequests - (globalRpdUsed + 1))
@@ -450,17 +607,219 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     };
   }
 
+  async setCooldown(input: SetCooldownInput): Promise<CooldownRecord> {
+    this.ensureSchema();
+    const nowMs = input.nowMs ?? Date.now();
+    const keyLabel = input.keyLabel?.trim() || 'primary';
+    const reason = input.reason?.trim() || 'upstream_429';
+    const clampedSeconds = clampCooldownSeconds(input.durationSeconds);
+    const cooldownUntilMs = nowMs + clampedSeconds * 1000;
+
+    this.sql.exec('DELETE FROM provider_key_cooldowns WHERE cooldown_until_ms <= ?', nowMs);
+
+    this.sql.exec(
+      `INSERT INTO provider_key_cooldowns (
+         user_id, provider, key_label, reason, cooldown_until_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, provider, key_label) DO UPDATE SET
+         reason = excluded.reason,
+         cooldown_until_ms = excluded.cooldown_until_ms,
+         updated_at_ms = excluded.updated_at_ms`,
+      input.userId,
+      input.provider,
+      keyLabel,
+      reason,
+      cooldownUntilMs,
+      nowMs,
+    );
+
+    return {
+      provider: input.provider,
+      keyLabel,
+      reason,
+      cooldownUntilMs,
+      remainingSeconds: clampedSeconds,
+    };
+  }
+
+  async getActiveCooldowns(input: GetCooldownsInput): Promise<CooldownRecord[]> {
+    this.ensureSchema();
+    const nowMs = input.nowMs ?? Date.now();
+    this.sql.exec('DELETE FROM provider_key_cooldowns WHERE cooldown_until_ms <= ?', nowMs);
+
+    const rows = this.sql
+      .exec<{
+        provider: string;
+        key_label: string;
+        reason: string;
+        cooldown_until_ms: number;
+      }>(
+        `SELECT provider, key_label, reason, cooldown_until_ms
+         FROM provider_key_cooldowns
+         WHERE user_id = ? AND cooldown_until_ms > ?
+         ORDER BY cooldown_until_ms ASC`,
+        input.userId,
+        nowMs,
+      )
+      .toArray();
+
+    return rows.map((row) => ({
+      provider: row.provider,
+      keyLabel: row.key_label,
+      reason: row.reason,
+      cooldownUntilMs: Number(row.cooldown_until_ms),
+      remainingSeconds: Math.max(1, Math.ceil((Number(row.cooldown_until_ms) - nowMs) / 1000)),
+    }));
+  }
+
+  async recordCompletedCall(input: RecordCompletedCallInput): Promise<UserDailyTelemetry> {
+    this.ensureSchema();
+    const nowMs = input.nowMs ?? Date.now();
+    const day = utcDayBucket(nowMs);
+    const promptTokens = Math.max(0, Math.round(input.promptTokens));
+    const completionTokens = Math.max(0, Math.round(input.completionTokens));
+    const failoversDodged = Math.max(0, Math.round(input.failoversDodged ?? 0));
+    const usdSaved = estimateListPriceSavingsUsd(input.modelId, promptTokens, completionTokens);
+
+    this.sql.exec(
+      `INSERT INTO user_daily_telemetry (
+         user_id, day_bucket, requests_today, prompt_tokens_today,
+         completion_tokens_today, failovers_dodged_today, estimated_usd_saved_today
+       ) VALUES (?, ?, 1, ?, ?, ?, ?)
+       ON CONFLICT(user_id, day_bucket) DO UPDATE SET
+         requests_today = requests_today + 1,
+         prompt_tokens_today = prompt_tokens_today + ?,
+         completion_tokens_today = completion_tokens_today + ?,
+         failovers_dodged_today = failovers_dodged_today + ?,
+         estimated_usd_saved_today = estimated_usd_saved_today + ?`,
+      input.userId,
+      day,
+      promptTokens,
+      completionTokens,
+      failoversDodged,
+      usdSaved,
+      promptTokens,
+      completionTokens,
+      failoversDodged,
+      usdSaved,
+    );
+
+    this.sql.exec(
+      `INSERT INTO user_daily_provider_counts (user_id, day_bucket, provider, requests)
+       VALUES (?, ?, ?, 1)
+       ON CONFLICT(user_id, day_bucket, provider) DO UPDATE SET requests = requests + 1`,
+      input.userId,
+      day,
+      input.provider,
+    );
+
+    return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
+  }
+
+  async recordFailover(input: RecordFailoverInput): Promise<UserDailyTelemetry> {
+    this.ensureSchema();
+    const nowMs = input.nowMs ?? Date.now();
+    const day = utcDayBucket(nowMs);
+    const count = Math.max(1, Math.round(input.count ?? 1));
+
+    this.sql.exec(
+      `INSERT INTO user_daily_telemetry (
+         user_id, day_bucket, requests_today, prompt_tokens_today,
+         completion_tokens_today, failovers_dodged_today, estimated_usd_saved_today
+       ) VALUES (?, ?, 0, 0, 0, ?, 0)
+       ON CONFLICT(user_id, day_bucket) DO UPDATE SET
+         failovers_dodged_today = failovers_dodged_today + ?`,
+      input.userId,
+      day,
+      count,
+      count,
+    );
+
+    return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
+  }
+
+  async getDailyTelemetry(input: GetDailyTelemetryInput): Promise<UserDailyTelemetry> {
+    this.ensureSchema();
+    const nowMs = input.nowMs ?? Date.now();
+    const day = normalizeDayBucket(input.day, nowMs);
+
+    const rows = this.sql
+      .exec<{
+        requests_today: number;
+        prompt_tokens_today: number;
+        completion_tokens_today: number;
+        failovers_dodged_today: number;
+        estimated_usd_saved_today: number;
+      }>(
+        `SELECT requests_today, prompt_tokens_today, completion_tokens_today,
+                failovers_dodged_today, estimated_usd_saved_today
+         FROM user_daily_telemetry
+         WHERE user_id = ? AND day_bucket = ?`,
+        input.userId,
+        day,
+      )
+      .toArray();
+
+    const providerRows = this.sql
+      .exec<{ provider: string; requests: number }>(
+        `SELECT provider, requests
+         FROM user_daily_provider_counts
+         WHERE user_id = ? AND day_bucket = ?`,
+        input.userId,
+        day,
+      )
+      .toArray();
+
+    const byProvider: Record<string, number> = {};
+    for (const row of providerRows) {
+      byProvider[row.provider] = Number(row.requests);
+    }
+
+    const activeCooldowns = await this.getActiveCooldowns({ userId: input.userId, nowMs });
+    const row = rows[0];
+
+    return {
+      userId: input.userId,
+      day,
+      requestsToday: Number(row?.requests_today ?? 0),
+      promptTokensToday: Number(row?.prompt_tokens_today ?? 0),
+      completionTokensToday: Number(row?.completion_tokens_today ?? 0),
+      failoversDodgedToday: Number(row?.failovers_dodged_today ?? 0),
+      estimatedUsdSavedToday: Number(Number(row?.estimated_usd_saved_today ?? 0).toFixed(6)),
+      byProvider,
+      activeCooldowns,
+    };
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'POST' && url.pathname === '/acquire') {
       const payload = (await request.json()) as AcquireQuotaInput;
-      const result = await this.acquire(payload);
-      return Response.json(result);
+      return Response.json(await this.acquire(payload));
     }
     if (request.method === 'POST' && url.pathname === '/release') {
       const payload = (await request.json()) as ReleaseQuotaInput;
-      const result = await this.release(payload);
-      return Response.json(result);
+      return Response.json(await this.release(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/cooldown/set') {
+      const payload = (await request.json()) as SetCooldownInput;
+      return Response.json(await this.setCooldown(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/cooldown/list') {
+      const payload = (await request.json()) as GetCooldownsInput;
+      return Response.json(await this.getActiveCooldowns(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/telemetry/record') {
+      const payload = (await request.json()) as RecordCompletedCallInput;
+      return Response.json(await this.recordCompletedCall(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/telemetry/failover') {
+      const payload = (await request.json()) as RecordFailoverInput;
+      return Response.json(await this.recordFailover(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/telemetry/get') {
+      const payload = (await request.json()) as GetDailyTelemetryInput;
+      return Response.json(await this.getDailyTelemetry(payload));
     }
     if (request.method === 'GET' && url.pathname === '/health') {
       return Response.json({ ok: true, coordinator: 'QuotaCoordinatorDO' });
@@ -478,8 +837,25 @@ interface InMemoryLease {
   readonly expiresAtMs: number;
 }
 
+interface InMemoryDailyTelemetry {
+  requestsToday: number;
+  promptTokensToday: number;
+  completionTokensToday: number;
+  failoversDodgedToday: number;
+  estimatedUsdSavedToday: number;
+  byProvider: Record<string, number>;
+}
+
+interface InMemoryCooldown {
+  readonly userId: string;
+  readonly provider: string;
+  readonly keyLabel: string;
+  readonly reason: string;
+  readonly cooldownUntilMs: number;
+}
+
 /**
- * Graceful fallback TTL-lease limiter used when the `QUOTA_DO` binding is absent.
+ * Graceful fallback TTL-lease limiter + telemetry + cooldown store used when `QUOTA_DO` binding is absent.
  */
 export class FallbackInMemoryQuotaLimiter {
   private readonly leases = new Map<string, InMemoryLease>();
@@ -488,6 +864,8 @@ export class FallbackInMemoryQuotaLimiter {
   private readonly userDayTokens = new Map<string, number>();
   private readonly globalDayReq = new Map<string, number>();
   private readonly globalDayTokens = new Map<string, number>();
+  private readonly dailyTelemetry = new Map<string, InMemoryDailyTelemetry>();
+  private readonly cooldowns = new Map<string, InMemoryCooldown>();
 
   acquire(env: GatewayBindings, input: AcquireQuotaInput): AcquireQuotaResult {
     const nowMs = input.nowMs ?? Date.now();
@@ -496,7 +874,7 @@ export class FallbackInMemoryQuotaLimiter {
     const quotaSource: QuotaSource = input.quotaSource ?? 'sandbox';
     const day = utcDayBucket(nowMs);
     const minute = minuteBucket(nowMs);
-    const limits = resolveLimits(env, input.limits);
+    const limits = resolveLimits(env, quotaSource, input.limits);
 
     for (const [id, lease] of this.leases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
@@ -522,8 +900,12 @@ export class FallbackInMemoryQuotaLimiter {
 
     const remainingBefore: QuotaRemainingSnapshot = {
       rpm: Math.max(0, limits.rpm - userRpmUsed),
-      rpd: Math.max(0, limits.rpd - userRpdUsed),
-      tpd: Math.max(0, limits.tpd - (userCommitted + userReserved)),
+      rpd: limits.enforceDailyUserCaps
+        ? Math.max(0, limits.rpd - userRpdUsed)
+        : Number.MAX_SAFE_INTEGER,
+      tpd: limits.enforceDailyUserCaps
+        ? Math.max(0, limits.tpd - (userCommitted + userReserved))
+        : Number.MAX_SAFE_INTEGER,
       globalRpd: Math.max(0, limits.globalDailyRequests - globalRpdUsed),
       globalTpd: Math.max(0, limits.globalDailyTokens - (globalCommitted + globalReserved)),
     };
@@ -536,22 +918,26 @@ export class FallbackInMemoryQuotaLimiter {
         remaining: remainingBefore,
       };
     }
-    if (userRpdUsed + 1 > limits.rpd) {
-      return {
-        allowed: false,
-        reason: 'user_rpd_exceeded',
-        retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
-        remaining: remainingBefore,
-      };
+
+    if (limits.enforceDailyUserCaps) {
+      if (userRpdUsed + 1 > limits.rpd) {
+        return {
+          allowed: false,
+          reason: 'user_rpd_exceeded',
+          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          remaining: remainingBefore,
+        };
+      }
+      if (userCommitted + userReserved + estimatedTokens > limits.tpd) {
+        return {
+          allowed: false,
+          reason: 'user_tpd_exceeded',
+          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          remaining: remainingBefore,
+        };
+      }
     }
-    if (userCommitted + userReserved + estimatedTokens > limits.tpd) {
-      return {
-        allowed: false,
-        reason: 'user_tpd_exceeded',
-        retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
-        remaining: remainingBefore,
-      };
-    }
+
     if (quotaSource === 'sandbox') {
       if (globalRpdUsed + 1 > limits.globalDailyRequests) {
         return {
@@ -593,8 +979,12 @@ export class FallbackInMemoryQuotaLimiter {
       expiresAtMs,
       remaining: {
         rpm: Math.max(0, limits.rpm - (userRpmUsed + 1)),
-        rpd: Math.max(0, limits.rpd - (userRpdUsed + 1)),
-        tpd: Math.max(0, limits.tpd - (userCommitted + userReserved + estimatedTokens)),
+        rpd: limits.enforceDailyUserCaps
+          ? Math.max(0, limits.rpd - (userRpdUsed + 1))
+          : Number.MAX_SAFE_INTEGER,
+        tpd: limits.enforceDailyUserCaps
+          ? Math.max(0, limits.tpd - (userCommitted + userReserved + estimatedTokens))
+          : Number.MAX_SAFE_INTEGER,
         globalRpd:
           quotaSource === 'sandbox'
             ? Math.max(0, limits.globalDailyRequests - (globalRpdUsed + 1))
@@ -634,6 +1024,113 @@ export class FallbackInMemoryQuotaLimiter {
     };
   }
 
+  setCooldown(input: SetCooldownInput): CooldownRecord {
+    const nowMs = input.nowMs ?? Date.now();
+    const keyLabel = input.keyLabel?.trim() || 'primary';
+    const reason = input.reason?.trim() || 'upstream_429';
+    const clampedSeconds = clampCooldownSeconds(input.durationSeconds);
+    const cooldownUntilMs = nowMs + clampedSeconds * 1000;
+    const key = `${input.userId}:${input.provider}:${keyLabel}`;
+    this.cooldowns.set(key, {
+      userId: input.userId,
+      provider: input.provider,
+      keyLabel,
+      reason,
+      cooldownUntilMs,
+    });
+    return {
+      provider: input.provider,
+      keyLabel,
+      reason,
+      cooldownUntilMs,
+      remainingSeconds: clampedSeconds,
+    };
+  }
+
+  getActiveCooldowns(input: GetCooldownsInput): CooldownRecord[] {
+    const nowMs = input.nowMs ?? Date.now();
+    const active: CooldownRecord[] = [];
+    for (const [key, item] of this.cooldowns.entries()) {
+      if (item.cooldownUntilMs <= nowMs) {
+        this.cooldowns.delete(key);
+        continue;
+      }
+      if (item.userId === input.userId) {
+        active.push({
+          provider: item.provider,
+          keyLabel: item.keyLabel,
+          reason: item.reason,
+          cooldownUntilMs: item.cooldownUntilMs,
+          remainingSeconds: Math.max(1, Math.ceil((item.cooldownUntilMs - nowMs) / 1000)),
+        });
+      }
+    }
+    active.sort((a, b) => a.cooldownUntilMs - b.cooldownUntilMs);
+    return active;
+  }
+
+  recordCompletedCall(input: RecordCompletedCallInput): UserDailyTelemetry {
+    const nowMs = input.nowMs ?? Date.now();
+    const day = utcDayBucket(nowMs);
+    const key = `${input.userId}:${day}`;
+    const existing = this.dailyTelemetry.get(key) ?? {
+      requestsToday: 0,
+      promptTokensToday: 0,
+      completionTokensToday: 0,
+      failoversDodgedToday: 0,
+      estimatedUsdSavedToday: 0,
+      byProvider: {},
+    };
+    const promptTokens = Math.max(0, Math.round(input.promptTokens));
+    const completionTokens = Math.max(0, Math.round(input.completionTokens));
+    const failoversDodged = Math.max(0, Math.round(input.failoversDodged ?? 0));
+    const usdSaved = estimateListPriceSavingsUsd(input.modelId, promptTokens, completionTokens);
+
+    existing.requestsToday += 1;
+    existing.promptTokensToday += promptTokens;
+    existing.completionTokensToday += completionTokens;
+    existing.failoversDodgedToday += failoversDodged;
+    existing.estimatedUsdSavedToday = Number((existing.estimatedUsdSavedToday + usdSaved).toFixed(6));
+    existing.byProvider[input.provider] = (existing.byProvider[input.provider] ?? 0) + 1;
+    this.dailyTelemetry.set(key, existing);
+
+    return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
+  }
+
+  recordFailover(input: RecordFailoverInput): UserDailyTelemetry {
+    const nowMs = input.nowMs ?? Date.now();
+    const day = utcDayBucket(nowMs);
+    const key = `${input.userId}:${day}`;
+    const existing = this.dailyTelemetry.get(key) ?? {
+      requestsToday: 0,
+      promptTokensToday: 0,
+      completionTokensToday: 0,
+      failoversDodgedToday: 0,
+      estimatedUsdSavedToday: 0,
+      byProvider: {},
+    };
+    existing.failoversDodgedToday += Math.max(1, Math.round(input.count ?? 1));
+    this.dailyTelemetry.set(key, existing);
+    return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
+  }
+
+  getDailyTelemetry(input: GetDailyTelemetryInput): UserDailyTelemetry {
+    const nowMs = input.nowMs ?? Date.now();
+    const day = normalizeDayBucket(input.day, nowMs);
+    const existing = this.dailyTelemetry.get(`${input.userId}:${day}`);
+    return {
+      userId: input.userId,
+      day,
+      requestsToday: existing?.requestsToday ?? 0,
+      promptTokensToday: existing?.promptTokensToday ?? 0,
+      completionTokensToday: existing?.completionTokensToday ?? 0,
+      failoversDodgedToday: existing?.failoversDodgedToday ?? 0,
+      estimatedUsdSavedToday: Number((existing?.estimatedUsdSavedToday ?? 0).toFixed(6)),
+      byProvider: existing ? { ...existing.byProvider } : {},
+      activeCooldowns: this.getActiveCooldowns({ userId: input.userId, nowMs }),
+    };
+  }
+
   reset(): void {
     this.leases.clear();
     this.userMinuteReq.clear();
@@ -641,6 +1138,8 @@ export class FallbackInMemoryQuotaLimiter {
     this.userDayTokens.clear();
     this.globalDayReq.clear();
     this.globalDayTokens.clear();
+    this.dailyTelemetry.clear();
+    this.cooldowns.clear();
   }
 }
 
@@ -650,14 +1149,20 @@ export function resetFallbackQuotaLimiterForTests(): void {
   defaultFallbackLimiter.reset();
 }
 
+function getShardedUserStub(env: GatewayBindings, userId: string) {
+  if (!env.QUOTA_DO) return null;
+  const shardKey = userId.trim() || 'anonymous';
+  return env.QUOTA_DO.get(env.QUOTA_DO.idFromName(shardKey));
+}
+
 export async function acquireQuotaLease(
   env: GatewayBindings,
   input: AcquireQuotaInput,
 ): Promise<AcquireQuotaResult> {
-  if (!env.QUOTA_DO) {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
     return defaultFallbackLimiter.acquire(env, input);
   }
-  const stub = env.QUOTA_DO.get(env.QUOTA_DO.idFromName('global-quota-coordinator'));
   if (typeof stub.acquire === 'function') {
     return (await stub.acquire(input)) as AcquireQuotaResult;
   }
@@ -673,10 +1178,10 @@ export async function releaseQuotaLease(
   env: GatewayBindings,
   input: ReleaseQuotaInput,
 ): Promise<ReleaseQuotaResult> {
-  if (!env.QUOTA_DO) {
+  const stub = getShardedUserStub(env, input.userId ?? 'global-quota-coordinator');
+  if (!stub) {
     return defaultFallbackLimiter.release(input);
   }
-  const stub = env.QUOTA_DO.get(env.QUOTA_DO.idFromName('global-quota-coordinator'));
   if (typeof stub.release === 'function') {
     return (await stub.release(input)) as ReleaseQuotaResult;
   }
@@ -686,4 +1191,99 @@ export async function releaseQuotaLease(
     body: JSON.stringify(input),
   });
   return (await response.json()) as ReleaseQuotaResult;
+}
+
+export async function setProviderCooldown(
+  env: GatewayBindings,
+  input: SetCooldownInput,
+): Promise<CooldownRecord> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.setCooldown(input);
+  }
+  if (typeof stub.setCooldown === 'function') {
+    return (await stub.setCooldown(input)) as CooldownRecord;
+  }
+  const response = await stub.fetch('https://quota-do/cooldown/set', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return (await response.json()) as CooldownRecord;
+}
+
+export async function getActiveProviderCooldowns(
+  env: GatewayBindings,
+  input: GetCooldownsInput,
+): Promise<CooldownRecord[]> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.getActiveCooldowns(input);
+  }
+  if (typeof stub.getActiveCooldowns === 'function') {
+    return (await stub.getActiveCooldowns(input)) as CooldownRecord[];
+  }
+  const response = await stub.fetch('https://quota-do/cooldown/list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return (await response.json()) as CooldownRecord[];
+}
+
+export async function recordUserCompletedCall(
+  env: GatewayBindings,
+  input: RecordCompletedCallInput,
+): Promise<UserDailyTelemetry> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.recordCompletedCall(input);
+  }
+  if (typeof stub.recordCompletedCall === 'function') {
+    return (await stub.recordCompletedCall(input)) as UserDailyTelemetry;
+  }
+  const response = await stub.fetch('https://quota-do/telemetry/record', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return (await response.json()) as UserDailyTelemetry;
+}
+
+export async function recordUserFailover(
+  env: GatewayBindings,
+  input: RecordFailoverInput,
+): Promise<UserDailyTelemetry> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.recordFailover(input);
+  }
+  if (typeof stub.recordFailover === 'function') {
+    return (await stub.recordFailover(input)) as UserDailyTelemetry;
+  }
+  const response = await stub.fetch('https://quota-do/telemetry/failover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return (await response.json()) as UserDailyTelemetry;
+}
+
+export async function getUserDailyTelemetry(
+  env: GatewayBindings,
+  input: GetDailyTelemetryInput,
+): Promise<UserDailyTelemetry> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.getDailyTelemetry(input);
+  }
+  if (typeof stub.getDailyTelemetry === 'function') {
+    return (await stub.getDailyTelemetry(input)) as UserDailyTelemetry;
+  }
+  const response = await stub.fetch('https://quota-do/telemetry/get', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return (await response.json()) as UserDailyTelemetry;
 }

@@ -1,17 +1,25 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { createVerifierApp, type VerifierAppDependencies } from './app.js';
-import { executeLiveProof } from './live-proof.js';
+import { runBatchCompaction } from './cron/compactor.js';
+import { executeLiveProof } from './lib/live-proof.js';
 import { runScheduledTask } from './scheduler.js';
-import type { LiveProofRequest, LiveProofResponse, VerifierEnv } from './types.js';
+import type {
+  CompactionSummary,
+  LiveProofRequest,
+  LiveProofResponse,
+  VerifierEnv,
+} from './types.js';
 
 const defaultApp = createVerifierApp();
 
 /**
- * Cloudflare WorkerEntrypoint for `@wireseal/verifier`.
+ * Cloudflare WorkerEntrypoint for `@wireseal/verifier` (V3.0).
  *
- * - Exposes zero-latency Service Binding RPC method `runLiveProof(...)` for `apps/web`
- * - Serves `POST /internal/live-proof` (timing-safe secret auth) for Vercel Hobby fallback
- * - Handles staggered `scheduled()` Cron Triggers (`every 15 min` probes + daily `0 3 * * *` pruning)
+ * - Exposes zero-latency Service Binding RPC methods `runLiveProof(...)` & `runCompaction(...)`
+ * - Serves `GET /health`, `GET /.well-known/wireseal-jwks.json`, `POST /internal/live-proof`,
+ *   and `POST /internal/compact` (timing-safe `INTERNAL_VERIFIER_SECRET` auth)
+ * - Handles zero-token `scheduled()` 15-minute Cron Trigger (`* / 15 * * * *`) for batch C2SP
+ *   Merkle compaction, 7-day D1 receipt pruning, and consolidated `models:status:latest` publishing.
  */
 export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
   private deps: VerifierAppDependencies = {};
@@ -45,9 +53,26 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
   }
 
   /**
-   * Cloudflare Service Binding RPC: executes a fresh, non-cached live challenge bound
-   * to the caller's cryptographic `nonce`, signs the Ed25519 receipt, appends it to
-   * the C2SP Merkle transparency log, and returns receipt + Merkle inclusion proof + telemetry.
+   * Cloudflare Service Binding RPC: executes a zero-token batch C2SP Merkle compaction,
+   * 7-day receipt prune, and `models:status:latest` KV publish.
+   */
+  async runCompaction(options?: {
+    readonly batchLimit?: number;
+    readonly retentionDays?: number;
+  }): Promise<CompactionSummary> {
+    return runBatchCompaction({
+      env: this.env,
+      store: this.deps.store,
+      fetchFn: this.deps.fetchFn,
+      batchLimit: options?.batchLimit,
+      retentionDays: options?.retentionDays,
+    });
+  }
+
+  /**
+   * Cloudflare Service Binding RPC: executes a real caller-BYOK minimal-token live challenge
+   * bound to `nonce`, signs a V3.0 Ed25519 receipt, appends it to the C2SP Merkle log,
+   * refreshes `models:status:latest`, and returns receipt + checkpoint + Merkle proof + telemetry.
    */
   async runLiveProof(input: LiveProofRequest): Promise<LiveProofResponse> {
     return executeLiveProof({
@@ -64,7 +89,8 @@ export default VerifierEntrypoint;
 
 export * from './types.js';
 export * from './app.js';
-export * from './live-proof.js';
+export * from './cron/compactor.js';
+export * from './lib/live-proof.js';
 export * from './merkle-publisher.js';
 export * from './scheduler.js';
 export * from './lib/crypto-keys.js';

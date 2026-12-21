@@ -3,7 +3,16 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowUpRight, KeyRound, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Check,
+  KeyRound,
+  Link2,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
@@ -28,6 +37,8 @@ export interface CompareDrawerProps {
   readonly onAddPin: (modelId: string) => void;
 }
 
+const MAX_PINNED = 3;
+
 export function CompareDrawer({
   open,
   pinnedEntries,
@@ -36,9 +47,10 @@ export function CompareDrawer({
   onClearPins,
   onAddPin,
 }: CompareDrawerProps) {
-  const { directory, openKeyModal, openProofForModel } = useWireseal();
+  const { directory, theme, openKeyModal, openProofForModel } = useWireseal();
   const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = React.useState(false);
+  const [linkCopied, setLinkCopied] = React.useState(false);
 
   React.useEffect(() => {
     setMounted(true);
@@ -72,6 +84,20 @@ export function CompareDrawer({
       .filter((e) => e.model.isFlagship && !pinnedSet.has(e.model.id))
       .slice(0, 4);
   }, [directory.models, pinnedEntries]);
+
+  async function handleCopyCompareLink() {
+    if (typeof window === 'undefined' || pinnedEntries.length === 0) return;
+    const compareUrl = `${window.location.origin}/?compare=${pinnedEntries
+      .map((e) => encodeURIComponent(e.model.id))
+      .join(',')}`;
+    try {
+      await navigator.clipboard?.writeText(compareUrl);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1800);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }
 
   if (!mounted) return null;
 
@@ -123,22 +149,47 @@ export function CompareDrawer({
             <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
               <div>
                 <h2 id="compare-drawer-title" className="text-sm font-semibold tracking-tight">
-                  Side-by-Side Model Compare ({pinnedEntries.length}/3)
+                  Side-by-Side Model Compare ({pinnedEntries.length}/{MAX_PINNED})
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Compare context, throughput, scores, modalities, free routes, and Ed25519 proof.
+                  Compare Speed vs. Intelligence Pareto frontier, context, free routes, and
+                  cryptographic status.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 {pinnedEntries.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onClearPins}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
-                  >
-                    <Trash2 className="size-3" />
-                    Clear
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCompareLink()}
+                      className={cn(
+                        'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium instrument-press',
+                        linkCopied
+                          ? 'border-verified-border bg-verified-bg text-verified'
+                          : 'border-border-strong bg-inset text-foreground hover:bg-surface-hover',
+                      )}
+                    >
+                      {linkCopied ? (
+                        <>
+                          <Check className="size-3" />
+                          Link Copied
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="size-3" />
+                          Copy Compare Link
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClearPins}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                    >
+                      <Trash2 className="size-3" />
+                      Clear
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -152,15 +203,30 @@ export function CompareDrawer({
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto p-5">
+            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+              {/* Restrained Zero-Dependency Interactive SVG Speed vs. Intelligence Pareto Scatter Plot */}
+              <ParetoScatterPlot
+                allModels={directory.models}
+                pinnedEntries={pinnedEntries}
+                dark={theme === 'dark'}
+                onTogglePin={(modelId) => {
+                  if (pinnedEntries.some((e) => e.model.id === modelId)) {
+                    onRemovePin(modelId);
+                  } else if (pinnedEntries.length < MAX_PINNED) {
+                    onAddPin(modelId);
+                  }
+                }}
+              />
+
               {pinnedEntries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border bg-surface px-6 py-12 text-center">
+                <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border bg-surface px-6 py-10 text-center">
                   <p className="text-sm font-medium text-foreground">
                     Pin up to 3 models to compare side by side.
                   </p>
                   <p className="max-w-sm text-xs text-muted-foreground">
-                    Click the <span className="font-mono text-foreground">+</span> icon on any row,
-                    or add a frontier flagship below.
+                    Click any dot on the Pareto chart above, click{' '}
+                    <span className="font-mono text-foreground">+</span> on any row, or add a
+                    frontier flagship below.
                   </p>
                   <div className="flex flex-wrap justify-center gap-2">
                     {quickAddCandidates.map((cand) => (
@@ -193,6 +259,11 @@ export function CompareDrawer({
                         pinnedEntries.length > 1 && entry.model.contextLength === maxContext;
                       const isTopSpeed =
                         pinnedEntries.length > 1 && entry.model.typicalTokPerSec === maxSpeed;
+                      const ringSubLabel = !entry.liveAvailable
+                        ? 'off'
+                        : entry.trustScore
+                          ? `${entry.trustScore.total}`
+                          : `${entry.passive.observedCalls24h}c`;
 
                       return (
                         <div
@@ -259,10 +330,14 @@ export function CompareDrawer({
                                     isTopSpeed ? 'text-verified' : 'text-foreground',
                                   )}
                                 >
-                                  {entry.model.typicalTokPerSec} t/s
+                                  {entry.passive.p50TokPerSec !== null
+                                    ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                                    : `${entry.model.typicalTokPerSec} t/s`}
                                 </div>
                                 <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                  {entry.snapshot.medianTtftMs ?? 160}ms TTFT
+                                  {entry.passive.p50TtftMs !== null
+                                    ? `${Math.round(entry.passive.p50TtftMs)}ms p50 TTFT`
+                                    : 'TTFT awaiting calls'}
                                 </div>
                               </div>
                             </div>
@@ -310,21 +385,39 @@ export function CompareDrawer({
                               </div>
                             </div>
 
-                            {/* Ed25519 Proof Summary */}
+                            {/* Honest Verification Status Summary */}
                             <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 py-2">
                               <div className="flex items-center gap-2">
                                 <TrustRing
-                                  score={entry.snapshot.trustScore.total}
-                                  subLabel={`${entry.snapshot.trustScore.total}`}
+                                  score={entry.trustScore?.total ?? null}
+                                  verificationState={entry.verificationState}
+                                  liveAvailable={entry.liveAvailable}
+                                  subLabel={ringSubLabel}
                                   className="size-9"
                                 />
                                 <div>
-                                  <div className="flex items-center gap-1 text-[11px] font-medium text-verified">
+                                  <div
+                                    className={cn(
+                                      'flex items-center gap-1 text-[11px] font-medium',
+                                      !entry.liveAvailable
+                                        ? 'text-failed'
+                                        : entry.verificationState === 'challenge-verified' ||
+                                            entry.verificationState === 'traffic-observed'
+                                          ? 'text-verified'
+                                          : 'text-foreground',
+                                    )}
+                                  >
                                     <ShieldCheck className="size-3" />
-                                    Ed25519 Sealed
+                                    {!entry.liveAvailable
+                                      ? 'Upstream Offline'
+                                      : entry.verificationState === 'challenge-verified'
+                                        ? 'Challenge-Verified'
+                                        : entry.verificationState === 'traffic-observed'
+                                          ? 'Traffic-Observed'
+                                          : 'Catalog Live'}
                                   </div>
                                   <div className="font-mono text-[10px] text-muted-foreground">
-                                    {entry.telemetry.probeTrack === 'track-a-logprob'
+                                    {entry.model.probeTrack === 'track-a-logprob'
                                       ? 'Track A · Logprob'
                                       : 'Track B · Behavioral'}
                                   </div>
@@ -362,11 +455,11 @@ export function CompareDrawer({
                   </div>
 
                   {/* Quick-Add bar if < 3 models pinned */}
-                  {pinnedEntries.length < 3 && quickAddCandidates.length > 0 && (
+                  {pinnedEntries.length < MAX_PINNED && quickAddCandidates.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
                       <span className="text-[11px] text-muted-foreground">
-                        Add to compare ({3 - pinnedEntries.length} slot
-                        {3 - pinnedEntries.length === 1 ? '' : 's'} left):
+                        Add to compare ({MAX_PINNED - pinnedEntries.length} slot
+                        {MAX_PINNED - pinnedEntries.length === 1 ? '' : 's'} left):
                       </span>
                       {quickAddCandidates.slice(0, 3).map((cand) => (
                         <button
@@ -389,6 +482,300 @@ export function CompareDrawer({
       )}
     </AnimatePresence>,
     document.body,
+  );
+}
+
+interface ScatterPoint {
+  readonly entry: EnrichedModelEntry;
+  readonly speed: number;
+  readonly intelligence: number;
+  readonly x: number;
+  readonly y: number;
+  readonly isPinned: boolean;
+}
+
+function ParetoScatterPlot({
+  allModels,
+  pinnedEntries,
+  dark,
+  onTogglePin,
+}: {
+  readonly allModels: readonly EnrichedModelEntry[];
+  readonly pinnedEntries: readonly EnrichedModelEntry[];
+  readonly dark: boolean;
+  readonly onTogglePin: (modelId: string) => void;
+}) {
+  const [hoveredId, setHoveredId] = React.useState<string | null>(null);
+  const pinnedSet = React.useMemo(
+    () => new Set(pinnedEntries.map((e) => e.model.id)),
+    [pinnedEntries],
+  );
+
+  // SVG coordinate box
+  const width = 760;
+  const height = 210;
+  const padL = 46;
+  const padR = 24;
+  const padT = 18;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const { points, paretoPath, xTicks, yTicks } = React.useMemo(() => {
+    const speeds = allModels.map((m) => Math.max(20, m.model.typicalTokPerSec));
+    const minSpeed = Math.min(30, ...speeds);
+    const maxSpeed = Math.max(550, ...speeds);
+    const logMin = Math.log10(minSpeed);
+    const logMax = Math.log10(maxSpeed);
+
+    const intelValues = allModels.map(
+      (m) => (m.model.scores.reasoning + m.model.scores.coding) / 2,
+    );
+    const minIntel = Math.max(60, Math.floor(Math.min(...intelValues) / 5) * 5 - 3);
+    const maxIntel = 100;
+
+    const toX = (spd: number) =>
+      padL + ((Math.log10(Math.max(minSpeed, spd)) - logMin) / (logMax - logMin)) * plotW;
+    const toY = (intel: number) =>
+      padT + (1 - (intel - minIntel) / (maxIntel - minIntel)) * plotH;
+
+    const pts: ScatterPoint[] = allModels.map((entry) => {
+      const speed = entry.model.typicalTokPerSec;
+      const intelligence = Number(
+        ((entry.model.scores.reasoning + entry.model.scores.coding) / 2).toFixed(1),
+      );
+      return {
+        entry,
+        speed,
+        intelligence,
+        x: toX(speed),
+        y: toY(intelligence),
+        isPinned: pinnedSet.has(entry.model.id),
+      };
+    });
+
+    // Compute Pareto-optimal frontier (maximize speed AND intelligence)
+    const sortedBySpeedDesc = [...pts].sort(
+      (a, b) => b.speed - a.speed || b.intelligence - a.intelligence,
+    );
+    const frontier: ScatterPoint[] = [];
+    let bestIntel = Number.NEGATIVE_INFINITY;
+    for (const pt of sortedBySpeedDesc) {
+      if (pt.intelligence > bestIntel) {
+        frontier.push(pt);
+        bestIntel = pt.intelligence;
+      }
+    }
+    frontier.sort((a, b) => a.x - b.x);
+    const pathD =
+      frontier.length >= 2
+        ? frontier
+            .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+            .join(' ')
+        : '';
+
+    const xTickValues = [40, 100, 200, 400, 800].filter((v) => v >= minSpeed && v <= maxSpeed * 1.05);
+    const yTickValues = [75, 85, 95, 100].filter((v) => v >= minIntel && v <= maxIntel);
+
+    return {
+      points: pts,
+      paretoPath: pathD,
+      xTicks: xTickValues.map((v) => ({ value: v, x: toX(v) })),
+      yTicks: yTickValues.map((v) => ({ value: v, y: toY(v) })),
+    };
+  }, [allModels, pinnedSet, plotW, plotH]);
+
+  const hoveredPoint = hoveredId ? points.find((p) => p.entry.model.id === hoveredId) ?? null : null;
+  const gridStroke = dark ? 'rgba(255,255,255,0.08)' : 'rgba(17,18,22,0.08)';
+  const labelFill = dark ? 'rgba(244,244,246,0.55)' : 'rgba(17,18,22,0.55)';
+  const mutedDotFill = dark ? 'rgba(244,244,246,0.28)' : 'rgba(17,18,22,0.26)';
+
+  return (
+    <section className="rounded-2xl border border-border bg-inset p-3.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-foreground">
+            Speed vs. Intelligence Pareto Frontier
+          </span>
+          <span className="font-mono text-[10px] text-muted-foreground">
+            All {allModels.length} Models · Click dot to pin/unpin
+          </span>
+        </div>
+
+        <div className="min-h-[16px] font-mono text-[10.5px] text-muted-foreground tabular-nums">
+          {hoveredPoint ? (
+            <span className="text-foreground">
+              {hoveredPoint.entry.model.name} · Intel {hoveredPoint.intelligence} ·{' '}
+              {hoveredPoint.speed} tok/s ·{' '}
+              {hoveredPoint.isPinned ? 'Pinned ✓' : 'Click to pin'}
+            </span>
+          ) : (
+            <span>
+              <span className="inline-block size-2 rounded-full bg-verified align-middle" /> Pinned
+              ({pinnedEntries.length}/{MAX_PINNED}) · Dashed = Pareto Frontier
+            </span>
+          )}
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="h-auto w-full select-none"
+        role="img"
+        aria-label="Speed versus intelligence scatter plot of all 26 curated Wireseal free models"
+      >
+        {/* Subtle horizontal & vertical grid lines */}
+        {yTicks.map((tick) => (
+          <g key={`y-${tick.value}`}>
+            <line
+              x1={padL}
+              y1={tick.y}
+              x2={width - padR}
+              y2={tick.y}
+              stroke={gridStroke}
+              strokeWidth="1"
+            />
+            <text
+              x={padL - 8}
+              y={tick.y + 3.5}
+              textAnchor="end"
+              fill={labelFill}
+              fontSize="9.5"
+              fontFamily="ui-monospace, monospace"
+            >
+              {tick.value}
+            </text>
+          </g>
+        ))}
+
+        {xTicks.map((tick) => (
+          <g key={`x-${tick.value}`}>
+            <line
+              x1={tick.x}
+              y1={padT}
+              x2={tick.x}
+              y2={height - padB}
+              stroke={gridStroke}
+              strokeWidth="1"
+            />
+            <text
+              x={tick.x}
+              y={height - padB + 14}
+              textAnchor="middle"
+              fill={labelFill}
+              fontSize="9.5"
+              fontFamily="ui-monospace, monospace"
+            >
+              {tick.value} t/s
+            </text>
+          </g>
+        ))}
+
+        {/* Axis labels */}
+        <text
+          x={width / 2}
+          y={height - 4}
+          textAnchor="middle"
+          fill={labelFill}
+          fontSize="9.5"
+        >
+          Throughput (tok/s, log scale) →
+        </text>
+        <text
+          x={13}
+          y={padT + plotH / 2}
+          textAnchor="middle"
+          fill={labelFill}
+          fontSize="9.5"
+          transform={`rotate(-90 13 ${padT + plotH / 2})`}
+        >
+          Intelligence (R+C)/2
+        </text>
+
+        {/* Subtle Pareto Frontier Curve */}
+        {paretoPath && (
+          <path
+            d={paretoPath}
+            fill="none"
+            stroke="#10B981"
+            strokeOpacity="0.4"
+            strokeWidth="1.35"
+            strokeDasharray="4 4"
+          />
+        )}
+
+        {/* Unpinned muted model dots first */}
+        {points
+          .filter((p) => !p.isPinned)
+          .map((pt) => {
+            const isHovered = hoveredId === pt.entry.model.id;
+            return (
+              <g
+                key={pt.entry.model.id}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredId(pt.entry.model.id)}
+                onMouseLeave={() => setHoveredId(null)}
+                onClick={() => onTogglePin(pt.entry.model.id)}
+              >
+                <circle cx={pt.x} cy={pt.y} r="9" fill="transparent" />
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={isHovered ? 5 : 3.5}
+                  fill={
+                    isHovered
+                      ? dark
+                        ? '#F4F4F6'
+                        : '#111216'
+                      : !pt.entry.liveAvailable
+                        ? 'rgba(239,68,68,0.45)'
+                        : mutedDotFill
+                  }
+                />
+              </g>
+            );
+          })}
+
+        {/* Pinned emerald highlighted dots + crisp labels on top */}
+        {points
+          .filter((p) => p.isPinned)
+          .map((pt) => {
+            const nearRight = pt.x > width - 145;
+            const labelX = nearRight ? pt.x - 9 : pt.x + 9;
+            const anchor = nearRight ? 'end' : 'start';
+            const shortName = pt.entry.model.name.replace(/\s*\([^)]*\)/g, '');
+            return (
+              <g
+                key={pt.entry.model.id}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredId(pt.entry.model.id)}
+                onMouseLeave={() => setHoveredId(null)}
+                onClick={() => onTogglePin(pt.entry.model.id)}
+              >
+                <circle cx={pt.x} cy={pt.y} r="11" fill="rgba(16,185,129,0.16)" />
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="5.2"
+                  fill="#10B981"
+                  stroke={dark ? '#08090C' : '#FFFFFF'}
+                  strokeWidth="1.5"
+                />
+                <text
+                  x={labelX}
+                  y={pt.y + 3.5}
+                  textAnchor={anchor}
+                  fill={dark ? '#F4F4F6' : '#111216'}
+                  fontSize="10"
+                  fontWeight="600"
+                >
+                  {shortName}
+                </text>
+              </g>
+            );
+          })}
+      </svg>
+    </section>
   );
 }
 

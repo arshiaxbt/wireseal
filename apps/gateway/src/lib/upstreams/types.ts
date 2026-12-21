@@ -7,9 +7,20 @@ export interface NormalizedImageUrl {
   readonly detail?: 'auto' | 'low' | 'high';
 }
 
+export interface NormalizedInputAudio {
+  readonly data: string;
+  readonly format: string;
+}
+
+export interface NormalizedVideoUrl {
+  readonly url: string;
+}
+
 export type NormalizedContentPart =
   | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'image_url'; readonly image_url: NormalizedImageUrl };
+  | { readonly type: 'image_url'; readonly image_url: NormalizedImageUrl }
+  | { readonly type: 'input_audio'; readonly input_audio: NormalizedInputAudio }
+  | { readonly type: 'video_url'; readonly video_url: NormalizedVideoUrl };
 
 export interface NormalizedToolCall {
   readonly id: string;
@@ -63,13 +74,20 @@ export interface OpenAiUsage {
   readonly total_tokens: number;
 }
 
+export interface NormalizedLegacyFunctionCall {
+  readonly name: string;
+  readonly arguments?: string;
+}
+
 export interface OpenAiChatCompletionChoice {
   readonly index: number;
   readonly message: {
     readonly role: 'assistant';
     readonly content: string | null;
     readonly reasoning_content?: string | null;
+    readonly reasoning?: string | null;
     readonly tool_calls?: readonly NormalizedToolCall[];
+    readonly function_call?: NormalizedLegacyFunctionCall | null;
   };
   readonly finish_reason: string | null;
   readonly logprobs?: unknown;
@@ -89,11 +107,19 @@ export type UpstreamInvocationResult =
       readonly stream: false;
       readonly completion: OpenAiChatCompletion;
       readonly upstreamRequestId: string | null;
+      readonly upstreamOrigin: string;
+      readonly upstreamModelRequested: string;
+      readonly upstreamModelReturned: string | null;
+      readonly silentSwapDetected: boolean;
     }
   | {
       readonly stream: true;
       readonly body: ReadableStream<Uint8Array>;
       readonly upstreamRequestId: string | null;
+      readonly upstreamOrigin: string;
+      readonly upstreamModelRequested: string;
+      /** Populated by adapters that normalize SSE chunks (e.g. Gemini) so raw upstream modelVersion is preserved. */
+      readonly rawModelPromise?: Promise<string | null>;
     };
 
 export class UpstreamHttpError extends Error {

@@ -482,10 +482,9 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
     expect(mockDb.quarantineEvents[1]?.action).toBe('reinstated');
   });
 
-  it('batches KV writes to 1 write per key per staggered cron cycle and prunes expired D1 receipts on 0 3 * * *', async () => {
+  it('executes zero-token 15-min batch C2SP compaction with 1 KV write and prunes expired D1 receipts on 0 3 * * *', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const kv = createInstrumentedKV();
-    const mockDb = createMockTelemetryDb();
     const keyFixture = await createTestEd25519Fixture('wireseal-cron-test');
 
     const env: VerifierEnv = {
@@ -493,29 +492,66 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
       RECEIPT_STORE_DRIVER: 'd1',
       RECEIPTS_D1: d1,
       GATEWAY_KV: kv,
-      PROBE_BATCH_SIZE: '2',
       WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
     };
 
+    const signingKeys = await resolveSigningKeyMaterial(env);
+    const nowIso = new Date().toISOString();
+    const reqHash = await sha256Hex('cron-req');
+    const resHash = await sha256Hex('cron-res');
+
+    // Seed 2 un-merklized gateway receipts in D1
+    for (let i = 0; i < 2; i++) {
+      const receipt = await signReceipt(
+        {
+          version: '1',
+          receiptId: generateReceiptId(),
+          issuedAt: nowIso,
+          keyId: keyFixture.keyId,
+          modelRequested: 'prime-intellect/intellect-4:free',
+          modelServed: 'prime-intellect/intellect-4:free',
+          upstreamProvider: 'openrouter',
+          upstreamRequestId: `or_cron_${i}`,
+          proofTier: 'T1-Audited',
+          quotaSource: 'oauth-openrouter',
+          stream: false,
+          requestSha256: reqHash,
+          responseSha256: resHash,
+          promptTokens: 20,
+          completionTokens: 15,
+          ttftMs: 42,
+          latencyMs: 142,
+          upstreamOrigin: 'https://openrouter.ai',
+          upstreamModelRequested: 'prime-intellect/intellect-4:free',
+          upstreamModelReturned: 'prime-intellect/intellect-4:free',
+          silentSwapDetected: false,
+          toolCallSafety: 'no-tools',
+          zdrEnforced: true,
+          privacyPolicy: 'zdr',
+          failoverCount: 0,
+          attemptedProviders: ['openrouter'],
+        },
+        signingKeys.privateKey,
+      );
+      await store.putReceipt(receipt);
+    }
+
     const summary = await runScheduledTask({
       cron: '*/15 * * * *',
       env,
-      invoker: createTrackAInvoker('pass'),
       store,
-      dbWriter: mockDb,
-      maxLogprobProbes: 2,
-      includeToolProbe: true,
-      includeNeedleProbe: false,
+      signingKeys,
     });
 
-    expect(summary.action).toBe('probe-batch');
-    expect(summary.probesExecuted).toBe(2);
+    expect(summary.action).toBe('compact-batch');
+    expect(summary.probesExecuted).toBe(0); // 100% Zero-Operator-AI-Spend!
+    expect(summary.receiptsCompacted).toBe(2);
     expect(summary.treeSize).toBe(2);
-    // Crucial KV Free 1k/day cap invariant: even for 2 probed models, ONLY 1 write to models:status:latest!
+    // Crucial KV Free 1k/day cap invariant: strictly 1 consolidated KV write to models:status:latest!
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
-    expect(kv.putCounts.get(KV_VERIFIER_STATE_KEY)).toBe(1);
-    expect(summary.kvWrites).toBe(2);
+    expect(kv.putCounts.get(KV_VERIFIER_STATE_KEY)).toBeUndefined();
+    expect(summary.kvWrites).toBe(1);
 
     // Insert an already-expired receipt into D1 directly and trigger daily `0 3 * * *` cleanup
     await d1

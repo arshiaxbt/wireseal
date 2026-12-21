@@ -584,3 +584,227 @@ export function parseTileBytes(tileBytes: Uint8Array): Uint8Array<ArrayBuffer>[]
   }
   return hashes;
 }
+
+/**
+ * Fetches raw bytes of a C2SP tlog-tile at the canonical relative path
+ * (e.g. `tile/0/000` or `tile/0/000.p/7`). Return `null` when a tile is absent (HTTP 404).
+ */
+export type C2spTileFetcher = (
+  tilePath: string,
+) => Promise<Uint8Array | ArrayBuffer | null>;
+
+function log2PowerOfTwo(n: number): number {
+  let k = 0;
+  let v = n;
+  while (v > 1) {
+    v /= 2;
+    k++;
+  }
+  return k;
+}
+
+function createCachedTileReader(treeSize: number, tileFetcher: C2spTileFetcher) {
+  const tileCache = new Map<string, Promise<Uint8Array<ArrayBuffer>[] | null>>();
+
+  async function fetchRawTile(tilePath: string): Promise<Uint8Array<ArrayBuffer>[] | null> {
+    let pending = tileCache.get(tilePath);
+    if (!pending) {
+      pending = (async () => {
+        const raw = await tileFetcher(tilePath);
+        if (raw === null) {
+          return null;
+        }
+        const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw;
+        return parseTileBytes(bytes);
+      })();
+      tileCache.set(tilePath, pending);
+    }
+    return pending;
+  }
+
+  async function readTileSlice(
+    level: number,
+    index: number,
+  ): Promise<Uint8Array<ArrayBuffer>[] | null> {
+    const levelSpan = Math.pow(TILE_WIDTH, level);
+    const totalNodesAtLevel = Math.floor(treeSize / levelSpan);
+    const remaining = totalNodesAtLevel - index * TILE_WIDTH;
+    if (remaining <= 0) {
+      return null;
+    }
+
+    const expectedWidth = Math.min(TILE_WIDTH, remaining);
+    const partialWidth = expectedWidth < TILE_WIDTH ? expectedWidth : undefined;
+    const primaryPath = tilePathFor(level, index, partialWidth);
+
+    let hashes = await fetchRawTile(primaryPath);
+
+    // Per C2SP tlog-tiles, a server may serve the full tile even when a partial tile is requested.
+    if (hashes === null && partialWidth !== undefined) {
+      const fullPath = tilePathFor(level, index);
+      hashes = await fetchRawTile(fullPath);
+    }
+
+    if (hashes === null || hashes.length < expectedWidth) {
+      return null;
+    }
+
+    return hashes.slice(0, expectedWidth);
+  }
+
+  async function computeSubtreeHashFromTiles(
+    start: number,
+    end: number,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    const length = end - start;
+    if (length === 0) {
+      return computeMerkleRoot([]);
+    }
+
+    if (isPowerOfTwo(length) && start % length === 0) {
+      const k = log2PowerOfTwo(length);
+      const level = Math.floor(k / TILE_HEIGHT);
+      const remBits = k % TILE_HEIGHT;
+      const levelSpan = Math.pow(TILE_WIDTH, level);
+      const startNode = start / levelSpan;
+      const nodeCount = 1 << remBits;
+      const tileIndex = Math.floor(startNode / TILE_WIDTH);
+      const offsetInTile = startNode % TILE_WIDTH;
+
+      const tileHashes = await readTileSlice(level, tileIndex);
+      if (tileHashes !== null) {
+        const segment = tileHashes.slice(offsetInTile, offsetInTile + nodeCount);
+        if (segment.length === nodeCount) {
+          return computeMerkleRoot(segment);
+        }
+      }
+
+      // If an upper-level tile (level > 0) isn't materialized yet, fall back to splitting down
+      // to lower-level tiles so verification still succeeds from level-0 tiles.
+      if (level === 0) {
+        const expectedWidth = Math.min(TILE_WIDTH, treeSize - tileIndex * TILE_WIDTH);
+        const pathHint = tilePathFor(
+          0,
+          tileIndex,
+          expectedWidth < TILE_WIDTH ? expectedWidth : undefined,
+        );
+        throw new Error(`Missing or incomplete C2SP tile "${pathHint}" for treeSize ${treeSize}`);
+      }
+    }
+
+    const split = largestPowerOfTwoLessThan(length);
+    const [left, right] = await Promise.all([
+      computeSubtreeHashFromTiles(start, start + split),
+      computeSubtreeHashFromTiles(start + split, end),
+    ]);
+    return hashNode(left, right);
+  }
+
+  return { computeSubtreeHashFromTiles };
+}
+
+/**
+ * Builds an RFC 6962 / C2SP Merkle inclusion proof for `leafIndex` in a tree of size `treeSize`
+ * by fetching only the O(log N) C2SP tiles required. Pure WebCrypto — works identically in
+ * Browsers, Cloudflare Workers, and Node.js.
+ */
+export async function buildInclusionProofFromTiles(
+  leafIndex: number,
+  treeSize: number,
+  tileFetcher: C2spTileFetcher,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  if (
+    !Number.isInteger(leafIndex) ||
+    !Number.isInteger(treeSize) ||
+    treeSize <= 0 ||
+    leafIndex < 0 ||
+    leafIndex >= treeSize
+  ) {
+    throw new RangeError(`Leaf index ${leafIndex} out of bounds for tree size ${treeSize}`);
+  }
+
+  const { computeSubtreeHashFromTiles } = createCachedTileReader(treeSize, tileFetcher);
+
+  async function inclusionPath(
+    index: number,
+    start: number,
+    end: number,
+  ): Promise<Uint8Array<ArrayBuffer>[]> {
+    const length = end - start;
+    if (length <= 1) {
+      return [];
+    }
+    const split = largestPowerOfTwoLessThan(length);
+    if (index < split) {
+      const [subPath, rightHash] = await Promise.all([
+        inclusionPath(index, start, start + split),
+        computeSubtreeHashFromTiles(start + split, end),
+      ]);
+      return [...subPath, rightHash];
+    }
+    const [subPath, leftHash] = await Promise.all([
+      inclusionPath(index - split, start + split, end),
+      computeSubtreeHashFromTiles(start, start + split),
+    ]);
+    return [...subPath, leftHash];
+  }
+
+  return inclusionPath(leafIndex, 0, treeSize);
+}
+
+/**
+ * Builds an RFC 6962 / C2SP append-only consistency proof from `firstTreeSize` to `secondTreeSize`
+ * using a C2SP tile fetcher. Pure WebCrypto — works in Browsers, Workers, and Node.js.
+ */
+export async function buildConsistencyProofFromTiles(
+  firstTreeSize: number,
+  secondTreeSize: number,
+  tileFetcher: C2spTileFetcher,
+): Promise<Uint8Array<ArrayBuffer>[]> {
+  if (
+    !Number.isInteger(firstTreeSize) ||
+    !Number.isInteger(secondTreeSize) ||
+    firstTreeSize < 0 ||
+    secondTreeSize < 0 ||
+    firstTreeSize > secondTreeSize
+  ) {
+    throw new RangeError(
+      `Invalid consistency proof bounds: firstTreeSize=${firstTreeSize}, secondTreeSize=${secondTreeSize}`,
+    );
+  }
+  if (firstTreeSize === 0 || firstTreeSize === secondTreeSize) {
+    return [];
+  }
+
+  const { computeSubtreeHashFromTiles } = createCachedTileReader(secondTreeSize, tileFetcher);
+
+  async function subproof(
+    firstSize: number,
+    start: number,
+    end: number,
+    isCompleteSubtree: boolean,
+  ): Promise<Uint8Array<ArrayBuffer>[]> {
+    const length = end - start;
+    if (firstSize === length) {
+      if (isCompleteSubtree) {
+        return [];
+      }
+      return [await computeSubtreeHashFromTiles(start, end)];
+    }
+    const split = largestPowerOfTwoLessThan(length);
+    if (firstSize <= split) {
+      const [sub, rightHash] = await Promise.all([
+        subproof(firstSize, start, start + split, isCompleteSubtree),
+        computeSubtreeHashFromTiles(start + split, end),
+      ]);
+      return [...sub, rightHash];
+    }
+    const [sub, leftHash] = await Promise.all([
+      subproof(firstSize - split, start + split, end, false),
+      computeSubtreeHashFromTiles(start, start + split),
+    ]);
+    return [...sub, leftHash];
+  }
+
+  return subproof(firstTreeSize, 0, secondTreeSize, true);
+}

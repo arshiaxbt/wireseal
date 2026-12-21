@@ -1,8 +1,10 @@
-import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
+import { createHyperdriveDb, createNeonHttpDb, isApiKeyZdrOnly } from '@wireseal/db';
 import {
+  constantTimeEqual,
   decryptSecret,
   sha256Hex,
   UPSTREAM_PROVIDER_IDS,
+  utf8ToBytes,
   WIRESEAL_HEADERS,
   type QuotaSource,
   type UpstreamProviderId,
@@ -11,9 +13,12 @@ import type { Context } from 'hono';
 import {
   isDevOrTestEnvironment,
   safeWaitUntil,
+  type ApiKeyUsedHook,
   type AppEnv,
   type GatewayBindings,
+  type ProviderCredentialEntry,
   type ProviderCredentialResolver,
+  type UserCredentialsListResolver,
 } from '../env.js';
 
 export interface AuthenticatedPrincipal {
@@ -60,6 +65,16 @@ function extractBearerToken(authHeader: string | undefined): string | null {
   return match && match[1] ? match[1].trim() : null;
 }
 
+export function hasAuthHeader(headers: Headers): boolean {
+  return Boolean(
+    headers.get('authorization')?.trim() ||
+      headers.get('x-api-key')?.trim() ||
+      headers.get('x-wireseal-playground-token')?.trim() ||
+      headers.get('x-turnstile-token')?.trim() ||
+      headers.get('cf-turnstile-response')?.trim(),
+  );
+}
+
 function extractRawCredentials(headers: Headers): {
   readonly apiKey: string | null;
   readonly playgroundToken: string | null;
@@ -99,26 +114,21 @@ function isApiKeyRecordActive(record: CachedApiKeyRecord, nowMs: number): boolea
   return true;
 }
 
-function parseMetadataZdrOnly(metadata: string | null | undefined): boolean {
-  if (!metadata) return false;
-  try {
-    const parsed = JSON.parse(metadata) as { zdrOnly?: unknown; noTrainingOnly?: unknown };
-    return parsed.zdrOnly === true || parsed.noTrainingOnly === true;
-  } catch {
-    return false;
+function openPostgresDb(env: GatewayBindings) {
+  if (env.NEON_HD?.connectionString) {
+    return createHyperdriveDb(env.NEON_HD.connectionString, { maxConnections: 2 });
   }
+  if (env.DATABASE_URL) {
+    return createNeonHttpDb(env.DATABASE_URL);
+  }
+  return null;
 }
 
 async function lookupApiKeyInPostgres(
   env: GatewayBindings,
   keyHash: string,
 ): Promise<CachedApiKeyRecord | null> {
-  const db = env.NEON_HD?.connectionString
-    ? createHyperdriveDb(env.NEON_HD.connectionString, { maxConnections: 2 })
-    : env.DATABASE_URL
-      ? createNeonHttpDb(env.DATABASE_URL)
-      : null;
-
+  const db = openPostgresDb(env);
   if (!db) {
     return null;
   }
@@ -138,8 +148,49 @@ async function lookupApiKeyInPostgres(
     revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     rateLimitMax: row.rateLimitMax ?? null,
-    zdrOnly: parseMetadataZdrOnly(row.metadata),
+    zdrOnly: isApiKeyZdrOnly(row.metadata),
   };
+}
+
+/**
+ * Asynchronously increments Neon `apikey.requestCount` and updates `lastRequest`
+ * inside `ctx.waitUntil(...)`. Non-blocking and fail-safe so inference is never impacted.
+ */
+export async function incrementApiKeyUsageAsync(options: {
+  readonly env: GatewayBindings;
+  readonly apiKeyId: string | null;
+  readonly userId: string;
+  readonly nowMs: number;
+  readonly onApiKeyUsed?: ApiKeyUsedHook;
+}): Promise<void> {
+  if (!options.apiKeyId) return;
+
+  if (options.onApiKeyUsed) {
+    try {
+      await options.onApiKeyUsed({
+        apiKeyId: options.apiKeyId,
+        userId: options.userId,
+        timestampMs: options.nowMs,
+      });
+    } catch {
+      // Non-blocking telemetry hook
+    }
+  }
+
+  const db = openPostgresDb(options.env);
+  if (!db) return;
+
+  try {
+    const nowDate = new Date(options.nowMs);
+    const sqlClient = (db as unknown as {
+      $client?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+    }).$client;
+    if (typeof sqlClient === 'function') {
+      await sqlClient`UPDATE apikey SET request_count = request_count + 1, last_request = ${nowDate}, updated_at = ${nowDate} WHERE id = ${options.apiKeyId} AND user_id = ${options.userId}`;
+    }
+  } catch {
+    // Non-fatal: never break inference if Neon is temporarily unreachable
+  }
 }
 
 async function verifyTurnstileToken(options: {
@@ -208,12 +259,50 @@ function parseStatelessProviderAuth(
   return 'byok';
 }
 
+export function parseHeaderZdrOnly(headers: Headers): boolean {
+  const noTraining = headers.get('x-wireseal-no-training')?.trim().toLowerCase();
+  const zdrHeader = headers.get(WIRESEAL_HEADERS.ZDR_ONLY)?.trim().toLowerCase();
+  const privacyHeader = headers.get('x-wireseal-privacy')?.trim().toLowerCase();
+  return (
+    noTraining === 'true' ||
+    zdrHeader === 'true' ||
+    privacyHeader === 'zdr-only' ||
+    privacyHeader === 'zdr'
+  );
+}
+
+/**
+ * Constant-time verification of `X-Wireseal-Internal-Secret` for server-side `apps/web` calls.
+ * Hashes both values with SHA-256 prior to constant-time comparison to eliminate length timing leaks.
+ */
+export async function verifyInternalSecretHeader(
+  headers: Headers,
+  env: GatewayBindings,
+): Promise<{ readonly present: boolean; readonly configured: boolean; readonly valid: boolean }> {
+  const provided = headers.get('x-wireseal-internal-secret')?.trim() || '';
+  if (!provided) {
+    return { present: false, configured: false, valid: false };
+  }
+  const expected =
+    env.WIRESEAL_INTERNAL_SECRET?.trim() || env.INTERNAL_VERIFIER_SECRET?.trim() || '';
+  if (!expected) {
+    return { present: true, configured: false, valid: false };
+  }
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', utf8ToBytes(provided)),
+    crypto.subtle.digest('SHA-256', utf8ToBytes(expected)),
+  ]);
+  const valid = constantTimeEqual(new Uint8Array(digestA), new Uint8Array(digestB));
+  return { present: true, configured: true, valid };
+}
+
 /**
  * Zero-Postgres hot-path authentication middleware helper:
  * 1. Accepts `Authorization: Bearer wsl_live_...` AND `x-api-key` (Anthropic SDK standard).
  * 2. Computes SHA-256 and checks `GATEWAY_KV` (strictly read-only on hits — zero per-request KV writes!).
  * 3. On KV cache miss, queries Neon Postgres ONCE and populates read-mostly KV cache via waitUntil.
- * 4. Also supports Turnstile-verified anonymous playground tokens for `/playground` demo quota.
+ * 4. Reads `zdrOnly` from `isApiKeyZdrOnly(apikey.metadata)` OR `X-Wireseal-Zdr-Only: true` / `X-Wireseal-Privacy: zdr-only`.
+ * 5. Also supports Turnstile-verified anonymous playground tokens for `/playground` demo quota.
  */
 export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResult> {
   const headers = c.req.raw.headers;
@@ -225,9 +314,7 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
   const statelessProviderKey = headers.get(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || undefined;
   const statelessProviderAuth = parseStatelessProviderAuth(headers, statelessProviderKey);
   const preferredProvider = parsePreferredProvider(headers);
-  const headerZdrOnly =
-    headers.get('x-wireseal-no-training')?.trim().toLowerCase() === 'true' ||
-    headers.get('x-wireseal-zdr-only')?.trim().toLowerCase() === 'true';
+  const headerZdrOnly = parseHeaderZdrOnly(headers);
   const isLiveProof = headers.get('x-wireseal-live-proof')?.trim().toLowerCase() === 'true';
 
   if (apiKey) {
@@ -330,93 +417,242 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
 }
 
 export interface ResolvedProviderCredential {
+  readonly provider: UpstreamProviderId;
+  readonly keyLabel: string;
   readonly apiKey: string;
   readonly quotaSource: QuotaSource;
+  readonly expiresAt?: string | null;
 }
 
 /**
- * Resolves optional user-owned credentials for a specific upstream provider:
- * 1. Stateless RAM-only `X-Provider-Key` header (never persisted or logged).
- * 2. Optional AES-256-GCM encrypted credential from `user_provider_credentials` when Neon & master key are configured.
+ * Infers an unambiguous upstream provider from a stateless `X-Provider-Key` prefix.
+ */
+export function inferProviderFromKeyPrefix(
+  apiKey: string | undefined,
+  allowedProviders?: ReadonlySet<UpstreamProviderId>,
+): UpstreamProviderId | undefined {
+  if (!apiKey) return undefined;
+  const trimmed = apiKey.trim();
+  const allows = (provider: UpstreamProviderId) =>
+    !allowedProviders || allowedProviders.has(provider);
+
+  if (trimmed.startsWith('sk-or-') && allows('openrouter')) return 'openrouter';
+  if (trimmed.startsWith('nvapi-') && allows('nvidia-nim')) return 'nvidia-nim';
+  if (trimmed.startsWith('AIza') && allows('google-ai-studio')) return 'google-ai-studio';
+  if (trimmed.startsWith('gsk_') && allows('groq')) return 'groq';
+  if (
+    (trimmed.startsWith('kilo_pat_') || trimmed.startsWith('kilo_bot_')) &&
+    allows('kilo-gateway')
+  ) {
+    return 'kilo-gateway';
+  }
+  if ((trimmed.startsWith('sk_') || trimmed.startsWith('pk_')) && allows('pollinations-byop')) {
+    return 'pollinations-byop';
+  }
+  return undefined;
+}
+
+function isCredentialExpired(expiresAt: string | Date | null | undefined, nowMs: number): boolean {
+  if (!expiresAt) return false;
+  const expMs = expiresAt instanceof Date ? expiresAt.getTime() : Date.parse(expiresAt);
+  return Number.isFinite(expMs) && expMs <= nowMs;
+}
+
+function mapCredentialTypeToQuotaSource(credentialType: string): QuotaSource {
+  if (credentialType === 'oauth-openrouter') return 'oauth-openrouter';
+  if (credentialType === 'oauth-pollinations') return 'oauth-pollinations';
+  return 'byok';
+}
+
+function normalizeEntries(
+  provider: UpstreamProviderId,
+  raw: ProviderCredentialEntry | readonly ProviderCredentialEntry[] | null,
+  nowMs: number,
+): ResolvedProviderCredential[] {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  const out: ResolvedProviderCredential[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i]!;
+    if (!entry.apiKey?.trim()) continue;
+    if (isCredentialExpired(entry.expiresAt, nowMs)) continue;
+    out.push({
+      provider,
+      keyLabel: entry.keyLabel?.trim() || (i === 0 ? 'primary' : `key-${i + 1}`),
+      apiKey: entry.apiKey.trim(),
+      quotaSource: entry.quotaSource,
+      ...(entry.expiresAt !== undefined ? { expiresAt: entry.expiresAt } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Loads ALL user provider credentials across all 7 approved zero-card providers,
+ * including multiple labeled keys per provider (`keyLabel`) for OmniRoute multi-key rotation.
+ * Automatically excludes expired credentials (`expiresAt <= nowMs`).
+ */
+export async function resolveAllUserProviderCredentials(options: {
+  readonly principal: AuthenticatedPrincipal;
+  readonly env: GatewayBindings;
+  readonly nowMs?: number;
+  readonly defaultStatelessProvider?: UpstreamProviderId;
+  readonly runtimeResolver?: ProviderCredentialResolver;
+  readonly runtimeListResolver?: UserCredentialsListResolver;
+}): Promise<Map<UpstreamProviderId, ResolvedProviderCredential[]>> {
+  const {
+    principal,
+    env,
+    defaultStatelessProvider,
+    runtimeResolver,
+    runtimeListResolver,
+  } = options;
+  const nowMs = options.nowMs ?? Date.now();
+  const byProvider = new Map<UpstreamProviderId, ResolvedProviderCredential[]>();
+
+  const pushUnique = (cred: ResolvedProviderCredential) => {
+    const list = byProvider.get(cred.provider) ?? [];
+    if (!list.some((item) => item.keyLabel === cred.keyLabel && item.apiKey === cred.apiKey)) {
+      list.push(cred);
+      byProvider.set(cred.provider, list);
+    }
+  };
+
+  // 1. Stateless RAM-only X-Provider-Key header (highest precedence, never persisted)
+  if (principal.statelessProviderKey) {
+    const targetProvider =
+      principal.preferredProvider ??
+      inferProviderFromKeyPrefix(principal.statelessProviderKey) ??
+      defaultStatelessProvider;
+
+    if (targetProvider) {
+      const quotaSource: QuotaSource =
+        principal.statelessProviderAuth === 'oauth-openrouter' && targetProvider === 'openrouter'
+          ? 'oauth-openrouter'
+          : principal.statelessProviderAuth === 'oauth-pollinations' &&
+              targetProvider === 'pollinations-byop'
+            ? 'oauth-pollinations'
+            : 'byok';
+      pushUnique({
+        provider: targetProvider,
+        keyLabel: 'stateless',
+        apiKey: principal.statelessProviderKey,
+        quotaSource,
+      });
+    }
+  }
+
+  // 2. Runtime bulk resolver (if supplied by tests/runtime)
+  if (runtimeListResolver && !principal.isPlayground) {
+    const bulk = await runtimeListResolver(principal.userId);
+    for (let i = 0; i < bulk.length; i++) {
+      const entry = bulk[i]!;
+      if (!VALID_PROVIDERS.has(entry.provider) || !entry.apiKey?.trim()) continue;
+      if (isCredentialExpired(entry.expiresAt, nowMs)) continue;
+      pushUnique({
+        provider: entry.provider,
+        keyLabel: entry.keyLabel?.trim() || 'primary',
+        apiKey: entry.apiKey.trim(),
+        quotaSource: entry.quotaSource,
+        ...(entry.expiresAt !== undefined ? { expiresAt: entry.expiresAt } : {}),
+      });
+    }
+  }
+
+  // 3. Per-provider runtime resolver (backward-compatible & supports array return)
+  if (runtimeResolver && !principal.isPlayground) {
+    const resolvedAll = await Promise.all(
+      UPSTREAM_PROVIDER_IDS.map(async (provider) => ({
+        provider,
+        result: await runtimeResolver({ userId: principal.userId, provider }),
+      })),
+    );
+    for (const { provider, result } of resolvedAll) {
+      for (const cred of normalizeEntries(provider, result, nowMs)) {
+        pushUnique(cred);
+      }
+    }
+  }
+
+  // 4. Encrypted Neon Postgres multi-key vault (`user_provider_credentials`)
+  if (!principal.isPlayground && env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {
+    const db = openPostgresDb(env);
+    if (db) {
+      const rows = await db.query.userProviderCredentials.findMany({
+        where: (table, { eq }) => eq(table.userId, principal.userId),
+      });
+
+      // Order 'primary' first, then by createdAt ascending
+      const sortedRows = [...rows].sort((a, b) => {
+        const aPrimary = (a.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
+        const bPrimary = (b.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
+        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+        return a.createdAt.getTime() - b.createdAt.getTime();
+      });
+
+      const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
+      for (const row of sortedRows) {
+        if (!VALID_PROVIDERS.has(row.provider)) continue;
+        if (isCredentialExpired(row.expiresAt, nowMs)) continue;
+
+        const provider = row.provider as UpstreamProviderId;
+        const keyLabel = row.keyLabel?.trim() || 'primary';
+        const envelope = {
+          algorithm: 'AES-256-GCM' as const,
+          ciphertext: row.ciphertext,
+          iv: row.iv,
+          authTag: row.authTag,
+        };
+
+        let decrypted: string | null = null;
+        try {
+          decrypted = await decryptSecret(envelope, masterKey, `${principal.userId}:${provider}`);
+        } catch {
+          try {
+            decrypted = await decryptSecret(
+              envelope,
+              masterKey,
+              `${principal.userId}:${provider}:${keyLabel}`,
+            );
+          } catch {
+            decrypted = null;
+          }
+        }
+
+        if (!decrypted?.trim()) continue;
+        pushUnique({
+          provider,
+          keyLabel,
+          apiKey: decrypted.trim(),
+          quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+          expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+        });
+      }
+    }
+  }
+
+  return byProvider;
+}
+
+/**
+ * Resolves the primary user-owned credential for a specific upstream provider.
  */
 export async function resolveUserProviderCredential(options: {
   readonly principal: AuthenticatedPrincipal;
   readonly provider: UpstreamProviderId;
   readonly env: GatewayBindings;
-  /** Primary route provider used to bind stateless X-Provider-Key when X-Wireseal-Provider is omitted. */
   readonly defaultStatelessProvider?: UpstreamProviderId;
-  /** Optional runtime vault/test resolver checked for multi-provider user credentials. */
   readonly runtimeResolver?: ProviderCredentialResolver;
+  readonly runtimeListResolver?: UserCredentialsListResolver;
+  readonly nowMs?: number;
 }): Promise<ResolvedProviderCredential | null> {
-  const { principal, provider, env, defaultStatelessProvider, runtimeResolver } = options;
-
-  if (principal.statelessProviderKey) {
-    const allowedStatelessProvider = principal.preferredProvider ?? defaultStatelessProvider;
-    if (!allowedStatelessProvider || allowedStatelessProvider === provider) {
-      const quotaSource: QuotaSource =
-        principal.statelessProviderAuth === 'oauth-openrouter' && provider === 'openrouter'
-          ? 'oauth-openrouter'
-          : principal.statelessProviderAuth === 'oauth-pollinations' &&
-              provider === 'pollinations-byop'
-            ? 'oauth-pollinations'
-            : 'byok';
-      return {
-        apiKey: principal.statelessProviderKey,
-        quotaSource,
-      };
-    }
-  }
-
-  if (runtimeResolver && !principal.isPlayground) {
-    const resolved = await runtimeResolver({ userId: principal.userId, provider });
-    if (resolved) {
-      return resolved;
-    }
-  }
-
-  if (principal.isPlayground || !env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {
-    return null;
-  }
-
-  const db = env.NEON_HD?.connectionString
-    ? createHyperdriveDb(env.NEON_HD.connectionString, { maxConnections: 2 })
-    : env.DATABASE_URL
-      ? createNeonHttpDb(env.DATABASE_URL)
-      : null;
-
-  if (!db) {
-    return null;
-  }
-
-  const row = await db.query.userProviderCredentials.findFirst({
-    where: (table, { eq, and }) =>
-      and(eq(table.userId, principal.userId), eq(table.provider, provider)),
+  const all = await resolveAllUserProviderCredentials({
+    principal: options.principal,
+    env: options.env,
+    nowMs: options.nowMs,
+    defaultStatelessProvider: options.defaultStatelessProvider,
+    runtimeResolver: options.runtimeResolver,
+    runtimeListResolver: options.runtimeListResolver,
   });
-
-  if (!row) {
-    return null;
-  }
-
-  const decrypted = await decryptSecret(
-    {
-      algorithm: 'AES-256-GCM',
-      ciphertext: row.ciphertext,
-      iv: row.iv,
-      authTag: row.authTag,
-    },
-    env.WIRESEAL_BYOK_MASTER_KEY.trim(),
-    `${principal.userId}:${provider}`,
-  );
-
-  const quotaSource: QuotaSource =
-    row.credentialType === 'oauth-openrouter'
-      ? 'oauth-openrouter'
-      : row.credentialType === 'oauth-pollinations'
-        ? 'oauth-pollinations'
-        : 'byok';
-
-  return {
-    apiKey: decrypted,
-    quotaSource,
-  };
+  return all.get(options.provider)?.[0] ?? null;
 }

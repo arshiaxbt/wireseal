@@ -3,7 +3,16 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, KeyRound, Loader2, Plus, Sparkles, X, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  Plus,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
@@ -15,6 +24,7 @@ import {
   formatContextLength,
   formatModelUnlockHint,
   formatProviderName,
+  formatProviderShort,
   getModelDirectOAuthStart,
   getPublicApiBaseUrl,
 } from '@/lib/utils';
@@ -23,6 +33,13 @@ interface ModalKeySummary {
   readonly id: string;
   readonly name: string;
   readonly start: string;
+}
+
+interface ModalCredentialSummary {
+  readonly id: string;
+  readonly provider: string;
+  readonly keyLabel: string;
+  readonly expiresAt?: string | null;
 }
 
 export function GetKeyModal() {
@@ -53,8 +70,10 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
+  const { setLastMintedKey } = useWireseal();
 
   const [existingKeys, setExistingKeys] = React.useState<ModalKeySummary[]>([]);
+  const [credentials, setCredentials] = React.useState<ModalCredentialSummary[]>([]);
   const [loadingKeys, setLoadingKeys] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
   const [mintedKey, setMintedKey] = React.useState<string | null>(null);
@@ -68,17 +87,29 @@ function GetKeyModalDialog({
     setError(null);
     if (!isSignedIn) {
       setExistingKeys([]);
+      setCredentials([]);
       return;
     }
 
     let cancelled = false;
     setLoadingKeys(true);
-    void fetch('/api/keys')
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data = (await res.json()) as { keys?: ModalKeySummary[] };
-        if (!cancelled && Array.isArray(data.keys)) {
-          setExistingKeys(data.keys);
+    void Promise.all([
+      fetch('/api/keys').then(async (res) =>
+        res.ok ? ((await res.json()) as { keys?: ModalKeySummary[] }) : { keys: [] },
+      ),
+      fetch('/api/credentials').then(async (res) =>
+        res.ok
+          ? ((await res.json()) as { credentials?: ModalCredentialSummary[] })
+          : { credentials: [] },
+      ),
+    ])
+      .then(([keysData, credsData]) => {
+        if (cancelled) return;
+        if (Array.isArray(keysData.keys)) {
+          setExistingKeys(keysData.keys);
+        }
+        if (Array.isArray(credsData.credentials)) {
+          setCredentials(credsData.credentials);
         }
       })
       .catch(() => {
@@ -93,13 +124,69 @@ function GetKeyModalDialog({
     };
   }, [entry.model.id, isSignedIn]);
 
-  const { model, snapshot } = entry;
+  const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
-  const latencyDisplay = `${snapshot.trustScore.total}/100`;
+  const ringSubLabel = !entry.liveAvailable
+    ? 'offline'
+    : entry.trustScore
+      ? `${entry.trustScore.total}/100`
+      : entry.passive.p50TtftMs !== null
+        ? `${Math.round(entry.passive.p50TtftMs)}ms`
+        : `${entry.passive.observedCalls24h} calls`;
   const unlockHint = formatModelUnlockHint(model);
   const directOAuth = getModelDirectOAuthStart(model);
   const primaryProviderName = formatProviderName(unlockHint.primaryProvider);
   const providerSetupHref = `/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}&model=${encodeURIComponent(model.id)}`;
+
+  // Compute exact per-model vault readiness when signed in
+  const activeVaultProviders = React.useMemo(() => {
+    const nowMs = Date.now();
+    const set = new Set<string>();
+    for (const c of credentials) {
+      if (c.expiresAt && Date.parse(c.expiresAt) <= nowMs) continue;
+      set.add(c.provider);
+    }
+    return set;
+  }, [credentials]);
+
+  const connectedModelRoutes = React.useMemo(
+    () => model.routes.filter((r) => activeVaultProviders.has(r.provider)),
+    [model.routes, activeVaultProviders],
+  );
+
+  // Direct OAuth options strictly scoped to providers that ACTUALLY serve this model
+  const servingOAuthProviders = React.useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{
+      readonly provider: 'openrouter' | 'pollinations-byop';
+      readonly label: string;
+      readonly startPath: string;
+    }> = [];
+    const sorted = [...model.routes].sort((a, b) => a.priority - b.priority);
+    for (const route of sorted) {
+      if (
+        (route.provider === 'openrouter' || route.provider === 'pollinations-byop') &&
+        !seen.has(route.provider)
+      ) {
+        seen.add(route.provider);
+        const encoded = encodeURIComponent(model.id);
+        list.push(
+          route.provider === 'openrouter'
+            ? {
+                provider: 'openrouter',
+                label: 'Continue Free via OpenRouter (1-Click)',
+                startPath: `/api/oauth/openrouter/start?model=${encoded}`,
+              }
+            : {
+                provider: 'pollinations-byop',
+                label: 'Continue Free via Pollinations (1-Click)',
+                startPath: `/api/oauth/pollinations/start?model=${encoded}`,
+              },
+        );
+      }
+    }
+    return list;
+  }, [model.id, model.routes]);
 
   async function handleInstantMint() {
     setCreating(true);
@@ -125,6 +212,8 @@ function GetKeyModalDialog({
         plaintextKey: string;
       };
       setMintedKey(created.plaintextKey);
+      // Store strictly in RAM context so /connect pre-fills snippets immediately (NEVER localStorage)
+      setLastMintedKey(created.plaintextKey);
       setExistingKeys((prev) => [
         { id: created.id, name: created.name, start: created.start },
         ...prev,
@@ -183,7 +272,12 @@ function GetKeyModalDialog({
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <TrustRing score={snapshot.trustScore.total} subLabel={latencyDisplay} />
+            <TrustRing
+              score={entry.trustScore?.total ?? null}
+              verificationState={entry.verificationState}
+              liveAvailable={entry.liveAvailable}
+              subLabel={ringSubLabel}
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <BrandIcon
@@ -212,6 +306,51 @@ function GetKeyModalDialog({
 
         {/* Credentials & Connection Rows */}
         <div className="space-y-2.5 text-xs">
+          {/* Vault Readiness Strip (When Signed In) */}
+          {isSignedIn && !loadingKeys && (
+            <div
+              className={
+                connectedModelRoutes.length > 0
+                  ? 'flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-[11px] text-verified'
+                  : 'flex items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded'
+              }
+            >
+              {connectedModelRoutes.length > 0 ? (
+                <>
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <CheckCircle2 className="size-3.5 shrink-0" />
+                    Connected via{' '}
+                    {connectedModelRoutes.map((r) => formatProviderShort(r.provider)).join(' · ')}{' '}
+                    ✓
+                  </span>
+                  <span className="font-mono text-[10px]">Ready</span>
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">
+                    Add Free {primaryProviderName} Key to route this model
+                  </span>
+                  {directOAuth ? (
+                    <a
+                      href={directOAuth.startPath}
+                      className="shrink-0 font-semibold underline underline-offset-4"
+                    >
+                      1-Click →
+                    </a>
+                  ) : (
+                    <Link
+                      href={providerSetupHref}
+                      onClick={onClose}
+                      className="shrink-0 font-semibold underline underline-offset-4"
+                    >
+                      Add Key →
+                    </Link>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {/* Free API Key Block */}
           <div className="rounded-xl border border-border bg-inset p-3">
             <div className="flex items-center justify-between gap-2">
@@ -252,14 +391,22 @@ function GetKeyModalDialog({
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  Shown once. Stored as SHA-256 only.
+                  Shown once. Stored as SHA-256 only · auto-filled in{' '}
+                  <Link
+                    href={`/connect?model=${encodeURIComponent(model.id)}`}
+                    onClick={onClose}
+                    className="text-foreground underline underline-offset-4"
+                  >
+                    /connect
+                  </Link>
+                  .
                 </p>
               </div>
             ) : isSignedIn ? (
               <div className="mt-2 flex items-center justify-between gap-2">
                 <div className="min-w-0 font-mono text-xs text-secondary-foreground">
                   {loadingKeys ? (
-                    <span className="text-muted-foreground">Loading keys...</span>
+                    <span className="text-muted-foreground">Loading keys &amp; vault...</span>
                   ) : existingKeys[0] ? (
                     <span dir="ltr" className="truncate">
                       {existingKeys[0].start}••••••••
@@ -278,17 +425,24 @@ function GetKeyModalDialog({
                   Manage Vault
                 </Link>
               </div>
-            ) : directOAuth ? (
+            ) : servingOAuthProviders.length > 0 ? (
               <div className="mt-2 flex flex-col gap-2">
-                <a
-                  href={directOAuth.startPath}
-                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                >
-                  <Zap className="size-3.5 shrink-0" />
-                  <span className="truncate">{directOAuth.ctaLabel} →</span>
-                </a>
+                {servingOAuthProviders.map((opt, idx) => (
+                  <a
+                    key={opt.provider}
+                    href={opt.startPath}
+                    className={
+                      idx === 0
+                        ? 'inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
+                        : 'inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
+                    }
+                  >
+                    <Zap className="size-3.5 shrink-0" />
+                    <span className="truncate">{opt.label} →</span>
+                  </a>
+                ))}
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  1 click signs you in, connects {directOAuth.providerName}, and mints your{' '}
+                  1 click signs you in, connects your free provider, and mints your{' '}
                   <code className="text-foreground">wsl_live_</code> key. Zero card.
                 </p>
                 <div className="text-[11px] text-muted-foreground">
@@ -308,25 +462,19 @@ function GetKeyModalDialog({
                   <strong className="font-medium text-foreground">
                     Free {primaryProviderName} key · Zero Card.
                   </strong>{' '}
-                  Start instantly with OpenRouter or save your free {primaryProviderName} key once
-                  in /keys.
+                  Served exclusively by{' '}
+                  {model.routes.map((r) => formatProviderName(r.provider)).join(' & ')} — save your
+                  free key once in /keys (AES-256-GCM) or pass{' '}
+                  <code className="text-foreground">X-Provider-Key</code>.
                 </p>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  <Link
-                    href={providerSetupHref}
-                    onClick={onClose}
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                  >
-                    <KeyRound className="size-3.5 shrink-0" />
-                    Open Provider Setup →
-                  </Link>
-                  <a
-                    href={`/api/oauth/openrouter/start?model=${encodeURIComponent(model.id)}`}
-                    className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-border-strong bg-surface px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                  >
-                    Continue Free via OpenRouter
-                  </a>
-                </div>
+                <Link
+                  href={providerSetupHref}
+                  onClick={onClose}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  <KeyRound className="size-3.5 shrink-0" />
+                  Add Free {primaryProviderName} Key →
+                </Link>
                 <div className="text-[11px] text-muted-foreground">
                   Already have an account?{' '}
                   <Link

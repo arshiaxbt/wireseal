@@ -1,48 +1,43 @@
+import { createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
   ELITE_MODELS,
+  ModelStatusRecordSchema,
   OPTIONAL_BYOK_MODELS,
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
+  QuantizationSummarySchema,
   SEMANTIC_ALIASES,
-  computeTrustScore,
-  type ModelHealthStatus,
-  type ModelStatusSnapshot,
-  type ProbeTrack,
+  WiresealReceiptSchema,
+  createEmptyPassiveModelMetrics,
+  type Ed25519PublicJwk,
+  type IncidentRecord,
+  type ModelStatusRecord,
+  type PassiveModelMetrics,
   type ProviderMetadata,
+  type QuantizationSummary,
   type QuotaSource,
   type SemanticAlias,
-  type SignedMerkleCheckpoint,
+  type StoredCheckpoint,
+  type TrustScoreBreakdown,
   type UpstreamProviderId,
+  type VerificationState,
   type WiresealJwks,
   type WiresealModel,
   type WiresealReceipt,
 } from '@wireseal/shared';
-import {
-  buildSignedDemoCheckpoint,
-  createSignedReceipt,
-  getDemoReceiptStore,
-  getSigningContext,
-} from './demo-crypto';
+import { getCloudflareEnv, readRuntimeEnvVar, type WiresealCloudflareEnv } from './runtime-env';
+import { getPublicApiBaseUrl } from './utils';
 
-export type HeartbeatTick = 'pass' | 'drift' | 'fail';
+const KV_MODELS_STATUS_KEY = 'models:status:latest';
+const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
 
-export interface ModelTelemetrySummary {
-  readonly probeTrack: ProbeTrack;
-  readonly supportsLogprobs: boolean;
-  /** Populated ONLY when probeTrack === 'track-a-logprob' (logprob-capable upstream). */
-  readonly logprobDeltaNats: number | null;
-  /** Populated ONLY when probeTrack === 'track-a-logprob'. */
-  readonly apiTailSurprisalZ: number | null;
-  /** Populated for Track B behavioral upstreams. */
-  readonly llmmapMatchRate: number | null;
-  /** Populated for Track B behavioral upstreams. */
-  readonly stabilityGapPassed: boolean | null;
-  /** Universal K2VV JSON tool-calling schema F1 score. */
-  readonly toolCallF1: number;
-  readonly needleRecallScore: number;
-  readonly precisionLabel: string;
-}
+const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
+  'openrouter',
+  'pollinations-byop',
+  'nvidia-nim',
+  'kilo-gateway',
+]);
 
 export interface EnrichedModelEntry {
   readonly model: WiresealModel;
@@ -50,38 +45,24 @@ export interface EnrichedModelEntry {
   readonly activeProvider: UpstreamProviderId;
   readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
   readonly quotaSource: QuotaSource;
-  readonly snapshot: ModelStatusSnapshot;
-  readonly telemetry: ModelTelemetrySummary;
-  readonly heartbeat24h: readonly HeartbeatTick[];
-  readonly heartbeat7d: readonly HeartbeatTick[];
-  readonly latestReceipt: WiresealReceipt;
-}
-
-export interface AuditLedgerEntry {
-  readonly id: string;
-  readonly merkleIndex: number;
-  readonly checkedAt: string;
-  readonly modelId: string;
-  readonly modelName: string;
-  readonly upstreamProvider: UpstreamProviderId;
-  readonly probeTrack: ProbeTrack;
-  readonly passed: boolean;
-  readonly status: ModelHealthStatus;
-  readonly trustScore: number;
-  readonly latencyMs: number;
-  readonly signalLabel: string;
-  readonly receiptId: string;
-  readonly receipt: WiresealReceipt;
-  readonly failureReason: string | null;
+  readonly liveAvailable: boolean;
+  readonly verificationState: VerificationState;
+  readonly trustScore: TrustScoreBreakdown | null;
+  readonly passive: PassiveModelMetrics;
+  readonly quantization: QuantizationSummary | null;
+  readonly latestReceiptId: string | null;
+  readonly latestReceiptAt: string | null;
+  /** Strictly real persisted receipts from D1 / Gateway; `null` when none exist. */
+  readonly latestReceipt: WiresealReceipt | null;
 }
 
 export interface WiresealDirectoryPayload {
-  readonly source: 'live' | 'signed-snapshot';
+  readonly source: 'kv-snapshot' | 'catalog-live' | 'gateway-live' | 'static-catalog';
   readonly generatedAt: string;
-  readonly keyId: string;
+  readonly keyId: string | null;
   readonly jwks: WiresealJwks;
-  readonly checkpoint: SignedMerkleCheckpoint;
-  /** Complete curated V2.5 26-model roster across 7 zero-card providers (ordered by popularityRank). */
+  readonly checkpoint: StoredCheckpoint | null;
+  /** Complete curated V3.0 26-model roster across 7 zero-card providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
   /** Tier 1 — 5 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
@@ -91,225 +72,24 @@ export interface WiresealDirectoryPayload {
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
-  readonly auditLedger: readonly AuditLedgerEntry[];
-}
-
-interface BaselineProfileOverride {
-  readonly passRate24h?: number;
-  readonly passRate7d?: number;
-  readonly toolCallF1?: number;
-  readonly needleRecallScore?: number;
-  readonly stalenessMinutes?: number;
-  readonly medianTtftMs?: number;
-  readonly logprobDeltaNats?: number | null;
-  readonly apiTailSurprisalZ?: number | null;
-  readonly llmmapMatchRate?: number | null;
-  readonly precisionLabel?: string;
-  readonly driftIndices24h?: readonly number[];
-  readonly driftIndices7d?: readonly number[];
-}
-
-const MODEL_PROFILE_OVERRIDES: Record<string, BaselineProfileOverride> = {
-  'prime-intellect/intellect-4:free': {
-    passRate24h: 0.996,
-    passRate7d: 0.992,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.98,
-    stalenessMinutes: 3,
-    medianTtftMs: 184,
-    logprobDeltaNats: 0.011,
-    apiTailSurprisalZ: 0.36,
-    precisionLabel: 'FP8 MoE',
-    driftIndices24h: [],
-    driftIndices7d: [12],
-  },
-  'nvidia/nemotron-3-ultra-550b-a55b:free': {
-    passRate24h: 0.991,
-    passRate7d: 0.986,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.98,
-    stalenessMinutes: 4,
-    medianTtftMs: 248,
-    llmmapMatchRate: 0.994,
-    precisionLabel: 'FP8 Hybrid',
-    driftIndices24h: [19],
-    driftIndices7d: [7, 21],
-  },
-  'z-ai/glm-5.3:free': {
-    passRate24h: 0.988,
-    passRate7d: 0.983,
-    toolCallF1: 0.98,
-    needleRecallScore: 0.96,
-    stalenessMinutes: 4,
-    medianTtftMs: 214,
-    llmmapMatchRate: 0.993,
-    precisionLabel: 'FP8 MoE',
-    driftIndices24h: [14],
-    driftIndices7d: [5, 17],
-  },
-  'nvidia/nemotron-3.5-super-vl:free': {
-    passRate24h: 0.989,
-    passRate7d: 0.984,
-    toolCallF1: 0.95,
-    needleRecallScore: 0.97,
-    stalenessMinutes: 5,
-    medianTtftMs: 196,
-    llmmapMatchRate: 0.991,
-    precisionLabel: 'FP8 VLM',
-    driftIndices24h: [11],
-    driftIndices7d: [9, 23],
-  },
-  'google/gemma-4-31b-it:free': {
-    passRate24h: 0.994,
-    passRate7d: 0.99,
-    toolCallF1: 0.94,
-    needleRecallScore: 0.95,
-    stalenessMinutes: 5,
-    medianTtftMs: 152,
-    llmmapMatchRate: 0.992,
-    precisionLabel: 'BF16',
-    driftIndices24h: [],
-    driftIndices7d: [10],
-  },
-  'openai/gpt-6.2-astra': {
-    passRate24h: 0.996,
-    passRate7d: 0.993,
-    toolCallF1: 0.99,
-    needleRecallScore: 0.99,
-    stalenessMinutes: 2,
-    medianTtftMs: 310,
-    llmmapMatchRate: 0.997,
-    precisionLabel: 'Proprietary',
-    driftIndices24h: [],
-    driftIndices7d: [],
-  },
-  'openai/gpt-6.2-sol': {
-    passRate24h: 0.995,
-    passRate7d: 0.992,
-    toolCallF1: 0.99,
-    needleRecallScore: 0.98,
-    stalenessMinutes: 3,
-    medianTtftMs: 285,
-    llmmapMatchRate: 0.996,
-    precisionLabel: 'Proprietary',
-    driftIndices24h: [],
-    driftIndices7d: [14],
-  },
-  'x-ai/grok-4.7': {
-    passRate24h: 0.994,
-    passRate7d: 0.99,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.98,
-    stalenessMinutes: 4,
-    medianTtftMs: 240,
-    llmmapMatchRate: 0.995,
-    precisionLabel: 'Proprietary',
-    driftIndices24h: [],
-    driftIndices7d: [11],
-  },
-  'deepseek/deepseek-v4.1-flash-1017': {
-    passRate24h: 0.993,
-    passRate7d: 0.989,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.97,
-    stalenessMinutes: 4,
-    medianTtftMs: 112,
-    llmmapMatchRate: 0.994,
-    precisionLabel: 'FP8 MoE',
-    driftIndices24h: [],
-    driftIndices7d: [9],
-  },
-  'moonshotai/kimi-k3.1-pro': {
-    passRate24h: 0.993,
-    passRate7d: 0.989,
-    toolCallF1: 0.98,
-    needleRecallScore: 0.98,
-    stalenessMinutes: 5,
-    medianTtftMs: 242,
-    llmmapMatchRate: 0.995,
-    precisionLabel: 'FP8 MoE',
-    driftIndices24h: [],
-    driftIndices7d: [18],
-  },
-  'openai/gpt-oss-120b': {
-    passRate24h: 0.996,
-    passRate7d: 0.993,
-    toolCallF1: 0.96,
-    needleRecallScore: 0.95,
-    stalenessMinutes: 3,
-    medianTtftMs: 68,
-    llmmapMatchRate: 0.994,
-    precisionLabel: 'LPU FP8',
-    driftIndices24h: [],
-    driftIndices7d: [],
-  },
-  'subquadratic/subq-savant-1.4': {
-    passRate24h: 0.991,
-    passRate7d: 0.987,
-    toolCallF1: 0.95,
-    needleRecallScore: 0.99,
-    stalenessMinutes: 6,
-    medianTtftMs: 224,
-    llmmapMatchRate: 0.992,
-    precisionLabel: 'SubQ 4M',
-    driftIndices24h: [],
-    driftIndices7d: [16],
-  },
-  'google/gemini-helium': {
-    passRate24h: 0.995,
-    passRate7d: 0.991,
-    toolCallF1: 0.98,
-    needleRecallScore: 0.99,
-    stalenessMinutes: 4,
-    medianTtftMs: 178,
-    llmmapMatchRate: 0.995,
-    precisionLabel: 'Proprietary',
-    driftIndices24h: [],
-    driftIndices7d: [6],
-  },
-  'google/gemini-4-hydrogen': {
-    passRate24h: 0.991,
-    passRate7d: 0.987,
-    toolCallF1: 0.96,
-    needleRecallScore: 0.99,
-    stalenessMinutes: 6,
-    medianTtftMs: 204,
-    llmmapMatchRate: 0.992,
-    precisionLabel: 'Proprietary',
-    driftIndices24h: [16],
-    driftIndices7d: [6],
-  },
-};
-
-function buildHeartbeat(
-  length: number,
-  driftIndices: readonly number[],
-  failIndices: readonly number[] = [],
-): HeartbeatTick[] {
-  const driftSet = new Set(driftIndices);
-  const failSet = new Set(failIndices);
-  return Array.from({ length }, (_, idx) => {
-    if (failSet.has(idx)) return 'fail';
-    if (driftSet.has(idx)) return 'drift';
-    return 'pass';
-  });
-}
-
-function deterministicReceiptId(modelId: string, merkleIndex: number): string {
-  const slug = modelId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12).toLowerCase();
-  return `rcpt_01JFX${merkleIndex}${slug}`.slice(0, 32);
+  readonly incidents: readonly IncidentRecord[];
+  readonly recentReceipts: readonly WiresealReceipt[];
 }
 
 function aliasesForModel(modelId: string): string[] {
   return SEMANTIC_ALIASES.filter((a) => a.targetModelId === modelId).map((a) => a.id);
 }
 
-function deriveQuotaInfo(model: WiresealModel): {
+function deriveQuotaInfo(
+  model: WiresealModel,
+  activeProviderOverride?: UpstreamProviderId,
+): {
   readonly activeProvider: UpstreamProviderId;
   readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
   readonly quotaSource: QuotaSource;
 } {
-  const activeProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
+  const activeProvider: UpstreamProviderId =
+    activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
   if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
   }
@@ -319,315 +99,593 @@ function deriveQuotaInfo(model: WiresealModel): {
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }
 
-function derivePrecisionLabel(model: WiresealModel, provider: UpstreamProviderId): string {
-  if (provider === 'groq') return 'LPU FP8';
-  if (model.license === 'Proprietary') return 'Proprietary';
-  if (model.inputModalities.includes('audio')) return 'FP8 Omni';
-  if (model.inputModalities.includes('video')) return 'FP8 VLM';
-  if (model.name.includes('MoE')) return 'FP8 MoE';
-  return 'FP8';
-}
-
-async function buildEnrichedEntry(
-  model: WiresealModel,
-  index: number,
-  nowMs: number,
-): Promise<EnrichedModelEntry> {
-  const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
-  const override = MODEL_PROFILE_OVERRIDES[model.id];
-  const isLogprob = model.probeTrack === 'track-a-logprob' && model.supportsLogprobs;
-
-  const merkleIndex = 84960 - index;
-  const stalenessMinutes = override?.stalenessMinutes ?? (3 + (index % 8));
-  const passRate24h = override?.passRate24h ?? Number((0.989 + ((index % 7) * 0.001)).toFixed(3));
-  const passRate7d = override?.passRate7d ?? Number((passRate24h - 0.004).toFixed(3));
-  const toolCallF1 =
-    override?.toolCallF1 ??
-    Number(Math.min(0.99, Math.max(0.92, model.scores.coding / 100 + 0.04)).toFixed(2));
-  const needleRecallScore =
-    override?.needleRecallScore ??
-    Number(Math.min(0.99, Math.max(0.93, model.scores.reasoning / 100 + 0.03)).toFixed(2));
-  const medianTtftMs =
-    override?.medianTtftMs ??
-    Math.max(48, Math.round(340 - Math.min(280, model.typicalTokPerSec * 0.85)));
-  const medianTokensPerSec = model.typicalTokPerSec;
-
-  const logprobDeltaNats = isLogprob ? (override?.logprobDeltaNats ?? 0.013) : null;
-  const apiTailSurprisalZ = isLogprob ? (override?.apiTailSurprisalZ ?? 0.39) : null;
-  const llmmapMatchRate = isLogprob ? null : (override?.llmmapMatchRate ?? 0.993);
-  const stabilityGapPassed = isLogprob ? null : true;
-  const precisionLabel = override?.precisionLabel ?? derivePrecisionLabel(model, activeProvider);
-  const driftIndices24h = override?.driftIndices24h ?? (index % 9 === 5 ? [14] : []);
-  const driftIndices7d = override?.driftIndices7d ?? (index % 4 === 1 ? [11] : []);
-
-  const trustScore = computeTrustScore({
-    proofTier: 'T1-Audited',
-    passRate7d,
-    toolCallF1,
-    needleRecallScore,
-    zeroSilentFallbackClean: true,
-    stalenessMinutes,
-    merkleLogConsistent: true,
-    latestProbeFailed: false,
-    quarantined: false,
+function isValidJwks(raw: unknown): raw is WiresealJwks {
+  if (!raw || typeof raw !== 'object') return false;
+  const keys = (raw as { keys?: unknown }).keys;
+  if (!Array.isArray(keys)) return false;
+  return keys.every((item): item is Ed25519PublicJwk => {
+    if (!item || typeof item !== 'object') return false;
+    const jwk = item as Partial<Ed25519PublicJwk>;
+    return (
+      jwk.kty === 'OKP' &&
+      jwk.crv === 'Ed25519' &&
+      typeof jwk.x === 'string' &&
+      jwk.x.length > 0 &&
+      typeof jwk.kid === 'string' &&
+      jwk.kid.length > 0
+    );
   });
-
-  const probedAtIso = new Date(nowMs - stalenessMinutes * 60_000).toISOString();
-  const receiptId = deterministicReceiptId(model.id, merkleIndex);
-
-  const latestReceipt = await createSignedReceipt({
-    receiptId,
-    issuedAt: probedAtIso,
-    modelRequested: model.id,
-    modelServed: model.id,
-    upstreamProvider: activeProvider,
-    upstreamRequestId: `req_01jfx${merkleIndex}_${activeProvider.replace(/[^a-z]/g, '').slice(0, 4)}`,
-    proofTier: 'T1-Audited',
-    quotaSource,
-    stream: false,
-    requestText: JSON.stringify({
-      probe: model.probeTrack,
-      model: model.id,
-      merkleIndex,
-    }),
-    responseText: JSON.stringify({
-      model: model.id,
-      provider: activeProvider,
-      toolCallF1,
-      passed: true,
-    }),
-    promptTokens: 84,
-    completionTokens: 42,
-    ttftMs: medianTtftMs,
-    latencyMs: medianTtftMs + Math.round((42 / Math.max(10, medianTokensPerSec)) * 1000),
-    merkleIndex,
-  });
-
-  const snapshot: ModelStatusSnapshot = {
-    modelId: model.id,
-    proofTier: 'T1-Audited',
-    status: trustScore.status,
-    trustScore,
-    lastProbedAt: probedAtIso,
-    passRate24h,
-    passRate7d,
-    consecutiveFailures: 0,
-    quarantinedProviders: [],
-    medianTtftMs,
-    medianTokensPerSec,
-    latestReceiptId: latestReceipt.receiptId,
-    latestMerkleIndex: merkleIndex,
-  };
-
-  return {
-    model,
-    aliasIds: aliasesForModel(model.id),
-    activeProvider,
-    quotaBadge,
-    quotaSource,
-    snapshot,
-    telemetry: {
-      probeTrack: model.probeTrack,
-      supportsLogprobs: isLogprob,
-      logprobDeltaNats,
-      apiTailSurprisalZ,
-      llmmapMatchRate,
-      stabilityGapPassed,
-      toolCallF1,
-      needleRecallScore,
-      precisionLabel,
-    },
-    heartbeat24h: buildHeartbeat(24, driftIndices24h),
-    heartbeat7d: buildHeartbeat(28, driftIndices7d),
-    latestReceipt,
-  };
 }
 
-interface LiveGatewayModelsResponse {
-  data?: Array<{
-    id: string;
-    x_verification?: {
-      proof_tier?: 'T1-Audited' | 'T2-Proven' | 'T3-Attested';
-      status?: ModelHealthStatus;
-      trust_score?: number;
-      last_probed_at?: string | null;
-      pass_rate_24h?: number;
-      median_ttft_ms?: number | null;
-      median_tokens_per_sec?: number | null;
-      latest_receipt_id?: string | null;
-    };
-  }>;
-}
+/**
+ * Proxies public Ed25519 JWKS cleanly from Verifier service binding or Gateway public endpoint.
+ * NEVER reads any private key and NEVER signs inside `apps/web`.
+ * Gracefully returns `{ keys: [] }` when unreachable.
+ */
+export async function fetchPublicJwks(
+  cfEnvInput?: WiresealCloudflareEnv | null,
+): Promise<WiresealJwks> {
+  const cfEnv = cfEnvInput !== undefined ? cfEnvInput : await getCloudflareEnv();
 
-async function tryFetchLiveGatewayStatus(): Promise<{
-  models?: LiveGatewayModelsResponse;
-  jwks?: WiresealJwks;
-} | null> {
-  const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (!apiBase || process.env.WIRESEAL_OFFLINE_DEMO === 'true') {
-    return null;
+  // 1. Prefer zero-hop Cloudflare VERIFIER service binding
+  if (cfEnv?.VERIFIER && typeof cfEnv.VERIFIER.fetch === 'function') {
+    try {
+      const res = await cfEnv.VERIFIER.fetch(
+        new Request('https://verifier.internal/.well-known/wireseal-jwks.json', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        }),
+      );
+      if (res.ok) {
+        const json: unknown = await res.json();
+        if (isValidJwks(json)) {
+          return json;
+        }
+      }
+    } catch {
+      // Fall through cleanly to public Gateway JWKS
+    }
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1800);
-    const [modelsRes, jwksRes] = await Promise.all([
-      fetch(`${apiBase.replace(/\/+$/, '')}/v1/models`, {
-        signal: controller.signal,
-        next: { revalidate: 30 },
-      }),
-      fetch(`${apiBase.replace(/\/+$/, '')}/.well-known/wireseal-jwks.json`, {
-        signal: controller.signal,
-        next: { revalidate: 300 },
-      }),
-    ]);
-    clearTimeout(timer);
+  // 2. Fallback to public Gateway JWKS endpoints (`/.well-known/wireseal-jwks.json` then `/v1/jwks`)
+  const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
+  if (offlineDemo === 'true') {
+    return { keys: [] };
+  }
 
-    if (!modelsRes.ok) return null;
-    const models = (await modelsRes.json()) as LiveGatewayModelsResponse;
-    const jwks = jwksRes.ok ? ((await jwksRes.json()) as WiresealJwks) : undefined;
-    return { models, jwks };
+  const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
+  const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+  const candidateUrls = [
+    `${apiBase}/.well-known/wireseal-jwks.json`,
+    `${apiBase}/v1/jwks`,
+  ];
+
+  for (const url of candidateUrls) {
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(1800),
+        next: { revalidate: 300 },
+      });
+      if (!res.ok) continue;
+      const json: unknown = await res.json();
+      if (isValidJwks(json)) {
+        return json;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return { keys: [] };
+}
+
+function parseModelsStatusSnapshot(rawJson: string | null): Record<string, ModelStatusRecord> | null {
+  if (!rawJson) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const out: Record<string, ModelStatusRecord> = {};
+    let count = 0;
+    for (const [modelId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const checked = ModelStatusRecordSchema.safeParse(value);
+      if (checked.success) {
+        out[modelId] = checked.data;
+        count++;
+      }
+    }
+    return count > 0 ? out : null;
   } catch {
     return null;
   }
 }
 
-export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPayload> {
-  const nowMs = Date.now();
-  const [ctx, liveData, allEntries] = await Promise.all([
-    getSigningContext(),
-    tryFetchLiveGatewayStatus(),
-    Promise.all(ALL_MODELS.map((model, idx) => buildEnrichedEntry(model, idx, nowMs))),
+interface ParsedCatalogFallback {
+  readonly providers: ReadonlyMap<UpstreamProviderId, { readonly ids: ReadonlySet<string>; readonly liveChecked: boolean }>;
+  readonly quantization: ReadonlyMap<string, QuantizationSummary>;
+}
+
+function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogFallback | null {
+  if (!rawJson) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const root = parsed as Record<string, unknown>;
+    const providers = new Map<UpstreamProviderId, { readonly ids: ReadonlySet<string>; readonly liveChecked: boolean }>();
+    const quantization = new Map<string, QuantizationSummary>();
+
+    if (root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)) {
+      for (const [providerId, entry] of Object.entries(root.providers as Record<string, unknown>)) {
+        if (!SYNCED_CATALOG_PROVIDERS.has(providerId as UpstreamProviderId)) continue;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const obj = entry as Record<string, unknown>;
+        const ids = Array.isArray(obj.ids)
+          ? obj.ids.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          : [];
+        const source = typeof obj.source === 'string' ? obj.source : undefined;
+        const liveChecked = source !== undefined ? source !== 'fallback-catalog' : ids.length > 0;
+        providers.set(providerId as UpstreamProviderId, {
+          ids: new Set(ids),
+          liveChecked,
+        });
+      }
+    }
+
+    if (root.quantization && typeof root.quantization === 'object' && !Array.isArray(root.quantization)) {
+      for (const [modelId, value] of Object.entries(root.quantization as Record<string, unknown>)) {
+        const checked = QuantizationSummarySchema.safeParse(value);
+        if (checked.success) {
+          quantization.set(modelId, checked.data);
+        }
+      }
+    }
+
+    return providers.size > 0 || quantization.size > 0 ? { providers, quantization } : null;
+  } catch {
+    return null;
+  }
+}
+
+function evaluateCatalogLiveForModel(
+  model: WiresealModel,
+  catalog: ParsedCatalogFallback,
+): {
+  readonly liveAvailable: boolean;
+  readonly activeProvider: UpstreamProviderId;
+  readonly quantization: QuantizationSummary | null;
+} {
+  const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
+  const quantization = catalog.quantization.get(model.id) ?? null;
+
+  let activeProvider: UpstreamProviderId = sortedRoutes[0]?.provider ?? 'openrouter';
+  let anySyncedChecked = false;
+  let liveAvailable = false;
+
+  for (const route of sortedRoutes) {
+    if (!SYNCED_CATALOG_PROVIDERS.has(route.provider)) {
+      if (model.accessMode === 'free-byok') {
+        return { liveAvailable: true, activeProvider: route.provider, quantization };
+      }
+      continue;
+    }
+    const providerCatalog = catalog.providers.get(route.provider);
+    if (!providerCatalog || !providerCatalog.liveChecked) {
+      continue;
+    }
+    anySyncedChecked = true;
+    if (providerCatalog.ids.has(route.upstreamModelId)) {
+      activeProvider = route.provider;
+      liveAvailable = true;
+      break;
+    }
+  }
+
+  return {
+    liveAvailable: anySyncedChecked ? liveAvailable : true,
+    activeProvider,
+    quantization,
+  };
+}
+
+interface GatewayStatusApiResponse {
+  readonly generated_at?: string;
+  readonly models?: Record<string, unknown>;
+  readonly data?: readonly unknown[];
+}
+
+async function fetchGatewayStatusFallback(): Promise<Record<string, ModelStatusRecord> | null> {
+  const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
+  if (offlineDemo === 'true') return null;
+
+  const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
+  const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${apiBase}/v1/status`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(1800),
+      next: { revalidate: 30 },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as GatewayStatusApiResponse;
+    const out: Record<string, ModelStatusRecord> = {};
+    if (json.models && typeof json.models === 'object') {
+      for (const [modelId, value] of Object.entries(json.models)) {
+        const checked = ModelStatusRecordSchema.safeParse(value);
+        if (checked.success) {
+          out[modelId] = checked.data;
+        }
+      }
+    } else if (Array.isArray(json.data)) {
+      for (const item of json.data) {
+        const checked = ModelStatusRecordSchema.safeParse(item);
+        if (checked.success) {
+          out[checked.data.modelId] = checked.data;
+        }
+      }
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+interface D1TelemetryBundle {
+  readonly checkpoint: StoredCheckpoint | null;
+  readonly incidents: readonly IncidentRecord[];
+  readonly latestReceiptByModel: ReadonlyMap<string, WiresealReceipt>;
+  readonly recentReceipts: readonly WiresealReceipt[];
+}
+
+async function readRealD1Telemetry(
+  cfEnv: WiresealCloudflareEnv | null,
+  statusByModel: Record<string, ModelStatusRecord> | null,
+): Promise<D1TelemetryBundle> {
+  const empty: D1TelemetryBundle = {
+    checkpoint: null,
+    incidents: [],
+    latestReceiptByModel: new Map(),
+    recentReceipts: [],
+  };
+
+  if (cfEnv?.RECEIPTS_D1) {
+    try {
+      const store = createReceiptStore({
+        driver: 'd1',
+        d1: cfEnv.RECEIPTS_D1,
+      });
+      const nowIso = new Date().toISOString();
+
+      const [checkpoint, incidents, recentRows] = await Promise.all([
+        store.getCheckpoint().catch(() => null),
+        store.listIncidents(50).catch((): IncidentRecord[] => []),
+        cfEnv.RECEIPTS_D1
+          .prepare(
+            `SELECT receipt_json, merkle_index, merkle_root
+             FROM receipts
+             WHERE expires_at > ?
+             ORDER BY issued_at DESC
+             LIMIT 60`,
+          )
+          .bind(nowIso)
+          .all<{
+            readonly receipt_json: string;
+            readonly merkle_index: number | null;
+            readonly merkle_root: string | null;
+          }>()
+          .catch(() => ({ results: [] })),
+      ]);
+
+      const latestReceiptByModel = new Map<string, WiresealReceipt>();
+      const recentReceipts: WiresealReceipt[] = [];
+
+      for (const row of recentRows.results ?? []) {
+        try {
+          const parsedRaw: unknown = JSON.parse(row.receipt_json);
+          const merged =
+            parsedRaw && typeof parsedRaw === 'object'
+              ? {
+                  ...(parsedRaw as Record<string, unknown>),
+                  ...(row.merkle_index !== null ? { merkleIndex: row.merkle_index } : {}),
+                  ...(row.merkle_root !== null ? { merkleRoot: row.merkle_root } : {}),
+                }
+              : parsedRaw;
+          const validated = WiresealReceiptSchema.safeParse(merged);
+          if (!validated.success) continue;
+          const receipt = validated.data;
+          recentReceipts.push(receipt);
+          if (!latestReceiptByModel.has(receipt.modelServed)) {
+            latestReceiptByModel.set(receipt.modelServed, receipt);
+          }
+        } catch {
+          // Skip malformed stored row safely
+        }
+      }
+
+      // Also resolve any explicit `latestReceiptId` referenced in `models:status:latest`
+      if (statusByModel) {
+        const missingIds: Array<{ modelId: string; receiptId: string }> = [];
+        for (const [modelId, rec] of Object.entries(statusByModel)) {
+          if (rec.latestReceiptId && !latestReceiptByModel.has(modelId)) {
+            missingIds.push({ modelId, receiptId: rec.latestReceiptId });
+          }
+        }
+        if (missingIds.length > 0) {
+          const fetched = await Promise.all(
+            missingIds.slice(0, 12).map(async ({ modelId, receiptId }) => ({
+              modelId,
+              receipt: await store.getReceipt(receiptId).catch(() => null),
+            })),
+          );
+          for (const item of fetched) {
+            if (item.receipt) {
+              latestReceiptByModel.set(item.modelId, item.receipt);
+            }
+          }
+        }
+      }
+
+      return {
+        checkpoint,
+        incidents,
+        latestReceiptByModel,
+        recentReceipts,
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  // Fallback when running outside Workers (e.g. local Next.js dev): fetch real checkpoint + incidents from Gateway
+  const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
+  if (offlineDemo === 'true') {
+    return empty;
+  }
+
+  const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
+  const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+
+  const [checkpoint, incidents] = await Promise.all([
+    fetch(`${apiBase}/v1/transparency/checkpoint?format=json`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(1500),
+      next: { revalidate: 30 },
+    })
+      .then(async (res) => (res.ok ? ((await res.json()) as StoredCheckpoint) : null))
+      .catch(() => null),
+    fetch(`${apiBase}/v1/incidents?limit=50`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(1500),
+      next: { revalidate: 30 },
+    })
+      .then(async (res) => {
+        if (!res.ok) return [] as IncidentRecord[];
+        const json = (await res.json()) as { data?: IncidentRecord[] };
+        return Array.isArray(json.data) ? json.data : [];
+      })
+      .catch((): IncidentRecord[] => []),
   ]);
 
-  const liveById = new Map(
-    (liveData?.models?.data ?? []).map((item) => [item.id, item.x_verification]),
-  );
+  // Fetch up to 6 real persisted receipts referenced by statusByModel so SSR has real receipt objects
+  const latestReceiptByModel = new Map<string, WiresealReceipt>();
+  const recentReceipts: WiresealReceipt[] = [];
+  if (statusByModel) {
+    const referenced = Object.entries(statusByModel)
+      .filter(([, rec]) => Boolean(rec.latestReceiptId))
+      .slice(0, 6);
+    if (referenced.length > 0) {
+      const results = await Promise.all(
+        referenced.map(async ([modelId, rec]) => {
+          try {
+            const res = await fetch(
+              `${apiBase}/v1/receipts/${encodeURIComponent(rec.latestReceiptId!)}`,
+              { signal: AbortSignal.timeout(1200), next: { revalidate: 60 } },
+            );
+            if (!res.ok) return { modelId, receipt: null };
+            const parsed = WiresealReceiptSchema.safeParse(await res.json());
+            return { modelId, receipt: parsed.success ? parsed.data : null };
+          } catch {
+            return { modelId, receipt: null };
+          }
+        }),
+      );
+      for (const item of results) {
+        if (item.receipt) {
+          latestReceiptByModel.set(item.modelId, item.receipt);
+          recentReceipts.push(item.receipt);
+        }
+      }
+    }
+  }
 
-  const mergedEntries = allEntries
-    .map((entry) => {
-      const liveVer = liveById.get(entry.model.id);
-      if (!liveVer) return entry;
+  return {
+    checkpoint,
+    incidents,
+    latestReceiptByModel,
+    recentReceipts,
+  };
+}
+
+/**
+ * V3.0 `<1ms` Real SSR Directory Loader:
+ * - Reads ONE consolidated snapshot from `GATEWAY_KV.get('models:status:latest')`
+ *   (falling back cleanly to `catalog:live:v2` or `${getPublicApiBaseUrl()}/v1/status`).
+ * - Attaches ONLY real persisted D1/Gateway receipts (`latestReceipt: null` when none exist).
+ * - Fetches real public Ed25519 JWKS via Verifier binding or Gateway (ZERO private key, ZERO SSR signing!).
+ * - NEVER fabricates `85/100` trust scores, fake Merkle indices, or fake drift receipts.
+ */
+export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPayload> {
+  const nowIso = new Date().toISOString();
+  const cfEnv = await getCloudflareEnv();
+
+  // 1. Read consolidated KV snapshot + public JWKS concurrently
+  let source: WiresealDirectoryPayload['source'] = 'static-catalog';
+  let statusByModel: Record<string, ModelStatusRecord> | null = null;
+  let catalogFallback: ParsedCatalogFallback | null = null;
+
+  const [rawStatusKv, jwks] = await Promise.all([
+    cfEnv?.GATEWAY_KV
+      ? cfEnv.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    fetchPublicJwks(cfEnv),
+  ]);
+
+  statusByModel = parseModelsStatusSnapshot(rawStatusKv);
+  if (statusByModel) {
+    source = 'kv-snapshot';
+  } else {
+    // Fallback 1: consolidated `catalog:live:v2` in KV
+    if (cfEnv?.GATEWAY_KV) {
+      const rawCatalogKv = await cfEnv.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null);
+      catalogFallback = parseCatalogLiveFallback(rawCatalogKv);
+      if (catalogFallback) {
+        source = 'catalog-live';
+      }
+    }
+
+    // Fallback 2: Gateway `/v1/status`
+    if (!catalogFallback) {
+      const gatewayStatus = await fetchGatewayStatusFallback();
+      if (gatewayStatus) {
+        statusByModel = gatewayStatus;
+        source = 'gateway-live';
+      }
+    }
+  }
+
+  // 2. Read real persisted D1 / Gateway checkpoint, incidents, and latest persisted receipts
+  const d1Telemetry = await readRealD1Telemetry(cfEnv, statusByModel);
+
+  // 3. Assemble honest EnrichedModelEntry across all 26 curated models
+  const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
+    const rec = statusByModel?.[model.id];
+    const realReceipt = d1Telemetry.latestReceiptByModel.get(model.id) ?? null;
+
+    if (rec) {
+      const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model, rec.activeProvider);
       return {
-        ...entry,
-        snapshot: {
-          ...entry.snapshot,
-          status: liveVer.status ?? entry.snapshot.status,
-          lastProbedAt: liveVer.last_probed_at ?? entry.snapshot.lastProbedAt,
-          passRate24h: liveVer.pass_rate_24h ?? entry.snapshot.passRate24h,
-          medianTtftMs: liveVer.median_ttft_ms ?? entry.snapshot.medianTtftMs,
-          medianTokensPerSec: liveVer.median_tokens_per_sec ?? entry.snapshot.medianTokensPerSec,
-        },
+        model,
+        aliasIds: aliasesForModel(model.id),
+        activeProvider,
+        quotaBadge,
+        quotaSource,
+        liveAvailable: rec.liveAvailable,
+        verificationState: rec.verificationState,
+        trustScore: rec.verificationState === 'challenge-verified' ? rec.trustScore : null,
+        passive: rec.passive,
+        quantization: rec.quantization,
+        latestReceiptId: rec.latestReceiptId ?? realReceipt?.receiptId ?? null,
+        latestReceiptAt: rec.latestReceiptAt ?? realReceipt?.issuedAt ?? rec.passive.lastObservedAt,
+        latestReceipt: realReceipt,
       };
-    })
-    .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+    }
+
+    if (catalogFallback) {
+      const evalState = evaluateCatalogLiveForModel(model, catalogFallback);
+      const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
+        model,
+        evalState.activeProvider,
+      );
+      const verificationState: VerificationState = !evalState.liveAvailable
+        ? 'offline'
+        : realReceipt
+          ? 'traffic-observed'
+          : 'catalog-live';
+      return {
+        model,
+        aliasIds: aliasesForModel(model.id),
+        activeProvider,
+        quotaBadge,
+        quotaSource,
+        liveAvailable: evalState.liveAvailable,
+        verificationState,
+        trustScore: null,
+        passive: createEmptyPassiveModelMetrics(),
+        quantization: evalState.quantization,
+        latestReceiptId: realReceipt?.receiptId ?? null,
+        latestReceiptAt: realReceipt?.issuedAt ?? null,
+        latestReceipt: realReceipt,
+      };
+    }
+
+    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
+    return {
+      model,
+      aliasIds: aliasesForModel(model.id),
+      activeProvider,
+      quotaBadge,
+      quotaSource,
+      liveAvailable: true,
+      verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+      trustScore: null,
+      passive: createEmptyPassiveModelMetrics(),
+      quantization: null,
+      latestReceiptId: realReceipt?.receiptId ?? null,
+      latestReceiptAt: realReceipt?.issuedAt ?? null,
+      latestReceipt: realReceipt,
+    };
+  }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
 
   const eliteIds = new Set(ELITE_MODELS.map((m) => m.id));
   const pollinationsIds = new Set(POLLINATIONS_BYOP_MODELS.map((m) => m.id));
   const optionalByokIds = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
 
-  const eliteModels = mergedEntries.filter((e) => eliteIds.has(e.model.id));
-  const pollinationsModels = mergedEntries.filter((e) => pollinationsIds.has(e.model.id));
-  const optionalByokModels = mergedEntries.filter((e) => optionalByokIds.has(e.model.id));
-
-  const primaryLedgerEntries: AuditLedgerEntry[] = mergedEntries.map((entry) => {
-    const signalLabel =
-      entry.telemetry.probeTrack === 'track-a-logprob'
-        ? `LT Δ ${entry.telemetry.logprobDeltaNats?.toFixed(3) ?? '0.013'} nats · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`
-        : `LLMmap ${((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}% · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`;
-
-    return {
-      id: `probe_${entry.snapshot.latestMerkleIndex ?? 84915}_${entry.model.id}`,
-      merkleIndex: entry.snapshot.latestMerkleIndex ?? 84915,
-      checkedAt: entry.snapshot.lastProbedAt ?? new Date(nowMs).toISOString(),
-      modelId: entry.model.id,
-      modelName: entry.model.name,
-      upstreamProvider: entry.activeProvider,
-      probeTrack: entry.telemetry.probeTrack,
-      passed: entry.snapshot.status === 'verified',
-      status: entry.snapshot.status,
-      trustScore: entry.snapshot.trustScore.total,
-      latencyMs: entry.latestReceipt.latencyMs ?? 420,
-      signalLabel,
-      receiptId: entry.latestReceipt.receiptId,
-      receipt: entry.latestReceipt,
-      failureReason: null,
-    };
-  });
-
-  // Transparent historical drift entry demonstrating real circuit-breaker logging
-  const driftTimestamp = new Date(nowMs - 47 * 60_000).toISOString();
-  const driftReceipt = await createSignedReceipt({
-    receiptId: 'rcpt_01JFX84896zaiglm53drift',
-    issuedAt: driftTimestamp,
-    modelRequested: 'z-ai/glm-5.3:free',
-    modelServed: 'z-ai/glm-5.3:free',
-    upstreamProvider: 'openrouter',
-    upstreamRequestId: 'req_01jfx84896_or_warn',
-    proofTier: 'T1-Audited',
-    quotaSource: 'oauth-openrouter',
-    stream: false,
-    requestText: JSON.stringify({
-      probe: 'track-b-behavioral',
-      model: 'z-ai/glm-5.3:free',
-      merkleIndex: 84896,
-    }),
-    responseText: JSON.stringify({ warning: 'elevated_stability_gap', llmmapMatch: 0.87 }),
-    promptTokens: 84,
-    completionTokens: 40,
-    ttftMs: 492,
-    latencyMs: 918,
-    merkleIndex: 84896,
-  });
-
-  const historicalAnomaly: AuditLedgerEntry = {
-    id: 'probe_84896_z-ai/glm-5.3:free_drift',
-    merkleIndex: 84896,
-    checkedAt: driftTimestamp,
-    modelId: 'z-ai/glm-5.3:free',
-    modelName: 'GLM-5.3 (753B MoE)',
-    upstreamProvider: 'openrouter',
-    probeTrack: 'track-b-behavioral',
-    passed: false,
-    status: 'degraded',
-    trustScore: 49,
-    latencyMs: 918,
-    signalLabel: 'LLMmap 87.0% (behavioral drift <92% threshold)',
-    receiptId: driftReceipt.receiptId,
-    receipt: driftReceipt,
-    failureReason: 'Single-run behavioral dip (recovered on +15m probe; no quarantine triggered)',
-  };
-
-  const auditLedger = [...primaryLedgerEntries, historicalAnomaly].sort(
-    (a, b) => b.merkleIndex - a.merkleIndex,
-  );
-
-  const checkpoint = await buildSignedDemoCheckpoint(auditLedger.map((entry) => entry.receipt));
-
   return {
-    source: liveData ? 'live' : 'signed-snapshot',
-    generatedAt: new Date(nowMs).toISOString(),
-    keyId: ctx.keyId,
-    jwks: liveData?.jwks ?? ctx.jwks,
-    checkpoint,
-    models: mergedEntries,
-    eliteModels,
-    pollinationsModels,
-    optionalByokModels,
+    source,
+    generatedAt: nowIso,
+    keyId: jwks.keys[0]?.kid ?? null,
+    jwks,
+    checkpoint: d1Telemetry.checkpoint,
+    models,
+    eliteModels: models.filter((e) => eliteIds.has(e.model.id)),
+    pollinationsModels: models.filter((e) => pollinationsIds.has(e.model.id)),
+    optionalByokModels: models.filter((e) => optionalByokIds.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
-    auditLedger,
+    incidents: d1Telemetry.incidents,
+    recentReceipts: d1Telemetry.recentReceipts,
   };
 }
 
+/**
+ * Looks up a real persisted Wireseal receipt from Cloudflare D1 (`RECEIPTS_D1`)
+ * or Gateway `GET /v1/receipts/:id`. Returns `null` if absent or expired — never synthesizes.
+ */
 export async function findReceiptById(receiptId: string): Promise<WiresealReceipt | null> {
-  const existing = getDemoReceiptStore().get(receiptId);
-  if (existing) return existing;
+  const cleanId = receiptId.trim();
+  if (!cleanId) return null;
 
-  const directory = await getWiresealDirectoryData();
-  const fromStore = getDemoReceiptStore().get(receiptId);
-  if (fromStore) return fromStore;
+  const cfEnv = await getCloudflareEnv();
+  if (cfEnv?.RECEIPTS_D1) {
+    try {
+      const store = createReceiptStore({ driver: 'd1', d1: cfEnv.RECEIPTS_D1 });
+      const found = await store.getReceipt(cleanId);
+      if (found) return found;
+    } catch {
+      // Fall through cleanly to Gateway HTTP lookup
+    }
+  }
 
-  const matched = directory.auditLedger.find((e) => e.receiptId === receiptId);
-  return matched?.receipt ?? null;
+  const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
+  if (offlineDemo === 'true') {
+    return null;
+  }
+
+  const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
+  const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+  try {
+    const upstream = await fetch(`${apiBase}/v1/receipts/${encodeURIComponent(cleanId)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!upstream.ok) return null;
+    const parsed = WiresealReceiptSchema.safeParse(await upstream.json());
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }

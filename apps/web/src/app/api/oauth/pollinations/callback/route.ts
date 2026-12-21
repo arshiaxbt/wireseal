@@ -75,6 +75,7 @@ export async function GET(request: Request) {
   }
 
   let accessToken: string | null = null;
+  let expiresInSeconds = 30 * 24 * 60 * 60; // Default 30-day Pollinations BYOP token expiry
   try {
     const tokenRes = await fetch('https://enter.pollinations.ai/api/oauth/token', {
       method: 'POST',
@@ -91,9 +92,19 @@ export async function GET(request: Request) {
       );
     }
 
-    const tokenJson = (await tokenRes.json()) as { access_token?: unknown };
+    const tokenJson = (await tokenRes.json()) as {
+      access_token?: unknown;
+      expires_in?: unknown;
+    };
     if (typeof tokenJson.access_token === 'string') {
       accessToken = tokenJson.access_token.trim();
+    }
+    if (
+      typeof tokenJson.expires_in === 'number' &&
+      Number.isFinite(tokenJson.expires_in) &&
+      tokenJson.expires_in > 0
+    ) {
+      expiresInSeconds = Math.min(365 * 24 * 60 * 60, Math.round(tokenJson.expires_in));
     }
   } catch {
     return redirectToKeys(
@@ -112,6 +123,8 @@ export async function GET(request: Request) {
     );
   }
 
+  const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+
   const provisioned = await completeOAuthLoginAndProvision({
     requestUrl,
     requestHeaders: request.headers,
@@ -119,6 +132,8 @@ export async function GET(request: Request) {
     credentialType: 'oauth-pollinations',
     upstreamSecret: accessToken,
     complianceGate: 'pollinations-quest-balance',
+    keyLabel: 'primary',
+    expiresAt,
     cookieUserId: verified.cookieUserId,
     currentActor,
     returnModel: verified.returnModel,

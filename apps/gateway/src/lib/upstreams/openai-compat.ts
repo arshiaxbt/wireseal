@@ -1,4 +1,5 @@
 import type { UpstreamProviderId } from '@wireseal/shared';
+import { detectSilentModelSwap } from '../tool-safety.js';
 import {
   extractUpstreamRequestId,
   parseRetryAfterSeconds,
@@ -43,6 +44,27 @@ export function resolveOpenAiCompatEndpoint(
   }
   const cleaned = trimmed.replace(/\/+$/, '');
   return cleaned.endsWith('/chat/completions') ? cleaned : `${cleaned}/chat/completions`;
+}
+
+function extractUrlOrigin(endpoint: string): string {
+  try {
+    return new URL(endpoint).origin;
+  } catch {
+    return endpoint;
+  }
+}
+
+function scrubSecretFromText(text: string, secret: string | null | undefined): string {
+  const trimmed = secret?.trim();
+  if (!trimmed || trimmed.length < 6 || !text) {
+    return text;
+  }
+  let sanitized = text.split(trimmed).join('[REDACTED]');
+  const encoded = encodeURIComponent(trimmed);
+  if (encoded !== trimmed && encoded.length >= 6) {
+    sanitized = sanitized.split(encoded).join('[REDACTED]');
+  }
+  return sanitized;
 }
 
 function buildPayload(
@@ -91,6 +113,7 @@ export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
 ): Promise<UpstreamInvocationResult> {
   const endpoint = resolveOpenAiCompatEndpoint(options.provider, options.baseUrlOverride);
+  const upstreamOrigin = extractUrlOrigin(endpoint);
   const trimmedKey = options.apiKey?.trim();
 
   if (!trimmedKey) {
@@ -145,7 +168,7 @@ export async function invokeOpenAiCompat(
       status: 503,
       message:
         err instanceof Error
-          ? `Upstream network error (${options.provider}): ${err.message}`
+          ? `Upstream network error (${options.provider}): ${scrubSecretFromText(err.message, trimmedKey)}`
           : `Upstream network error (${options.provider})`,
       provider: options.provider,
       retryAfterSeconds: 15,
@@ -161,20 +184,22 @@ export async function invokeOpenAiCompat(
     try {
       const text = await response.text();
       if (text) {
+        const scrubbedText = scrubSecretFromText(text, trimmedKey);
         try {
-          const parsed = JSON.parse(text) as { error?: { message?: string } | string };
+          const parsed = JSON.parse(scrubbedText) as { error?: { message?: string } | string };
           if (typeof parsed.error === 'string') {
             errorDetail = parsed.error;
           } else if (parsed.error?.message) {
             errorDetail = parsed.error.message;
           }
         } catch {
-          errorDetail = text.slice(0, 300);
+          errorDetail = scrubbedText.slice(0, 300);
         }
       }
     } catch {
       // ignore body read error on failed upstream response
     }
+    errorDetail = scrubSecretFromText(errorDetail, trimmedKey);
 
     throw new UpstreamHttpError({
       status:
@@ -203,10 +228,23 @@ export async function invokeOpenAiCompat(
       stream: true,
       body: response.body,
       upstreamRequestId,
+      upstreamOrigin,
+      upstreamModelRequested: options.upstreamModelId,
     };
   }
 
   const rawJson = (await response.json()) as OpenAiChatCompletion;
+  // Capture exact raw upstream model ID BEFORE normalizing to canonical servedModelId!
+  const upstreamModelReturned =
+    typeof rawJson.model === 'string' && rawJson.model.trim().length > 0
+      ? rawJson.model.trim()
+      : null;
+  const silentSwapDetected = detectSilentModelSwap(
+    options.upstreamModelId,
+    upstreamModelReturned,
+    options.servedModelId,
+  );
+
   const nowSec = Math.floor(options.nowMs / 1000);
   return {
     stream: false,
@@ -216,7 +254,12 @@ export async function invokeOpenAiCompat(
       object: 'chat.completion',
       created: rawJson.created || nowSec,
       model: options.servedModelId,
+      choices: Array.isArray(rawJson.choices) ? rawJson.choices : [],
     },
     upstreamRequestId,
+    upstreamOrigin,
+    upstreamModelRequested: options.upstreamModelId,
+    upstreamModelReturned,
+    silentSwapDetected,
   };
 }

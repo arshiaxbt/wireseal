@@ -1,9 +1,13 @@
 import {
   bytesToBase64Url,
+  decryptSecret,
   encryptSecret,
   generateAesGcmMasterKeyBase64,
+  UPSTREAM_PROVIDER_IDS,
   type ComplianceGate,
+  type QuotaSource,
   type UpstreamProviderId,
+  type WiresealModel,
 } from '@wireseal/shared';
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
@@ -17,10 +21,12 @@ export type StoredCredentialType = 'oauth-openrouter' | 'oauth-pollinations' | '
 export interface StoredCredentialSummary {
   readonly id: string;
   readonly provider: UpstreamProviderId | string;
+  readonly keyLabel: string;
   readonly credentialType: StoredCredentialType;
   readonly keyHint: string;
   readonly complianceGate: string | null;
   readonly complianceAttestedAt: string | null;
+  readonly expiresAt: string | null;
   readonly updatedAt: string;
 }
 
@@ -37,6 +43,7 @@ export interface MaskedApiKeyRecord {
   readonly createdAt: string;
   readonly lastRequest: string | null;
   readonly requestCount: number;
+  readonly zdrOnly: boolean;
   readonly kvPurged?: boolean;
 }
 
@@ -60,6 +67,17 @@ export function getDemoKeysStore(): Map<string, MaskedApiKeyRecord[]> {
     globalThis.__wiresealDemoKeys = new Map();
   }
   return globalThis.__wiresealDemoKeys;
+}
+
+export function normalizeKeyLabel(raw: string | undefined | null): string {
+  if (!raw) return 'primary';
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return cleaned || 'primary';
 }
 
 function readCookieValue(cookieHeader: string | null, name: string): string | null {
@@ -195,9 +213,6 @@ export async function getVaultMasterKey(isDemo: boolean): Promise<string | null>
 
 /**
  * Resolves the authenticated Wireseal user session.
- * Local demo fallback is ONLY permitted when `isLocalDemoAllowed(reqHeaders, requestUrl)` is `true`:
- * - Via `x-wireseal-demo-session: 1` header or `wireseal_demo_session=1` HttpOnly cookie.
- * - On explicit localhost fallback (`allowLocalhostOAuthFallback: true`) only when requested.
  */
 export async function resolveCredentialActor(
   reqHeaders: Headers,
@@ -249,24 +264,36 @@ export async function listUserCredentials(
       .select({
         id: userProviderCredentials.id,
         provider: userProviderCredentials.provider,
+        keyLabel: userProviderCredentials.keyLabel,
         credentialType: userProviderCredentials.credentialType,
         keyHint: userProviderCredentials.keyHint,
         complianceGate: userProviderCredentials.complianceGate,
         complianceAttestedAt: userProviderCredentials.complianceAttestedAt,
+        expiresAt: userProviderCredentials.expiresAt,
         updatedAt: userProviderCredentials.updatedAt,
       })
       .from(userProviderCredentials)
       .where(eq(userProviderCredentials.userId, actor.userId));
 
-    return rows.map((r) => ({
-      id: r.id,
-      provider: r.provider,
-      credentialType: normalizeCredentialType(r.credentialType),
-      keyHint: r.keyHint ?? 'encrypted',
-      complianceGate: r.complianceGate,
-      complianceAttestedAt: r.complianceAttestedAt ? r.complianceAttestedAt.toISOString() : null,
-      updatedAt: r.updatedAt.toISOString(),
-    }));
+    return rows
+      .map((r) => ({
+        id: r.id,
+        provider: r.provider,
+        keyLabel: normalizeKeyLabel(r.keyLabel),
+        credentialType: normalizeCredentialType(r.credentialType),
+        keyHint: r.keyHint ?? 'encrypted',
+        complianceGate: r.complianceGate,
+        complianceAttestedAt: r.complianceAttestedAt ? r.complianceAttestedAt.toISOString() : null,
+        expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+        updatedAt: r.updatedAt.toISOString(),
+      }))
+      .sort((a, b) => {
+        if (a.provider !== b.provider) return a.provider.localeCompare(b.provider);
+        const aPrimary = a.keyLabel === 'primary' ? 0 : 1;
+        const bPrimary = b.keyLabel === 'primary' ? 0 : 1;
+        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+        return a.keyLabel.localeCompare(b.keyLabel);
+      });
   }
 
   return getDemoCredsStore().get(actor.userId) ?? [];
@@ -275,9 +302,11 @@ export async function listUserCredentials(
 export interface UpsertCredentialInput {
   readonly actor: CredentialActor;
   readonly provider: UpstreamProviderId;
+  readonly keyLabel?: string;
   readonly credentialType: StoredCredentialType;
   readonly secret: string;
   readonly complianceGate: ComplianceGate | null;
+  readonly expiresAt?: Date | null;
 }
 
 export type UpsertCredentialResult =
@@ -300,13 +329,18 @@ export async function upsertEncryptedCredential(
     };
   }
 
-  const aad = `${input.actor.userId}:${input.provider}`;
+  const keyLabel = normalizeKeyLabel(input.keyLabel);
+  const aad =
+    keyLabel === 'primary'
+      ? `${input.actor.userId}:${input.provider}`
+      : `${input.actor.userId}:${input.provider}:${keyLabel}`;
   const envelope = await encryptSecret(input.secret, masterKey, aad);
   const keyHint =
     input.secret.length >= 12
       ? `${input.secret.slice(0, 6)}...${input.secret.slice(-4)}`
       : `${input.secret.slice(0, 3)}••••`;
   const now = new Date();
+  const expiresAtDate = input.expiresAt ?? null;
   const randomIdBytes = new Uint8Array(new ArrayBuffer(12));
   globalThis.crypto.getRandomValues(randomIdBytes);
   const id = `cred_${bytesToBase64Url(randomIdBytes)}`;
@@ -327,6 +361,7 @@ export async function upsertEncryptedCredential(
         id,
         userId: input.actor.userId,
         provider: input.provider,
+        keyLabel,
         credentialType: input.credentialType,
         ciphertext: envelope.ciphertext,
         iv: envelope.iv,
@@ -334,11 +369,16 @@ export async function upsertEncryptedCredential(
         keyHint,
         complianceGate: input.complianceGate,
         complianceAttestedAt: input.complianceGate ? now : null,
+        expiresAt: expiresAtDate,
         createdAt: now,
         updatedAt: now,
       })
       .onConflictDoUpdate({
-        target: [userProviderCredentials.userId, userProviderCredentials.provider],
+        target: [
+          userProviderCredentials.userId,
+          userProviderCredentials.provider,
+          userProviderCredentials.keyLabel,
+        ],
         set: {
           credentialType: input.credentialType,
           ciphertext: envelope.ciphertext,
@@ -347,20 +387,23 @@ export async function upsertEncryptedCredential(
           keyHint,
           complianceGate: input.complianceGate,
           complianceAttestedAt: input.complianceGate ? now : null,
+          expiresAt: expiresAtDate,
           updatedAt: now,
         },
       });
   } else {
     const existing = (getDemoCredsStore().get(input.actor.userId) ?? []).filter(
-      (c) => c.provider !== input.provider,
+      (c) => !(c.provider === input.provider && c.keyLabel === keyLabel),
     );
     const summary: StoredCredentialSummary = {
       id,
       provider: input.provider,
+      keyLabel,
       credentialType: input.credentialType,
       keyHint,
       complianceGate: input.complianceGate,
       complianceAttestedAt: input.complianceGate ? now.toISOString() : null,
+      expiresAt: expiresAtDate ? expiresAtDate.toISOString() : null,
       updatedAt: now.toISOString(),
     };
     getDemoCredsStore().set(input.actor.userId, [summary, ...existing]);
@@ -371,11 +414,13 @@ export async function upsertEncryptedCredential(
     credential: {
       id,
       provider: input.provider,
+      keyLabel,
       credentialType: input.credentialType,
       keyHint,
       encryption: envelope.algorithm,
       complianceGate: input.complianceGate,
       complianceAttestedAt: input.complianceGate ? now.toISOString() : null,
+      expiresAt: expiresAtDate ? expiresAtDate.toISOString() : null,
       updatedAt: now.toISOString(),
     },
   };
@@ -384,26 +429,142 @@ export async function upsertEncryptedCredential(
 export async function deleteUserCredential(
   actor: CredentialActor,
   provider: string,
+  keyLabel?: string,
 ): Promise<void> {
+  const normalizedLabel = keyLabel ? normalizeKeyLabel(keyLabel) : undefined;
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+
   if (!actor.isDemo) {
     if (!databaseUrl) {
       return;
     }
     const db = createNeonHttpDb(databaseUrl);
-    await db
-      .delete(userProviderCredentials)
-      .where(
-        and(
-          eq(userProviderCredentials.userId, actor.userId),
-          eq(userProviderCredentials.provider, provider),
-        ),
-      );
+    if (normalizedLabel) {
+      await db
+        .delete(userProviderCredentials)
+        .where(
+          and(
+            eq(userProviderCredentials.userId, actor.userId),
+            eq(userProviderCredentials.provider, provider),
+            eq(userProviderCredentials.keyLabel, normalizedLabel),
+          ),
+        );
+    } else {
+      await db
+        .delete(userProviderCredentials)
+        .where(
+          and(
+            eq(userProviderCredentials.userId, actor.userId),
+            eq(userProviderCredentials.provider, provider),
+          ),
+        );
+    }
   } else {
     const existing = getDemoCredsStore().get(actor.userId) ?? [];
     getDemoCredsStore().set(
       actor.userId,
-      existing.filter((c) => c.provider !== provider),
+      existing.filter((c) => {
+        if (c.provider !== provider) return true;
+        if (normalizedLabel && c.keyLabel !== normalizedLabel) return true;
+        return false;
+      }),
     );
   }
+}
+
+export interface DecryptedUserRouteCredential {
+  readonly provider: UpstreamProviderId;
+  readonly keyLabel: string;
+  readonly apiKey: string;
+  readonly quotaSource: QuotaSource;
+}
+
+const VALID_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
+
+/**
+ * Decrypts the signed-in user's highest-priority non-expired vault credential matching
+ * one of `model.routes` (or `upstreamOverride` if specified) strictly in server RAM
+ * for live BYOK verification challenges (`$0` operator spend).
+ */
+export async function decryptUserProviderCredentialForModel(
+  actor: CredentialActor,
+  model: WiresealModel,
+  upstreamOverride?: UpstreamProviderId,
+): Promise<DecryptedUserRouteCredential | null> {
+  if (actor.isDemo) return null;
+
+  const [databaseUrl, masterKey] = await Promise.all([
+    readRuntimeEnvVar('DATABASE_URL'),
+    getVaultMasterKey(false),
+  ]);
+  if (!databaseUrl || !masterKey) return null;
+
+  const db = createNeonHttpDb(databaseUrl);
+  const rows = await db.query.userProviderCredentials.findMany({
+    where: (table, { eq: eqOp }) => eqOp(table.userId, actor.userId),
+  });
+
+  if (rows.length === 0) return null;
+
+  const nowMs = Date.now();
+  const routes = [...model.routes]
+    .filter((r) => !upstreamOverride || r.provider === upstreamOverride)
+    .sort((a, b) => a.priority - b.priority);
+
+  for (const route of routes) {
+    const matchingRows = rows
+      .filter((r) => {
+        if (r.provider !== route.provider || !VALID_PROVIDER_SET.has(r.provider)) return false;
+        if (r.expiresAt && r.expiresAt.getTime() <= nowMs) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aPrimary = (a.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
+        const bPrimary = (b.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
+        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+        return a.createdAt.getTime() - b.createdAt.getTime();
+      });
+
+    for (const row of matchingRows) {
+      const label = normalizeKeyLabel(row.keyLabel);
+      const envelope = {
+        algorithm: 'AES-256-GCM' as const,
+        ciphertext: row.ciphertext,
+        iv: row.iv,
+        authTag: row.authTag,
+      };
+
+      let decrypted: string | null = null;
+      try {
+        decrypted = await decryptSecret(envelope, masterKey, `${actor.userId}:${route.provider}`);
+      } catch {
+        try {
+          decrypted = await decryptSecret(
+            envelope,
+            masterKey,
+            `${actor.userId}:${route.provider}:${label}`,
+          );
+        } catch {
+          decrypted = null;
+        }
+      }
+
+      if (decrypted?.trim()) {
+        const quotaSource: QuotaSource =
+          row.credentialType === 'oauth-openrouter'
+            ? 'oauth-openrouter'
+            : row.credentialType === 'oauth-pollinations'
+              ? 'oauth-pollinations'
+              : 'byok';
+        return {
+          provider: route.provider,
+          keyLabel: label,
+          apiKey: decrypted.trim(),
+          quotaSource,
+        };
+      }
+    }
+  }
+
+  return null;
 }

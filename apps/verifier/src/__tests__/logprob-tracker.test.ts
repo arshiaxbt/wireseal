@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getLogprobBaseline, type ModelLogprobBaseline } from '../probes/baselines.js';
+import {
+  getLogprobBaseline,
+  getModelFingerprintProfile,
+  SINGLE_TOKEN_FINGERPRINT_PROMPTS,
+  type ModelLogprobBaseline,
+} from '../probes/baselines.js';
 import { runLogprobTracker } from '../probes/logprob-tracker.js';
 import type { UpstreamCompletionRequest, UpstreamInvoker } from '../types.js';
 import { makeMockResponse } from './test-helpers.js';
@@ -67,6 +72,10 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
     expect(outcome.passed).toBe(true);
     expect(outcome.logprobsAvailable).toBe(true);
+    expect(outcome.verificationTrack).toBe('track-a-djs-logprob');
+    expect(outcome.calibrationSource).toBe('anchor-prior');
+    expect(outcome.meanJsDivergence).not.toBeNull();
+    expect(outcome.meanJsDivergence!).toBeLessThan(0.05);
     expect(outcome.apiTailAnomalyDetected).toBe(false);
     expect(outcome.failureReason).toBeNull();
     expect(outcome.meanLogprobDrift).toBeLessThan(0.1);
@@ -76,6 +85,9 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
   it('does NOT false-alarm on close-margin top-1 string flips caused by GPU batch nondeterminism (avoids naive temp=0 matching)', async () => {
     const closeMarginBaseline: ModelLogprobBaseline = {
       modelFamily: 'intellect-4',
+      verificationTrack: 'track-a-djs-logprob',
+      calibrationSource: 'anchor-prior',
+      maxJsDivergence: 0.32,
       maxMeanLogprobDrift: 0.35,
       maxBatchZScore: 3.5,
       minTopKOverlap: 0.72,
@@ -85,6 +97,13 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
           id: 'close-margin-1',
           system: 'Single token only.',
           prompt: 'Pick alpha or beta:',
+          calibrationSource: 'anchor-prior',
+          expectedTokenDistribution: {
+            ' alpha': 0.506,
+            ' beta': 0.491,
+            ' gamma': 0.003,
+          },
+          acceptableTokens: ['alpha', 'beta'],
           referenceTopLogprobs: [
             { token: ' alpha', logprob: -0.68 },
             { token: ' beta', logprob: -0.71 },
@@ -97,6 +116,13 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
           id: 'close-margin-2',
           system: 'Single token only.',
           prompt: 'Pick yes or no:',
+          calibrationSource: 'anchor-prior',
+          expectedTokenDistribution: {
+            ' yes': 0.517,
+            ' no': 0.481,
+            ' maybe': 0.002,
+          },
+          acceptableTokens: ['yes', 'no'],
           referenceTopLogprobs: [
             { token: ' yes', logprob: -0.66 },
             { token: ' no', logprob: -0.73 },
@@ -213,10 +239,11 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
     });
 
     expect(outcome.passed).toBe(false);
+    expect(outcome.meanJsDivergence).toBe(1);
     expect(outcome.apiTailAnomalyDetected).toBe(true);
     expect(outcome.meanLogprobDrift).toBeGreaterThan(2.0);
     expect(outcome.topKOverlap).toBe(0);
-    expect(outcome.failureReason).toMatch(/API-TAIL|LT mean logprob drift/);
+    expect(outcome.failureReason).toMatch(/D_JS|API-TAIL|LT mean logprob drift/);
   });
 
   it('catches low-rate partial/randomized substitution (1 of 6 probes swapped) via API-TAIL tail detector', async () => {
@@ -292,6 +319,27 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
     expect(outcome.passed).toBe(false);
     expect(outcome.logprobsAvailable).toBe(false);
+    expect(outcome.meanJsDivergence).toBeNull();
     expect(outcome.failureReason).toMatch(/no token logprobs/i);
+  });
+
+  it('replaces dummy universal -0.14 baselines with normalized anchor-prior distributions and tags Track A D_JS vs Track B behavioral/tool cleanly', () => {
+    for (const prompt of SINGLE_TOKEN_FINGERPRINT_PROMPTS) {
+      expect(prompt.calibrationSource).toBe('anchor-prior');
+      expect(prompt.expectedMeanLogprob).not.toBe(-0.14);
+      const sum = Object.values(prompt.expectedTokenDistribution).reduce((a, b) => a + b, 0);
+      expect(sum).toBeCloseTo(1, 5);
+    }
+
+    const trackA = getModelFingerprintProfile('intellect-4', true);
+    expect(trackA.probeTrack).toBe('track-a-logprob');
+    expect(trackA.verificationTrack).toBe('track-a-djs-logprob');
+    expect(trackA.maxJsDivergence).toBeGreaterThan(0);
+
+    const trackB = getModelFingerprintProfile('gemma-4', false);
+    expect(trackB.probeTrack).toBe('track-b-behavioral');
+    expect(trackB.verificationTrack).toBe('track-b-behavioral-tool');
+    expect(trackB.maxJsDivergence).toBeNull();
+    expect(trackB.toolChallenge.expectedToolName).toBe('wireseal_attest_echo');
   });
 });

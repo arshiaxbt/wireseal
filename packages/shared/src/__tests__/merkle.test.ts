@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildConsistencyProof,
+  buildConsistencyProofFromTiles,
   buildInclusionProof,
+  buildInclusionProofFromTiles,
   buildTileBytes,
   bytesToHex,
   computeMerkleRoot,
@@ -12,6 +14,7 @@ import {
   hashNode,
   parseTileBytes,
   signCheckpoint,
+  TILE_WIDTH,
   tilePathFor,
   verifyCheckpoint,
   verifyConsistencyProof,
@@ -154,5 +157,76 @@ describe('C2SP tlog-tiles Merkle tree & checkpoints', () => {
     const unpacked = parseTileBytes(packed);
     expect(unpacked).toHaveLength(3);
     expect(bytesToHex(unpacked[1]!)).toBe(bytesToHex(hashes[1]!));
+  });
+
+  it('builds and verifies RFC 6962 inclusion proofs from C2SP tiles across single-tile and multi-level trees', async () => {
+    // 1. Small partial tile tree (size 13)
+    const leaves13 = await Promise.all(
+      Array.from({ length: 13 }, (_, i) => hashLeaf(`browser-leaf-${i}`)),
+    );
+    const root13 = await computeMerkleRoot(leaves13);
+    const tiles13 = new Map<string, Uint8Array>([
+      [tilePathFor(0, 0, 13), buildTileBytes(leaves13)],
+    ]);
+
+    for (let idx = 0; idx < 13; idx++) {
+      let fetchCalls = 0;
+      const proof = await buildInclusionProofFromTiles(idx, 13, async (tilePath) => {
+        fetchCalls++;
+        return tiles13.get(tilePath) ?? null;
+      });
+      // Cached per call: should fetch the single partial tile at most once
+      expect(fetchCalls).toBeLessThanOrEqual(1);
+      expect(await verifyInclusionProof(leaves13[idx]!, idx, 13, proof, root13)).toBe(true);
+    }
+
+    // 2. Multi-tile tree (size 270 = 256 + 14) with level-1 tile materialized
+    const leaves270 = await Promise.all(
+      Array.from({ length: 270 }, (_, i) => hashLeaf(`large-leaf-${i}`)),
+    );
+    const root270 = await computeMerkleRoot(leaves270);
+    const level1Node0 = await computeMerkleRoot(leaves270.slice(0, TILE_WIDTH));
+
+    const tilesWithLevel1 = new Map<string, Uint8Array>([
+      [tilePathFor(0, 0), buildTileBytes(leaves270.slice(0, TILE_WIDTH))],
+      [tilePathFor(0, 1, 14), buildTileBytes(leaves270.slice(TILE_WIDTH))],
+      [tilePathFor(1, 0, 1), buildTileBytes([level1Node0])],
+    ]);
+
+    for (const idx of [0, 7, 255, 256, 263, 269]) {
+      const fetchedPaths: string[] = [];
+      const proof = await buildInclusionProofFromTiles(idx, 270, async (tilePath) => {
+        fetchedPaths.push(tilePath);
+        return tilesWithLevel1.get(tilePath) ?? null;
+      });
+      expect(await verifyInclusionProof(leaves270[idx]!, idx, 270, proof, root270)).toBe(true);
+      if (idx >= 256) {
+        // Must leverage level-1 tile instead of downloading all 256 leaves of tile/0/000!
+        expect(fetchedPaths).toContain('tile/1/000.p/1');
+        expect(fetchedPaths).not.toContain('tile/0/000');
+      }
+    }
+
+    // 3. Fallback when level-1 tile is absent (level-0-only server) still succeeds!
+    const tilesLevel0Only = new Map<string, Uint8Array>([
+      [tilePathFor(0, 0), buildTileBytes(leaves270.slice(0, TILE_WIDTH))],
+      [tilePathFor(0, 1, 14), buildTileBytes(leaves270.slice(TILE_WIDTH))],
+    ]);
+    const fallbackProof = await buildInclusionProofFromTiles(263, 270, async (tilePath) => {
+      return tilesLevel0Only.get(tilePath) ?? null;
+    });
+    expect(await verifyInclusionProof(leaves270[263]!, 263, 270, fallbackProof, root270)).toBe(true);
+
+    // 4. Consistency proof from tiles across 200 -> 270
+    const root200 = await computeMerkleRoot(leaves270.slice(0, 200));
+    const consistencyProof = await buildConsistencyProofFromTiles(200, 270, async (tilePath) => {
+      return tilesWithLevel1.get(tilePath) ?? null;
+    });
+    expect(await verifyConsistencyProof(200, 270, root200, root270, consistencyProof)).toBe(true);
+
+    // 5. Rejects out-of-bounds leaf index
+    await expect(
+      buildInclusionProofFromTiles(270, 270, async () => null),
+    ).rejects.toThrow(RangeError);
   });
 });

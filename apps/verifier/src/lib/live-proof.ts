@@ -1,0 +1,519 @@
+import { Validator, type Schema } from '@cfworker/json-schema';
+import { createReceiptStore } from '@wireseal/db';
+import {
+  computeTrustScore,
+  createEmptyPassiveModelMetrics,
+  DEFAULT_V30_RECEIPT_TTL_SECONDS,
+  generateReceiptId,
+  ModelStatusRecordSchema,
+  PROVIDER_METADATA,
+  resolveModelOrAlias,
+  sha256Hex,
+  signReceipt,
+  UPSTREAM_PROVIDER_IDS,
+  type ModelStatusRecord,
+  type ReceiptStore,
+  type ToolCallSafety,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
+import { loadModelStatusRecords } from '../cron/compactor.js';
+import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './crypto-keys.js';
+import { createUpstreamInvoker, type FetchLike } from './upstream-client.js';
+import {
+  appendReceiptToMerkleLog,
+  DEFAULT_TLOG_ORIGIN,
+  KV_MODELS_STATUS_KEY,
+} from '../merkle-publisher.js';
+import {
+  detectSilentModelFallback,
+  getModelFingerprintProfile,
+  LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT,
+  LIVE_TOOL_CALL_CHALLENGE,
+  SINGLE_TOKEN_FINGERPRINT_PROMPTS,
+} from '../probes/baselines.js';
+import { computeSingleTokenJsDivergence } from '../probes/logprob-tracker.js';
+import { resolveAdaptiveProbeTrack, selectProbeRoute } from '../probes/runner.js';
+import {
+  LiveProofRequestSchema,
+  type LiveProofRequest,
+  type LiveProofResponse,
+  type UpstreamInvoker,
+  type UpstreamToolCall,
+  type UpstreamToolDefinition,
+  type VerifierEnv,
+} from '../types.js';
+
+export type LiveProofErrorCode =
+  | 'missing_user_credential'
+  | 'unknown_model'
+  | 'route_unavailable'
+  | 'upstream_error';
+
+export class LiveProofError extends Error {
+  readonly status: 400 | 404 | 502;
+  readonly code: LiveProofErrorCode;
+
+  constructor(status: 400 | 404 | 502, code: LiveProofErrorCode, message: string) {
+    super(message);
+    this.name = 'LiveProofError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface ExecuteLiveProofOptions {
+  readonly env: VerifierEnv;
+  readonly request: LiveProofRequest;
+  readonly invoker?: UpstreamInvoker;
+  readonly store?: ReceiptStore;
+  readonly signingKeys?: VerifierSigningKeyMaterial;
+  readonly fetchFn?: FetchLike;
+  readonly checkedAt?: string;
+}
+
+function evaluateToolCallSafety(
+  toolCalls: readonly UpstreamToolCall[],
+  declaredTools: readonly UpstreamToolDefinition[],
+  schemaByName: ReadonlyMap<string, Schema>,
+): ToolCallSafety {
+  if (toolCalls.length === 0) {
+    return 'no-tools';
+  }
+
+  const declaredNames = new Set(declaredTools.map((t) => t.function.name));
+
+  for (const call of toolCalls) {
+    if (!declaredNames.has(call.function.name)) {
+      return 'blocked-undeclared';
+    }
+    let parsedArgs: unknown;
+    try {
+      parsedArgs = JSON.parse(call.function.arguments);
+    } catch {
+      return 'malformed-json';
+    }
+    const schema = schemaByName.get(call.function.name);
+    if (schema) {
+      const validator = new Validator(schema, '7', false);
+      const validation = validator.validate(parsedArgs);
+      if (!validation.valid) {
+        return 'malformed-json';
+      }
+    }
+  }
+
+  return 'schema-valid';
+}
+
+function computeUpstreamOrigin(provider: UpstreamProviderId): string {
+  return new URL(PROVIDER_METADATA[provider].inferenceBaseUrl).origin;
+}
+
+/**
+ * Executes a real, user-triggered BYOK minimal-token live authenticity challenge:
+ * - Strictly requires a caller-provided `providerApiKey` (Zero-Operator-AI-Spend guard;
+ *   NEVER uses operator keys and NEVER fabricates a fake `signed-challenge` echo!)
+ * - Executes a minimal-token probe (`max_tokens: 1..32`) against the pinned upstream origin
+ * - Inspects `upstreamModelReturned` vs `upstreamModelRequested` (`silentSwapDetected`)
+ * - Validates Anti-StealC tool-call schema safety (`toolCallSafety`)
+ * - Computes "One Token Is Enough" base-2 $D_{JS}$ logprob divergence (Track A) or
+ *   behavioral/tool fidelity (Track B)
+ * - Signs a genuine Ed25519 receipt with ALL V3.0 attestation fields (ZERO plaintext stored!)
+ * - Persists to D1, appends to C2SP Merkle Log, refreshes `models:status:latest` for that model,
+ *   and returns `{ receipt, publicJwk, durationMs, merkleCheckpoint, ... }`.
+ */
+export async function executeLiveProof(
+  options: ExecuteLiveProofOptions,
+): Promise<LiveProofResponse> {
+  const startedAtMs = Date.now();
+  const parsed = LiveProofRequestSchema.parse(options.request);
+
+  // Strict Zero-Operator-AI-Spend guard: NEVER fabricate a challenge without caller credentials!
+  const providerApiKey = parsed.providerApiKey?.trim();
+  if (!providerApiKey) {
+    throw new LiveProofError(
+      400,
+      'missing_user_credential',
+      'Live challenge requires a caller-provided providerApiKey or X-Provider-Key header (Wireseal enforces $0 operator AI spend and never uses operator keys)',
+    );
+  }
+
+  const resolved = resolveModelOrAlias(parsed.modelId);
+  if (!resolved) {
+    throw new LiveProofError(
+      400,
+      'unknown_model',
+      `Unknown Wireseal model or alias: "${parsed.modelId}"`,
+    );
+  }
+  const { model } = resolved;
+
+  const providerKeys = parsed.upstreamOverride
+    ? { [parsed.upstreamOverride]: providerApiKey }
+    : Object.fromEntries(UPSTREAM_PROVIDER_IDS.map((provider) => [provider, providerApiKey]));
+
+  const route = selectProbeRoute(model, {
+    upstreamOverride: parsed.upstreamOverride,
+    providerKeys,
+    requireConfigured: true,
+  });
+  if (!route) {
+    throw new LiveProofError(
+      400,
+      'route_unavailable',
+      `No eligible upstream route available for "${model.id}"${
+        parsed.upstreamOverride ? ` (upstreamOverride="${parsed.upstreamOverride}")` : ''
+      }`,
+    );
+  }
+
+  const probeTrack = resolveAdaptiveProbeTrack(model, route);
+  const profile = getModelFingerprintProfile(model.family, probeTrack === 'track-a-logprob');
+  const upstreamOrigin = computeUpstreamOrigin(route.provider);
+
+  const invoker =
+    options.invoker ?? createUpstreamInvoker(options.env, options.fetchFn, providerKeys);
+  const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
+  const store =
+    options.store ??
+    createReceiptStore({
+      driver: options.env.RECEIPT_STORE_DRIVER ?? 'd1',
+      d1: options.env.RECEIPTS_D1,
+      r2: options.env.RECEIPTS_R2,
+    });
+
+  const checkedAt = options.checkedAt ?? new Date().toISOString();
+  const receiptId = generateReceiptId();
+
+  // Select calibrated minimal-token probe (`max_tokens` strictly bounded to 1..32)
+  const customPrompt = parsed.prompt?.trim();
+  const useSingleTokenAnchor = probeTrack === 'track-a-logprob' && !customPrompt;
+  const matchedFingerprintPrompt = customPrompt
+    ? SINGLE_TOKEN_FINGERPRINT_PROMPTS.find((p) => p.prompt === customPrompt) ?? null
+    : useSingleTokenAnchor
+      ? LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT
+      : null;
+
+  const shouldAttachToolChallenge =
+    (parsed.includeToolCheck === true ||
+      (probeTrack === 'track-b-behavioral' && !customPrompt && parsed.includeToolCheck !== false)) &&
+    model.supportsTools;
+
+  const declaredTools: readonly UpstreamToolDefinition[] = shouldAttachToolChallenge
+    ? LIVE_TOOL_CALL_CHALLENGE.tools
+    : [];
+  const schemaByName = new Map<string, Schema>(
+    shouldAttachToolChallenge
+      ? [[LIVE_TOOL_CALL_CHALLENGE.expectedToolName, LIVE_TOOL_CALL_CHALLENGE.schema]]
+      : [],
+  );
+
+  const effectiveSystem = useSingleTokenAnchor
+    ? LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT.system
+    : shouldAttachToolChallenge
+      ? LIVE_TOOL_CALL_CHALLENGE.system
+      : 'You are answering a minimal-token Wireseal live authenticity challenge. Reply accurately and concisely.';
+
+  const effectivePrompt =
+    customPrompt ??
+    (useSingleTokenAnchor
+      ? LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT.prompt
+      : shouldAttachToolChallenge
+        ? LIVE_TOOL_CALL_CHALLENGE.buildPrompt(parsed.nonce)
+        : `Echo nonce ${parsed.nonce} concisely.`);
+
+  const defaultMaxTokens = useSingleTokenAnchor ? 1 : 32;
+  const effectiveMaxTokens = Math.min(32, Math.max(1, parsed.maxTokens ?? defaultMaxTokens));
+
+  // Compute deterministic nonce-bound challenge digest (ZERO plaintext ever persisted!)
+  const promptSha256 = await sha256Hex(effectivePrompt);
+  const challengeBindingSha256 = await sha256Hex(
+    JSON.stringify({
+      version: '1',
+      modelRequested: resolved.requestedId,
+      modelServed: model.id,
+      upstreamProvider: route.provider,
+      upstreamOrigin,
+      upstreamModelId: route.upstreamModelId,
+      nonce: parsed.nonce,
+      promptSha256,
+    }),
+  );
+
+  let response;
+  try {
+    response = await invoker.invoke({
+      provider: route.provider,
+      upstreamModelId: route.upstreamModelId,
+      messages: [
+        { role: 'system', content: effectiveSystem },
+        { role: 'user', content: effectivePrompt },
+      ],
+      maxTokens: effectiveMaxTokens,
+      temperature: 0.0,
+      logprobs: probeTrack === 'track-a-logprob',
+      topLogprobs: probeTrack === 'track-a-logprob' ? 20 : undefined,
+      ...(declaredTools.length > 0
+        ? { tools: declaredTools, toolChoice: 'auto' as const }
+        : {}),
+      nonce: parsed.nonce,
+      timeoutMs: 20_000,
+      apiKey: providerApiKey,
+    });
+  } catch (err) {
+    throw new LiveProofError(
+      502,
+      'upstream_error',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  const upstreamModelRequested = route.upstreamModelId;
+  const upstreamModelReturned = response.modelServed?.trim() || upstreamModelRequested;
+  const silentSwapDetected = detectSilentModelFallback(
+    upstreamModelRequested,
+    upstreamModelReturned,
+  );
+  const toolCallSafety = evaluateToolCallSafety(response.toolCalls, declaredTools, schemaByName);
+
+  // Bind the nonce directly into receipt.requestSha256 so replay with a different nonce fails verification
+  const [requestSha256, responseSha256] = await Promise.all([
+    sha256Hex(
+      JSON.stringify({
+        challengeBindingSha256,
+        nonce: parsed.nonce,
+        rawRequestSha256: await sha256Hex(response.rawRequestBody),
+      }),
+    ),
+    sha256Hex(response.rawResponseBody),
+  ]);
+
+  const zdrEnforced = route.privacyPolicy === 'zdr';
+
+  const receipt = await signReceipt(
+    {
+      version: '1',
+      receiptId,
+      issuedAt: checkedAt,
+      keyId: signingKeys.keyId,
+      modelRequested: resolved.requestedId,
+      modelServed: silentSwapDetected ? upstreamModelReturned : model.id,
+      upstreamProvider: route.provider,
+      upstreamRequestId: response.upstreamRequestId,
+      proofTier: 'T1-Audited',
+      quotaSource:
+        route.provider === 'openrouter'
+          ? 'oauth-openrouter'
+          : route.provider === 'pollinations-byop'
+            ? 'oauth-pollinations'
+            : 'byok',
+      stream: false,
+      requestSha256,
+      responseSha256,
+      promptTokens: response.promptTokens,
+      completionTokens: response.completionTokens,
+      ttftMs: response.ttftMs,
+      latencyMs: response.latencyMs,
+      // Full V3.0 signed attestation fields
+      upstreamOrigin,
+      upstreamModelRequested,
+      upstreamModelReturned,
+      silentSwapDetected,
+      toolCallSafety,
+      zdrEnforced,
+      privacyPolicy: route.privacyPolicy,
+      failoverCount: 0,
+      attemptedProviders: [route.provider],
+    },
+    signingKeys.privateKey,
+  );
+
+  // Compute Track A D_JS logprob divergence OR Track B behavioral/tool fidelity honestly
+  const firstTokenLogprob = response.logprobs?.[0] ?? null;
+  const logprobsAvailable = firstTokenLogprob !== null;
+
+  let jsDivergence: number | null = null;
+  let logprobDrift: number | null = null;
+  let apiTailScore: number | null = null;
+
+  if (logprobsAvailable && response.logprobs && response.logprobs.length > 0) {
+    if (matchedFingerprintPrompt) {
+      jsDivergence = computeSingleTokenJsDivergence(
+        firstTokenLogprob,
+        matchedFingerprintPrompt.expectedTokenDistribution,
+      );
+    }
+    const meanAbsLp =
+      response.logprobs.reduce((acc, entry) => acc + Math.abs(entry.logprob), 0) /
+      response.logprobs.length;
+    logprobDrift = Number(meanAbsLp.toFixed(4));
+    const maxSurprisal = Math.max(...response.logprobs.map((entry) => -entry.logprob));
+    apiTailScore = Number(maxSurprisal.toFixed(4));
+  }
+
+  const toolSafePassed =
+    toolCallSafety !== 'blocked-undeclared' && toolCallSafety !== 'malformed-json';
+  const trackAPassed =
+    probeTrack !== 'track-a-logprob' ||
+    (logprobsAvailable &&
+      (jsDivergence === null ||
+        profile.maxJsDivergence === null ||
+        jsDivergence <= profile.maxJsDivergence));
+  const trackBPassed =
+    probeTrack !== 'track-b-behavioral' ||
+    (shouldAttachToolChallenge
+      ? toolCallSafety === 'schema-valid' ||
+        (toolCallSafety === 'no-tools' && response.text.trim().length > 0)
+      : response.text.trim().length > 0);
+
+  const passed = !silentSwapDetected && toolSafePassed && trackAPassed && trackBPassed;
+
+  const behavioralScore =
+    probeTrack === 'track-b-behavioral'
+      ? Number((passed ? 1 : 0).toFixed(4))
+      : null;
+
+  const rawTtl = options.env.RECEIPT_TTL_SECONDS
+    ? Number.parseInt(options.env.RECEIPT_TTL_SECONDS, 10)
+    : DEFAULT_V30_RECEIPT_TTL_SECONDS;
+  const ttlSeconds =
+    Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_V30_RECEIPT_TTL_SECONDS;
+
+  // Persist signed receipt + append canonical receipt payload leaf (zero plaintext!) to C2SP Merkle log
+  const merkle = await appendReceiptToMerkleLog({
+    store,
+    receipt,
+    signingKeys,
+    origin: options.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
+    ttlSeconds,
+    githubMirror:
+      options.env.GITHUB_AUDIT_TOKEN && options.env.GITHUB_AUDIT_REPO
+        ? {
+            token: options.env.GITHUB_AUDIT_TOKEN,
+            repo: options.env.GITHUB_AUDIT_REPO,
+            branch: options.env.GITHUB_AUDIT_BRANCH,
+            path: options.env.GITHUB_AUDIT_PATH,
+            fetchFn: options.fetchFn,
+          }
+        : undefined,
+  });
+
+  const completionTokens =
+    response.completionTokens ??
+    (response.text.trim().length > 0 ? Math.max(1, Math.ceil(response.text.length / 4)) : null);
+  const tokensPerSec =
+    completionTokens !== null && response.latencyMs > 0
+      ? Number(((completionTokens / response.latencyMs) * 1000).toFixed(2))
+      : null;
+
+  // Refresh `models:status:latest` for this model in KV when bound
+  if (options.env.GATEWAY_KV) {
+    try {
+      const existingMap = await loadModelStatusRecords(options.env.GATEWAY_KV);
+      const prev = existingMap[model.id];
+      const basePassive = prev?.passive ?? createEmptyPassiveModelMetrics();
+      const observedCalls24h = basePassive.observedCalls24h + 1;
+      const silentSwapCount24h = basePassive.silentSwapCount24h + (silentSwapDetected ? 1 : 0);
+      const toolBlockCount24h =
+        basePassive.toolBlockCount24h + (toolCallSafety === 'blocked-undeclared' ? 1 : 0);
+
+      const trustScore = computeTrustScore({
+        proofTier: 'T1-Audited',
+        passRate7d: passed ? 1 : 0,
+        toolCallF1:
+          toolCallSafety === 'schema-valid'
+            ? 1
+            : toolCallSafety === 'no-tools'
+              ? passed
+                ? 1
+                : 0
+              : 0,
+        needleRecallScore: passed ? 1 : 0,
+        zeroSilentFallbackClean: !silentSwapDetected,
+        stalenessMinutes: 0,
+        merkleLogConsistent: true,
+        latestProbeFailed: !passed,
+        quarantined: false,
+      });
+
+      const updatedRecord: ModelStatusRecord = ModelStatusRecordSchema.parse({
+        modelId: model.id,
+        liveAvailable: true,
+        verificationState: 'challenge-verified',
+        trustScore,
+        passive: {
+          ...basePassive,
+          observedCalls24h,
+          successCount24h: basePassive.successCount24h + 1,
+          p50TtftMs: response.ttftMs ?? basePassive.p50TtftMs,
+          p50TokPerSec: tokensPerSec ?? basePassive.p50TokPerSec,
+          modelMatchPct: Number(
+            (((observedCalls24h - silentSwapCount24h) / observedCalls24h) * 100).toFixed(1),
+          ),
+          toolSafetyPct:
+            toolCallSafety === 'schema-valid'
+              ? 100
+              : toolCallSafety === 'blocked-undeclared' || toolCallSafety === 'malformed-json'
+                ? 0
+                : basePassive.toolSafetyPct,
+          silentSwapCount24h,
+          toolBlockCount24h,
+          lastObservedAt: checkedAt,
+        },
+        quantization: prev?.quantization ?? null,
+        latestReceiptId: merkle.updatedReceipt.receiptId,
+        latestReceiptAt: checkedAt,
+        activeProvider: route.provider,
+      });
+
+      existingMap[model.id] = updatedRecord;
+      await options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(existingMap));
+    } catch {
+      // Non-fatal KV refresh failure — signed receipt & Merkle checkpoint are already persisted
+    }
+  }
+
+  const durationMs = Math.max(0, Date.now() - startedAtMs);
+
+  return {
+    ok: true,
+    passed,
+    nonce: parsed.nonce,
+    challengeBindingSha256,
+    checkedAt,
+    durationMs,
+    receipt: merkle.updatedReceipt,
+    merkleCheckpoint: merkle.checkpoint,
+    merkleProof: merkle.inclusionProof,
+    publicJwk: signingKeys.publicJwk,
+    telemetry: {
+      modelRequested: resolved.requestedId,
+      modelServed: receipt.modelServed,
+      upstreamProvider: route.provider,
+      upstreamOrigin,
+      upstreamModelId: route.upstreamModelId,
+      upstreamModelRequested,
+      upstreamModelReturned,
+      probeTrack,
+      verificationTrack: profile.verificationTrack,
+      calibrationSource: profile.calibrationSource,
+      proofTier: 'T1-Audited',
+      latencyMs: response.latencyMs,
+      ttftMs: response.ttftMs,
+      tokensPerSec,
+      silentSwapDetected,
+      silentFallbackDetected: silentSwapDetected,
+      toolCallSafety,
+      logprobsAvailable,
+      jsDivergence,
+      logprobDrift,
+      topTokenLogprob: firstTokenLogprob ? Number(firstTokenLogprob.logprob.toFixed(4)) : null,
+      apiTailScore,
+      behavioralScore,
+      responsePreview: response.text.slice(0, 500),
+    },
+  };
+}
+
+/** Canonical V3.0 export alias for `executeLiveProof`. */
+export const runLiveProof = executeLiveProof;

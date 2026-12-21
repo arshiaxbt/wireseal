@@ -9,10 +9,8 @@
   },
   "triggers": {
     "crons": [
-      // Staggered authenticity probing (1-2 models/tick cleanly under Workers Free 10ms CPU cap)
-      "*/15 * * * *",
-      // Daily expired receipt pruning in D1 Free
-      "0 3 * * *"
+      // Zero-token 15-min batch C2SP Merkle compaction, 7-day receipt pruning & passive telemetry publisher ($0 Operator AI Spend)
+      "*/15 * * * *"
     ]
   },
   "vars": {
@@ -47,14 +45,16 @@
     "staging": {
       "name": "wireseal-verifier-staging",
       "triggers": {
-        "crons": []
+        "crons": [
+          "*/15 * * * *"
+        ]
       },
       "vars": {
         "ENVIRONMENT": "staging",
         "RECEIPT_STORE_DRIVER": "d1",
         "PROBE_BATCH_SIZE": "2",
         "TLOG_ORIGIN": "staging.wireseal.dev/transparency/v1",
-        "WIRESEAL_ED25519_KEY_ID": "wireseal-staging-v1"
+        "WIRESEAL_ED25519_KEY_ID": "wireseal-staging-v2"
       },
       "d1_databases": [
         {
@@ -81,8 +81,7 @@
       "name": "wireseal-verifier-production",
       "triggers": {
         "crons": [
-          "*/15 * * * *",
-          "0 3 * * *"
+          "*/15 * * * *"
         ]
       },
       "vars": {

@@ -31,6 +31,19 @@ const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter']);
 
 const GOOGLE_AI_STUDIO_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+function scrubSecretFromText(text: string, secret: string | null | undefined): string {
+  const trimmed = secret?.trim();
+  if (!trimmed || trimmed.length < 6 || !text) {
+    return text;
+  }
+  let sanitized = text.split(trimmed).join('[REDACTED]');
+  const encoded = encodeURIComponent(trimmed);
+  if (encoded !== trimmed && encoded.length >= 6) {
+    sanitized = sanitized.split(encoded).join('[REDACTED]');
+  }
+  return sanitized;
+}
+
 export function assertNoGoogleUrlQueryKey(url: string): void {
   const parsed = new URL(url);
   if (parsed.searchParams.has('key') || /[?&]key=/i.test(url)) {
@@ -191,9 +204,8 @@ async function invokeGoogleAiStudio(
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const rawResponseBody = await response.text();
     if (!response.ok) {
-      throw new Error(
-        `Google AI Studio HTTP ${response.status}: ${rawResponseBody.slice(0, 240)}`,
-      );
+      const safeBody = scrubSecretFromText(rawResponseBody, apiKey).slice(0, 240);
+      throw new Error(`Google AI Studio HTTP ${response.status}: ${safeBody}`);
     }
 
     const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
@@ -343,9 +355,8 @@ async function invokeOpenAiCompatible(
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const rawResponseBody = await response.text();
     if (!response.ok) {
-      throw new Error(
-        `Upstream ${request.provider} HTTP ${response.status}: ${rawResponseBody.slice(0, 240)}`,
-      );
+      const safeBody = scrubSecretFromText(rawResponseBody, apiKey).slice(0, 240);
+      throw new Error(`Upstream ${request.provider} HTTP ${response.status}: ${safeBody}`);
     }
 
     const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;

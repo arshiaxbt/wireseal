@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import {
   assertNoGoogleKeyInUrl,
+  assertSafeHttpsMediaUrl,
   buildGoogleGeminiUrl,
   invokeGoogleGemini,
+  isPrivateOrLocalHostname,
   SecurityPolicyError,
+  UpstreamHttpError,
 } from '../lib/upstreams/index.js';
 import {
   createBaseTestEnv,
@@ -218,5 +221,92 @@ describe('Google Gemini adapter fail-closed x-goog-api-key security', () => {
     const rcptRes = await app.request(`http://api.wireseal.dev/v1/receipts/${receiptId}`, {}, env);
     const receipt = (await rcptRes.json()) as WiresealReceipt;
     expect(JSON.stringify(receipt)).not.toContain(byokSecret);
+  });
+
+  it('blocks IPv4-mapped IPv6 (dotted & hex), IPv6 bogons, trailing-dot localhost, and RFC1918/CGNAT while allowing public domains like fcc.gov and fdic.gov', async () => {
+    const blockedUrls = [
+      'https://[::ffff:169.254.169.254]/latest/meta-data/',
+      'https://[::ffff:127.0.0.1]/secret.png',
+      'https://[::ffff:10.0.0.1]/internal.png',
+      'https://[::ffff:0.0.0.0]/unspecified.png',
+      'https://[::ffff:100.64.0.1]/cgnat.png',
+      'https://[::ffff:172.16.0.1]/rfc1918.png',
+      'https://[::ffff:192.168.1.1]/lan.png',
+      'https://[::ffff:198.18.0.1]/bench.png',
+      'https://[::ffff:224.0.0.1]/multicast.png',
+      'https://[::ffff:240.0.0.1]/reserved.png',
+      'https://[::]/img.png',
+      'https://[::1]/img.png',
+      'https://[fc00::1]/ula.png',
+      'https://[fd12:3456:789a::1]/ula.png',
+      'https://[fe80::1]/link-local.png',
+      'https://[ff02::1]/multicast.png',
+      'https://localhost./img.png',
+      'https://sub.localhost./img.png',
+      'https://service.local./img.png',
+      'https://metadata.google.internal./img.png',
+      'https://0.0.0.0/img.png',
+      'https://100.64.0.1/img.png',
+      'https://198.18.0.1/img.png',
+      'https://224.0.0.1/img.png',
+      'https://240.0.0.1/img.png',
+    ];
+
+    for (const url of blockedUrls) {
+      expect(() => assertSafeHttpsMediaUrl(url), `expected BLOCKED for ${url}`).toThrow(
+        SecurityPolicyError,
+      );
+    }
+
+    // Verify both dotted and hex-canonicalized IPv4-mapped IPv6 forms directly
+    expect(isPrivateOrLocalHostname('::ffff:169.254.169.254')).toBe(true);
+    expect(isPrivateOrLocalHostname('[::ffff:a9fe:a9fe]')).toBe(true);
+    expect(isPrivateOrLocalHostname('[::ffff:7f00:1]')).toBe(true);
+    expect(isPrivateOrLocalHostname('[::ffff:a00:1]')).toBe(true);
+    expect(isPrivateOrLocalHostname('[::ffff:0:0]')).toBe(true);
+    expect(isPrivateOrLocalHostname('[::]')).toBe(true);
+    expect(isPrivateOrLocalHostname('localhost.')).toBe(true);
+
+    // Public domains starting with `fc`, `fd`, `fe80` and public IPv6 MUST NEVER be false-positive blocked!
+    const allowedUrls = [
+      'https://fcc.gov/logo.png',
+      'https://fdic.gov/logo.png',
+      'https://fe80.example.com/banner.png',
+      'https://[2606:4700:4700::1111]/img.png',
+      'https://cdn.example.com/chart.png',
+    ];
+
+    for (const url of allowedUrls) {
+      expect(() => assertSafeHttpsMediaUrl(url), `expected ALLOWED for ${url}`).not.toThrow();
+    }
+
+    // Gemini upstream 401 echoing API key MUST be scrubbed to [REDACTED]
+    const echoedGeminiKey = 'AIzaSySecretEchoKey1234567890';
+    let caughtErr: unknown = null;
+    try {
+      await invokeGoogleGemini({
+        upstreamModelId: 'gemini-4-hydrogen',
+        servedModelId: 'google/gemini-4-hydrogen',
+        request: {
+          model: 'google/gemini-4-hydrogen',
+          messages: [{ role: 'user', content: 'hi' }],
+          stream: false,
+        },
+        apiKey: echoedGeminiKey,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              error: { message: `API key not valid: ${echoedGeminiKey}` },
+            }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          ),
+        nowMs: Date.now(),
+      });
+    } catch (err) {
+      caughtErr = err;
+    }
+    expect(caughtErr).toBeInstanceOf(UpstreamHttpError);
+    expect((caughtErr as UpstreamHttpError).message).not.toContain(echoedGeminiKey);
+    expect((caughtErr as UpstreamHttpError).message).toContain('[REDACTED]');
   });
 });

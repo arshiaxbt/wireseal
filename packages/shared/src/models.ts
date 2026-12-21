@@ -31,6 +31,17 @@ export type ModelAccessMode = 'openrouter-free' | 'pollinations-byop' | 'free-by
 
 export type ModelInputModality = 'text' | 'image' | 'video' | 'audio';
 
+export type QuotaResetSchedule =
+  | '00:00 UTC'
+  | 'Midnight PT'
+  | 'Rolling 24h'
+  | 'Quest / Starter Pollen';
+
+export interface EstimatedListPricePer1M {
+  readonly input: number;
+  readonly output: number;
+}
+
 export type SemanticAliasId =
   | 'wireseal/auto'
   | 'wireseal/flagship'
@@ -50,6 +61,7 @@ export interface ProviderMetadata {
   readonly oauthUrl?: string;
   readonly keyPrefixHint: string;
   readonly freeLimits: string;
+  readonly resetSchedule: QuotaResetSchedule;
   readonly privacyPolicy: PrivacyPolicy;
   readonly complianceGate?: ComplianceGate;
   readonly badgeLabel: string;
@@ -71,6 +83,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     oauthUrl: 'https://openrouter.ai/auth',
     keyPrefixHint: 'sk-or-v1-...',
     freeLimits: '20 RPM / 50 RPD ($0 spend) or 1,000 RPD (≥$10 lifetime top-up); resets 00:00 UTC',
+    resetSchedule: '00:00 UTC',
     privacyPolicy: 'zdr',
     badgeLabel: '1-Click PKCE',
   },
@@ -86,6 +99,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'sk_...',
     freeLimits:
       '$0.25 free starter Quest Pollen + earnable Quests; max 5 concurrent requests before $2 top-up',
+    resetSchedule: 'Quest / Starter Pollen',
     privacyPolicy: 'zdr',
     complianceGate: 'pollinations-quest-balance',
     badgeLabel: '1-Click BYOP',
@@ -100,6 +114,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://build.nvidia.com/settings/api-keys',
     keyPrefixHint: 'nvapi-...',
     freeLimits: '~40 RPM dynamic shared eval pool (phone SMS required, zero card)',
+    resetSchedule: 'Rolling 24h',
     privacyPolicy: 'upstream-trains',
     complianceGate: 'nim-non-commercial',
     badgeLabel: 'Free BYOK',
@@ -115,6 +130,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'AIza...',
     freeLimits:
       'Dynamic per-project (~5–30 RPM, ~250–1,500 RPD; resets midnight PT; zero card, zero phone)',
+    resetSchedule: 'Midnight PT',
     privacyPolicy: 'upstream-trains',
     complianceGate: 'google-geo',
     badgeLabel: 'Free BYOK',
@@ -129,6 +145,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://console.groq.com/keys',
     keyPrefixHint: 'gsk_...',
     freeLimits: '10 RPM / 100 RPD / 8,000 TPM / 200,000 TPD per active Free Plan model',
+    resetSchedule: 'Rolling 24h',
     privacyPolicy: 'zdr',
     badgeLabel: 'Free BYOK',
   },
@@ -142,6 +159,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://app.kilo.ai/profile',
     keyPrefixHint: 'kilo_pat_...',
     freeLimits: 'Per-account free-model request allowance ($0.00 free tier; zero card)',
+    resetSchedule: 'Rolling 24h',
     privacyPolicy: 'upstream-trains',
     badgeLabel: 'Free BYOK',
   },
@@ -155,6 +173,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://cloud.sambanova.ai/apis',
     keyPrefixHint: 'sambanova-key',
     freeLimits: '20 RPM / 20 RPD / 200,000 TPD (zero card; ideal same-model failover route)',
+    resetSchedule: 'Rolling 24h',
     privacyPolicy: 'zdr',
     badgeLabel: 'Free BYOK',
   },
@@ -207,6 +226,9 @@ export interface WiresealModel {
   readonly typicalTokPerSec: number;
   /** Whether unlocked via 1-Click OpenRouter PKCE, 1-Click Pollinations BYOP, or Free BYOK key. */
   readonly accessMode: ModelAccessMode;
+  readonly resetSchedule: QuotaResetSchedule;
+  /** Paid API reference list prices (USD per 1M tokens) for honest $ Saved calculation. */
+  readonly estimatedListPricePer1M?: EstimatedListPricePer1M;
   readonly contextLength: number;
   readonly maxOutputTokens: number;
   readonly license: string;
@@ -255,6 +277,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       scores: { reasoning: 94, coding: 92, speed: 78 },
       typicalTokPerSec: 95,
       accessMode: 'openrouter-free',
+      resetSchedule: '00:00 UTC',
+      estimatedListPricePer1M: { input: 0.4, output: 1.6 },
       contextLength: 1_048_576,
       maxOutputTokens: 131_072,
       license: 'MIT',
@@ -302,6 +326,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 96, coding: 89, speed: 68 },
     typicalTokPerSec: 90,
     accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.9, output: 2.7 },
     contextLength: 1_000_000,
     maxOutputTokens: 65_536,
     license: 'OpenMDW-1.1',
@@ -371,6 +397,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 90, coding: 95, speed: 74 },
     typicalTokPerSec: 88,
     accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.8, output: 2.4 },
     contextLength: 1_048_576,
     maxOutputTokens: 943_718,
     license: 'MIT',
@@ -429,6 +457,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 86, coding: 82, speed: 84 },
     typicalTokPerSec: 132,
     accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.35, output: 1.05 },
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'OpenMDW-1.1',
@@ -486,6 +516,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 83, coding: 81, speed: 86 },
     typicalTokPerSec: 140,
     accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.15, output: 0.45 },
     contextLength: 262_144,
     maxOutputTokens: 32_768,
     license: 'Apache-2.0',
@@ -552,6 +584,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
       scores: { reasoning: 99, coding: 98, speed: 58 },
       typicalTokPerSec: 45,
       accessMode: 'pollinations-byop',
+      resetSchedule: 'Quest / Starter Pollen',
+      estimatedListPricePer1M: { input: 5.0, output: 15.0 },
       contextLength: 1_048_576,
       maxOutputTokens: 131_072,
       license: 'Proprietary',
@@ -591,6 +625,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 96, coding: 97, speed: 68 },
     typicalTokPerSec: 47,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 2.5, output: 10.0 },
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
@@ -630,6 +666,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 92, coding: 91, speed: 70 },
     typicalTokPerSec: 44,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 2.0, output: 8.0 },
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
@@ -668,6 +706,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 86, coding: 87, speed: 91 },
     typicalTokPerSec: 113,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 0.4, output: 1.6 },
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
@@ -706,6 +746,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 91, coding: 96, speed: 72 },
     typicalTokPerSec: 65,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 1.75, output: 7.0 },
     contextLength: 400_000,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
@@ -745,6 +787,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 95, coding: 93, speed: 72 },
     typicalTokPerSec: 75,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 3.0, output: 15.0 },
     contextLength: 500_000,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
@@ -784,6 +828,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 88, coding: 86, speed: 89 },
     typicalTokPerSec: 135,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 0.5, output: 2.0 },
     contextLength: 262_144,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
@@ -822,6 +868,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 91, coding: 90, speed: 74 },
     typicalTokPerSec: 70,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 2.0, output: 6.0 },
     contextLength: 524_288,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
@@ -861,6 +909,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 90, coding: 92, speed: 78 },
     typicalTokPerSec: 95,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 0.5, output: 1.5 },
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'Llama-4-Community',
@@ -899,6 +949,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 91, coding: 94, speed: 94 },
     typicalTokPerSec: 249,
     accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 0.27, output: 1.1 },
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
@@ -948,6 +1000,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 97, coding: 96, speed: 72 },
     typicalTokPerSec: 85,
     accessMode: 'free-byok',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 0.9, output: 3.0 },
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
@@ -998,6 +1052,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 92, coding: 93, speed: 74 },
     typicalTokPerSec: 82,
     accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.7, output: 2.1 },
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'Apache-2.0',
@@ -1037,6 +1093,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 90, coding: 92, speed: 88 },
     typicalTokPerSec: 145,
     accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.3, output: 1.2 },
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
@@ -1084,6 +1142,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 86, coding: 88, speed: 95 },
     typicalTokPerSec: 230,
     accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.15, output: 0.6 },
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
@@ -1122,6 +1182,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 87, coding: 90, speed: 92 },
     typicalTokPerSec: 152,
     accessMode: 'free-byok',
+    resetSchedule: 'Quest / Starter Pollen',
+    estimatedListPricePer1M: { input: 0.2, output: 0.8 },
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
@@ -1171,6 +1233,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 88, coding: 87, speed: 98 },
     typicalTokPerSec: 500,
     accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.25, output: 0.75 },
     contextLength: 131_072,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
@@ -1217,6 +1281,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 85, coding: 86, speed: 97 },
     typicalTokPerSec: 450,
     accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.15, output: 0.45 },
     contextLength: 131_072,
     maxOutputTokens: 16_384,
     license: 'Apache-2.0',
@@ -1253,6 +1319,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 89, coding: 87, speed: 76 },
     typicalTokPerSec: 95,
     accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 1.2, output: 4.0 },
     contextLength: 4_194_304,
     maxOutputTokens: 4_194_304,
     license: 'Proprietary',
@@ -1292,6 +1360,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 95, coding: 93, speed: 91 },
     typicalTokPerSec: 180,
     accessMode: 'free-byok',
+    resetSchedule: 'Midnight PT',
+    estimatedListPricePer1M: { input: 1.25, output: 5.0 },
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
@@ -1331,6 +1401,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 92, coding: 91, speed: 89 },
     typicalTokPerSec: 165,
     accessMode: 'free-byok',
+    resetSchedule: 'Midnight PT',
+    estimatedListPricePer1M: { input: 0.5, output: 2.0 },
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
@@ -1370,6 +1442,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     scores: { reasoning: 90, coding: 91, speed: 92 },
     typicalTokPerSec: 190,
     accessMode: 'free-byok',
+    resetSchedule: 'Midnight PT',
+    estimatedListPricePer1M: { input: 0.3, output: 1.2 },
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
@@ -1570,4 +1644,23 @@ export function listPublicModels(options: ListPublicModelsOptions = {}): Wiresea
     }
     return true;
   });
+}
+
+/**
+ * Estimates USD saved relative to paid API list prices for a given model and token count.
+ * Returns 0 when the model is unknown or lacks an `estimatedListPricePer1M` reference.
+ */
+export function estimateListPriceSavingsUsd(
+  modelId: string,
+  promptTokens: number,
+  completionTokens: number,
+): number {
+  const resolved = resolveModelOrAlias(modelId);
+  const price = resolved?.model.estimatedListPricePer1M;
+  if (!price) return 0;
+  const safePrompt = Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 0;
+  const safeCompletion =
+    Number.isFinite(completionTokens) && completionTokens > 0 ? completionTokens : 0;
+  const usd = (safePrompt * price.input + safeCompletion * price.output) / 1_000_000;
+  return Number(usd.toFixed(6));
 }

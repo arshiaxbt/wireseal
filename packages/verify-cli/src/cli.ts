@@ -1,8 +1,15 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { getBooleanFlag, getStringFlag, parseArgs } from './lib/args.js';
+import { getBooleanFlag, getStringFlag, hasFlag, parseArgs } from './lib/args.js';
 import { DEFAULT_API_BASE_URL, type FetchLike } from './lib/http.js';
 import { isColorDisabled } from './lib/format.js';
+import {
+  formatInitResult,
+  isSupportedInitClient,
+  runInit,
+  SUPPORTED_INIT_CLIENTS,
+  type InitClientTarget,
+} from './commands/init.js';
 import { formatReceiptResult, runReceiptVerification } from './commands/receipt.js';
 import {
   DEFAULT_STATE_FILE,
@@ -24,26 +31,33 @@ export interface CliIo {
   readonly stderr: (text: string) => void;
   readonly fetchFn?: FetchLike;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: string;
+  readonly homeDir?: string;
 }
 
-const HELP_TEXT = `wireseal-verify v${CLI_VERSION} — Independent Client-Side Cryptographic Verifier for Wireseal
+const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup & Independent Cryptographic Verifier for Wireseal
 
 Usage:
+  wireseal init [--key wsl_live_...] [--base-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
   wireseal-verify receipt <receipt-id> [--api URL] [--json]
   wireseal-verify log-verify [--api URL] [--state-file PATH] [--json]
   wireseal-verify probe <model> [--api URL] [--api-key KEY] [--json]
   wireseal-verify diff <model> --byok <official-key> --provider <${SUPPORTED_DIFF_PROVIDERS.join('|')}> [--api URL] [--api-key KEY] [--prompts N] [--json]
 
 Options:
-  --api URL            Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
-  --api-key KEY        Wireseal API key (default: $WIRESEAL_API_KEY)
-  --state-file PATH    Local checkpoint state file for log-verify (default: ${DEFAULT_STATE_FILE})
-  --byok KEY           Official upstream API key for blind diff (stays strictly local — NEVER sent to Wireseal)
-  --provider NAME      Official upstream provider for diff (${SUPPORTED_DIFF_PROVIDERS.join(' | ')})
-  --prompts N          Number of randomized prompts for diff (default: 3, range: 1-10)
-  --json               Output machine-readable JSON
-  -v, --version        Print CLI version
-  -h, --help           Show this help message
+  --api, --base-url URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
+  --api-key, --key KEY   Wireseal API key (default: $WIRESEAL_API_KEY)
+  --client TARGET        Target tool for init (${SUPPORTED_INIT_CLIENTS.join(' | ')})
+  --zdr / --no-zdr       Force Zero Data Retention mode on/off (default: ON inside git repos)
+  --non-interactive      Run init without interactive prompts
+  --dry-run              Preview init config changes without writing files or running live smoke test
+  --state-file PATH      Local checkpoint state file for log-verify (default: ${DEFAULT_STATE_FILE})
+  --byok KEY             Official upstream API key for blind diff (stays strictly local — NEVER sent to Wireseal)
+  --provider NAME        Official upstream provider for diff (${SUPPORTED_DIFF_PROVIDERS.join(' | ')})
+  --prompts N            Number of randomized prompts for diff (default: 3, range: 1-10)
+  --json                 Output machine-readable JSON
+  -v, --version          Print CLI version
+  -h, --help             Show this help message
 `;
 
 export async function runCli(
@@ -69,11 +83,56 @@ export async function runCli(
 
   const jsonMode = getBooleanFlag(parsed.flags, 'json');
   const apiBaseUrl =
-    getStringFlag(parsed.flags, 'api') ?? env['WIRESEAL_API_URL'] ?? DEFAULT_API_BASE_URL;
-  const apiKey = getStringFlag(parsed.flags, 'api-key') ?? env['WIRESEAL_API_KEY'];
+    getStringFlag(parsed.flags, 'base-url') ??
+    getStringFlag(parsed.flags, 'api') ??
+    env['WIRESEAL_API_URL'] ??
+    DEFAULT_API_BASE_URL;
+  const apiKey =
+    getStringFlag(parsed.flags, 'key') ??
+    getStringFlag(parsed.flags, 'api-key') ??
+    env['WIRESEAL_API_KEY'];
 
   try {
     switch (parsed.command) {
+      case 'init': {
+        const clientRaw = getStringFlag(parsed.flags, 'client');
+        let client: InitClientTarget | undefined;
+        if (clientRaw !== undefined) {
+          if (!isSupportedInitClient(clientRaw)) {
+            io.stderr(
+              `Error: invalid --client "${clientRaw}". Supported: ${SUPPORTED_INIT_CLIENTS.join(', ')}`,
+            );
+            return 1;
+          }
+          client = clientRaw;
+        }
+
+        let zdr: boolean | undefined;
+        if (getBooleanFlag(parsed.flags, 'no-zdr') || parsed.flags['zdr'] === 'false') {
+          zdr = false;
+        } else if (hasFlag(parsed.flags, 'zdr')) {
+          zdr = getBooleanFlag(parsed.flags, 'zdr');
+        }
+
+        const result = await runInit({
+          apiKey,
+          apiBaseUrl,
+          webBaseUrl: getStringFlag(parsed.flags, 'web-url'),
+          client,
+          zdr,
+          nonInteractive: getBooleanFlag(parsed.flags, 'non-interactive'),
+          dryRun: getBooleanFlag(parsed.flags, 'dry-run'),
+          json: jsonMode,
+          noColor,
+          cwd: io.cwd,
+          homeDir: io.homeDir,
+          fetchFn: io.fetchFn,
+          env,
+        });
+        io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatInitResult(result, noColor));
+        return result.ok ? 0 : 1;
+      }
+
       case 'receipt': {
         const receiptId = parsed.positionals[0];
         if (!receiptId) {

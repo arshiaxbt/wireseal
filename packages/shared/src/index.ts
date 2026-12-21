@@ -1,6 +1,7 @@
 export * from './models.js';
 export * from './headers.js';
 export * from './trust-score.js';
+export * from './fingerprint.js';
 export * from './crypto/encoding.js';
 export * from './crypto/receipt.js';
 export * from './crypto/merkle.js';

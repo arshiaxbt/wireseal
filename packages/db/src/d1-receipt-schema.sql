@@ -1,5 +1,5 @@
 -- Zero-Card Cloudflare D1 (SQLite) Receipt & C2SP tlog-tiles Schema
--- Default V1 driver: RECEIPT_STORE_DRIVER=d1
+-- Default V1/V3 driver: RECEIPT_STORE_DRIVER=d1
 
 CREATE TABLE IF NOT EXISTS receipts (
   receipt_id TEXT PRIMARY KEY,
@@ -10,11 +10,21 @@ CREATE TABLE IF NOT EXISTS receipts (
   receipt_json TEXT NOT NULL,
   issued_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  merkle_index INTEGER,
+  merkle_root TEXT,
+  silent_swap_detected INTEGER NOT NULL DEFAULT 0,
+  tool_call_safety TEXT,
+  ttft_ms REAL,
+  latency_ms REAL,
+  completion_tokens INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_receipts_expires_at ON receipts (expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_model_issued ON receipts (model_served, issued_at DESC);
+CREATE INDEX IF NOT EXISTS idx_receipts_merkle_null ON receipts (issued_at ASC, created_at ASC) WHERE merkle_index IS NULL;
+CREATE INDEX IF NOT EXISTS idx_receipts_model_created ON receipts (model_served, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_receipts_incidents ON receipts (issued_at DESC) WHERE silent_swap_detected = 1 OR tool_call_safety IN ('blocked-undeclared', 'malformed-json');
 
 CREATE TABLE IF NOT EXISTS tlog_entries (
   merkle_index INTEGER PRIMARY KEY,

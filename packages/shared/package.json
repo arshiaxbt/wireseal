@@ -22,6 +22,10 @@
       "types": "./dist/trust-score.d.ts",
       "import": "./dist/trust-score.js"
     },
+    "./fingerprint": {
+      "types": "./dist/fingerprint.d.ts",
+      "import": "./dist/fingerprint.js"
+    },
     "./crypto/receipt": {
       "types": "./dist/crypto/receipt.d.ts",
       "import": "./dist/crypto/receipt.js"

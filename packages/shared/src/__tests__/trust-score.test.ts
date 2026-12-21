@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { computeTrustScore, TrustScoreBreakdownSchema } from '../index.js';
+import {
+  computeTrustScore,
+  createEmptyPassiveModelMetrics,
+  IncidentRecordSchema,
+  ModelStatusRecordSchema,
+  PassiveModelMetricsSchema,
+  QuantizationSummarySchema,
+  TrustScoreBreakdownSchema,
+  VerificationStateSchema,
+} from '../index.js';
 
 describe('Deterministic Wireseal Trust Score formula', () => {
   it('honestly caps T1-Audited at 85/100 even with perfect metrics', () => {
@@ -123,5 +132,60 @@ describe('Deterministic Wireseal Trust Score formula', () => {
     expect(Number.isInteger(nanSafe.total)).toBe(true);
     expect(nanSafe.total).toBeLessThanOrEqual(49);
     expect(nanSafe.status).toBe('stale');
+  });
+
+  it('validates V3.0 honest verification states, passive telemetry, quantization, ModelStatusRecord, and IncidentRecord', () => {
+    for (const state of ['catalog-live', 'traffic-observed', 'challenge-verified', 'offline']) {
+      expect(VerificationStateSchema.parse(state)).toBe(state);
+    }
+
+    const emptyPassive = createEmptyPassiveModelMetrics();
+    expect(PassiveModelMetricsSchema.parse(emptyPassive)).toEqual(emptyPassive);
+
+    const quant = QuantizationSummarySchema.parse({
+      unknownPct: 10,
+      fourBitPct: 20,
+      fp8PlusPct: 70,
+      endpointCount: 4,
+      uptime30mPct: 99.5,
+      updatedAt: '2026-12-21T12:00:00.000Z',
+    });
+
+    const statusRecord = ModelStatusRecordSchema.parse({
+      modelId: 'z-ai/glm-5.3:free',
+      liveAvailable: true,
+      verificationState: 'traffic-observed',
+      trustScore: null,
+      passive: {
+        ...emptyPassive,
+        observedCalls24h: 12,
+        successCount24h: 12,
+        p50TtftMs: 145,
+        p50TokPerSec: 84.2,
+        modelMatchPct: 100,
+        toolSafetyPct: 100,
+        lastObservedAt: '2026-12-21T11:55:00.000Z',
+      },
+      quantization: quant,
+      latestReceiptId: 'rcpt_abcdefghijklmnopqrstuvwx',
+      latestReceiptAt: '2026-12-21T11:55:00.000Z',
+      activeProvider: 'openrouter',
+    });
+    expect(statusRecord.verificationState).toBe('traffic-observed');
+    expect(statusRecord.trustScore).toBeNull();
+
+    const incident = IncidentRecordSchema.parse({
+      id: 'inc_swap_rcpt_abcdefghijklmnopqrstuvwx',
+      type: 'silent-swap',
+      modelId: 'z-ai/glm-5.3:free',
+      provider: 'openrouter',
+      upstreamOrigin: 'https://openrouter.ai',
+      upstreamModelRequested: 'z-ai/glm-5.3:free',
+      upstreamModelReturned: 'cheap/other-7b',
+      receiptId: 'rcpt_abcdefghijklmnopqrstuvwx',
+      detail: 'Upstream returned a different model ID than requested',
+      createdAt: '2026-12-21T11:58:00.000Z',
+    });
+    expect(incident.type).toBe('silent-swap');
   });
 });

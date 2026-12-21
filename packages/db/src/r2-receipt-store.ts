@@ -1,16 +1,22 @@
 import {
+  aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
+  extractIncidentsFromReceipts,
   WiresealReceiptSchema,
+  type IncidentRecord,
+  type MerkleReceiptUpdate,
   type NewLogEntry,
+  type PassiveModelMetrics,
   type ReceiptStore,
   type StoredCheckpoint,
   type StoredLogEntry,
+  type StoredReceiptRecord,
   type WiresealReceipt,
 } from '@wireseal/shared';
 
 /**
  * Minimal structural subset of Cloudflare Workers R2Bucket bindings.
- * V2-ready drop-in adapter enabled by setting RECEIPT_STORE_DRIVER=r2.
+ * V2/V3-ready drop-in adapter enabled by setting RECEIPT_STORE_DRIVER=r2.
  */
 export interface R2ObjectBodyLike {
   readonly key: string;
@@ -55,6 +61,7 @@ export interface R2BucketLike {
 
 interface StoredReceiptEnvelope {
   readonly receipt: WiresealReceipt;
+  readonly createdAt?: string;
   readonly expiresAt: string;
 }
 
@@ -95,22 +102,73 @@ function checkpointKey(origin: string): string {
 }
 
 /**
- * V2-ready Cloudflare R2 implementation of ReceiptStore.
+ * V2/V3-ready Cloudflare R2 implementation of ReceiptStore.
  */
 export class R2ReceiptStore implements ReceiptStore {
   constructor(private readonly bucket: R2BucketLike) {}
+
+  private async listAllReceiptEnvelopes(): Promise<
+    Array<{ readonly key: string; readonly envelope: StoredReceiptEnvelope }>
+  > {
+    const results: Array<{ readonly key: string; readonly envelope: StoredReceiptEnvelope }> = [];
+    let cursor: string | undefined;
+
+    for (;;) {
+      const page = await this.bucket.list({
+        prefix: 'receipts/',
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const item of page.objects) {
+        const obj = await this.bucket.get(item.key);
+        if (!obj) continue;
+        const envelope = JSON.parse(await obj.text()) as StoredReceiptEnvelope;
+        results.push({ key: item.key, envelope });
+      }
+      if (!page.truncated || !page.cursor) {
+        break;
+      }
+      cursor = page.cursor;
+    }
+
+    return results;
+  }
 
   async putReceipt(
     receipt: WiresealReceipt,
     ttlSeconds = DEFAULT_RECEIPT_TTL_SECONDS,
   ): Promise<void> {
     const validated = WiresealReceiptSchema.parse(receipt);
+    const nowIso = new Date().toISOString();
     const expiresAt = new Date(Date.now() + Math.max(1, ttlSeconds) * 1000).toISOString();
+    const key = receiptKey(validated.receiptId);
+
+    const existingObj = await this.bucket.get(key);
+    let mergedReceipt = validated;
+    let createdAt = nowIso;
+    if (existingObj) {
+      const existing = JSON.parse(await existingObj.text()) as StoredReceiptEnvelope;
+      createdAt = existing.createdAt ?? nowIso;
+      if (
+        (mergedReceipt.merkleIndex === undefined || mergedReceipt.merkleIndex === null) &&
+        existing.receipt.merkleIndex !== undefined &&
+        existing.receipt.merkleIndex !== null
+      ) {
+        mergedReceipt = {
+          ...mergedReceipt,
+          merkleIndex: existing.receipt.merkleIndex,
+          ...(existing.receipt.merkleRoot !== undefined && existing.receipt.merkleRoot !== null
+            ? { merkleRoot: existing.receipt.merkleRoot }
+            : {}),
+        };
+      }
+    }
+
     const envelope: StoredReceiptEnvelope = {
-      receipt: validated,
+      receipt: mergedReceipt,
+      createdAt,
       expiresAt,
     };
-    await this.bucket.put(receiptKey(validated.receiptId), JSON.stringify(envelope), {
+    await this.bucket.put(key, JSON.stringify(envelope), {
       httpMetadata: {
         contentType: 'application/json; charset=utf-8',
         cacheControl: 'public, max-age=3600',
@@ -136,34 +194,116 @@ export class R2ReceiptStore implements ReceiptStore {
   }
 
   async deleteExpiredReceipts(nowIso = new Date().toISOString()): Promise<number> {
-    let deleted = 0;
-    let cursor: string | undefined;
+    const entries = await this.listAllReceiptEnvelopes();
+    const expiredKeys = entries
+      .filter((entry) => entry.envelope.expiresAt <= nowIso)
+      .map((entry) => entry.key);
+    if (expiredKeys.length > 0) {
+      await this.bucket.delete(expiredKeys);
+    }
+    return expiredKeys.length;
+  }
 
-    for (;;) {
-      const page = await this.bucket.list({
-        prefix: 'receipts/',
-        ...(cursor ? { cursor } : {}),
+  async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {
+    const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
+    if (safeLimit === 0) return [];
+
+    const nowIso = new Date().toISOString();
+    const entries = await this.listAllReceiptEnvelopes();
+    const pending: StoredReceiptRecord[] = [];
+
+    for (const { envelope } of entries) {
+      if (envelope.expiresAt <= nowIso) continue;
+      const parsed = WiresealReceiptSchema.parse(envelope.receipt);
+      if (parsed.merkleIndex !== undefined && parsed.merkleIndex !== null) continue;
+      pending.push({
+        receiptId: parsed.receiptId,
+        receipt: parsed,
+        merkleIndex: null,
+        merkleRoot: null,
+        issuedAt: parsed.issuedAt,
+        createdAt: envelope.createdAt ?? parsed.issuedAt,
+        expiresAt: envelope.expiresAt,
       });
-      const expiredKeys: string[] = [];
-      for (const item of page.objects) {
-        const obj = await this.bucket.get(item.key);
-        if (!obj) continue;
-        const envelope = JSON.parse(await obj.text()) as StoredReceiptEnvelope;
-        if (envelope.expiresAt <= nowIso) {
-          expiredKeys.push(item.key);
-        }
-      }
-      if (expiredKeys.length > 0) {
-        await this.bucket.delete(expiredKeys);
-        deleted += expiredKeys.length;
-      }
-      if (!page.truncated || !page.cursor) {
-        break;
-      }
-      cursor = page.cursor;
     }
 
-    return deleted;
+    pending.sort((a, b) => {
+      const issuedDiff = Date.parse(a.issuedAt) - Date.parse(b.issuedAt);
+      if (issuedDiff !== 0) return issuedDiff;
+      const createdDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+      if (createdDiff !== 0) return createdDiff;
+      return a.receiptId < b.receiptId ? -1 : a.receiptId > b.receiptId ? 1 : 0;
+    });
+
+    return pending.slice(0, safeLimit);
+  }
+
+  async markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void> {
+    for (const update of updates) {
+      if (!SAFE_RECEIPT_ID_REGEX.test(update.receiptId)) continue;
+      const key = receiptKey(update.receiptId);
+      const obj = await this.bucket.get(key);
+      if (!obj) continue;
+      const envelope = JSON.parse(await obj.text()) as StoredReceiptEnvelope;
+      const parsed = WiresealReceiptSchema.parse(envelope.receipt);
+      const updatedEnvelope: StoredReceiptEnvelope = {
+        ...envelope,
+        receipt: {
+          ...parsed,
+          merkleIndex: update.merkleIndex,
+          merkleRoot: update.merkleRoot,
+        },
+      };
+      await this.bucket.put(key, JSON.stringify(updatedEnvelope), {
+        httpMetadata: {
+          contentType: 'application/json; charset=utf-8',
+          cacheControl: 'public, max-age=3600',
+        },
+        customMetadata: {
+          expiresAt: envelope.expiresAt,
+        },
+      });
+    }
+  }
+
+  async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
+    const cutoffMs = Date.parse(olderThanIso);
+    const entries = await this.listAllReceiptEnvelopes();
+    const expiredKeys: string[] = [];
+
+    for (const { key, envelope } of entries) {
+      const expiresMs = Date.parse(envelope.expiresAt);
+      const issuedMs = Date.parse(envelope.receipt.issuedAt);
+      if (
+        (Number.isFinite(expiresMs) && expiresMs <= cutoffMs) ||
+        (Number.isFinite(issuedMs) && issuedMs < cutoffMs)
+      ) {
+        expiredKeys.push(key);
+      }
+    }
+
+    if (expiredKeys.length > 0) {
+      await this.bucket.delete(expiredKeys);
+    }
+    return expiredKeys.length;
+  }
+
+  async getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>> {
+    const nowIso = new Date().toISOString();
+    const entries = await this.listAllReceiptEnvelopes();
+    const active = entries
+      .filter((e) => e.envelope.expiresAt > nowIso)
+      .map((e) => WiresealReceiptSchema.parse(e.envelope.receipt));
+    return aggregatePassiveMetrics24h(active, sinceIso);
+  }
+
+  async listIncidents(limit = 50): Promise<IncidentRecord[]> {
+    const nowIso = new Date().toISOString();
+    const entries = await this.listAllReceiptEnvelopes();
+    const active = entries
+      .filter((e) => e.envelope.expiresAt > nowIso)
+      .map((e) => WiresealReceiptSchema.parse(e.envelope.receipt));
+    return extractIncidentsFromReceipts(active, limit);
   }
 
   async putTile(tilePath: string, data: Uint8Array): Promise<void> {

@@ -2,12 +2,14 @@ import {
   computeTrustScore,
   generateReceiptId,
   ProbeResultSchema,
+  PROVIDER_METADATA,
   resolveModelOrAlias,
   sha256Hex,
   signReceipt,
   type ProbeResult,
   type ProbeTrack,
   type ProofTier,
+  type ToolCallSafety,
   type TrustScoreBreakdown,
   type UpstreamProviderId,
   type UpstreamRoute,
@@ -357,6 +359,16 @@ export async function runModelProbe(
     sha256Hex(responseDigestSource),
   ]);
 
+  const upstreamOrigin = new URL(PROVIDER_METADATA[route.provider].inferenceBaseUrl).origin;
+  const upstreamModelReturned = representativeResponse?.modelServed?.trim() || route.upstreamModelId;
+  const toolCallSafety: ToolCallSafety = toolOutcome
+    ? toolOutcome.brokenParserDetected
+      ? 'malformed-json'
+      : toolOutcome.passed
+        ? 'schema-valid'
+        : 'malformed-json'
+    : 'no-tools';
+
   const receipt = await signReceipt(
     {
       version: '1',
@@ -365,7 +377,7 @@ export async function runModelProbe(
       keyId: signingKeys.keyId,
       modelRequested: model.id,
       modelServed: silentFallbackDetected
-        ? (representativeResponse?.modelServed ?? model.id)
+        ? upstreamModelReturned
         : model.id,
       upstreamProvider: route.provider,
       upstreamRequestId: representativeResponse?.upstreamRequestId ?? null,
@@ -383,6 +395,15 @@ export async function runModelProbe(
       completionTokens: representativeResponse?.completionTokens ?? null,
       ttftMs: representativeResponse?.ttftMs ?? null,
       latencyMs: totalLatencyMs,
+      upstreamOrigin,
+      upstreamModelRequested: route.upstreamModelId,
+      upstreamModelReturned,
+      silentSwapDetected: silentFallbackDetected,
+      toolCallSafety,
+      zdrEnforced: route.privacyPolicy === 'zdr',
+      privacyPolicy: route.privacyPolicy,
+      failoverCount: 0,
+      attemptedProviders: [route.provider],
     },
     signingKeys.privateKey,
   );

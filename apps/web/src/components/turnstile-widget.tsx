@@ -36,7 +36,7 @@ export function TurnstileWidget({ onToken, className }: TurnstileWidgetProps) {
 
   React.useEffect(() => {
     if (!siteKey) {
-      onToken('dev-local-turnstile-pass');
+      onToken('');
       setVerified(true);
       return;
     }

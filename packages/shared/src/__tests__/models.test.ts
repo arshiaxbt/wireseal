@@ -3,6 +3,7 @@ import {
   ALL_MODELS,
   CURATED_MODELS,
   ELITE_MODELS,
+  estimateListPriceSavingsUsd,
   FEATURED_TOP_MODELS,
   getModelById,
   getProviderMetadata,
@@ -341,7 +342,28 @@ describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases
   it('exposes all canonical X-Wireseal-* headers and works with InMemoryReceiptStore', async () => {
     expect(WIRESEAL_HEADERS.RECEIPT_ID).toBe('X-Wireseal-Receipt-Id');
     expect(WIRESEAL_HEADERS.ALLOW_FALLBACK).toBe('X-Wireseal-Allow-Fallback');
+    expect(WIRESEAL_HEADERS.ZDR_ONLY).toBe('X-Wireseal-Zdr-Only');
     expect(WIRESEAL_HEADERS.PROVIDER_KEY).toBe('X-Provider-Key');
+
+    // Every model and provider has honest resetSchedule and estimatedListPricePer1M
+    const validSchedules = new Set([
+      '00:00 UTC',
+      'Midnight PT',
+      'Rolling 24h',
+      'Quest / Starter Pollen',
+    ]);
+    for (const meta of PROVIDER_LIST) {
+      expect(validSchedules.has(meta.resetSchedule)).toBe(true);
+    }
+    for (const model of ALL_MODELS) {
+      expect(validSchedules.has(model.resetSchedule)).toBe(true);
+      expect(model.estimatedListPricePer1M).toBeDefined();
+      expect(model.estimatedListPricePer1M!.input).toBeGreaterThan(0);
+      expect(model.estimatedListPricePer1M!.output).toBeGreaterThan(0);
+    }
+    expect(estimateListPriceSavingsUsd('openai/gpt-6.2-astra', 1_000_000, 1_000_000)).toBe(20);
+    expect(estimateListPriceSavingsUsd('wireseal/coding', 500_000, 500_000)).toBe(1.6);
+    expect(estimateListPriceSavingsUsd('nonexistent/model', 1000, 1000)).toBe(0);
 
     const store = new InMemoryReceiptStore();
     expect(await store.getTreeSize()).toBe(0);

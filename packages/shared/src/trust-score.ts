@@ -1,9 +1,120 @@
-import type {
-  ModelHealthStatus,
-  ProofTier,
-  TrustScoreBreakdown,
-  TrustScoreCapReason,
+import { z } from 'zod';
+import {
+  TrustScoreBreakdownSchema,
+  type ModelHealthStatus,
+  type ProofTier,
+  type TrustScoreBreakdown,
+  type TrustScoreCapReason,
 } from './headers.js';
+import { UPSTREAM_PROVIDER_IDS } from './models.js';
+
+/**
+ * Honest verification states distinguishing live catalog availability,
+ * passive user-traffic observation, active cryptographic challenge verification,
+ * and confirmed offline routes.
+ */
+export const VerificationStateSchema = z.enum([
+  'catalog-live',
+  'traffic-observed',
+  'challenge-verified',
+  'offline',
+]);
+export type VerificationState = z.infer<typeof VerificationStateSchema>;
+
+/**
+ * Rolling 24-hour passive telemetry aggregated strictly from real signed receipts.
+ */
+export const PassiveModelMetricsSchema = z
+  .object({
+    observedCalls24h: z.number().int().nonnegative(),
+    successCount24h: z.number().int().nonnegative(),
+    rateLimit429Count24h: z.number().int().nonnegative(),
+    p50TtftMs: z.number().nonnegative().nullable(),
+    p50TokPerSec: z.number().nonnegative().nullable(),
+    modelMatchPct: z.number().min(0).max(100).nullable(),
+    toolSafetyPct: z.number().min(0).max(100).nullable(),
+    silentSwapCount24h: z.number().int().nonnegative(),
+    toolBlockCount24h: z.number().int().nonnegative(),
+    lastObservedAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .strict();
+export type PassiveModelMetrics = z.infer<typeof PassiveModelMetricsSchema>;
+
+export function createEmptyPassiveModelMetrics(): PassiveModelMetrics {
+  return {
+    observedCalls24h: 0,
+    successCount24h: 0,
+    rateLimit429Count24h: 0,
+    p50TtftMs: null,
+    p50TokPerSec: null,
+    modelMatchPct: null,
+    toolSafetyPct: null,
+    silentSwapCount24h: 0,
+    toolBlockCount24h: 0,
+    lastObservedAt: null,
+  };
+}
+
+/**
+ * Aggregated upstream provider quantization & endpoint uptime summary.
+ */
+export const QuantizationSummarySchema = z
+  .object({
+    unknownPct: z.number().min(0).max(100),
+    fourBitPct: z.number().min(0).max(100),
+    fp8PlusPct: z.number().min(0).max(100),
+    endpointCount: z.number().int().nonnegative(),
+    uptime30mPct: z.number().min(0).max(100).nullable(),
+    updatedAt: z.string().datetime({ offset: true }).nullable(),
+  })
+  .strict();
+export type QuantizationSummary = z.infer<typeof QuantizationSummarySchema>;
+
+/**
+ * V3.0 honest model status record stored in KV `models:status:latest` and returned by `/v1/status`.
+ */
+export const ModelStatusRecordSchema = z
+  .object({
+    modelId: z.string().min(1),
+    liveAvailable: z.boolean(),
+    verificationState: VerificationStateSchema,
+    trustScore: TrustScoreBreakdownSchema.nullable(),
+    passive: PassiveModelMetricsSchema,
+    quantization: QuantizationSummarySchema.nullable(),
+    latestReceiptId: z.string().min(1).nullable(),
+    latestReceiptAt: z.string().datetime({ offset: true }).nullable(),
+    activeProvider: z.enum(UPSTREAM_PROVIDER_IDS),
+  })
+  .strict();
+export type ModelStatusRecord = z.infer<typeof ModelStatusRecordSchema>;
+
+export const IncidentTypeSchema = z.enum([
+  'silent-swap',
+  'forged-tool-blocked',
+  'malformed-tool-json',
+  'drift-quarantine',
+  'upstream-offline',
+]);
+export type IncidentType = z.infer<typeof IncidentTypeSchema>;
+
+/**
+ * Public real-evidence incident record returned by `/v1/incidents`.
+ */
+export const IncidentRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    type: IncidentTypeSchema,
+    modelId: z.string().min(1),
+    provider: z.string().min(1),
+    upstreamOrigin: z.string().min(1).optional(),
+    upstreamModelRequested: z.string().min(1).optional(),
+    upstreamModelReturned: z.string().min(1).optional(),
+    receiptId: z.string().min(1).optional(),
+    detail: z.string().min(1),
+    createdAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type IncidentRecord = z.infer<typeof IncidentRecordSchema>;
 
 export interface TrustScoreInput {
   readonly proofTier: ProofTier;

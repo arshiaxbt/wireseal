@@ -9,6 +9,7 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
+import { stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import {
   createBaseTestEnv,
@@ -270,6 +271,17 @@ describe('Anthropic /v1/messages drop-in translator', () => {
           model: 'z-ai/glm-5.3:free',
           max_tokens: 512,
           stream: true,
+          tools: [
+            {
+              name: 'read_file',
+              description: 'Read a file from disk',
+              input_schema: {
+                type: 'object',
+                properties: { path: { type: 'string' } },
+                required: ['path'],
+              },
+            },
+          ],
           messages: [{ role: 'user', content: 'Read README.md' }],
         }),
       },
@@ -329,7 +341,9 @@ describe('Anthropic /v1/messages drop-in translator', () => {
     const publicKey = await importPublicKeyFromJwk(jwks.keys[0]!);
 
     expect(receipt.stream).toBe(true);
-    expect(receipt.responseSha256).toBe(await sha256Hex(sseBody));
+    expect(sseBody).toContain(': wireseal-receipt ');
+    expect(receipt.responseSha256).toBe(await sha256Hex(stripWiresealReceiptTrailer(sseBody)));
+    expect(receipt.toolCallSafety).toBe('schema-valid');
     expect(receipt.promptTokens).toBe(45);
     expect(receipt.completionTokens).toBe(28);
     expect(await verifyReceipt(receipt, publicKey)).toBe(true);

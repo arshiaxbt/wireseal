@@ -22,7 +22,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     resetSigningKeyCacheForTests();
   });
 
-  it('returns honest 429 with Retry-After on upstream rate limit when X-Wireseal-Allow-Fallback is absent, and falls back ONLY when explicitly opted in', async () => {
+  it('returns honest 429 with Retry-After for pinned models when X-Wireseal-Allow-Fallback is absent, and falls back ONLY when explicitly opted in', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_fallback_test_1';
     await seedApiKeyInKv(kv, rawKey);
@@ -69,7 +69,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Default strict Zero-Silent-Fallback -> 429 + Retry-After, fallback NEVER called
+    // 1. Pinned model with strict Zero-Silent-Swap -> 429 + Retry-After, sibling model NEVER called
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -82,7 +82,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'wireseal/coding',
+          model: 'z-ai/glm-5.3:free',
           messages: [{ role: 'user', content: 'test' }],
         }),
       },
@@ -94,7 +94,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(calledModels).toEqual(['z-ai/glm-5.3:free']);
     await ctx1.flushWaitUntil();
 
-    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to INTELLECT-4 cleanly
+    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to sibling model cleanly
     const ctx2 = createMockExecutionContext();
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -108,7 +108,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
         },
         body: JSON.stringify({
-          model: 'wireseal/coding',
+          model: 'z-ai/glm-5.3:free',
           messages: [{ role: 'user', content: 'test' }],
         }),
       },
@@ -117,11 +117,11 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     );
     expect(res2.status).toBe(200);
     expect(res2.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
-    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('prime-intellect/intellect-4:free');
+    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).not.toBe('z-ai/glm-5.3:free');
     await ctx2.flushWaitUntil();
   });
 
-  it('skips quarantined providers and enforces honest 503 for quarantined semantic alias targets unless opt-in fallback is passed', async () => {
+  it('enforces honest 503 for quarantined pinned models unless opt-in fallback is passed, while semantic aliases auto-route around quarantine', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_quarantine_test_2';
     await seedApiKeyInKv(kv, rawKey);
@@ -185,7 +185,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // Without fallback header: wireseal/reasoning -> nemotron-3-ultra (quarantined) -> 503!
+    // 1. Pinned model quarantined without fallback header -> 503!
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -197,7 +197,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'wireseal/reasoning',
+          model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
           messages: [{ role: 'user', content: 'solve 2+2' }],
         }),
       },
@@ -206,7 +206,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(res1.status).toBe(503);
     expect(res1.headers.get('retry-after')).toBeTruthy();
 
-    // With X-Wireseal-Allow-Fallback: true -> falls back to prime-intellect/intellect-4:free cleanly & honestly!
+    // 2. Pinned model WITH X-Wireseal-Allow-Fallback: true -> falls back to healthy intellect-4!
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -219,20 +219,45 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
         },
         body: JSON.stringify({
-          model: 'wireseal/reasoning',
+          model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
           messages: [{ role: 'user', content: 'solve 2+2' }],
         }),
       },
       env,
     );
     expect(res2.status).toBe(200);
-    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED)).toBe('wireseal/reasoning');
+    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED)).toBe(
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    );
     expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
+      'prime-intellect/intellect-4:free',
+    );
+
+    // 3. Semantic alias wireseal/reasoning auto-skips quarantined nemotron-3-ultra and routes straight to intellect-4!
+    const res3 = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+        },
+        body: JSON.stringify({
+          model: 'wireseal/reasoning',
+          messages: [{ role: 'user', content: 'solve 2+2' }],
+        }),
+      },
+      env,
+    );
+    expect(res3.status).toBe(200);
+    expect(res3.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
       'prime-intellect/intellect-4:free',
     );
   });
 
-  it('enforces No-Training Only (ZDR) header/workspace filter against upstream-trains models', async () => {
+  it('enforces fail-closed HTTP 422 zdr_route_unavailable when ZDR-only policy has zero ZDR routes', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_zdr_test_3';
     await seedApiKeyInKv(kv, rawKey, { zdrOnly: true });
@@ -262,9 +287,9 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       env,
     );
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(422);
     const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe('zdr_policy_violation');
+    expect(body.error.code).toBe('zdr_route_unavailable');
   });
 
   it('skips a single quarantined provider pre-flight and routes cleanly to a healthy preferred BYOK provider for the exact same model', async () => {
@@ -446,13 +471,17 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
     expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
     expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(res.headers.get('x-wireseal-failover-count')).toBe('2');
+    expect(res.headers.get('x-wireseal-attempted-providers')).toBe(
+      'openrouter,pollinations-byop,sambanova',
+    );
     expect(attempted).toEqual([
       { url: 'https://openrouter.ai/api/v1/chat/completions', model: 'z-ai/glm-5.3:free' },
       { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
       { url: 'https://api.sambanova.ai/v1/chat/completions', model: 'GLM-5.3' },
     ]);
 
-    // Same-model failover also works on Anthropic /v1/messages!
+    // Subsequent call on Anthropic /v1/messages skips cooled-down OpenRouter & Pollinations upfront -> straight to SambaNova!
     attempted.length = 0;
     const msgRes = await app.request(
       'http://api.wireseal.dev/v1/messages',
@@ -473,7 +502,10 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(msgRes.status).toBe(200);
     expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
     expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
-    expect(attempted).toHaveLength(3);
+    expect(msgRes.headers.get('x-wireseal-failover-count')).toBe('0');
+    expect(attempted).toEqual([
+      { url: 'https://api.sambanova.ai/v1/chat/completions', model: 'GLM-5.3' },
+    ]);
   });
 
   it('surfaces honest 429 with retry_after and NEVER silently downgrades models when all connected routes for a canonical model are rate-limited', async () => {

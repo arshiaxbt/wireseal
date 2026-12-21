@@ -1,5 +1,20 @@
 export { runCli, CLI_VERSION, type CliIo } from './cli.js';
 export {
+  runInit,
+  formatInitResult,
+  detectGitRepository,
+  detectInstalledClients,
+  isSupportedInitClient,
+  SUPPORTED_INIT_CLIENTS,
+  type InitCommandOptions,
+  type InitClientTarget,
+  type ConcreteInitClient,
+  type InitFileAction,
+  type InitInstructionSnippet,
+  type InitSmokeTestResult,
+  type InitResult,
+} from './commands/init.js';
+export {
   runReceiptVerification,
   formatReceiptResult,
   type ReceiptCommandOptions,
@@ -30,7 +45,7 @@ export {
   type DiffResult,
   type DiffPromptComparison,
 } from './commands/diff.js';
-export { parseArgs, getStringFlag, getBooleanFlag, type ParsedArgs } from './lib/args.js';
+export { parseArgs, getStringFlag, getBooleanFlag, hasFlag, type ParsedArgs } from './lib/args.js';
 export { createStyler, isColorDisabled, type Styler } from './lib/format.js';
 export {
   DEFAULT_API_BASE_URL,

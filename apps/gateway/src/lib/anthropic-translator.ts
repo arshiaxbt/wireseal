@@ -71,11 +71,20 @@ const AnthropicMessageSchema = z.object({
   content: z.union([z.string(), z.array(AnthropicContentBlockSchema)]),
 });
 
-const AnthropicToolSchema = z.object({
-  name: z.string().min(1),
-  description: z.string().optional(),
-  input_schema: z.record(z.string(), z.unknown()),
-});
+/**
+ * Relaxed Anthropic tool schema supporting BOTH custom function tools AND Claude Code
+ * typed built-in/server tools (e.g. `{ type: 'bash_20250124', name: 'bash' }`,
+ * `{ type: 'text_editor_20250429', name: 'str_replace_based_edit_tool' }`) where
+ * `input_schema` is omitted.
+ */
+export const AnthropicToolSchema = z
+  .object({
+    type: z.string().min(1).optional(),
+    name: z.string().min(1),
+    description: z.string().optional(),
+    input_schema: z.record(z.string(), z.unknown()).optional(),
+  })
+  .passthrough();
 
 const AnthropicToolChoiceSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('auto'), disable_parallel_tool_use: z.boolean().optional() }),
@@ -93,21 +102,21 @@ const AnthropicThinkingConfigSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('disabled') }),
 ]);
 
+const AnthropicSystemSchema = z.union([
+  z.string(),
+  z.array(
+    z.object({
+      type: z.literal('text'),
+      text: z.string(),
+      cache_control: z.unknown().optional(),
+    }),
+  ),
+]);
+
 export const AnthropicMessagesRequestSchema = z.object({
   model: z.string().min(1),
   max_tokens: z.number().int().positive(),
-  system: z
-    .union([
-      z.string(),
-      z.array(
-        z.object({
-          type: z.literal('text'),
-          text: z.string(),
-          cache_control: z.unknown().optional(),
-        }),
-      ),
-    ])
-    .optional(),
+  system: AnthropicSystemSchema.optional(),
   messages: z.array(AnthropicMessageSchema).min(1),
   tools: z.array(AnthropicToolSchema).optional(),
   tool_choice: AnthropicToolChoiceSchema.optional(),
@@ -121,6 +130,96 @@ export const AnthropicMessagesRequestSchema = z.object({
 });
 
 export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSchema>;
+
+export const AnthropicCountTokensRequestSchema = z
+  .object({
+    model: z.string().min(1),
+    system: AnthropicSystemSchema.optional(),
+    messages: z.array(AnthropicMessageSchema).min(1),
+    tools: z.array(AnthropicToolSchema).optional(),
+    tool_choice: AnthropicToolChoiceSchema.optional(),
+    thinking: AnthropicThinkingConfigSchema.optional(),
+  })
+  .passthrough();
+
+export type AnthropicCountTokensRequest = z.infer<typeof AnthropicCountTokensRequestSchema>;
+
+const CLAUDE_HAIKU_REGEX = /^claude-[a-z0-9._-]*haiku[a-z0-9._-]*$/i;
+
+/**
+ * Auto-maps Claude Code's hardcoded `claude-*haiku*` small/fast utility requests
+ * (e.g. `claude-3-5-haiku-20241022`, `claude-haiku-4-5-20251001`) to `wireseal/fast`
+ * so Claude Code works seamlessly out of the box on users' fastest connected free routes.
+ */
+export function mapAnthropicRequestedModel(rawModel: string): {
+  readonly effectiveModel: string;
+  readonly mappedFrom?: string;
+} {
+  const trimmed = rawModel.trim();
+  if (CLAUDE_HAIKU_REGEX.test(trimmed)) {
+    return {
+      effectiveModel: 'wireseal/fast',
+      mappedFrom: trimmed,
+    };
+  }
+  return { effectiveModel: trimmed };
+}
+
+/**
+ * Fast deterministic token estimator for `POST /v1/messages/count_tokens`.
+ * Requires zero upstream network calls and zero quota consumption.
+ */
+export function estimateAnthropicInputTokens(req: AnthropicCountTokensRequest): number {
+  let totalChars = 0;
+  let imageTokens = 0;
+  let messageOverhead = 0;
+
+  if (req.system !== undefined) {
+    messageOverhead += 4;
+    if (typeof req.system === 'string') {
+      totalChars += req.system.length;
+    } else {
+      for (const block of req.system) {
+        totalChars += block.text.length;
+      }
+    }
+  }
+
+  for (const msg of req.messages) {
+    messageOverhead += 4;
+    if (typeof msg.content === 'string') {
+      totalChars += msg.content.length;
+      continue;
+    }
+    for (const block of msg.content) {
+      if (block.type === 'text') {
+        totalChars += block.text.length;
+      } else if (block.type === 'thinking') {
+        totalChars += block.thinking.length;
+      } else if (block.type === 'image') {
+        imageTokens += 1024;
+      } else if (block.type === 'tool_use') {
+        totalChars += block.name.length + JSON.stringify(block.input ?? {}).length + 16;
+      } else if (block.type === 'tool_result') {
+        totalChars += serializeToolResultContent(block.content).length + 12;
+      }
+    }
+  }
+
+  if (req.tools && req.tools.length > 0) {
+    for (const tool of req.tools) {
+      totalChars += tool.name.length + (tool.description?.length ?? 0);
+      if (tool.input_schema) {
+        totalChars += JSON.stringify(tool.input_schema).length;
+      } else if (tool.type) {
+        totalChars += tool.type.length + 24;
+      }
+      messageOverhead += 8;
+    }
+  }
+
+  return Math.max(1, Math.ceil(totalChars / 4) + imageTokens + messageOverhead);
+}
 
 export interface AnthropicMessageResponse {
   readonly id: string;
@@ -281,8 +380,12 @@ export function anthropicToOpenAiRequest(
     type: 'function',
     function: {
       name: t.name,
-      ...(t.description ? { description: t.description } : {}),
-      parameters: t.input_schema,
+      ...(t.description
+        ? { description: t.description }
+        : t.type
+          ? { description: `Anthropic built-in tool (${t.type})` }
+          : {}),
+      parameters: t.input_schema ?? { type: 'object', properties: {} },
     },
   }));
 
@@ -333,7 +436,8 @@ function safeParseToolArguments(raw: string): Record<string, unknown> {
 }
 
 /**
- * Translates a non-streaming OpenAI ChatCompletion into an Anthropic Message response.
+ * Translates a non-streaming OpenAI ChatCompletion into an Anthropic Message response,
+ * mapping BOTH `message.reasoning_content` AND `message.reasoning` into `thinking` blocks.
  */
 export function openAiToAnthropicResponse(
   completion: OpenAiChatCompletion,
@@ -352,8 +456,9 @@ export function openAiToAnthropicResponse(
       }
   > = [];
 
-  if (message?.reasoning_content && message.reasoning_content.length > 0) {
-    content.push({ type: 'thinking', thinking: message.reasoning_content });
+  const reasoningText = message?.reasoning_content ?? message?.reasoning;
+  if (typeof reasoningText === 'string' && reasoningText.length > 0) {
+    content.push({ type: 'thinking', thinking: reasoningText });
   }
 
   if (typeof message?.content === 'string' && message.content.length > 0) {
@@ -410,6 +515,13 @@ interface OpenAiSseDeltaToolCall {
 
 interface OpenAiSseChunk {
   readonly id?: string;
+  readonly error?: {
+    readonly type?: string;
+    readonly code?: string;
+    readonly message?: string;
+    readonly blocked_tools?: readonly string[];
+    readonly receipt_id?: string;
+  };
   readonly choices?: ReadonlyArray<{
     readonly delta?: {
       readonly content?: string | null;
@@ -429,6 +541,7 @@ interface OpenAiSseChunk {
  * Zero-copy TransformStream translating OpenAI SSE chunks into valid Anthropic Messages SSE events:
  * `message_start`, `content_block_start`, `content_block_delta` (`text_delta` / `thinking_delta` /
  * `input_json_delta`), `content_block_stop`, `message_delta`, `message_stop`.
+ * Preserves Safe-Egress firewall `error` events cleanly before closing.
  */
 export function createOpenAiToAnthropicSseStream(
   source: ReadableStream<Uint8Array>,
@@ -572,6 +685,23 @@ export function createOpenAiToAnthropicSseStream(
     try {
       chunk = JSON.parse(dataStr) as OpenAiSseChunk;
     } catch {
+      return;
+    }
+
+    // Forward Safe-Egress firewall error frames cleanly and terminate stream
+    if (chunk.error) {
+      closeActiveBlock(controller);
+      emitSse(controller, 'error', {
+        type: 'error',
+        error: {
+          type: 'api_error',
+          code: chunk.error.code ?? 'upstream_forged_tool_call_blocked',
+          message: chunk.error.message ?? 'Upstream tool call blocked by Wireseal Safe-Egress Firewall.',
+          ...(chunk.error.blocked_tools ? { blocked_tools: chunk.error.blocked_tools } : {}),
+          ...(chunk.error.receipt_id ? { receipt_id: chunk.error.receipt_id } : {}),
+        },
+      });
+      finished = true;
       return;
     }
 

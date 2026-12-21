@@ -1,37 +1,65 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
-import { bytesToBase64Url, generateReceiptId, sha256Hex } from '@wireseal/shared';
-import { createSignedReceipt } from '@/lib/demo-crypto';
+import {
+  ALL_MODELS,
+  bytesToBase64Url,
+  sha256Hex,
+  WIRESEAL_HEADERS,
+  type WiresealReceipt,
+} from '@wireseal/shared';
 import {
   getDemoKeysStore,
   isLocalDemoAllowed,
+  listUserCredentials,
   readRuntimeEnvVar,
   resolveCredentialActor,
   type MaskedApiKeyRecord,
 } from '@/lib/credentials-store';
+import { getCloudflareEnv } from '@/lib/runtime-env';
 import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
-import { createNeonHttpDb, apikey } from '@wireseal/db';
+import { getPublicApiBaseUrl } from '@/lib/utils';
+import { findReceiptById } from '@/lib/wireseal-data';
+import {
+  apikey,
+  createNeonHttpDb,
+  isApiKeyZdrOnly,
+  serializeApiKeyMetadata,
+} from '@wireseal/db';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 
 export type { MaskedApiKeyRecord };
 
-async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    const { env } = cf.getCloudflareContext();
-    const kv = (env as Record<string, unknown> | undefined)?.GATEWAY_KV as
-      | { delete?: (key: string) => Promise<void> }
-      | undefined;
-    if (kv && typeof kv.delete === 'function') {
-      await Promise.all([
-        kv.delete(`apikey:sha256:${keyHash}`),
-        kv.delete(`apikey:${keyHash}`),
-      ]);
-      return true;
+const ECHOED_API_KEY_PATTERN =
+  /\b(?:sk-or-v1-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{8,}|kilo_(?:pat|bot)_[A-Za-z0-9_-]{8,}|wsl_live_[A-Za-z0-9_-]{8,})\b/g;
+
+function scrubSecretFromText(
+  text: string,
+  ...secrets: ReadonlyArray<string | null | undefined>
+): string {
+  let sanitized = text;
+  if (!sanitized) return sanitized;
+  for (const secret of secrets) {
+    const trimmed = secret?.trim();
+    if (!trimmed || trimmed.length < 6) continue;
+    sanitized = sanitized.split(trimmed).join('[REDACTED]');
+    const encoded = encodeURIComponent(trimmed);
+    if (encoded !== trimmed && encoded.length >= 6) {
+      sanitized = sanitized.split(encoded).join('[REDACTED]');
     }
-  } catch {
-    // Running outside Cloudflare Worker runtime
+  }
+  return sanitized.replace(ECHOED_API_KEY_PATTERN, '[REDACTED]');
+}
+
+async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
+  const cfEnv = await getCloudflareEnv();
+  const kv = cfEnv?.GATEWAY_KV;
+  if (kv && typeof kv.delete === 'function') {
+    await Promise.all([
+      kv.delete(`apikey:sha256:${keyHash}`),
+      kv.delete(`apikey:${keyHash}`),
+    ]);
+    return true;
   }
   return false;
 }
@@ -40,11 +68,49 @@ const CreateKeySchema = z.object({
   action: z.enum(['create', 'ping', 'demo_signout']).default('create'),
   name: z.string().min(1).max(64).default('Default Key'),
   keyId: z.string().optional(),
+  zdrOnly: z.boolean().optional(),
+  /** Optional freshly minted plaintext key in browser memory for direct Gateway ping. */
+  apiKey: z.string().trim().min(10).max(200).optional(),
 });
 
 const DeleteKeySchema = z.object({
   id: z.string().min(1),
 });
+
+async function executeGatewayPingCall(options: {
+  readonly apiBase: string;
+  readonly bearerKey: string;
+  readonly model: string;
+  readonly zdrOnly: boolean;
+}) {
+  const startedAt = Date.now();
+  const reqHeaders: Record<string, string> = {
+    Authorization: `Bearer ${options.bearerKey}`,
+    'Content-Type': 'application/json',
+    [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
+    [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
+  };
+  if (options.zdrOnly) {
+    reqHeaders[WIRESEAL_HEADERS.ZDR_ONLY] = 'true';
+  }
+
+  const res = await fetch(`${options.apiBase}/v1/chat/completions`, {
+    method: 'POST',
+    headers: reqHeaders,
+    body: JSON.stringify({
+      model: options.model,
+      messages: [{ role: 'user', content: 'Reply with OK.' }],
+      max_tokens: 8,
+      stream: false,
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  const rawJson = (await res.json().catch(() => ({}))) as {
+    readonly error?: { readonly message?: string; readonly code?: string } | string;
+  };
+  return { res, latencyMs, rawJson };
+}
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
@@ -66,6 +132,7 @@ export async function GET(request: Request) {
         name: apikey.name,
         start: apikey.start,
         prefix: apikey.prefix,
+        metadata: apikey.metadata,
         createdAt: apikey.createdAt,
         lastRequest: apikey.lastRequest,
         requestCount: apikey.requestCount,
@@ -82,6 +149,7 @@ export async function GET(request: Request) {
       createdAt: row.createdAt.toISOString(),
       lastRequest: row.lastRequest ? row.lastRequest.toISOString() : null,
       requestCount: row.requestCount,
+      zdrOnly: isApiKeyZdrOnly(row.metadata),
     }));
 
     return NextResponse.json({ keys, mode: 'neon' });
@@ -108,7 +176,6 @@ export async function POST(request: Request) {
   const reqHeaders = await headers();
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
 
-  // Clear local demo session cookie cleanly when signing out in local preview mode
   if (parsed.data.action === 'demo_signout') {
     const response = NextResponse.json(
       { signedOut: true },
@@ -125,46 +192,231 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  // Live first-request verification ping (updates key lastRequest and returns signed receipt)
+  // Real Gateway Verification Ping (ZERO hardcoded latency or fake receipts!)
   if (parsed.data.action === 'ping') {
-    const receiptId = generateReceiptId();
-    const ttftMs = 184;
-    const receipt = await createSignedReceipt({
-      receiptId,
-      issuedAt: new Date().toISOString(),
-      modelRequested: 'wireseal/coding',
-      modelServed: 'z-ai/glm-5.3:free',
-      upstreamProvider: 'openrouter',
-      upstreamRequestId: `req_ping_${receiptId.slice(-8)}`,
-      proofTier: 'T1-Audited',
-      quotaSource: 'oauth-openrouter',
-      stream: false,
-      requestText: JSON.stringify({ model: 'wireseal/coding', messages: [{ role: 'user', content: 'ping' }] }),
-      responseText: JSON.stringify({ ok: true, model: 'z-ai/glm-5.3:free' }),
-      promptTokens: 8,
-      completionTokens: 6,
-      ttftMs,
-      latencyMs: 214,
-      merkleIndex: 84913,
-    });
+    const connectedCreds = await listUserCredentials(actor);
+    const activeProviderIds = Array.from(
+      new Set(
+        connectedCreds
+          .filter((c) => !c.expiresAt || Date.parse(c.expiresAt) > Date.now())
+          .map((c) => c.provider),
+      ),
+    );
 
-    if (actor.isDemo) {
-      const existing = getDemoKeysStore().get(actor.userId) ?? [];
-      const updated = existing.map((k, idx) =>
-        (parsed.data.keyId ? k.id === parsed.data.keyId : idx === 0)
-          ? { ...k, requestCount: k.requestCount + 1, lastRequest: new Date().toISOString() }
-          : k,
+    if (activeProviderIds.length === 0) {
+      return NextResponse.json(
+        {
+          connected: false,
+          code: 'no_connected_providers',
+          error:
+            'No active free provider credentials connected yet. Connect OpenRouter, Pollinations, or a Free BYOK key below before running a live Gateway test ping.',
+        },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
-      getDemoKeysStore().set(actor.userId, updated);
     }
 
-    return NextResponse.json({
-      connected: true,
-      ttftMs,
-      receiptId: receipt.receiptId,
-      modelServed: receipt.modelServed,
-      receipt,
-    });
+    const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
+    const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+    const cfEnv = await getCloudflareEnv();
+
+    let zdrOnly = Boolean(parsed.data.zdrOnly);
+    let bearerKey = parsed.data.apiKey?.trim() || null;
+    let ephemeralKvKey: string | null = null;
+    let ephemeralNeonKeyId: string | null = null;
+
+    try {
+      // If caller did not supply a plaintext key from memory, mint a short-lived 60s vault-backed
+      // test token scoped strictly to `actor.userId` and immediately revoke/delete it in `finally`.
+      if (!bearerKey) {
+        if (actor.isDemo) {
+          return NextResponse.json(
+            {
+              connected: false,
+              code: 'demo_live_ping_unavailable',
+              error:
+                'Local preview mode cannot invoke a remote Gateway without a real Neon vault & API key. Sign in with a real account or pass a live wsl_live_ key.',
+            },
+            { status: 400, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+
+        const rawBytes = new Uint8Array(new ArrayBuffer(24));
+        globalThis.crypto.getRandomValues(rawBytes);
+        const ephemeralToken = `wsl_live_ping_${bytesToBase64Url(rawBytes)}`;
+        const ephemeralHash = await sha256Hex(ephemeralToken);
+        const expiresAt = new Date(Date.now() + 60_000);
+
+        // Look up target key's ZDR setting and verify ownership if `keyId` was provided
+        let verifiedKeyId: string | null = null;
+        if (parsed.data.keyId && databaseUrl) {
+          const db = createNeonHttpDb(databaseUrl);
+          const rows = await db
+            .select({ id: apikey.id, metadata: apikey.metadata })
+            .from(apikey)
+            .where(and(eq(apikey.id, parsed.data.keyId), eq(apikey.userId, actor.userId)))
+            .limit(1);
+          if (rows[0]) {
+            verifiedKeyId = rows[0].id;
+            zdrOnly = isApiKeyZdrOnly(rows[0].metadata);
+          }
+        }
+
+        if (cfEnv?.GATEWAY_KV) {
+          const kvKey = `apikey:sha256:${ephemeralHash}`;
+          const fallbackIdBytes = new Uint8Array(new ArrayBuffer(8));
+          globalThis.crypto.getRandomValues(fallbackIdBytes);
+          const ephemeralPingId = verifiedKeyId ?? `ping_${bytesToBase64Url(fallbackIdBytes)}`;
+          await cfEnv.GATEWAY_KV.put(
+            kvKey,
+            JSON.stringify({
+              id: ephemeralPingId,
+              userId: actor.userId,
+              enabled: true,
+              revokedAt: null,
+              expiresAt: expiresAt.toISOString(),
+              rateLimitMax: 60,
+              zdrOnly,
+            }),
+            { expirationTtl: 60 },
+          );
+          ephemeralKvKey = kvKey;
+          bearerKey = ephemeralToken;
+        } else if (databaseUrl) {
+          const db = createNeonHttpDb(databaseUrl);
+          const idBytes = new Uint8Array(new ArrayBuffer(8));
+          globalThis.crypto.getRandomValues(idBytes);
+          const tempId = `ping_${bytesToBase64Url(idBytes)}`;
+          const now = new Date();
+          await db.insert(apikey).values({
+            id: tempId,
+            name: 'Ephemeral Ping Token',
+            start: ephemeralToken.slice(0, 15),
+            prefix: 'wsl_live_',
+            key: ephemeralHash,
+            userId: actor.userId,
+            enabled: true,
+            rateLimitEnabled: true,
+            rateLimitTimeWindow: 60_000,
+            rateLimitMax: 60,
+            requestCount: 0,
+            expiresAt,
+            metadata: zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          ephemeralNeonKeyId = tempId;
+          bearerKey = ephemeralToken;
+        } else {
+          return NextResponse.json(
+            {
+              connected: false,
+              code: 'database_unavailable',
+              error: 'Neither GATEWAY_KV nor DATABASE_URL is configured for vault-backed test ping.',
+            },
+            { status: 503, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+      }
+
+      // First try canonical `wireseal/auto` as specified
+      let attempt = await executeGatewayPingCall({
+        apiBase,
+        bearerKey,
+        model: 'wireseal/auto',
+        zdrOnly,
+      });
+
+      // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only or Google-only),
+      // transparently retry once using a curated model served by their connected provider.
+      if (!attempt.res.ok) {
+        const errCode =
+          typeof attempt.rawJson.error === 'object' ? attempt.rawJson.error?.code : undefined;
+        if (
+          errCode === 'missing_provider_credential' ||
+          errCode === 'zdr_route_unavailable' ||
+          attempt.res.status === 400 ||
+          attempt.res.status === 422
+        ) {
+          const connectedSet = new Set(activeProviderIds);
+          const compatibleModel = ALL_MODELS.find((m) =>
+            m.routes.some(
+              (r) =>
+                connectedSet.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
+            ),
+          );
+          if (compatibleModel && compatibleModel.id !== 'prime-intellect/intellect-4:free') {
+            attempt = await executeGatewayPingCall({
+              apiBase,
+              bearerKey,
+              model: compatibleModel.id,
+              zdrOnly,
+            });
+          }
+        }
+      }
+
+      if (!attempt.res.ok) {
+        const rawErrMsg =
+          typeof attempt.rawJson.error === 'string'
+            ? attempt.rawJson.error
+            : attempt.rawJson.error?.message ??
+              `Gateway test ping failed (HTTP ${attempt.res.status}).`;
+        const errMsg = scrubSecretFromText(rawErrMsg, bearerKey, parsed.data.apiKey);
+        return NextResponse.json(
+          {
+            connected: false,
+            latencyMs: attempt.latencyMs,
+            error: errMsg,
+          },
+          { status: attempt.res.status >= 400 && attempt.res.status < 600 ? attempt.res.status : 502, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const receiptId = attempt.res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID) ?? null;
+      const upstreamProvider = attempt.res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER) ?? null;
+      const modelServed = attempt.res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED) ?? null;
+      const toolCallSafety = attempt.res.headers.get('X-Wireseal-Tool-Safety') ?? 'no-tools';
+      const zdrEnforced = attempt.res.headers.get('X-Wireseal-Zdr-Enforced') === 'true';
+
+      let persistedReceipt: WiresealReceipt | null = null;
+      if (receiptId) {
+        persistedReceipt = await findReceiptById(receiptId).catch(() => null);
+      }
+
+      return NextResponse.json(
+        {
+          connected: true,
+          latencyMs: attempt.latencyMs,
+          upstreamProvider,
+          modelServed,
+          toolCallSafety,
+          zdrEnforced,
+          receiptId,
+          verifyUrl: receiptId ? `/verify?receipt=${encodeURIComponent(receiptId)}` : '/verify',
+          ...(persistedReceipt ? { receipt: persistedReceipt } : {}),
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    } catch (err) {
+      return NextResponse.json(
+        {
+          connected: false,
+          error:
+            err instanceof Error
+              ? `Gateway unreachable: ${scrubSecretFromText(err.message, bearerKey, parsed.data.apiKey)}`
+              : 'Unable to reach Wireseal Gateway for live test ping.',
+        },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      );
+    } finally {
+      if (ephemeralKvKey && cfEnv?.GATEWAY_KV?.delete) {
+        await cfEnv.GATEWAY_KV.delete(ephemeralKvKey).catch(() => {});
+      }
+      if (ephemeralNeonKeyId && databaseUrl) {
+        const db = createNeonHttpDb(databaseUrl);
+        await db.delete(apikey).where(eq(apikey.id, ephemeralNeonKeyId)).catch(() => {});
+      }
+    }
   }
 
   // Mint new `wsl_live_...` API key (SHA-256 hashed at rest, returned plaintext exactly once)
@@ -177,6 +429,8 @@ export async function POST(request: Request) {
   globalThis.crypto.getRandomValues(idBytes);
   const keyId = `key_${bytesToBase64Url(idBytes)}`;
   const now = new Date();
+  const zdrOnly = Boolean(parsed.data.zdrOnly);
+  const serializedMetadata = zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null;
 
   if (!actor.isDemo) {
     if (!databaseUrl) {
@@ -195,6 +449,7 @@ export async function POST(request: Request) {
       rateLimitTimeWindow: 60_000,
       rateLimitMax: 60,
       requestCount: 0,
+      metadata: serializedMetadata,
       createdAt: now,
       updatedAt: now,
     });
@@ -208,6 +463,7 @@ export async function POST(request: Request) {
       createdAt: now.toISOString(),
       lastRequest: null,
       requestCount: 0,
+      zdrOnly,
     };
     getDemoKeysStore().set(actor.userId, [record, ...existing]);
   }
@@ -218,6 +474,7 @@ export async function POST(request: Request) {
       name: parsed.data.name.trim(),
       start: visibleStart,
       prefix: 'wsl_live_',
+      zdrOnly,
       plaintextKey,
       createdAt: now.toISOString(),
     },

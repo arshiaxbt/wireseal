@@ -1,24 +1,52 @@
 import { WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import type { AppEnv, GatewayRuntimeDeps, ProviderCredentialResolver } from './env.js';
+import type {
+  ApiKeyUsedHook,
+  AppEnv,
+  GatewayRuntimeDeps,
+  ProviderCredentialResolver,
+  UserCredentialsListResolver,
+} from './env.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
+import {
+  HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
+  HEADER_WIRESEAL_FAILOVER_COUNT,
+  HEADER_WIRESEAL_MAPPED_FROM,
+  HEADER_WIRESEAL_SILENT_SWAP,
+  HEADER_WIRESEAL_TOOL_SAFETY,
+  HEADER_WIRESEAL_ZDR_ENFORCED,
+} from './lib/receipt-stream.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { healthRoute } from './routes/health.js';
 import { jwksRoute } from './routes/jwks.js';
 import { messagesRoute } from './routes/messages.js';
 import { modelsRoute } from './routes/models.js';
+import { openaiResponsesRoute } from './routes/openai-responses.js';
 import { receiptsRoute } from './routes/receipts.js';
+import { statusRoute } from './routes/status.js';
 import { transparencyRoute } from './routes/transparency.js';
 
 export interface CreateGatewayAppOptions {
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
+  readonly resolveUserCredentials?: UserCredentialsListResolver;
+  readonly onApiKeyUsed?: ApiKeyUsedHook;
   readonly now?: () => number;
 }
 
-const EXPOSED_CORS_HEADERS = [...Object.values(WIRESEAL_HEADERS), 'Retry-After'];
+const EXPOSED_CORS_HEADERS = [
+  ...Object.values(WIRESEAL_HEADERS),
+  HEADER_WIRESEAL_FAILOVER_COUNT,
+  HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
+  HEADER_WIRESEAL_ZDR_ENFORCED,
+  HEADER_WIRESEAL_TOOL_SAFETY,
+  HEADER_WIRESEAL_SILENT_SWAP,
+  HEADER_WIRESEAL_MAPPED_FROM,
+  'Retry-After',
+];
+
 const ALLOWED_CORS_HEADERS = [
   'Authorization',
   'Content-Type',
@@ -30,10 +58,12 @@ const ALLOWED_CORS_HEADERS = [
   'X-Wireseal-Persist-Receipt',
   'X-Wireseal-No-Training',
   'X-Wireseal-Zdr-Only',
+  'X-Wireseal-Privacy',
   'X-Wireseal-Live-Proof',
   'X-Wireseal-Playground-Token',
   'X-Wireseal-Provider',
   'X-Wireseal-Provider-Auth',
+  'X-Wireseal-Internal-Secret',
   'X-Turnstile-Token',
   'cf-turnstile-response',
   'X-Provider-Key',
@@ -46,6 +76,10 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     ...(options.resolveProviderCredential
       ? { resolveProviderCredential: options.resolveProviderCredential }
       : {}),
+    ...(options.resolveUserCredentials
+      ? { resolveUserCredentials: options.resolveUserCredentials }
+      : {}),
+    ...(options.onApiKeyUsed ? { onApiKeyUsed: options.onApiKeyUsed } : {}),
     now: options.now ?? (() => Date.now()),
   };
 
@@ -71,8 +105,10 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', healthRoute)
     .route('/', modelsRoute)
     .route('/', chatCompletionsRoute)
+    .route('/', openaiResponsesRoute)
     .route('/', messagesRoute)
     .route('/', receiptsRoute)
+    .route('/', statusRoute)
     .route('/', jwksRoute)
     .route('/', transparencyRoute);
 

@@ -9,11 +9,14 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Download,
   KeyRound,
   Loader2,
   Play,
   Search,
+  Shield,
   ShieldCheck,
+  Terminal,
   X,
 } from 'lucide-react';
 import { WIRESEAL_HEADERS, type WiresealReceipt } from '@wireseal/shared';
@@ -30,6 +33,7 @@ import {
   formatProviderShort,
   getModelDirectOAuthStart,
   getPublicApiBaseUrl,
+  isModelOAuthAccessible,
   truncateMiddle,
 } from '@/lib/utils';
 
@@ -56,24 +60,37 @@ const TARGET_TABS: readonly { readonly id: ConnectTarget; readonly label: string
   { id: 'curl', label: 'cURL' },
 ];
 
-function buildCodeSnippet(
-  target: ConnectTarget,
-  modelId: string,
-  apiBase: string,
-  isByok: boolean,
-): string {
-  const key = 'wsl_live_YOUR_API_KEY';
+function buildCodeSnippet(options: {
+  readonly target: ConnectTarget;
+  readonly modelId: string;
+  readonly apiBase: string;
+  readonly requiresByokHeader: boolean;
+  readonly zdrHeader: boolean;
+  readonly apiKey: string;
+}): string {
+  const { target, modelId, apiBase, requiresByokHeader, zdrHeader, apiKey } = options;
+
+  const extraHeadersList: Array<[string, string]> = [];
+  if (zdrHeader) {
+    extraHeadersList.push(['X-Wireseal-Zdr-Only', 'true']);
+  }
+  if (requiresByokHeader) {
+    extraHeadersList.push(['X-Provider-Key', 'YOUR_FREE_BYOK_KEY']);
+  }
+
   switch (target) {
-    case 'python':
+    case 'python': {
+      const pyHeaders =
+        extraHeadersList.length > 0
+          ? `\n    default_headers={${extraHeadersList
+              .map(([k, v]) => `"${k}": "${v}"`)
+              .join(', ')}},`
+          : '';
       return `from openai import OpenAI
 
 client = OpenAI(
     base_url="${apiBase}/v1",
-    api_key="${key}",${
-      isByok
-        ? `\n    default_headers={"X-Provider-Key": "YOUR_FREE_BYOK_KEY"},  # or save once in /keys`
-        : ''
-    }
+    api_key="${apiKey}",${pyHeaders}
 )
 
 response = client.chat.completions.create(
@@ -81,17 +98,24 @@ response = client.chat.completions.create(
     messages=[{"role": "user", "content": "Verify this response."}],
 )
 print(response.choices[0].message.content)`;
+    }
 
-    case 'javascript':
+    case 'javascript': {
+      const jsHeaders =
+        extraHeadersList.length > 0
+          ? `\n  defaultHeaders: { ${extraHeadersList
+              .map(([k, v]) =>
+                k === 'X-Provider-Key'
+                  ? `"${k}": process.env.UPSTREAM_FREE_KEY ?? ""`
+                  : `"${k}": "${v}"`,
+              )
+              .join(', ')} },`
+          : '';
       return `import OpenAI from "openai";
 
 const client = new OpenAI({
   baseURL: "${apiBase}/v1",
-  apiKey: "${key}",${
-    isByok
-      ? `\n  defaultHeaders: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY }, // or save once in /keys`
-      : ''
-  }
+  apiKey: "${apiKey}",${jsHeaders}
 });
 
 const response = await client.chat.completions.create({
@@ -99,72 +123,78 @@ const response = await client.chat.completions.create({
   messages: [{ role: "user", content: "Verify this response." }],
 });
 console.log(response.choices[0]?.message.content);`;
+    }
 
     case 'cursor':
       return `# Cursor Settings → Models → OpenAI API Key
 Override OpenAI Base URL:  ${apiBase}/v1
-OpenAI API Key:            ${key}
-Custom Model Name:         ${modelId}
-
-# Tip: Connect OpenRouter / Pollinations or save your free BYOK key
-# once in Wireseal /keys so Cursor requires zero extra headers.`;
+OpenAI API Key:            ${apiKey}
+Custom Model Name:         ${modelId}${
+        zdrHeader
+          ? `\n\n# ZDR-Only: Toggle "ZDR-Only" on your key in /keys so Cursor enforces no-training routes automatically.`
+          : `\n\n# Tip: Connect OpenRouter / Pollinations or save your free BYOK key\n# once in Wireseal /keys so Cursor requires zero extra headers.`
+      }`;
 
     case 'claude':
       return `# Claude Code & Anthropic Messages API (/v1/messages)
 export ANTHROPIC_BASE_URL="${apiBase}"
-export ANTHROPIC_AUTH_TOKEN="${key}"
+export ANTHROPIC_AUTH_TOKEN="${apiKey}"${
+        zdrHeader ? `\nexport WIRESEAL_ZDR_ONLY="true"` : ''
+      }
 claude --model "${modelId}"`;
 
-    case 'cline':
+    case 'cline': {
+      const clineHeaders =
+        extraHeadersList.length > 0
+          ? `\n# Custom Headers: { ${extraHeadersList
+              .map(([k, v]) => `"${k}": "${k === 'X-Provider-Key' ? '$UPSTREAM_FREE_KEY' : v}"`)
+              .join(', ')} }`
+          : '';
       return `# Cline (VS Code) → API Configuration
 API Provider:   OpenAI Compatible
 Base URL:       ${apiBase}/v1
-API Key:        ${key}
-Model ID:       ${modelId}${
-        isByok
-          ? `\n\n# Optional Stateless Header (or store encrypted once in /keys):
-# Custom Headers: { "X-Provider-Key": "$UPSTREAM_FREE_KEY" }`
-          : ''
-      }`;
+API Key:        ${apiKey}
+Model ID:       ${modelId}${clineHeaders ? `\n${clineHeaders}` : ''}`;
+    }
 
     case 'kilo':
       return `# Kilo Code → Settings → Providers
 API Provider:   OpenAI Compatible
 Base URL:       ${apiBase}/v1
-API Key:        ${key}
+API Key:        ${apiKey}
 Model ID:       ${modelId}
 
 # Every completion returns X-Wireseal-Receipt-Id & X-Wireseal-Model-Served
-# with strict Zero-Silent-Fallback protection.`;
+# with strict Zero-Silent-Fallback and Anti-StealC tool safety.`;
 
     case 'openwebui':
       return `# OpenWebUI → Admin Panel → Settings → Connections → OpenAI API
 URL:            ${apiBase}/v1
-API Key:        ${key}
+API Key:        ${apiKey}
 Model IDs:      ${modelId}
 
 # Or via Docker environment variables:
 OPENAI_API_BASE_URL=${apiBase}/v1
-OPENAI_API_KEY=${key}`;
+OPENAI_API_KEY=${apiKey}`;
 
     case 'n8n':
       return `# n8n → Credentials → OpenAI API (or AI Agent / OpenAI Chat Model node)
-API Key:        ${key}
+API Key:        ${apiKey}
 Base URL:       ${apiBase}/v1
 Model:          ${modelId}
 
 # HTTP Request Node (JSON Body):
 # POST ${apiBase}/v1/chat/completions
-# Header Authorization: Bearer ${key}${
-        isByok ? `\n# Header X-Provider-Key: {{$env.UPSTREAM_FREE_KEY}}` : ''
-      }`;
+# Header Authorization: Bearer ${apiKey}${
+        zdrHeader ? `\n# Header X-Wireseal-Zdr-Only: true` : ''
+      }${requiresByokHeader ? `\n# Header X-Provider-Key: {{$env.UPSTREAM_FREE_KEY}}` : ''}`;
 
     case 'curl':
       return `curl -i ${apiBase}/v1/chat/completions \\
-  -H "Authorization: Bearer ${key}" \\
+  -H "Authorization: Bearer ${apiKey}" \\
   -H "X-Wireseal-Persist-Receipt: true" \\${
-    isByok ? `\n  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\` : ''
-  }
+    zdrHeader ? `\n  -H "X-Wireseal-Zdr-Only: true" \\` : ''
+  }${requiresByokHeader ? `\n  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\` : ''}
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${modelId}",
@@ -199,7 +229,7 @@ interface DirectTestResult {
 
 export function ConnectGuide() {
   const searchParams = useSearchParams();
-  const { directory, openKeyModal, openProofForModel } = useWireseal();
+  const { directory, openKeyModal, openProofForModel, lastMintedKey, zdrOnly } = useWireseal();
   const reduceMotion = useReducedMotion();
 
   const initialModelParam = searchParams.get('model')?.trim();
@@ -216,6 +246,7 @@ export function ConnectGuide() {
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
   const [target, setTarget] = React.useState<ConnectTarget>('python');
   const [targetDirection, setTargetDirection] = React.useState<1 | -1>(1);
+  const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(zdrOnly);
 
   const handleTargetChange = React.useCallback(
     (next: ConnectTarget) => {
@@ -236,11 +267,18 @@ export function ConnectGuide() {
 
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
   const [testerOpen, setTesterOpen] = React.useState(false);
-  const [userApiKey, setUserApiKey] = React.useState('');
+  const [userApiKey, setUserApiKey] = React.useState<string>(lastMintedKey ?? '');
   const [statelessProviderKey, setStatelessProviderKey] = React.useState('');
   const [testPrompt, setTestPrompt] = React.useState('Reply with "OK" and your model name.');
   const [testingCall, setTestingCall] = React.useState(false);
   const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
+
+  // Sync RAM-only `lastMintedKey` into tester input when minted in modal or /keys
+  React.useEffect(() => {
+    if (lastMintedKey && !userApiKey) {
+      setUserApiKey(lastMintedKey);
+    }
+  }, [lastMintedKey, userApiKey]);
 
   React.useEffect(() => {
     if (initialModelParam) {
@@ -313,10 +351,46 @@ export function ConnectGuide() {
   const selectedEntry = directory.models.find((m) => m.model.id === selectedModelId);
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
   const apiBase = getPublicApiBaseUrl();
-  const isByok = selectedEntry?.model.accessMode === 'free-byok';
+  // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
+  const requiresByokHeader = Boolean(selectedEntry && !isModelOAuthAccessible(selectedEntry.model));
   const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
   const directOAuth = selectedEntry ? getModelDirectOAuthStart(selectedEntry.model) : null;
-  const snippet = buildCodeSnippet(target, selectedModelId, apiBase, Boolean(isByok));
+  const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
+  const snippet = buildCodeSnippet({
+    target,
+    modelId: selectedModelId,
+    apiBase,
+    requiresByokHeader,
+    zdrHeader: zdrHeaderEnabled,
+    apiKey: snippetApiKey,
+  });
+
+  const initCliCommand = zdrHeaderEnabled
+    ? `npx wireseal init --zdr${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`
+    : `npx wireseal init${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`;
+
+  function handleDownloadEnv() {
+    const envLines = [
+      '# Wireseal Gateway Configuration (OpenAI + Anthropic Dual Protocol)',
+      `OPENAI_BASE_URL=${apiBase}/v1`,
+      `OPENAI_API_KEY=${snippetApiKey}`,
+      `ANTHROPIC_BASE_URL=${apiBase}`,
+      `ANTHROPIC_AUTH_TOKEN=${snippetApiKey}`,
+      `WIRESEAL_MODEL=${selectedModelId}`,
+      `WIRESEAL_ZDR_ONLY=${zdrHeaderEnabled ? 'true' : 'false'}`,
+      ...(requiresByokHeader ? ['# Optional stateless BYOK key (or save once in /keys):', '# UPSTREAM_FREE_KEY='] : []),
+      '',
+    ];
+    const blob = new Blob([envLines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'wireseal.env';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
 
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
     event.preventDefault();
@@ -333,6 +407,9 @@ export function ConnectGuide() {
         Authorization: `Bearer ${trimmedKey}`,
         [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
       };
+      if (zdrHeaderEnabled) {
+        reqHeaders[WIRESEAL_HEADERS.ZDR_ONLY] = 'true';
+      }
       if (statelessProviderKey.trim()) {
         reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = statelessProviderKey.trim();
       }
@@ -381,7 +458,6 @@ export function ConnectGuide() {
 
       const replyText = rawJson.choices?.[0]?.message?.content ?? '(empty response)';
 
-      // Fetch persisted receipt and run real local browser WebCrypto Ed25519 verification
       let verifiedReceipt: DirectTestResult['verifiedReceipt'];
       if (wireHeaders.receiptId) {
         try {
@@ -416,7 +492,7 @@ export function ConnectGuide() {
                 };
           }
         } catch {
-          // Receipt fetch is optional enrichment if gateway has no receipt persistence
+          // Receipt fetch is optional enrichment
         }
       }
 
@@ -466,15 +542,61 @@ export function ConnectGuide() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openKeyModal(selectedEntry?.model.id)}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-        >
-          <KeyRound className="size-3.5" />
-          Get Free Key
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadEnv}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+          >
+            <Download className="size-3.5" />
+            Download .env
+          </button>
+          <button
+            type="button"
+            onClick={() => openKeyModal(selectedEntry?.model.id)}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+          >
+            <KeyRound className="size-3.5" />
+            Get Free Key
+          </button>
+        </div>
       </header>
+
+      {/* 10-Second Auto Setup (`npx wireseal init`) Strip */}
+      <section className="flex flex-col justify-between gap-3 rounded-2xl border border-verified-border bg-verified-bg/60 p-4 sm:flex-row sm:items-center">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Terminal className="size-3.5 shrink-0 text-verified" />
+            <span className="text-xs font-semibold text-foreground">
+              10-Second Auto Setup (CLI)
+            </span>
+            <Badge variant="verified" className="font-mono text-[10px]">
+              Auto-Detects Cursor · Claude · Cline · .env
+            </Badge>
+            {lastMintedKey && (
+              <Badge variant="neutral" className="font-mono text-[10px]">
+                Key Pre-Filled (RAM-Only)
+              </Badge>
+            )}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Writes config safely, defaults to ZDR inside git repositories, and runs a live Ed25519
+            smoke test.
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2 rounded-xl border border-border-strong bg-surface-solid px-3 py-2">
+          <code dir="ltr" className="max-w-[260px] truncate font-mono text-xs text-foreground">
+            {initCliCommand}
+          </code>
+          <CopyButton
+            value={initCliCommand}
+            label="Copy"
+            copiedLabel="Copied"
+            className="shrink-0"
+          />
+        </div>
+      </section>
 
       {/* Searchable 26-Model Picker + Base URL Copy */}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -486,7 +608,7 @@ export function ConnectGuide() {
           )}
         >
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            Target Model ({directory.models.length} Verified) or Alias
+            Target Model ({directory.models.length} Curated) or Alias
           </span>
 
           <button
@@ -497,7 +619,13 @@ export function ConnectGuide() {
             className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 text-start text-xs text-foreground hover:border-border-strong focus:border-border-strong focus:outline-none"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
+              <span
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  selectedEntry && !selectedEntry.liveAvailable ? 'bg-failed' : 'bg-verified',
+                )}
+                aria-hidden="true"
+              />
               <span className="truncate font-medium">
                 {selectedEntry?.model.name ?? selectedAlias?.id ?? selectedModelId}
               </span>
@@ -541,95 +669,95 @@ export function ConnectGuide() {
                 style={{ transformOrigin: 'top center' }}
                 className="absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
               >
-              <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-                <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                <input
-                  ref={pickerInputRef}
-                  type="text"
-                  value={pickerQuery}
-                  onChange={(e) => setPickerQuery(e.target.value)}
-                  placeholder={`Search all ${directory.models.length} models or providers...`}
-                  className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-                {pickerQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setPickerQuery('')}
-                    aria-label="Clear model search"
-                    className="cursor-pointer text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                )}
-              </div>
+                <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+                  <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                  <input
+                    ref={pickerInputRef}
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder={`Search all ${directory.models.length} models or providers...`}
+                    className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                  {pickerQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerQuery('')}
+                      aria-label="Clear model search"
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
 
-              <div role="listbox" className="max-h-72 overflow-y-auto py-1.5 text-xs">
-                {pickerFiltered.total === 0 ? (
-                  <div className="px-3 py-6 text-center text-muted-foreground">
-                    No matching models.
-                  </div>
-                ) : (
-                  <>
-                    <PickerGroup
-                      title={`1-Click OpenRouter Free (${pickerFiltered.elite.length})`}
-                      entries={pickerFiltered.elite}
-                      selectedId={selectedModelId}
-                      onSelect={(id) => {
-                        setSelectedModelId(id);
-                        setPickerOpen(false);
-                        setPickerQuery('');
-                      }}
-                    />
-                    <PickerGroup
-                      title={`1-Click Pollinations BYOP (${pickerFiltered.pollinations.length})`}
-                      entries={pickerFiltered.pollinations}
-                      selectedId={selectedModelId}
-                      onSelect={(id) => {
-                        setSelectedModelId(id);
-                        setPickerOpen(false);
-                        setPickerQuery('');
-                      }}
-                    />
-                    <PickerGroup
-                      title={`Zero-Card Free BYOK (${pickerFiltered.byok.length})`}
-                      entries={pickerFiltered.byok}
-                      selectedId={selectedModelId}
-                      onSelect={(id) => {
-                        setSelectedModelId(id);
-                        setPickerOpen(false);
-                        setPickerQuery('');
-                      }}
-                    />
-                    {pickerFiltered.aliases.length > 0 && (
-                      <div className="mt-1">
-                        <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                          Semantic Aliases ({pickerFiltered.aliases.length})
+                <div role="listbox" className="max-h-72 overflow-y-auto py-1.5 text-xs">
+                  {pickerFiltered.total === 0 ? (
+                    <div className="px-3 py-6 text-center text-muted-foreground">
+                      No matching models.
+                    </div>
+                  ) : (
+                    <>
+                      <PickerGroup
+                        title={`1-Click OpenRouter Free (${pickerFiltered.elite.length})`}
+                        entries={pickerFiltered.elite}
+                        selectedId={selectedModelId}
+                        onSelect={(id) => {
+                          setSelectedModelId(id);
+                          setPickerOpen(false);
+                          setPickerQuery('');
+                        }}
+                      />
+                      <PickerGroup
+                        title={`1-Click Pollinations BYOP (${pickerFiltered.pollinations.length})`}
+                        entries={pickerFiltered.pollinations}
+                        selectedId={selectedModelId}
+                        onSelect={(id) => {
+                          setSelectedModelId(id);
+                          setPickerOpen(false);
+                          setPickerQuery('');
+                        }}
+                      />
+                      <PickerGroup
+                        title={`Zero-Card Free BYOK (${pickerFiltered.byok.length})`}
+                        entries={pickerFiltered.byok}
+                        selectedId={selectedModelId}
+                        onSelect={(id) => {
+                          setSelectedModelId(id);
+                          setPickerOpen(false);
+                          setPickerQuery('');
+                        }}
+                      />
+                      {pickerFiltered.aliases.length > 0 && (
+                        <div className="mt-1">
+                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Semantic Aliases ({pickerFiltered.aliases.length})
+                          </div>
+                          {pickerFiltered.aliases.map((alias) => (
+                            <button
+                              key={alias.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedModelId(alias.id);
+                                setPickerOpen(false);
+                                setPickerQuery('');
+                              }}
+                              className={cn(
+                                'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                                selectedModelId === alias.id && 'bg-surface-hover text-foreground',
+                              )}
+                            >
+                              <span className="truncate font-mono text-[11px]">{alias.id}</span>
+                              <span className="truncate font-mono text-[10px] text-muted-foreground">
+                                → {alias.targetModelId}
+                              </span>
+                            </button>
+                          ))}
                         </div>
-                        {pickerFiltered.aliases.map((alias) => (
-                          <button
-                            key={alias.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedModelId(alias.id);
-                              setPickerOpen(false);
-                              setPickerQuery('');
-                            }}
-                            className={cn(
-                              'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
-                              selectedModelId === alias.id && 'bg-surface-hover text-foreground',
-                            )}
-                          >
-                            <span className="truncate font-mono text-[11px]">{alias.id}</span>
-                            <span className="truncate font-mono text-[10px] text-muted-foreground">
-                              → {alias.targetModelId}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+                      )}
+                    </>
+                  )}
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -689,18 +817,35 @@ export function ConnectGuide() {
             </motion.div>
           </LayoutGroup>
 
-          <CopyButton
-            value={snippet}
-            label="Copy Code"
-            copiedLabel="Copied"
-            className="border-transparent bg-primary text-primary-foreground hover:opacity-90"
-          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={zdrHeaderEnabled}
+              onClick={() => setZdrHeaderEnabled((prev) => !prev)}
+              className={cn(
+                'inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium instrument-press',
+                zdrHeaderEnabled
+                  ? 'border-verified-border bg-verified-bg text-verified'
+                  : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
+              )}
+            >
+              <Shield className="size-3" />
+              ZDR-Only Header
+            </button>
+
+            <CopyButton
+              value={snippet}
+              label="Copy Code"
+              copiedLabel="Copied"
+              className="border-transparent bg-primary text-primary-foreground hover:opacity-90"
+            />
+          </div>
         </div>
 
         <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
           <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
             <motion.pre
-              key={`${target}:${selectedModelId}`}
+              key={`${target}:${selectedModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
               custom={targetDirection}
               variants={{
                 initial: (dir: number) =>
@@ -757,7 +902,7 @@ export function ConnectGuide() {
                   Setup in /keys
                 </Link>
               )}{' '}
-              {isByok && (
+              {requiresByokHeader && (
                 <>
                   or pass <code className="text-foreground">X-Provider-Key</code>.
                 </>
@@ -773,7 +918,7 @@ export function ConnectGuide() {
         </div>
       </section>
 
-      {/* Collapsible "Test Your Own Key" — Direct Browser Call to Gateway (100% User Quota, Zero Operator Spend) */}
+      {/* Collapsible "Test Your Own Key" — Direct Browser Call to Gateway */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <button
           type="button"
@@ -823,172 +968,180 @@ export function ConnectGuide() {
                 onSubmit={handleRunDirectGatewayTest}
                 className="space-y-4 border-t border-border p-5"
               >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">
-                  Your Wireseal Key (RAM-only, never stored)
-                </span>
-                <input
-                  type="password"
-                  required
-                  value={userApiKey}
-                  onChange={(e) => setUserApiKey(e.target.value)}
-                  placeholder="wsl_live_..."
-                  className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">
-                  Optional Stateless X-Provider-Key (skip if saved in /keys)
-                </span>
-                <input
-                  type="password"
-                  value={statelessProviderKey}
-                  onChange={(e) => setStatelessProviderKey(e.target.value)}
-                  placeholder="sk-or-v1-... / sk_... / nvapi-... (optional)"
-                  className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                />
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={testPrompt}
-                onChange={(e) => setTestPrompt(e.target.value)}
-                aria-label="Test prompt"
-                placeholder="Short verification prompt..."
-                className="h-9 min-w-52 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={testingCall || !userApiKey.trim()}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
-              >
-                {testingCall ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-                {testingCall ? 'Calling Gateway...' : 'Run Direct Call'}
-              </button>
-            </div>
-
-            <AnimatePresence initial={false}>
-              {testResult && (
-                <motion.div
-                  key="connect-test-result"
-                  initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                  animate={
-                    reduceMotion
-                      ? { opacity: 1, transition: { duration: 0.1 } }
-                      : { height: 'auto', opacity: 1, transition: { duration: 0.22, ease: EASE_OUT } }
-                  }
-                  exit={
-                    reduceMotion
-                      ? { opacity: 0, transition: { duration: 0.08 } }
-                      : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
-                  }
-                  className="overflow-hidden"
-                >
-                  <div className="space-y-3 rounded-xl border border-border bg-inset p-4 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {testResult.ok ? (
-                      <Badge variant="verified">HTTP {testResult.httpStatus} OK</Badge>
-                    ) : (
-                      <Badge variant="failed">
-                        {testResult.httpStatus ? `HTTP ${testResult.httpStatus}` : 'Network Error'}
-                      </Badge>
-                    )}
-                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {testResult.durationMs}ms
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-muted-foreground">
+                      Your Wireseal Key (RAM-only, never stored)
                     </span>
-                  </div>
+                    <input
+                      type="password"
+                      required
+                      value={userApiKey}
+                      onChange={(e) => setUserApiKey(e.target.value)}
+                      placeholder="wsl_live_..."
+                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                    />
+                  </label>
 
-                  {testResult.verifiedReceipt && (
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1 font-mono text-[11px]',
-                        testResult.verifiedReceipt.webCryptoOk ? 'text-verified' : 'text-failed',
-                      )}
-                    >
-                      {testResult.verifiedReceipt.webCryptoOk ? (
-                        <>
-                          <CheckCircle2 className="size-3.5" />
-                          Ed25519 Verified Locally ({testResult.verifiedReceipt.webCryptoMs}ms)
-                        </>
-                      ) : (
-                        <>
-                          <AlertTriangle className="size-3.5" />
-                          {testResult.verifiedReceipt.reason}
-                        </>
-                      )}
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-muted-foreground">
+                      Optional Stateless X-Provider-Key (skip if saved in /keys)
                     </span>
-                  )}
+                    <input
+                      type="password"
+                      value={statelessProviderKey}
+                      onChange={(e) => setStatelessProviderKey(e.target.value)}
+                      placeholder="sk-or-v1-... / sk_... / nvapi-... (optional)"
+                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                    />
+                  </label>
                 </div>
 
-                {testResult.replyText && (
-                  <div className="rounded-lg border border-border bg-surface-solid p-3 font-mono text-xs text-foreground">
-                    {testResult.replyText}
-                  </div>
-                )}
-
-                {testResult.errorText && (
-                  <div className="rounded-lg border border-failed-border bg-failed-bg p-3 text-xs text-failed">
-                    {testResult.errorText}
-                  </div>
-                )}
-
-                {/* Exposed X-Wireseal-* Receipt Headers */}
-                <div className="divide-y divide-border rounded-lg border border-border bg-surface-solid font-mono text-[11px]">
-                  <HeaderLine
-                    name="X-Wireseal-Receipt-Id"
-                    value={testResult.headers.receiptId ?? '—'}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={testPrompt}
+                    onChange={(e) => setTestPrompt(e.target.value)}
+                    aria-label="Test prompt"
+                    placeholder="Short verification prompt..."
+                    className="h-9 min-w-52 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
                   />
-                  <HeaderLine
-                    name="X-Wireseal-Model-Served"
-                    value={testResult.headers.modelServed ?? '—'}
-                  />
-                  <HeaderLine
-                    name="X-Wireseal-Upstream-Provider"
-                    value={testResult.headers.upstreamProvider ?? '—'}
-                  />
-                  <HeaderLine
-                    name="X-Wireseal-Quota-Source"
-                    value={testResult.headers.quotaSource ?? '—'}
-                  />
-                  <HeaderLine
-                    name="X-Wireseal-Signature"
-                    value={
-                      testResult.headers.signature
-                        ? truncateMiddle(testResult.headers.signature, 16, 10)
-                        : '—'
-                    }
-                  />
-                </div>
-
-                {testResult.verifiedReceipt?.receipt && (
                   <button
-                    type="button"
-                    onClick={() =>
-                      openProofForModel(
-                        testResult.verifiedReceipt!.receipt.modelServed,
-                        testResult.verifiedReceipt!.receipt,
-                      )
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+                    type="submit"
+                    disabled={testingCall || !userApiKey.trim()}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
                   >
-                    <ShieldCheck className="size-3.5" />
-                    Inspect Signed Receipt in Proof Drawer
+                    {testingCall ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Play className="size-3.5" />
+                    )}
+                    {testingCall ? 'Calling Gateway...' : 'Run Direct Call'}
                   </button>
-                )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </form>
+                </div>
+
+                <AnimatePresence initial={false}>
+                  {testResult && (
+                    <motion.div
+                      key="connect-test-result"
+                      initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                      animate={
+                        reduceMotion
+                          ? { opacity: 1, transition: { duration: 0.1 } }
+                          : {
+                              height: 'auto',
+                              opacity: 1,
+                              transition: { duration: 0.22, ease: EASE_OUT },
+                            }
+                      }
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.08 } }
+                          : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                      }
+                      className="overflow-hidden"
+                    >
+                      <div className="space-y-3 rounded-xl border border-border bg-inset p-4 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            {testResult.ok ? (
+                              <Badge variant="verified">HTTP {testResult.httpStatus} OK</Badge>
+                            ) : (
+                              <Badge variant="failed">
+                                {testResult.httpStatus
+                                  ? `HTTP ${testResult.httpStatus}`
+                                  : 'Network Error'}
+                              </Badge>
+                            )}
+                            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                              {testResult.durationMs}ms
+                            </span>
+                          </div>
+
+                          {testResult.verifiedReceipt && (
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 font-mono text-[11px]',
+                                testResult.verifiedReceipt.webCryptoOk
+                                  ? 'text-verified'
+                                  : 'text-failed',
+                              )}
+                            >
+                              {testResult.verifiedReceipt.webCryptoOk ? (
+                                <>
+                                  <CheckCircle2 className="size-3.5" />
+                                  Ed25519 Verified Locally ({testResult.verifiedReceipt.webCryptoMs}
+                                  ms)
+                                </>
+                              ) : (
+                                <>
+                                  <AlertTriangle className="size-3.5" />
+                                  {testResult.verifiedReceipt.reason}
+                                </>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        {testResult.replyText && (
+                          <div className="rounded-lg border border-border bg-surface-solid p-3 font-mono text-xs text-foreground">
+                            {testResult.replyText}
+                          </div>
+                        )}
+
+                        {testResult.errorText && (
+                          <div className="rounded-lg border border-failed-border bg-failed-bg p-3 text-xs text-failed">
+                            {testResult.errorText}
+                          </div>
+                        )}
+
+                        <div className="divide-y divide-border rounded-lg border border-border bg-surface-solid font-mono text-[11px]">
+                          <HeaderLine
+                            name="X-Wireseal-Receipt-Id"
+                            value={testResult.headers.receiptId ?? '—'}
+                          />
+                          <HeaderLine
+                            name="X-Wireseal-Model-Served"
+                            value={testResult.headers.modelServed ?? '—'}
+                          />
+                          <HeaderLine
+                            name="X-Wireseal-Upstream-Provider"
+                            value={testResult.headers.upstreamProvider ?? '—'}
+                          />
+                          <HeaderLine
+                            name="X-Wireseal-Quota-Source"
+                            value={testResult.headers.quotaSource ?? '—'}
+                          />
+                          <HeaderLine
+                            name="X-Wireseal-Signature"
+                            value={
+                              testResult.headers.signature
+                                ? truncateMiddle(testResult.headers.signature, 16, 10)
+                                : '—'
+                            }
+                          />
+                        </div>
+
+                        {testResult.verifiedReceipt?.receipt && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openProofForModel(
+                                testResult.verifiedReceipt!.receipt.modelServed,
+                                testResult.verifiedReceipt!.receipt,
+                              )
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+                          >
+                            <ShieldCheck className="size-3.5" />
+                            Inspect Signed Receipt in Proof Drawer
+                          </button>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </form>
             </motion.div>
           )}
         </AnimatePresence>

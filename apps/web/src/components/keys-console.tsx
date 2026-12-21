@@ -5,20 +5,26 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
+  Clock,
+  DollarSign,
   ExternalLink,
   FlaskConical,
   Github,
   KeyRound,
+  Layers,
   Loader2,
   Lock,
   LogOut,
   Mail,
   Plus,
   Radio,
+  RefreshCw,
+  Shield,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -32,6 +38,7 @@ import {
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
+import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
@@ -39,6 +46,7 @@ import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import {
   cn,
   formatProviderName,
+  formatProviderShort,
   formatRelativeTime,
   getPublicApiBaseUrl,
 } from '@/lib/utils';
@@ -51,21 +59,37 @@ interface ApiKeyItem {
   readonly createdAt: string;
   readonly lastRequest: string | null;
   readonly requestCount: number;
+  readonly zdrOnly: boolean;
 }
 
 interface StoredCredentialItem {
   readonly id: string;
   readonly provider: string;
+  readonly keyLabel: string;
   readonly credentialType: 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
   readonly keyHint: string;
   readonly complianceGate: string | null;
   readonly complianceAttestedAt: string | null;
+  readonly expiresAt: string | null;
   readonly updatedAt: string;
 }
 
 interface ProviderTestFeedback {
   readonly status: 'testing' | 'valid' | 'warning' | 'error';
   readonly message: string;
+}
+
+interface GatewayPingState {
+  readonly connected: boolean;
+  readonly latencyMs?: number;
+  readonly upstreamProvider?: string | null;
+  readonly modelServed?: string | null;
+  readonly toolCallSafety?: string | null;
+  readonly zdrEnforced?: boolean;
+  readonly receiptId?: string | null;
+  readonly verifyUrl?: string;
+  readonly receipt?: WiresealReceipt;
+  readonly error?: string;
 }
 
 export interface KeysConsoleProps {
@@ -76,24 +100,21 @@ export interface KeysConsoleProps {
   readonly initialDemoSignedIn?: boolean;
 }
 
-const CORE_PROVIDER_IDS: readonly UpstreamProviderId[] = [
-  'openrouter',
-  'pollinations-byop',
+// Deduplicated Provider Layout:
+// - Section 3: 1-Click OAuth Providers (2): OpenRouter Free + Pollinations BYOP
+// - Section 4: Zero-Card Free BYOK Providers (5): Core (3) + Specialist (2)
+const OAUTH_PROVIDER_IDS: readonly UpstreamProviderId[] = ['openrouter', 'pollinations-byop'];
+const CORE_BYOK_PROVIDER_IDS: readonly UpstreamProviderId[] = [
   'google-ai-studio',
   'nvidia-nim',
   'groq',
 ];
+const SPECIALIST_BYOK_PROVIDER_IDS: readonly UpstreamProviderId[] = ['kilo-gateway', 'sambanova'];
 
-const SPECIALIST_PROVIDER_IDS: readonly UpstreamProviderId[] = [
-  'kilo-gateway',
-  'sambanova',
-];
-
-const CORE_PROVIDERS: readonly ProviderMetadata[] = CORE_PROVIDER_IDS.map(
+const CORE_BYOK_PROVIDERS: readonly ProviderMetadata[] = CORE_BYOK_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
-
-const SPECIALIST_PROVIDERS: readonly ProviderMetadata[] = SPECIALIST_PROVIDER_IDS.map(
+const SPECIALIST_BYOK_PROVIDERS: readonly ProviderMetadata[] = SPECIALIST_BYOK_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
 
@@ -130,6 +151,49 @@ const OAUTH_ERROR_LABELS: Record<string, string> = {
     'Pollinations returned a non-secret token (sk_... required; pk_... keys are rejected).',
 };
 
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function formatTimeUntilUtcMidnight(nowMs: number): string {
+  const d = new Date(nowMs);
+  const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  const diffSec = Math.max(0, Math.floor((nextMidnight - nowMs) / 1000));
+  const hours = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  return `${hours}h ${mins}m`;
+}
+
+function formatExpiryCountdown(expiresAtIso: string | null, nowMs: number): {
+  readonly label: string;
+  readonly urgent: boolean;
+  readonly expired: boolean;
+} | null {
+  if (!expiresAtIso) return null;
+  const expMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(expMs)) return null;
+  const diffMs = expMs - nowMs;
+  if (diffMs <= 0) {
+    return { label: 'Expired · Reconnect', urgent: true, expired: true };
+  }
+  const days = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+  const hours = Math.floor((diffMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+  if (days >= 1) {
+    return { label: `Expires in ${days}d`, urgent: days <= 5, expired: false };
+  }
+  return { label: `Expires in ${Math.max(1, hours)}h`, urgent: true, expired: false };
+}
+
+function suggestNextKeyLabel(existing: readonly StoredCredentialItem[]): string {
+  const labels = new Set(existing.map((c) => c.keyLabel));
+  if (!labels.has('primary')) return 'primary';
+  let idx = 2;
+  while (labels.has(`backup-${idx}`)) idx++;
+  return `backup-${idx}`;
+}
+
 export function KeysConsole({
   isDatabaseConfigured,
   isGithubOAuthConfigured,
@@ -138,7 +202,7 @@ export function KeysConsole({
   initialDemoSignedIn = false,
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
-  const { directory, openProofForModel } = useWireseal();
+  const { directory, openProofForModel, lastMintedKey, setLastMintedKey } = useWireseal();
   const { data: session, isPending: sessionPending } = useSession();
   const reduceMotion = useReducedMotion();
 
@@ -151,6 +215,7 @@ export function KeysConsole({
   const [keys, setKeys] = React.useState<ApiKeyItem[]>([]);
   const [loadingKeys, setLoadingKeys] = React.useState(false);
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
+  const [newKeyZdrOnly, setNewKeyZdrOnly] = React.useState(false);
   const [minting, setMinting] = React.useState(false);
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
@@ -158,21 +223,22 @@ export function KeysConsole({
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
   const revealRequestedRef = React.useRef(false);
 
-  // Live first-request ping indicator
-  const [pinging, setPinging] = React.useState(false);
-  const [connectionState, setConnectionState] = React.useState<{
-    connected: boolean;
-    ttftMs?: number;
-    receiptId?: string;
-    receipt?: WiresealReceipt;
-  }>({ connected: false });
+  // Unified Free-Pool Telemetry HUD
+  const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
+  const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
-  // Provider Vault & Stateless Mode
+  // Real Gateway Verification Ping state
+  const [pinging, setPinging] = React.useState(false);
+  const [pingState, setPingState] = React.useState<GatewayPingState>({ connected: false });
+
+  // Provider Vault & Multi-Key Rotation
   const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
   const [coreProvidersOpen, setCoreProvidersOpen] = React.useState(true);
   const [specialistProvidersOpen, setSpecialistProvidersOpen] = React.useState(true);
+  const [oauthBackupOpen, setOauthBackupOpen] = React.useState<Record<string, boolean>>({});
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
   const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
+  const [providerLabels, setProviderLabels] = React.useState<Record<string, string>>({});
   const [providerAttested, setProviderAttested] = React.useState<Record<string, boolean>>({});
   const [providerSaving, setProviderSaving] = React.useState<Record<string, boolean>>({});
   const [providerFeedback, setProviderFeedback] = React.useState<
@@ -194,7 +260,12 @@ export function KeysConsole({
       ? `/connect?model=${encodeURIComponent(autoMintedModel || modelParam || '')}`
       : '/connect';
 
-  // Model counts per provider dynamically calculated from all 26 verified models
+  // Refresh clock once a minute for reset/expiry countdowns
+  React.useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
   const modelCountsByProvider = React.useMemo(() => {
     const counts = new Map<UpstreamProviderId, number>();
     for (const p of PROVIDER_LIST) {
@@ -207,6 +278,26 @@ export function KeysConsole({
     return counts;
   }, [directory.models]);
 
+  const credsByProvider = React.useMemo(() => {
+    const map = new Map<string, StoredCredentialItem[]>();
+    for (const cred of credentials) {
+      const list = map.get(cred.provider) ?? [];
+      list.push(cred);
+      map.set(cred.provider, list);
+    }
+    return map;
+  }, [credentials]);
+
+  const activeConnectedProviderCount = React.useMemo(() => {
+    let count = 0;
+    for (const provider of PROVIDER_LIST) {
+      const list = credsByProvider.get(provider.id) ?? [];
+      const hasValid = list.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
+      if (hasValid) count++;
+    }
+    return count;
+  }, [credsByProvider, nowMs]);
+
   const authHeaders = React.useCallback((): HeadersInit => {
     return demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : {};
   }, [demoSignedIn, session?.user]);
@@ -215,20 +306,25 @@ export function KeysConsole({
     if (!isAuthenticated) return;
     setLoadingKeys(true);
     try {
-      const [keysRes, credsRes] = await Promise.all([
+      const [keysRes, credsRes, telemetryRes] = await Promise.all([
         fetch('/api/keys', { headers: authHeaders() }),
         fetch('/api/credentials', { headers: authHeaders() }),
+        fetch('/api/keys/telemetry', { headers: authHeaders() }).catch(() => null),
       ]);
       if (keysRes.ok) {
         const data = (await keysRes.json()) as { keys: ApiKeyItem[] };
         setKeys(data.keys);
         if (data.keys.some((k) => k.requestCount > 0)) {
-          setConnectionState((prev) => ({ ...prev, connected: true }));
+          setPingState((prev) => (prev.error ? prev : { ...prev, connected: true }));
         }
       }
       if (credsRes.ok) {
         const data = (await credsRes.json()) as { credentials: StoredCredentialItem[] };
         setCredentials(data.credentials);
+      }
+      if (telemetryRes?.ok) {
+        const data = (await telemetryRes.json()) as AccountTelemetryPayload;
+        setTelemetry(data);
       }
     } finally {
       setLoadingKeys(false);
@@ -239,7 +335,6 @@ export function KeysConsole({
     void loadConsoleData();
   }, [loadConsoleData]);
 
-  // Auto-enter local preview session if returning from localhost OAuth callback in dev mode
   React.useEffect(() => {
     if (localDemoAllowed && !session?.user && connectedParam) {
       setDemoSignedIn(true);
@@ -263,6 +358,7 @@ export function KeysConsole({
         };
         if (data.key) {
           setRevealedKey(data.key);
+          setLastMintedKey(data.key);
           setAutoMintedBanner(true);
           if (data.model) {
             setAutoMintedModel(data.model);
@@ -273,7 +369,7 @@ export function KeysConsole({
       .catch(() => {
         // Ignore silent reveal errors
       });
-  }, [authHeaders, autoKeyParam, isAuthenticated, loadConsoleData]);
+  }, [authHeaders, autoKeyParam, isAuthenticated, loadConsoleData, setLastMintedKey]);
 
   async function handleGithubSignIn() {
     setAuthError(null);
@@ -334,6 +430,7 @@ export function KeysConsole({
         body: JSON.stringify({
           action: 'create',
           name: newKeyName.trim() || 'Wireseal Key',
+          zdrOnly: newKeyZdrOnly,
         }),
       });
       if (res.ok) {
@@ -342,11 +439,13 @@ export function KeysConsole({
           name: string;
           start: string;
           prefix: string;
+          zdrOnly: boolean;
           plaintextKey: string;
           createdAt: string;
         };
         setAutoMintedBanner(false);
         setRevealedKey(created.plaintextKey);
+        setLastMintedKey(created.plaintextKey);
         setKeys((prev) => [
           {
             id: created.id,
@@ -356,6 +455,7 @@ export function KeysConsole({
             createdAt: created.createdAt,
             lastRequest: null,
             requestCount: 0,
+            zdrOnly: Boolean(created.zdrOnly),
           },
           ...prev,
         ]);
@@ -383,27 +483,43 @@ export function KeysConsole({
 
   async function handleTestPing() {
     setPinging(true);
+    setPingState((prev) => ({ ...prev, error: undefined }));
     try {
+      const inMemoryKey = revealedKey ?? lastMintedKey ?? undefined;
       const res = await fetch('/api/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ action: 'ping', keyId: keys[0]?.id }),
+        body: JSON.stringify({
+          action: 'ping',
+          keyId: keys[0]?.id,
+          ...(inMemoryKey ? { apiKey: inMemoryKey } : {}),
+        }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          connected: boolean;
-          ttftMs: number;
-          receiptId: string;
-          receipt: WiresealReceipt;
-        };
-        setConnectionState({
-          connected: true,
-          ttftMs: data.ttftMs,
-          receiptId: data.receiptId,
-          receipt: data.receipt,
+      const data = (await res.json()) as GatewayPingState;
+      if (!res.ok || !data.connected) {
+        setPingState({
+          connected: false,
+          error: data.error ?? `Live Gateway test ping failed (HTTP ${res.status}).`,
         });
-        await loadConsoleData();
+        return;
       }
+      setPingState({
+        connected: true,
+        latencyMs: data.latencyMs,
+        upstreamProvider: data.upstreamProvider,
+        modelServed: data.modelServed,
+        toolCallSafety: data.toolCallSafety,
+        zdrEnforced: data.zdrEnforced,
+        receiptId: data.receiptId,
+        verifyUrl: data.verifyUrl,
+        receipt: data.receipt,
+      });
+      await loadConsoleData();
+    } catch {
+      setPingState({
+        connected: false,
+        error: 'Network error while executing live Gateway test ping.',
+      });
     } finally {
       setPinging(false);
     }
@@ -462,6 +578,10 @@ export function KeysConsole({
     const rawKey = (providerInputs[provider] ?? '').trim();
     if (!rawKey) return;
 
+    const existingList = credsByProvider.get(provider) ?? [];
+    const effectiveLabel =
+      (providerLabels[provider] ?? '').trim() || suggestNextKeyLabel(existingList);
+
     setProviderSaving((prev) => ({ ...prev, [provider]: true }));
     try {
       const res = await fetch('/api/credentials', {
@@ -469,6 +589,7 @@ export function KeysConsole({
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           provider,
+          keyLabel: effectiveLabel,
           credentialType: 'byok',
           apiKey: rawKey,
           complianceAttested: Boolean(providerAttested[provider]),
@@ -487,12 +608,13 @@ export function KeysConsole({
       }
 
       setProviderInputs((prev) => ({ ...prev, [provider]: '' }));
+      setProviderLabels((prev) => ({ ...prev, [provider]: '' }));
       setProviderAttested((prev) => ({ ...prev, [provider]: false }));
       setProviderFeedback((prev) => ({
         ...prev,
         [provider]: {
           status: 'valid',
-          message: `Encrypted with AES-256-GCM and stored in your vault.`,
+          message: `Saved slot "${effectiveLabel}" encrypted with AES-256-GCM (round-robin 429 rotation enabled).`,
         },
       }));
       await loadConsoleData();
@@ -506,11 +628,11 @@ export function KeysConsole({
     }
   }
 
-  async function handleRemoveCredential(provider: string) {
+  async function handleRemoveCredential(provider: string, keyLabel?: string) {
     await fetch('/api/credentials', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ provider }),
+      body: JSON.stringify({ provider, ...(keyLabel ? { keyLabel } : {}) }),
     });
     setProviderFeedback((prev) => {
       const next = { ...prev };
@@ -520,13 +642,15 @@ export function KeysConsole({
     await loadConsoleData();
   }
 
-  const credByProvider = React.useMemo(
-    () => new Map(credentials.map((c) => [c.provider, c])),
-    [credentials],
-  );
+  const openrouterCreds = credsByProvider.get('openrouter') ?? [];
+  const pollinationsCreds = credsByProvider.get('pollinations-byop') ?? [];
+  const pollinationsPrimaryExpiry = React.useMemo(() => {
+    const withExpiry = pollinationsCreds.find((c) => Boolean(c.expiresAt));
+    return formatExpiryCountdown(withExpiry?.expiresAt ?? null, nowMs);
+  }, [pollinationsCreds, nowMs]);
 
-  const hasOpenRouterConnected = credByProvider.has('openrouter');
-  const hasPollinationsConnected = credByProvider.has('pollinations-byop');
+  const totalTokensToday =
+    (telemetry?.promptTokensToday ?? 0) + (telemetry?.completionTokensToday ?? 0);
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
@@ -537,7 +661,7 @@ export function KeysConsole({
             API Keys &amp; Provider Hub
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            One key routes across all {directory.models.length} verified free models ·{' '}
+            One key routes across all {directory.models.length} curated free models ·{' '}
             {PROVIDER_LIST.length} zero-card providers · 0% operator spend.
           </p>
         </div>
@@ -561,6 +685,7 @@ export function KeysConsole({
                   }
                   setDemoSignedIn(false);
                   setRevealedKey(null);
+                  setLastMintedKey(null);
                   setAutoMintedBanner(false);
                 }}
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
@@ -604,7 +729,7 @@ export function KeysConsole({
         </div>
       )}
 
-      {/* Sign-In Gate: 1-Click OAuth IS Login First, Email/GitHub Below */}
+      {/* Sign-In Gate */}
       {!sessionPending && !isAuthenticated && (
         <section className="mx-auto max-w-lg space-y-5 rounded-2xl border border-border bg-surface p-6 backdrop-blur-xl">
           <div className="flex items-start justify-between gap-2">
@@ -629,7 +754,7 @@ export function KeysConsole({
                   <span>Continue Free with Pollinations</span>
                 </div>
                 <p className="mt-0.5 truncate text-[11px] opacity-80">
-                  GPT-6.2, Grok 4.7, DeepSeek, Kimi
+                  GPT-6.2, Grok 4.7, DeepSeek, Kimi · 30-day PKCE token
                 </p>
               </div>
               <ArrowRight className="size-4 shrink-0" />
@@ -645,7 +770,7 @@ export function KeysConsole({
                   <span>Continue Free with OpenRouter</span>
                 </div>
                 <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                  GLM-5.3, Nemotron 550B, Gemma 4
+                  GLM-5.3, Nemotron 550B, Gemma 4 · Resets 00:00 UTC
                 </p>
               </div>
               <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
@@ -742,6 +867,56 @@ export function KeysConsole({
       {/* Authenticated Console */}
       {isAuthenticated && (
         <div className="space-y-6">
+          {/* Unified Free-Pool Quota & $ Saved Cockpit HUD */}
+          <section
+            aria-label="Unified Free-Pool Quota and Savings HUD"
+            className="grid grid-cols-2 gap-2.5 sm:grid-cols-5"
+          >
+            <HudTile
+              icon={Layers}
+              label="Free Pool"
+              value={`${activeConnectedProviderCount}/${PROVIDER_LIST.length}`}
+              sub={`${credentials.length} encrypted key${credentials.length === 1 ? '' : 's'}`}
+              accent={activeConnectedProviderCount > 0 ? 'verified' : undefined}
+            />
+            <HudTile
+              icon={Activity}
+              label="Today (UTC)"
+              value={`${telemetry?.requestsToday ?? 0} req`}
+              sub={`${formatCompactCount(totalTokensToday)} tokens`}
+            />
+            <HudTile
+              icon={RefreshCw}
+              label="429s Dodged"
+              value={String(telemetry?.failoversDodgedToday ?? 0)}
+              sub={
+                telemetry && telemetry.activeCooldowns.length > 0
+                  ? `${telemetry.activeCooldowns.length} key cooling`
+                  : 'OmniRoute ready'
+              }
+              accent={(telemetry?.failoversDodgedToday ?? 0) > 0 ? 'verified' : undefined}
+            />
+            <HudTile
+              icon={DollarSign}
+              label="Est. $ Saved"
+              value={`$${(telemetry?.estimatedUsdSavedToday ?? 0).toFixed(2)}`}
+              sub="vs paid list price"
+              accent={(telemetry?.estimatedUsdSavedToday ?? 0) > 0 ? 'verified' : undefined}
+            />
+            <HudTile
+              icon={Clock}
+              label="Next Reset / Expiry"
+              value={formatTimeUntilUtcMidnight(nowMs)}
+              sub={
+                pollinationsPrimaryExpiry
+                  ? `Pollinations: ${pollinationsPrimaryExpiry.label}`
+                  : '00:00 UTC · Midnight PT'
+              }
+              accent={pollinationsPrimaryExpiry?.urgent ? 'degraded' : undefined}
+              className="col-span-2 sm:col-span-1"
+            />
+          </section>
+
           {/* Brand-New Auto-Minted Live API Key Banner (Single-Use Reveal) */}
           <AnimatePresence initial={false}>
             {autoMintedBanner && revealedKey && (
@@ -825,7 +1000,8 @@ export function KeysConsole({
               </motion.div>
             )}
           </AnimatePresence>
-          {/* 1. Mint & Gateway Status */}
+
+          {/* 1. Mint Key (with Per-Key ZDR-Only Toggle) & Real Live Gateway Test Ping */}
           <div className="grid gap-4 lg:grid-cols-5">
             <form
               onSubmit={handleMintKey}
@@ -836,22 +1012,43 @@ export function KeysConsole({
                 <span className="font-mono text-[11px] text-verified">ACTIVE · $0</span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={newKeyName}
-                  onChange={(e) => setNewKeyName(e.target.value)}
-                  placeholder="Key label (Cursor, Claude Code)"
-                  className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={minting}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
-                >
-                  {minting ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-                  New Free Key
-                </button>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={newKeyName}
+                    onChange={(e) => setNewKeyName(e.target.value)}
+                    placeholder="Key label (Cursor, Claude Code)"
+                    className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={minting}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                  >
+                    {minting ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="size-3.5" />
+                    )}
+                    New Free Key
+                  </button>
+                </div>
+
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 py-2 text-[11px]">
+                  <span className="flex items-center gap-2 text-foreground">
+                    <Shield className="size-3.5 shrink-0 text-verified" />
+                    <span>
+                      Enforce <strong>ZDR-Only</strong> (block training-logging routes on this key)
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={newKeyZdrOnly}
+                    onChange={(e) => setNewKeyZdrOnly(e.target.checked)}
+                    className="size-3.5 accent-emerald-500"
+                  />
+                </label>
               </div>
 
               <AnimatePresence initial={false}>
@@ -892,7 +1089,7 @@ export function KeysConsole({
                       className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3"
                     >
                       <div className="flex items-center justify-between text-[11px] font-medium text-verified">
-                        <span>Copy once · stored as SHA-256 hash only</span>
+                        <span>Copy once · auto-filled in /connect (RAM only)</span>
                         <button
                           type="button"
                           onClick={() => setRevealedKey(null)}
@@ -927,49 +1124,96 @@ export function KeysConsole({
               </div>
             </form>
 
-            {/* Live Connection Verifier */}
+            {/* Real Live Gateway Test Ping Card */}
             <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">Gateway Status</h2>
+                <h2 className="text-xs font-semibold text-foreground">Live Gateway Test</h2>
                 <Radio
                   className={cn(
                     'size-3.5',
-                    connectionState.connected ? 'text-verified' : 'text-muted-foreground',
+                    pingState.connected ? 'text-verified' : 'text-muted-foreground',
                   )}
                 />
               </div>
 
-              {connectionState.connected ? (
+              {pingState.error ? (
+                <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
+                  {pingState.error}
+                </div>
+              ) : pingState.connected ? (
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-xs font-medium text-verified">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-verified">
                     <span className="size-1.5 rounded-full bg-verified" />
-                    Connected
-                    {connectionState.ttftMs && (
+                    <span>Live Verified</span>
+                    {pingState.latencyMs !== undefined && (
                       <span className="font-mono text-[11px] tabular-nums">
-                        {connectionState.ttftMs}ms TTFT
+                        {pingState.latencyMs}ms
                       </span>
                     )}
                   </div>
-                  {connectionState.receiptId && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openProofForModel(
-                          connectionState.receipt?.modelServed ?? 'z-ai/glm-5.3:free',
-                          connectionState.receipt,
-                        )
-                      }
-                      className="inline-flex cursor-pointer items-center gap-1.5 text-start font-mono text-[11px] text-muted-foreground hover:text-foreground"
-                    >
-                      <ShieldCheck className="size-3.5 text-verified" />
-                      Inspect {connectionState.receiptId}
-                    </button>
+                  {(pingState.modelServed || pingState.upstreamProvider) && (
+                    <div className="truncate font-mono text-[10.5px] text-secondary-foreground">
+                      {pingState.modelServed ?? 'wireseal/auto'} ·{' '}
+                      {pingState.upstreamProvider
+                        ? formatProviderShort(pingState.upstreamProvider)
+                        : 'gateway'}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {pingState.toolCallSafety && (
+                      <Badge variant="verified" className="font-mono text-[9.5px]">
+                        Tools: {pingState.toolCallSafety}
+                      </Badge>
+                    )}
+                    {pingState.zdrEnforced && (
+                      <Badge variant="verified" className="font-mono text-[9.5px]">
+                        ZDR
+                      </Badge>
+                    )}
+                  </div>
+                  {pingState.receiptId && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <Link
+                        href={
+                          pingState.verifyUrl ??
+                          `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
+                        }
+                        className="inline-flex items-center gap-1 font-mono text-[10.5px] text-verified hover:underline underline-offset-4"
+                      >
+                        <ShieldCheck className="size-3" />
+                        Verify {pingState.receiptId.slice(0, 16)}…
+                      </Link>
+                      {pingState.receipt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openProofForModel(
+                              pingState.receipt!.modelServed,
+                              pingState.receipt,
+                            )
+                          }
+                          className="cursor-pointer text-[10.5px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        >
+                          Drawer
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="size-1.5 rounded-full border border-muted-foreground" />
-                  Ready for first request
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2">
+                    <span className="size-1.5 rounded-full border border-muted-foreground" />
+                    <span>
+                      {activeConnectedProviderCount > 0
+                        ? `Ready · ${activeConnectedProviderCount} provider${activeConnectedProviderCount === 1 ? '' : 's'} connected`
+                        : 'Connect ≥1 free provider below first'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-80">
+                    Calls real <code className="text-foreground">/v1/chat/completions</code>{' '}
+                    (<code className="text-foreground">max_tokens: 8</code>) with signed receipt.
+                  </p>
                 </div>
               )}
 
@@ -984,7 +1228,7 @@ export function KeysConsole({
                 ) : (
                   <CheckCircle2 className="size-3.5" />
                 )}
-                {pinging ? 'Sending test ping...' : 'Send Verified Test Ping'}
+                {pinging ? 'Calling Gateway live...' : 'Send Verified Test Ping'}
               </button>
             </div>
           </div>
@@ -1001,10 +1245,10 @@ export function KeysConsole({
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-start text-xs">
+              <table className="w-full min-w-[540px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-5 py-2.5 text-start font-medium">Label</th>
+                    <th className="px-5 py-2.5 text-start font-medium">Label &amp; Policy</th>
                     <th className="px-3 py-2.5 text-start font-medium">Prefix</th>
                     <th className="px-3 py-2.5 text-end font-medium">Requests</th>
                     <th className="px-3 py-2.5 text-end font-medium">Last Used</th>
@@ -1027,7 +1271,16 @@ export function KeysConsole({
                   ) : (
                     keys.map((key) => (
                       <tr key={key.id} className="hover:bg-surface-hover">
-                        <td className="px-5 py-3 font-medium text-foreground">{key.name}</td>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-foreground">{key.name}</span>
+                            {key.zdrOnly && (
+                              <Badge variant="verified" className="font-mono text-[9.5px]">
+                                ZDR-Only
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-3 py-3 font-mono text-[11px] text-secondary-foreground">
                           <span dir="ltr">{key.start}••••••••</span>
                         </td>
@@ -1058,120 +1311,261 @@ export function KeysConsole({
             </div>
           </section>
 
-          {/* 3. 1-Click Server-Side OAuth 2.1 PKCE (OpenRouter + Pollinations BYOP) */}
+          {/* 3. 1-Click OAuth Providers (Deduplicated — 2 Providers, Multi-Key Rotation Ready) */}
           <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-xs font-semibold text-foreground">
-                  1-Click OAuth 2.1 PKCE (Zero Card · Server-Side Encrypted State)
+                  1-Click OAuth 2.1 PKCE Providers ({OAUTH_PROVIDER_IDS.length})
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Connect in one click to unlock 20+ flagship free models on your personal quota
-                  with zero browser token exposure.
+                  Connect in one click with zero card — or add labeled backup keys (e.g.{' '}
+                  <code className="text-foreground">backup-2</code>) for automatic round-robin{' '}
+                  <code className="text-foreground">429</code> rotation.
                 </p>
               </div>
               <Badge variant="verified">HttpOnly AES-GCM PKCE</Badge>
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">
-              {/* OpenRouter Free OAuth Card */}
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-inset p-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-foreground">
-                      OpenRouter Free
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="neutral" className="font-mono">
-                        {modelCountsByProvider.get('openrouter') ?? 8} models
-                      </Badge>
-                      <Badge variant="verified">
-                        {hasOpenRouterConnected ? 'Connected ✓' : 'Zero Card'}
-                      </Badge>
+              {OAUTH_PROVIDER_IDS.map((providerId) => {
+                const meta = PROVIDER_METADATA[providerId];
+                const storedList = providerId === 'openrouter' ? openrouterCreds : pollinationsCreds;
+                const isConnected = storedList.length > 0;
+                const oauthStartHref =
+                  providerId === 'openrouter'
+                    ? '/api/oauth/openrouter/start'
+                    : '/api/oauth/pollinations/start';
+                const backupOpen = Boolean(oauthBackupOpen[providerId]);
+                const feedback = providerFeedback[providerId];
+                const testing = feedback?.status === 'testing';
+                const saving = Boolean(providerSaving[providerId]);
+                const inputVal = providerInputs[providerId] ?? '';
+                const labelVal = providerLabels[providerId] ?? '';
+                const suggestedLabel = suggestNextKeyLabel(storedList);
+
+                return (
+                  <div
+                    key={providerId}
+                    className={cn(
+                      'flex flex-col justify-between gap-3 rounded-xl border bg-inset p-4',
+                      focusedProviderParam === providerId ? 'border-verified-border' : 'border-border',
+                    )}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-semibold text-foreground">
+                              {meta.name}
+                            </span>
+                            <Badge variant="neutral" className="font-mono text-[10px]">
+                              {modelCountsByProvider.get(providerId) ?? 0} models
+                            </Badge>
+                            <Badge variant="verified" className="text-[10px]">
+                              ZDR
+                            </Badge>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                            {meta.freeLimits}
+                          </p>
+                        </div>
+                        <Badge variant="outline" className="shrink-0 font-mono text-[9.5px]">
+                          {meta.resetSchedule}
+                        </Badge>
+                      </div>
+
+                      {/* Stored Labeled Keys + Expiry Countdown */}
+                      {storedList.length > 0 && (
+                        <div className="space-y-1.5">
+                          {storedList.map((cred) => {
+                            const expiry = formatExpiryCountdown(cred.expiresAt, nowMs);
+                            return (
+                              <div
+                                key={cred.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                  <span className="rounded bg-surface-solid/80 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-foreground">
+                                    {cred.keyLabel}
+                                  </span>
+                                  <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
+                                    {cred.keyHint}
+                                  </code>
+                                  {expiry && (
+                                    <span
+                                      className={cn(
+                                        'font-mono text-[9.5px]',
+                                        expiry.expired
+                                          ? 'text-failed'
+                                          : expiry.urgent
+                                            ? 'text-degraded'
+                                            : 'text-verified',
+                                      )}
+                                    >
+                                      · {expiry.label}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRemoveCredential(providerId, cred.keyLabel)}
+                                  className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Optional Expandable Backup Key Form for Multi-Key Rotation */}
+                      <AnimatePresence initial={false}>
+                        {backupOpen && (
+                          <motion.div
+                            key={`${providerId}-backup`}
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.1 } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.2, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.08 } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.15, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <div className="space-y-2 rounded-lg border border-border bg-surface p-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={labelVal}
+                                  onChange={(e) =>
+                                    setProviderLabels((prev) => ({
+                                      ...prev,
+                                      [providerId]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={`Slot: ${suggestedLabel}`}
+                                  aria-label={`${meta.name} key label`}
+                                  className="h-8 w-28 rounded-lg border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                                />
+                                <input
+                                  type="password"
+                                  value={inputVal}
+                                  onChange={(e) =>
+                                    setProviderInputs((prev) => ({
+                                      ...prev,
+                                      [providerId]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={meta.keyPrefixHint}
+                                  aria-label={`${meta.name} backup API key`}
+                                  className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                                />
+                              </div>
+
+                              {feedback && (
+                                <div
+                                  className={cn(
+                                    'rounded-md border px-2 py-1 text-[10.5px]',
+                                    feedback.status === 'valid'
+                                      ? 'border-verified-border bg-verified-bg text-verified'
+                                      : feedback.status === 'warning'
+                                        ? 'border-degraded-border bg-degraded-bg text-degraded'
+                                        : feedback.status === 'error'
+                                          ? 'border-failed-border bg-failed-bg text-failed'
+                                          : 'border-border bg-inset text-muted-foreground',
+                                  )}
+                                >
+                                  {feedback.message}
+                                </div>
+                              )}
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleTestProviderKey(providerId)}
+                                  disabled={!inputVal.trim() || testing || saving}
+                                  className="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-border-strong bg-inset text-[10.5px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-45"
+                                >
+                                  {testing ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <FlaskConical className="size-3" />
+                                  )}
+                                  Test
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveProviderKey(providerId)}
+                                  disabled={!inputVal.trim() || testing || saving}
+                                  className="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md bg-primary text-[10.5px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45"
+                                >
+                                  {saving ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <Lock className="size-3" />
+                                  )}
+                                  Save Slot
+                                </button>
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={oauthStartHref}
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                      >
+                        {isConnected ? `Reconnect ${meta.shortName}` : `Connect ${meta.name}`}
+                        <ExternalLink className="size-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOauthBackupOpen((prev) => ({
+                            ...prev,
+                            [providerId]: !prev[providerId],
+                          }))
+                        }
+                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                      >
+                        <Plus className="size-3" />
+                        {backupOpen ? 'Close' : 'Add Key'}
+                      </button>
                     </div>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Unlocks GLM-5.3, Nemotron 3 Ultra (550B), Gemma 4, INTELLECT-4 &amp; Omni
-                    models · 20 RPM / 50–1,000 RPD · ZDR.
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <a
-                    href="/api/oauth/openrouter/start"
-                    className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                  >
-                    {hasOpenRouterConnected ? 'Reconnect OpenRouter' : 'Connect OpenRouter Free'}
-                    <ExternalLink className="size-3.5" />
-                  </a>
-                  {hasOpenRouterConnected && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveCredential('openrouter')}
-                      className="inline-flex h-9 cursor-pointer items-center rounded-xl border border-border px-3 text-[11px] text-muted-foreground hover:border-failed-border hover:text-failed"
-                    >
-                      Disconnect
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Pollinations BYOP OAuth Card */}
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-inset p-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-foreground">
-                      Pollinations BYOP
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="neutral" className="font-mono">
-                        {modelCountsByProvider.get('pollinations-byop') ?? 17} models
-                      </Badge>
-                      <Badge variant="verified">
-                        {hasPollinationsConnected ? 'Connected ✓' : 'Zero Card'}
-                      </Badge>
-                    </div>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Unlocks GPT-6.2 Astra/Sol/Terra/Luna, Grok 4.7, Mistral Large 4, Muse Spark
-                    Open, DeepSeek V4.1 Flash &amp; Kimi K3.1 Pro via starter/Quest Pollen · ZDR.
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <a
-                    href="/api/oauth/pollinations/start"
-                    className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                  >
-                    {hasPollinationsConnected
-                      ? 'Reconnect Pollinations'
-                      : 'Connect Pollinations BYOP'}
-                    <ExternalLink className="size-3.5" />
-                  </a>
-                  {hasPollinationsConnected && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveCredential('pollinations-byop')}
-                      className="inline-flex h-9 cursor-pointer items-center rounded-xl border border-border px-3 text-[11px] text-muted-foreground hover:border-failed-border hover:text-failed"
-                    >
-                      Disconnect
-                    </button>
-                  )}
-                </div>
-              </div>
+                );
+              })}
             </div>
           </section>
 
-          {/* 4. All 8 Zero-Card Free BYOK Provider Cards (5 Core + 3 Specialist) */}
+          {/* 4. Deduplicated Zero-Card Free BYOK Providers (5 Providers: 3 Core + 2 Specialist) */}
           <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xs font-semibold text-foreground">
-                  Zero-Card Free Provider Hub ({PROVIDER_LIST.length} Approved Providers)
+                  Zero-Card Free BYOK Providers ({CORE_BYOK_PROVIDERS.length + SPECIALIST_BYOK_PROVIDERS.length})
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Test live against auth-enforcing upstream endpoints, then save with per-record
-                  AES-256-GCM encryption (96-bit IV + user/provider AAD).
+                  Add a primary key or labeled backup slots (e.g.{' '}
+                  <code className="text-foreground">backup-2</code>) for automatic{' '}
+                  <code className="text-foreground">429</code> rotation · AES-256-GCM encrypted.
                 </p>
               </div>
 
@@ -1251,7 +1645,7 @@ export function KeysConsole({
                     >{`curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\
   -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\
-  -d '{"model":"moonshotai/kimi-k3.1-pro","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
+  -d '{"model":"google/gemini-helium","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
                   </motion.div>
                 ) : (
                   <motion.div
@@ -1286,10 +1680,10 @@ export function KeysConsole({
                         onClick={() => setCoreProvidersOpen((prev) => !prev)}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>Core Providers ({CORE_PROVIDERS.length})</span>
+                        <span>Core Free BYOK Providers ({CORE_BYOK_PROVIDERS.length})</span>
                         <span className="flex items-center gap-2">
                           <span className="hidden font-mono normal-case tracking-normal sm:inline">
-                            OpenRouter · Pollinations · Google AI · NVIDIA NIM · Groq
+                            Google AI Studio · NVIDIA NIM · Groq
                           </span>
                           <ChevronDown
                             aria-hidden="true"
@@ -1328,35 +1722,48 @@ export function KeysConsole({
                             className="overflow-hidden"
                           >
                             <div className="grid gap-3 pt-2.5 md:grid-cols-2">
-                              {CORE_PROVIDERS.map((providerMeta) => (
-                                <ProviderVaultCard
-                                  key={providerMeta.id}
-                                  providerMeta={providerMeta}
-                                  modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
-                                  stored={credByProvider.get(providerMeta.id)}
-                                  highlighted={focusedProviderParam === providerMeta.id}
-                                  inputValue={providerInputs[providerMeta.id] ?? ''}
-                                  attested={Boolean(providerAttested[providerMeta.id])}
-                                  saving={Boolean(providerSaving[providerMeta.id])}
-                                  feedback={providerFeedback[providerMeta.id]}
-                                  reduceMotion={reduceMotion}
-                                  onInputChange={(val) =>
-                                    setProviderInputs((prev) => ({
-                                      ...prev,
-                                      [providerMeta.id]: val,
-                                    }))
-                                  }
-                                  onAttestChange={(checked) =>
-                                    setProviderAttested((prev) => ({
-                                      ...prev,
-                                      [providerMeta.id]: checked,
-                                    }))
-                                  }
-                                  onTest={() => void handleTestProviderKey(providerMeta.id)}
-                                  onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                                  onRemove={() => void handleRemoveCredential(providerMeta.id)}
-                                />
-                              ))}
+                              {CORE_BYOK_PROVIDERS.map((providerMeta) => {
+                                const storedList = credsByProvider.get(providerMeta.id) ?? [];
+                                return (
+                                  <ProviderVaultCard
+                                    key={providerMeta.id}
+                                    providerMeta={providerMeta}
+                                    modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                                    storedList={storedList}
+                                    highlighted={focusedProviderParam === providerMeta.id}
+                                    inputValue={providerInputs[providerMeta.id] ?? ''}
+                                    keyLabelValue={providerLabels[providerMeta.id] ?? ''}
+                                    suggestedLabel={suggestNextKeyLabel(storedList)}
+                                    attested={Boolean(providerAttested[providerMeta.id])}
+                                    saving={Boolean(providerSaving[providerMeta.id])}
+                                    feedback={providerFeedback[providerMeta.id]}
+                                    reduceMotion={reduceMotion}
+                                    onInputChange={(val) =>
+                                      setProviderInputs((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: val,
+                                      }))
+                                    }
+                                    onKeyLabelChange={(val) =>
+                                      setProviderLabels((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: val,
+                                      }))
+                                    }
+                                    onAttestChange={(checked) =>
+                                      setProviderAttested((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: checked,
+                                      }))
+                                    }
+                                    onTest={() => void handleTestProviderKey(providerMeta.id)}
+                                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                    onRemove={(label) =>
+                                      void handleRemoveCredential(providerMeta.id, label)
+                                    }
+                                  />
+                                );
+                              })}
                             </div>
                           </motion.div>
                         )}
@@ -1370,7 +1777,7 @@ export function KeysConsole({
                         onClick={() => setSpecialistProvidersOpen((prev) => !prev)}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>Specialist Providers ({SPECIALIST_PROVIDERS.length})</span>
+                        <span>Specialist Free BYOK Providers ({SPECIALIST_BYOK_PROVIDERS.length})</span>
                         <span className="flex items-center gap-2">
                           <span className="font-mono normal-case tracking-normal">
                             Kilo · SambaNova
@@ -1414,35 +1821,48 @@ export function KeysConsole({
                             className="overflow-hidden"
                           >
                             <div className="grid gap-3 pt-2.5 md:grid-cols-2">
-                              {SPECIALIST_PROVIDERS.map((providerMeta) => (
-                                <ProviderVaultCard
-                                  key={providerMeta.id}
-                                  providerMeta={providerMeta}
-                                  modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
-                                  stored={credByProvider.get(providerMeta.id)}
-                                  highlighted={focusedProviderParam === providerMeta.id}
-                                  inputValue={providerInputs[providerMeta.id] ?? ''}
-                                  attested={Boolean(providerAttested[providerMeta.id])}
-                                  saving={Boolean(providerSaving[providerMeta.id])}
-                                  feedback={providerFeedback[providerMeta.id]}
-                                  reduceMotion={reduceMotion}
-                                  onInputChange={(val) =>
-                                    setProviderInputs((prev) => ({
-                                      ...prev,
-                                      [providerMeta.id]: val,
-                                    }))
-                                  }
-                                  onAttestChange={(checked) =>
-                                    setProviderAttested((prev) => ({
-                                      ...prev,
-                                      [providerMeta.id]: checked,
-                                    }))
-                                  }
-                                  onTest={() => void handleTestProviderKey(providerMeta.id)}
-                                  onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                                  onRemove={() => void handleRemoveCredential(providerMeta.id)}
-                                />
-                              ))}
+                              {SPECIALIST_BYOK_PROVIDERS.map((providerMeta) => {
+                                const storedList = credsByProvider.get(providerMeta.id) ?? [];
+                                return (
+                                  <ProviderVaultCard
+                                    key={providerMeta.id}
+                                    providerMeta={providerMeta}
+                                    modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                                    storedList={storedList}
+                                    highlighted={focusedProviderParam === providerMeta.id}
+                                    inputValue={providerInputs[providerMeta.id] ?? ''}
+                                    keyLabelValue={providerLabels[providerMeta.id] ?? ''}
+                                    suggestedLabel={suggestNextKeyLabel(storedList)}
+                                    attested={Boolean(providerAttested[providerMeta.id])}
+                                    saving={Boolean(providerSaving[providerMeta.id])}
+                                    feedback={providerFeedback[providerMeta.id]}
+                                    reduceMotion={reduceMotion}
+                                    onInputChange={(val) =>
+                                      setProviderInputs((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: val,
+                                      }))
+                                    }
+                                    onKeyLabelChange={(val) =>
+                                      setProviderLabels((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: val,
+                                      }))
+                                    }
+                                    onAttestChange={(checked) =>
+                                      setProviderAttested((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: checked,
+                                      }))
+                                    }
+                                    onTest={() => void handleTestProviderKey(providerMeta.id)}
+                                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                    onRemove={(label) =>
+                                      void handleRemoveCredential(providerMeta.id, label)
+                                    }
+                                  />
+                                );
+                              })}
                             </div>
                           </motion.div>
                         )}
@@ -1467,34 +1887,92 @@ export function KeysConsole({
   );
 }
 
+function HudTile({
+  icon: Icon,
+  label,
+  value,
+  sub,
+  accent,
+  className,
+}: {
+  readonly icon: React.ComponentType<{ className?: string }>;
+  readonly label: string;
+  readonly value: string;
+  readonly sub: string;
+  readonly accent?: 'verified' | 'degraded';
+  readonly className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-col justify-between gap-1 rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl',
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
+        <span className="truncate font-medium">{label}</span>
+        <Icon
+          className={cn(
+            'size-3.5 shrink-0',
+            accent === 'verified'
+              ? 'text-verified'
+              : accent === 'degraded'
+                ? 'text-degraded'
+                : 'text-muted-foreground',
+          )}
+        />
+      </div>
+      <div
+        className={cn(
+          'font-mono text-base font-semibold tracking-tight tabular-nums',
+          accent === 'verified'
+            ? 'text-verified'
+            : accent === 'degraded'
+              ? 'text-degraded'
+              : 'text-foreground',
+        )}
+      >
+        {value}
+      </div>
+      <div className="truncate font-mono text-[10px] text-muted-foreground">{sub}</div>
+    </div>
+  );
+}
+
 interface ProviderVaultCardProps {
   readonly providerMeta: ProviderMetadata;
   readonly modelCount: number;
-  readonly stored: StoredCredentialItem | undefined;
+  readonly storedList: readonly StoredCredentialItem[];
   readonly highlighted: boolean;
   readonly inputValue: string;
+  readonly keyLabelValue: string;
+  readonly suggestedLabel: string;
   readonly attested: boolean;
   readonly saving: boolean;
   readonly feedback: ProviderTestFeedback | undefined;
   readonly reduceMotion: boolean | null;
   readonly onInputChange: (val: string) => void;
+  readonly onKeyLabelChange: (val: string) => void;
   readonly onAttestChange: (checked: boolean) => void;
   readonly onTest: () => void;
   readonly onSave: () => void;
-  readonly onRemove: () => void;
+  readonly onRemove: (keyLabel: string) => void;
 }
 
 function ProviderVaultCard({
   providerMeta,
   modelCount,
-  stored,
+  storedList,
   highlighted,
   inputValue,
+  keyLabelValue,
+  suggestedLabel,
   attested,
   saving,
   feedback,
   reduceMotion,
   onInputChange,
+  onKeyLabelChange,
   onAttestChange,
   onTest,
   onSave,
@@ -1527,6 +2005,9 @@ function ProviderVaultCard({
               >
                 {providerMeta.privacyPolicy === 'zdr' ? 'ZDR' : 'Trains'}
               </Badge>
+              <Badge variant="outline" className="font-mono text-[9.5px]">
+                {providerMeta.resetSchedule}
+              </Badge>
             </div>
             <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
               {providerMeta.freeLimits}
@@ -1543,28 +2024,17 @@ function ProviderVaultCard({
           </a>
         </div>
 
-        {/* Connected Vault Pill */}
-        <AnimatePresence initial={false}>
-          {stored && (
-            <motion.div
-              key={`${providerMeta.id}-stored`}
-              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-              animate={
-                reduceMotion
-                  ? { opacity: 1, transition: { duration: 0.1 } }
-                  : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
-              }
-              exit={
-                reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.08 } }
-                  : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
-              }
-              className="overflow-hidden"
-            >
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]">
+        {/* Connected Vault Multi-Key Pills */}
+        {storedList.length > 0 && (
+          <div className="space-y-1.5">
+            {storedList.map((stored) => (
+              <div
+                key={stored.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]"
+              >
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="font-medium text-verified">
-                    {stored.credentialType === 'byok' ? 'Vault Key' : 'OAuth PKCE'}
+                  <span className="rounded bg-surface-solid/80 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-foreground">
+                    {stored.keyLabel}
                   </span>
                   <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
                     {stored.keyHint}
@@ -1572,27 +2042,40 @@ function ProviderVaultCard({
                 </div>
                 <button
                   type="button"
-                  onClick={onRemove}
+                  onClick={() => onRemove(stored.keyLabel)}
                   className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
                 >
                   Remove
                 </button>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            ))}
+          </div>
+        )}
 
-        {/* Key Input */}
-        <input
-          type="password"
-          value={inputValue}
-          onChange={(e) => onInputChange(e.target.value)}
-          placeholder={
-            stored ? `Replace key (${providerMeta.keyPrefixHint})` : providerMeta.keyPrefixHint
-          }
-          aria-label={`${providerMeta.name} API key`}
-          className="h-9 w-full rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-        />
+        {/* Key Label (Multi-Key Rotation) + Secret Input */}
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={keyLabelValue}
+            onChange={(e) => onKeyLabelChange(e.target.value)}
+            placeholder={suggestedLabel}
+            aria-label={`${providerMeta.name} key slot label`}
+            title="Key slot label for multi-key 429 rotation (e.g. primary, backup-2)"
+            className="h-9 w-24 shrink-0 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+          />
+          <input
+            type="password"
+            value={inputValue}
+            onChange={(e) => onInputChange(e.target.value)}
+            placeholder={
+              storedList.length > 0
+                ? `Add ${suggestedLabel} (${providerMeta.keyPrefixHint})`
+                : providerMeta.keyPrefixHint
+            }
+            aria-label={`${providerMeta.name} API key`}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+          />
+        </div>
 
         {/* Mandatory Compliance Checkbox when Required */}
         {compliance && (
@@ -1674,7 +2157,7 @@ function ProviderVaultCard({
           className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
         >
           {saving ? <Loader2 className="size-3 animate-spin" /> : <Lock className="size-3" />}
-          Save Encrypted
+          Save {keyLabelValue.trim() || suggestedLabel}
         </button>
       </div>
     </div>

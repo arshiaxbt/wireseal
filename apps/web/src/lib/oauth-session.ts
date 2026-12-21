@@ -805,6 +805,7 @@ async function maybeAutoMintFirstApiKey(
     createdAt: now.toISOString(),
     lastRequest: null,
     requestCount: 0,
+    zdrOnly: false,
   };
   demoStore.set(actor.userId, [record]);
 
@@ -818,6 +819,8 @@ export interface CompleteOAuthLoginInput {
   readonly credentialType: StoredCredentialType;
   readonly upstreamSecret: string;
   readonly complianceGate: ComplianceGate | null;
+  readonly keyLabel?: string;
+  readonly expiresAt?: Date | null;
   readonly cookieUserId: string | null;
   readonly currentActor: CredentialActor | null;
   readonly returnModel: string | null;
@@ -922,9 +925,11 @@ export async function completeOAuthLoginAndProvision(
   const saved = await upsertEncryptedCredential({
     actor,
     provider: input.provider,
+    keyLabel: input.keyLabel,
     credentialType: input.credentialType,
     secret: input.upstreamSecret,
     complianceGate: input.complianceGate,
+    expiresAt: input.expiresAt ?? null,
   });
 
   if (!saved.ok) {

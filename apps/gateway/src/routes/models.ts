@@ -8,56 +8,92 @@ import {
   UPSTREAM_PROVIDER_IDS,
   type ModelAccessMode,
   type ModelCategory,
-  type ModelStatusSnapshot,
+  type QuantizationSummary,
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
 import { getEdgeCache, safeWaitUntil, type AppEnv } from '../env.js';
 import {
+  authenticateRequest,
+  hasAuthHeader,
+  resolveAllUserProviderCredentials,
+  type AuthenticatedPrincipal,
+} from '../lib/auth.js';
+import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
-import { loadModelStatusMap } from '../lib/router.js';
+import {
+  loadUnifiedModelStatusMap,
+  type NormalizedModelStatusEntry,
+} from '../lib/router.js';
 
 const MODELS_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=60';
 const CATALOG_CREATED_EPOCH = 1766275200; // 2026-12-21T00:00:00Z
 const VALID_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
-function buildVerificationBlock(model: WiresealModel, snapshot: ModelStatusSnapshot | undefined) {
-  if (!snapshot) {
+function buildVerificationBlock(
+  model: WiresealModel,
+  entry: NormalizedModelStatusEntry | undefined,
+) {
+  if (entry?.legacySnapshot) {
+    const snapshot = entry.legacySnapshot;
     return {
-      proof_tier: 'T1-Audited' as const,
-      status: 'stale' as const,
-      trust_score: null,
-      score_breakdown: null,
-      last_probed_at: null,
-      pass_rate_24h: null,
+      proof_tier: snapshot.proofTier,
+      status: snapshot.status,
+      trust_score: snapshot.trustScore.total,
+      score_breakdown: snapshot.trustScore,
+      last_probed_at: snapshot.lastProbedAt,
+      pass_rate_24h: snapshot.passRate24h,
+      pass_rate_7d: snapshot.passRate7d,
+      probe_track: model.probeTrack,
+      quarantined_providers: snapshot.quarantinedProviders,
+      median_ttft_ms: snapshot.medianTtftMs,
+      median_tokens_per_sec: snapshot.medianTokensPerSec,
+      latest_receipt_id: snapshot.latestReceiptId ?? null,
+      latest_merkle_index: snapshot.latestMerkleIndex ?? null,
+    };
+  }
+
+  if (entry?.v3Record) {
+    const rec = entry.v3Record;
+    return {
+      proof_tier: rec.trustScore?.proofTier ?? ('T1-Audited' as const),
+      status: rec.trustScore?.status ?? (rec.liveAvailable ? 'verified' : 'stale'),
+      verification_state: rec.verificationState,
+      trust_score: rec.trustScore?.total ?? null,
+      score_breakdown: rec.trustScore,
+      last_probed_at: rec.latestReceiptAt,
+      pass_rate_24h:
+        rec.passive.observedCalls24h > 0
+          ? Number((rec.passive.successCount24h / rec.passive.observedCalls24h).toFixed(3))
+          : null,
       pass_rate_7d: null,
       probe_track: model.probeTrack,
       quarantined_providers: [] as string[],
-      median_ttft_ms: null,
-      median_tokens_per_sec: null,
-      latest_receipt_id: null,
+      median_ttft_ms: rec.passive.p50TtftMs,
+      median_tokens_per_sec: rec.passive.p50TokPerSec,
+      latest_receipt_id: rec.latestReceiptId,
       latest_merkle_index: null,
     };
   }
 
   return {
-    proof_tier: snapshot.proofTier,
-    status: snapshot.status,
-    trust_score: snapshot.trustScore.total,
-    score_breakdown: snapshot.trustScore,
-    last_probed_at: snapshot.lastProbedAt,
-    pass_rate_24h: snapshot.passRate24h,
-    pass_rate_7d: snapshot.passRate7d,
+    proof_tier: 'T1-Audited' as const,
+    status: 'stale' as const,
+    trust_score: null,
+    score_breakdown: null,
+    last_probed_at: null,
+    pass_rate_24h: null,
+    pass_rate_7d: null,
     probe_track: model.probeTrack,
-    quarantined_providers: snapshot.quarantinedProviders,
-    median_ttft_ms: snapshot.medianTtftMs,
-    median_tokens_per_sec: snapshot.medianTokensPerSec,
-    latest_receipt_id: snapshot.latestReceiptId ?? null,
-    latest_merkle_index: snapshot.latestMerkleIndex ?? null,
+    quarantined_providers: [] as string[],
+    median_ttft_ms: null,
+    median_tokens_per_sec: null,
+    latest_receipt_id: null,
+    latest_merkle_index: null,
   };
 }
 
@@ -69,8 +105,41 @@ function buildPrivacyBlock(model: WiresealModel) {
   };
 }
 
+function resolveLiveTtftMs(entry: NormalizedModelStatusEntry | undefined): number | null {
+  if (entry?.v3Record) {
+    return entry.v3Record.passive.p50TtftMs;
+  }
+  if (entry?.legacySnapshot) {
+    return entry.legacySnapshot.medianTtftMs;
+  }
+  return null;
+}
+
+function resolveQuantization(
+  modelId: string,
+  entry: NormalizedModelStatusEntry | undefined,
+  catalogQuantization: Readonly<Record<string, QuantizationSummary>>,
+): QuantizationSummary | null {
+  return entry?.v3Record?.quantization ?? catalogQuantization[modelId] ?? null;
+}
+
+function isModelAccessibleForUser(
+  model: WiresealModel,
+  connectedProviders: ReadonlySet<UpstreamProviderId>,
+  zdrOnly: boolean,
+): boolean {
+  return model.routes.some((r) => {
+    if (zdrOnly && r.privacyPolicy !== 'zdr') return false;
+    return connectedProviders.has(r.provider);
+  });
+}
+
 async function handleListModels(c: Context<AppEnv>): Promise<Response> {
-  const edgeCache = getEdgeCache();
+  const isAuthAttempt = hasAuthHeader(c.req.raw.headers);
+  const connectedOnly = c.req.query('connected_only')?.toLowerCase() === 'true';
+
+  // Only read public Edge Cache on unauthenticated requests!
+  const edgeCache = !isAuthAttempt ? getEdgeCache() : null;
   const cacheKey = new Request(c.req.url, { method: 'GET' });
 
   if (edgeCache) {
@@ -80,13 +149,32 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     }
   }
 
+  let principal: AuthenticatedPrincipal | null = null;
+  if (isAuthAttempt) {
+    const auth = await authenticateRequest(c);
+    if (!auth.ok) {
+      return c.json(
+        {
+          error: {
+            message: auth.message,
+            type: 'authentication_error',
+            code: auth.code,
+          },
+        },
+        auth.status,
+      );
+    }
+    principal = auth.principal;
+  }
+
   const runtime = c.get('runtime');
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
   const zdrOnly =
     c.req.query('zdr_only')?.toLowerCase() === 'true' ||
-    c.req.query('no_training')?.toLowerCase() === 'true';
+    c.req.query('no_training')?.toLowerCase() === 'true' ||
+    principal?.zdrOnly === true;
   const category = c.req.query('category')?.trim().toLowerCase() as ModelCategory | undefined;
   const accessMode = c.req.query('access_mode')?.trim().toLowerCase() as
     | ModelAccessMode
@@ -97,15 +185,31 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? (rawProvider as UpstreamProviderId)
       : undefined;
 
-  const [statusMap, catalogSync] = await Promise.all([
-    loadModelStatusMap(c.env),
+  const [statusMap, catalogSync, userCredsMap] = await Promise.all([
+    loadUnifiedModelStatusMap(c.env),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     }),
+    principal
+      ? resolveAllUserProviderCredentials({
+          principal,
+          env: c.env,
+          nowMs: runtime.now(),
+          runtimeResolver: runtime.resolveProviderCredential,
+          runtimeListResolver: runtime.resolveUserCredentials,
+        })
+      : Promise.resolve(new Map<UpstreamProviderId, unknown[]>()),
   ]);
+
+  const connectedProviders = new Set<UpstreamProviderId>();
+  for (const [provider, creds] of userCredsMap.entries()) {
+    if (creds.length > 0) {
+      connectedProviders.add(provider);
+    }
+  }
 
   const sourceModels =
     accessMode === 'free-byok'
@@ -114,21 +218,36 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         ? POLLINATIONS_BYOP_MODELS
         : accessMode === 'openrouter-free'
           ? ELITE_MODELS
-          : includeByok || flagshipOnly || featuredOnly || providerFilter
+          : includeByok || flagshipOnly || featuredOnly || providerFilter || connectedOnly
             ? ALL_MODELS
             : ELITE_MODELS;
 
   const modelEntries = sourceModels
     .filter((model) => {
-      if (zdrOnly && model.privacyPolicy !== 'zdr') return false;
+      if (zdrOnly && !model.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
       if (category && model.category !== category) return false;
       if (flagshipOnly && !model.isFlagship) return false;
       if (featuredOnly && !model.isFeaturedTop) return false;
       if (providerFilter && !model.routes.some((r) => r.provider === providerFilter)) return false;
+      if (connectedOnly && !isModelAccessibleForUser(model, connectedProviders, zdrOnly)) {
+        return false;
+      }
       return true;
     })
     .map((model) => {
-      const liveAvailable = isModelLiveAvailable(model, catalogSync);
+      const statusEntry = statusMap.get(model.id);
+      const liveAvailable =
+        statusEntry?.liveAvailable === false
+          ? false
+          : isModelLiveAvailable(model, catalogSync);
+      const accessible = principal
+        ? isModelAccessibleForUser(model, connectedProviders, zdrOnly)
+        : false;
+      const primaryProvider = model.routes[0]!.provider;
+      const freeLimits = PROVIDER_METADATA[primaryProvider].freeLimits;
+      const liveTtftMs = resolveLiveTtftMs(statusEntry);
+      const quantization = resolveQuantization(model.id, statusEntry, catalogSync.quantization);
+
       return {
         id: model.id,
         object: 'model' as const,
@@ -166,7 +285,14 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           priority: r.priority,
           live_available: isRouteLiveAvailable(r, catalogSync),
         })),
-        x_verification: buildVerificationBlock(model, statusMap.get(model.id)),
+        x_accessible: accessible,
+        x_zdr: model.privacyPolicy === 'zdr',
+        x_free_limits: freeLimits,
+        x_reset_schedule: model.resetSchedule,
+        x_live_available: liveAvailable,
+        x_live_ttft_ms: liveTtftMs,
+        x_quantization: quantization,
+        x_verification: buildVerificationBlock(model, statusEntry),
         x_privacy: buildPrivacyBlock(model),
       };
     });
@@ -174,14 +300,30 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const aliasEntries = SEMANTIC_ALIASES.map((alias) => {
     const target = getModelById(alias.targetModelId);
     if (!target) return null;
-    if (zdrOnly && target.privacyPolicy !== 'zdr') return null;
+    if (zdrOnly && !target.routes.some((r) => r.privacyPolicy === 'zdr')) return null;
     if (category && target.category !== category) return null;
     if (accessMode && target.accessMode !== accessMode) return null;
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
     if (providerFilter && !target.routes.some((r) => r.provider === providerFilter)) return null;
 
-    const liveAvailable = isModelLiveAvailable(target, catalogSync);
+    // Under V3.0 OmniRoute, a semantic alias is accessible if ANY compatible model is accessible
+    const aliasAccessible = principal
+      ? ALL_MODELS.some((m) => {
+          if (alias.id === 'wireseal/vision' && !m.supportsVision) return false;
+          return isModelAccessibleForUser(m, connectedProviders, zdrOnly);
+        })
+      : false;
+
+    if (connectedOnly && !aliasAccessible) return null;
+
+    const statusEntry = statusMap.get(target.id);
+    const liveAvailable =
+      statusEntry?.liveAvailable === false
+        ? false
+        : isModelLiveAvailable(target, catalogSync);
+    const primaryProvider = target.routes[0]!.provider;
+
     return {
       id: alias.id,
       object: 'model' as const,
@@ -212,7 +354,14 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         supports_tools: target.supportsTools,
         supports_vision: target.supportsVision,
       },
-      x_verification: buildVerificationBlock(target, statusMap.get(target.id)),
+      x_accessible: aliasAccessible,
+      x_zdr: target.privacyPolicy === 'zdr',
+      x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
+      x_reset_schedule: target.resetSchedule,
+      x_live_available: liveAvailable,
+      x_live_ttft_ms: resolveLiveTtftMs(statusEntry),
+      x_quantization: resolveQuantization(target.id, statusEntry, catalogSync.quantization),
+      x_verification: buildVerificationBlock(target, statusEntry),
       x_privacy: buildPrivacyBlock(target),
     };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
@@ -220,6 +369,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const response = new Response(
     JSON.stringify({
       object: 'list',
+      ...(principal ? { authenticated_user: principal.userId, connected_providers: Array.from(connectedProviders) } : {}),
       openrouter_sync: {
         source: catalogSync.openrouter.source,
         synced_at: catalogSync.openrouter.syncedAt,
@@ -233,7 +383,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': MODELS_CACHE_CONTROL,
+        'Cache-Control': principal ? 'private, no-store' : MODELS_CACHE_CONTROL,
       },
     },
   );

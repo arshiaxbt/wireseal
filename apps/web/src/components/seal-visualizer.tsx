@@ -4,11 +4,7 @@ import * as React from 'react';
 import { ArrowUpRight, Loader2 } from 'lucide-react';
 import type { WiresealModel, WiresealReceipt } from '@wireseal/shared';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import {
-  createClientNonce,
-  verifyReceiptInBrowser,
-  type LiveVerifyApiResponse,
-} from '@/lib/verify-client';
+import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { BrandSvgGlyph, getModelBrandKey } from './brand-icon';
 import { cn, formatContextLength } from '@/lib/utils';
@@ -550,83 +546,41 @@ export function SealVisualizer({
 
   async function handleRunSealCheck() {
     if (checking) return;
-    setChecking(true);
     setErrorMsg(null);
-    setSurgeActive(true);
-    surgeRef.current = 1.45;
 
-    try {
-      const nonce = createClientNonce();
-      const res = await fetch('/api/verify/live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          modelId: entry.model.id,
-          nonce,
-          turnstileToken: 'dev-local-turnstile-pass',
-        }),
-      });
-
-      if (res.status === 403) {
-        // Production/staging Turnstile gate active on fresh server probes:
-        // Verify the real server-signed Ed25519 latestReceipt locally in browser WebCrypto (<2ms)
-        // so the user gets immediate cryptographic proof without CAPTCHA friction!
-        if (entry.latestReceipt) {
-          const verified = await verifyReceiptInBrowser(entry.latestReceipt, directory.jwks);
-          if (verified.ok) {
-            surgeRef.current = 1.45;
-            onLiveVerified(entry.model.id, {
-              receipt: entry.latestReceipt,
-              durationMs: verified.durationMs,
-              kid: verified.kid,
-            });
-            if (surgeTimerRef.current) clearTimeout(surgeTimerRef.current);
-            surgeTimerRef.current = setTimeout(() => {
-              setSurgeActive(false);
-            }, 2200);
-            return;
-          }
-        }
-        openProofForModel(entry.model.id);
-        setSurgeActive(false);
-        return;
-      }
-
-      const data = (await res.json()) as LiveVerifyApiResponse;
-      if (!res.ok || !data.receipt) {
-        setErrorMsg(data.error ?? `Live check failed (HTTP ${res.status}).`);
-        setSurgeActive(false);
-        return;
-      }
-
-      const verified = await verifyReceiptInBrowser(
-        data.receipt,
-        directory.jwks,
-        data.publicJwk,
-      );
-      if (!verified.ok) {
-        setErrorMsg(verified.reason);
-        setSurgeActive(false);
-        return;
-      }
-
+    // If a real persisted Ed25519 receipt exists, verify its signature immediately in browser WebCrypto (<2ms)!
+    if (entry.latestReceipt) {
+      setChecking(true);
+      setSurgeActive(true);
       surgeRef.current = 1.45;
-      onLiveVerified(entry.model.id, {
-        receipt: data.receipt,
-        durationMs: verified.durationMs,
-        kid: verified.kid,
-      });
-
-      if (surgeTimerRef.current) clearTimeout(surgeTimerRef.current);
-      surgeTimerRef.current = setTimeout(() => {
+      try {
+        const verified = await verifyReceiptInBrowser(entry.latestReceipt, directory.jwks);
+        if (!verified.ok) {
+          setErrorMsg(verified.reason);
+          setSurgeActive(false);
+          return;
+        }
+        surgeRef.current = 1.45;
+        onLiveVerified(entry.model.id, {
+          receipt: entry.latestReceipt,
+          durationMs: verified.durationMs,
+          kid: verified.kid,
+        });
+        if (surgeTimerRef.current) clearTimeout(surgeTimerRef.current);
+        surgeTimerRef.current = setTimeout(() => {
+          setSurgeActive(false);
+        }, 2200);
+      } catch {
+        setErrorMsg('Browser WebCrypto Ed25519 verification failed.');
         setSurgeActive(false);
-      }, 2200);
-    } catch {
-      setErrorMsg('Unable to reach live verification endpoint.');
-      setSurgeActive(false);
-    } finally {
-      setChecking(false);
+      } finally {
+        setChecking(false);
+      }
+      return;
     }
+
+    // Otherwise open ProofDrawer cleanly so the user can inspect live telemetry or run a real BYOK challenge!
+    openProofForModel(entry.model.id);
   }
 
   const dark = theme === 'dark';
@@ -635,12 +589,19 @@ export function SealVisualizer({
   const primaryStroke = dark ? '#F4F4F6' : '#111216';
   const nodeFill = dark ? '#18181E' : '#F4F4F5';
   const hubFill = dark ? '#101116' : '#FFFFFF';
+  const hubAccent = !entry.liveAvailable ? '#EF4444' : '#10B981';
 
   const statusText = checking
     ? 'CHECKING ED25519...'
     : liveResult
       ? `BROWSER WEBCRYPTO VERIFIED · ${liveResult.durationMs}ms`
-      : 'CLICK SEAL HUB · 0.0% DRIFT';
+      : !entry.liveAvailable
+        ? 'UPSTREAM CURRENTLY OFFLINE'
+        : entry.latestReceipt
+          ? `CLICK SEAL HUB · VERIFY RECEIPT (${entry.passive.observedCalls24h} CALLS)`
+          : entry.passive.observedCalls24h > 0
+            ? `${entry.passive.observedCalls24h} CALLS (24H) · CLICK FOR PROOF`
+            : 'LIVE CATALOG · CLICK TO RUN BYOK PROOF';
 
   return (
     <div className="platinum-beam rounded-2xl p-[1.15px] shadow-xl">
@@ -742,7 +703,7 @@ export function SealVisualizer({
               cx="180"
               cy="37"
               r="30"
-              stroke="#10B981"
+              stroke={hubAccent}
               strokeOpacity={isSurging || liveResult ? '0.78' : '0.36'}
               strokeWidth="1.25"
               strokeDasharray="4 5"
@@ -753,7 +714,11 @@ export function SealVisualizer({
           <g
             role="button"
             tabIndex={0}
-            aria-label={`Run live Ed25519 verification check for ${entry.model.name}`}
+            aria-label={
+              entry.latestReceipt
+                ? `Verify Ed25519 receipt in browser WebCrypto for ${entry.model.name}`
+                : `Open cryptographic proof drawer for ${entry.model.name}`
+            }
             onClick={() => void handleRunSealCheck()}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -768,7 +733,7 @@ export function SealVisualizer({
               cy="37"
               r="22"
               fill={hubFill}
-              stroke="#10B981"
+              stroke={hubAccent}
               strokeWidth={isSurging || liveResult ? '2.2' : '1.6'}
             />
             <text
@@ -779,13 +744,13 @@ export function SealVisualizer({
               fontSize="9.5"
               fontWeight="700"
             >
-              {checking ? 'CHECK' : liveResult ? 'REAL ✓' : 'SEAL'}
+              {checking ? 'CHECK' : liveResult ? 'REAL ✓' : !entry.liveAvailable ? 'OFF' : 'SEAL'}
             </text>
             <text
               x="180"
               y="46"
               textAnchor="middle"
-              fill="#10B981"
+              fill={hubAccent}
               fontSize="8"
               fontFamily="ui-monospace, monospace"
             >
@@ -793,7 +758,9 @@ export function SealVisualizer({
                 ? '...'
                 : liveResult
                   ? `${liveResult.durationMs}ms`
-                  : 'Ed25519'}
+                  : entry.latestReceipt
+                    ? 'Verify'
+                    : 'Proof'}
             </text>
           </g>
 

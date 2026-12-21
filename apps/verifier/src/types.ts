@@ -6,7 +6,10 @@ import {
   type ProbeResult,
   type ProbeTrack,
   type ProofTier,
+  type StoredCheckpoint,
+  type ToolCallSafety,
   type UpstreamProviderId,
+  type VerificationState,
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { z } from 'zod';
@@ -132,6 +135,9 @@ export interface UpstreamInvoker {
   invoke(request: UpstreamCompletionRequest): Promise<UpstreamCompletionResponse>;
 }
 
+export type FingerprintCalibrationSource = 'empirical-reference' | 'anchor-prior';
+export type VerificationTrackTag = 'track-a-djs-logprob' | 'track-b-behavioral-tool';
+
 export interface LogprobSampleTelemetry {
   readonly promptId: string;
   readonly observedToken: string;
@@ -141,11 +147,17 @@ export interface LogprobSampleTelemetry {
   readonly batchZScore: number;
   readonly topKOverlap: number;
   readonly alignedSurprisalResidual: number;
+  readonly jsDivergence: number;
+  readonly calibrationSource: FingerprintCalibrationSource;
 }
 
 export interface LogprobProbeOutcome {
   readonly passed: boolean;
   readonly logprobsAvailable: boolean;
+  readonly verificationTrack: 'track-a-djs-logprob';
+  readonly calibrationSource: FingerprintCalibrationSource;
+  readonly meanJsDivergence: number | null;
+  readonly maxJsDivergence: number | null;
   readonly meanLogprobDrift: number | null;
   readonly maxBatchZScore: number | null;
   readonly topKOverlap: number | null;
@@ -251,7 +263,7 @@ export interface PublishProbeOutcome {
 export const LiveProofRequestSchema = z
   .object({
     modelId: z.string().trim().min(1).max(200),
-    prompt: z.string().trim().min(1).max(4000),
+    prompt: z.string().trim().min(1).max(4000).optional(),
     nonce: z
       .string()
       .trim()
@@ -259,8 +271,12 @@ export const LiveProofRequestSchema = z
       .max(128, 'nonce must be at most 128 characters')
       .regex(/^[A-Za-z0-9._:-]+$/, 'nonce may only contain URL-safe characters'),
     upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
-    /** Optional caller-owned RAM-only provider key (never stored or logged). */
+    /** Caller-owned RAM-only provider key (required at runtime; NEVER stored, logged, or operator-owned). */
     providerApiKey: z.string().trim().min(1).max(512).optional(),
+    /** Minimal-token probe cap strictly bounded to 1..32 tokens. */
+    maxTokens: z.number().int().min(1).max(32).optional(),
+    /** When true (or default on Track B tool-capable models without a custom prompt), runs strict tool-call JSON fidelity check. */
+    includeToolCheck: z.boolean().optional(),
   })
   .strict();
 
@@ -270,14 +286,22 @@ export interface LiveProofTelemetry {
   readonly modelRequested: string;
   readonly modelServed: string;
   readonly upstreamProvider: UpstreamProviderId;
+  readonly upstreamOrigin: string;
   readonly upstreamModelId: string;
+  readonly upstreamModelRequested: string;
+  readonly upstreamModelReturned: string;
   readonly probeTrack: ProbeTrack;
+  readonly verificationTrack: VerificationTrackTag;
+  readonly calibrationSource: FingerprintCalibrationSource;
   readonly proofTier: ProofTier;
   readonly latencyMs: number;
   readonly ttftMs: number | null;
   readonly tokensPerSec: number | null;
+  readonly silentSwapDetected: boolean;
   readonly silentFallbackDetected: boolean;
+  readonly toolCallSafety: ToolCallSafety;
   readonly logprobsAvailable: boolean;
+  readonly jsDivergence: number | null;
   readonly logprobDrift: number | null;
   readonly topTokenLogprob: number | null;
   readonly apiTailScore: number | null;
@@ -287,13 +311,30 @@ export interface LiveProofTelemetry {
 
 export interface LiveProofResponse {
   readonly ok: true;
+  readonly passed: boolean;
   readonly nonce: string;
   readonly challengeBindingSha256: string;
   readonly checkedAt: string;
+  readonly durationMs: number;
   readonly receipt: WiresealReceipt;
+  readonly merkleCheckpoint: StoredCheckpoint;
   readonly merkleProof: MerkleInclusionProofBundle;
   readonly publicJwk: Ed25519PublicJwk;
   readonly telemetry: LiveProofTelemetry;
+}
+
+export interface CompactionSummary {
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly receiptsCompacted: number;
+  readonly receiptsPruned: number;
+  readonly treeSize: number;
+  readonly checkpointUpdated: boolean;
+  readonly checkpoint: StoredCheckpoint | null;
+  readonly modelsPublished: number;
+  readonly incidentsObserved: number;
+  readonly kvWrites: number;
+  readonly stateCounts: Readonly<Record<VerificationState, number>>;
 }
 
 /**
@@ -322,7 +363,7 @@ export interface VerifierStateSnapshot {
 
 export interface CronRunSummary {
   readonly cron: string;
-  readonly action: 'probe-batch' | 'prune-receipts';
+  readonly action: 'compact-batch' | 'probe-batch' | 'prune-receipts';
   readonly startedAt: string;
   readonly finishedAt: string;
   readonly probesExecuted: number;
@@ -330,6 +371,10 @@ export interface CronRunSummary {
   readonly probesFailed: number;
   readonly quarantinedEvents: number;
   readonly deletedExpiredReceipts: number;
+  readonly receiptsCompacted?: number;
+  readonly modelsPublished?: number;
+  readonly incidentsObserved?: number;
   readonly treeSize: number | null;
   readonly kvWrites: number;
+  readonly compaction?: CompactionSummary;
 }

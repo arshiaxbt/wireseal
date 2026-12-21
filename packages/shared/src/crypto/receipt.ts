@@ -1,9 +1,20 @@
 import {
+  ToolCallSafetySchema,
   WiresealReceiptPayloadSchema,
   WiresealReceiptSchema,
+  type ToolCallSafety,
   type WiresealReceipt,
   type WiresealReceiptPayload,
 } from '../headers.js';
+
+export {
+  ToolCallSafetySchema,
+  WiresealReceiptPayloadSchema,
+  WiresealReceiptSchema,
+  type ToolCallSafety,
+  type WiresealReceipt,
+  type WiresealReceiptPayload,
+};
 import {
   base64ToBytes,
   base64UrlToBytes,

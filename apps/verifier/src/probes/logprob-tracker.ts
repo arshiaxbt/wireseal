@@ -1,7 +1,13 @@
-import type { UpstreamProviderId } from '@wireseal/shared';
+import {
+  computeJensenShannonDivergence,
+  logprobsToDistribution,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
 import type {
+  FingerprintCalibrationSource,
   LogprobProbeOutcome,
   LogprobSampleTelemetry,
+  TokenLogprobEntry,
   TopLogprobCandidate,
   UpstreamCompletionResponse,
   UpstreamInvoker,
@@ -17,7 +23,7 @@ export interface LogprobTrackerOptions {
   readonly upstreamModelId: string;
   readonly modelFamily: string;
   readonly invoker: UpstreamInvoker;
-  /** Subset size for staggered cron runs; defaults to full baseline batch (6 probes). */
+  /** Subset size for staggered runs; defaults to full baseline batch (6 probes). */
   readonly maxProbes?: number;
   readonly baselineOverride?: ModelLogprobBaseline;
   readonly timeoutMs?: number;
@@ -32,6 +38,8 @@ interface AlignedSampleMetrics {
   readonly weightedLogprobDiff: number;
   readonly topKOverlap: number;
   readonly batchZScore: number;
+  readonly jsDivergence: number;
+  readonly calibrationSource: FingerprintCalibrationSource;
   readonly observedLogprob: number;
   readonly observedToken: string;
   readonly referenceLogprobs: readonly TopLogprobCandidate[];
@@ -75,15 +83,12 @@ function computeAlignedResidual(sample: AlignedSampleMetrics, beta: number): num
   const q = scaleReferenceDistribution(sample.referenceLogprobs, beta);
   const probs = q.map((lq) => Math.exp(lq));
 
-  // Normalize observed logprobs over the anchor support to match q's support cleanly,
-  // while penalizing missing high-probability anchors via MISSING_TOKEN_LOGPROB_FLOOR.
   const rawObs = sample.referenceLogprobs.map((ref) => {
     const exact = sample.observedMap.get(ref.token);
     if (exact !== undefined) return exact;
     return MISSING_TOKEN_LOGPROB_FLOOR;
   });
 
-  // Probability-weighted mean absolute error in log-probability space
   let wmae = 0;
   let weightSum = 0;
   for (let i = 0; i < q.length; i++) {
@@ -93,7 +98,6 @@ function computeAlignedResidual(sample: AlignedSampleMetrics, beta: number): num
   }
   const normalizedWmae = weightSum > 0 ? wmae / weightSum : 0;
 
-  // Expected surprisal and variance under aligned reference distribution
   let expectedSurprisal = 0;
   for (let i = 0; i < q.length; i++) {
     expectedSurprisal += probs[i]! * -q[i]!;
@@ -104,7 +108,6 @@ function computeAlignedResidual(sample: AlignedSampleMetrics, beta: number): num
     variance += probs[i]! * diff * diff;
   }
 
-  // Evaluate observed emitted token under the aligned reference model
   const emittedRefIdx = sample.referenceLogprobs.findIndex(
     (ref) => ref.token === sample.observedToken,
   );
@@ -113,17 +116,14 @@ function computeAlignedResidual(sample: AlignedSampleMetrics, beta: number): num
   const surprisalZ =
     Math.abs(-emittedRefLogprob - expectedSurprisal) / Math.sqrt(Math.max(variance, 1e-6));
 
-  // Combine batch-normalized distributional discrepancy with surprisal tail z-score.
-  // Under honest GPU batch noise (+/- 1 sigma) + mild temperature scaling, both terms remain small.
-  // Under partial model substitution, the substituted probe spikes sharply in both terms.
   const wmaeNormalized = normalizedWmae / Math.max(sample.batchSigma, 0.02);
   return 0.65 * wmaeNormalized + 0.35 * surprisalZ;
 }
 
 /**
  * Fits a single shared effective inverse-temperature `beta` across the probe batch
- * using a robust trimmed objective (median / lower-75% mean) so a low-rate partial
- * substitution outlier cannot distort `beta` and mask itself!
+ * using a robust trimmed objective (lower 75% mean) so a low-rate partial substitution
+ * outlier cannot distort `beta` and mask itself.
  */
 function fitRobustTemperatureScale(samples: readonly AlignedSampleMetrics[]): {
   readonly beta: number;
@@ -134,13 +134,11 @@ function fitRobustTemperatureScale(samples: readonly AlignedSampleMetrics[]): {
 
   const evaluateObjective = (beta: number): number => {
     const res = samples.map((s) => computeAlignedResidual(s, beta)).sort((a, b) => a - b);
-    // Use lower 75% trimmed mean (at least 1 sample) so 1-2 substituted outliers cannot bias beta
     const keepCount = Math.max(1, Math.floor(res.length * 0.75));
     let sum = 0;
     for (let i = 0; i < keepCount; i++) {
       sum += res[i]!;
     }
-    // Slight quadratic prior toward beta = 1.0 to avoid degenerate over-scaling
     const prior = 0.08 * (beta - 1.0) * (beta - 1.0);
     return sum / keepCount + prior;
   };
@@ -155,7 +153,6 @@ function fitRobustTemperatureScale(samples: readonly AlignedSampleMetrics[]): {
     }
   }
 
-  // Fine local refinement around best grid point (+/- 0.04 at 0.01 increments)
   const coarseBeta = bestBeta;
   for (let delta = -0.04; delta <= 0.041; delta += 0.01) {
     const beta = Math.min(MAX_TEMP_SCALE, Math.max(MIN_TEMP_SCALE, coarseBeta + delta));
@@ -174,7 +171,7 @@ function fitRobustTemperatureScale(samples: readonly AlignedSampleMetrics[]): {
 }
 
 function buildObservedLogprobMap(
-  entry: { readonly token: string; readonly logprob: number; readonly topLogprobs: readonly TopLogprobCandidate[] },
+  entry: Pick<TokenLogprobEntry, 'token' | 'logprob' | 'topLogprobs'>,
 ): Map<string, number> {
   const map = new Map<string, number>();
   map.set(entry.token, entry.logprob);
@@ -187,19 +184,35 @@ function buildObservedLogprobMap(
   return map;
 }
 
+/**
+ * Pure "One Token Is Enough" base-2 Jensen-Shannon Divergence D_JS(P_obs || P_ref) in [0, 1]
+ * computed directly via `@wireseal/shared`'s `logprobsToDistribution` and
+ * `computeJensenShannonDivergence`.
+ */
+export function computeSingleTokenJsDivergence(
+  entry: Pick<TokenLogprobEntry, 'token' | 'logprob' | 'topLogprobs'>,
+  referenceDistribution: Readonly<Record<string, number>>,
+): number {
+  const observedMap = buildObservedLogprobMap(entry);
+  const dedupedEntries = [...observedMap.entries()].map(([token, logprob]) => ({
+    token,
+    logprob,
+  }));
+  const observedDist = logprobsToDistribution(dedupedEntries);
+  const referenceCopy: Record<string, number> = { ...referenceDistribution };
+  return Number(computeJensenShannonDivergence(observedDist, referenceCopy).toFixed(4));
+}
+
 function evaluateSinglePromptLogprobs(
   prompt: LogprobDiagnosticPrompt,
-  entry: { readonly token: string; readonly logprob: number; readonly topLogprobs: readonly TopLogprobCandidate[] },
+  entry: Pick<TokenLogprobEntry, 'token' | 'logprob' | 'topLogprobs'>,
 ): AlignedSampleMetrics {
   const observedMap = buildObservedLogprobMap(entry);
+  const jsDivergence = computeSingleTokenJsDivergence(entry, prompt.expectedTokenDistribution);
 
-  // Normalize reference probabilities over anchor support
   const refWeights = prompt.referenceTopLogprobs.map((c) => Math.exp(c.logprob));
   const totalRefWeight = refWeights.reduce((acc, w) => acc + w, 0) || 1;
 
-  // Compute probability-weighted top-k support overlap & weighted logprob drift.
-  // Explicitly avoids brittle `observedToken === expectedTop1` equality so dynamic GPU
-  // batch-size top-1/top-2 swaps on close margins do NOT cause false failures.
   let overlapWeight = 0;
   let weightedDiff = 0;
   for (let i = 0; i < prompt.referenceTopLogprobs.length; i++) {
@@ -214,7 +227,6 @@ function evaluateSinglePromptLogprobs(
     }
   }
 
-  // Evaluate primary anchor logprob against calibrated batch-variance sigma
   const primaryAnchor = prompt.referenceTopLogprobs[0]!;
   const observedPrimaryLp = observedMap.get(primaryAnchor.token) ?? MISSING_TOKEN_LOGPROB_FLOOR;
   const batchZScore =
@@ -228,6 +240,8 @@ function evaluateSinglePromptLogprobs(
     expectedMeanLogprob: prompt.expectedMeanLogprob,
     batchSigma: prompt.batchVarianceSigma,
     batchZScore,
+    jsDivergence,
+    calibrationSource: prompt.calibrationSource,
     weightedLogprobDiff: weightedDiff,
     topKOverlap: overlapWeight,
     referenceLogprobs: prompt.referenceTopLogprobs,
@@ -236,11 +250,11 @@ function evaluateSinglePromptLogprobs(
 }
 
 /**
- * Track A — Logprob-Capable Upstream Authenticity Verifier.
+ * Track A — Logprob-Capable Upstream Authenticity Verifier ("One Token Is Enough" D_JS + API-TAIL).
  *
  * Implements:
- * 1. Single-Token Log-Probability Tracking (LT, arXiv:2512.03816): `max_tokens: 1`,
- *    `logprobs: true`, `top_logprobs: 20`, evaluated with dynamic GPU batch-variance
+ * 1. Base-2 Jensen-Shannon Divergence D_JS(P_obs || P_ref) in [0, 1] via `@wireseal/shared`
+ *    (`max_tokens: 1`, `logprobs: true`, `top_logprobs: 20`) with dynamic GPU batch-variance
  *    tolerance (explicitly avoiding brittle exact-string `temperature=0` checks).
  * 2. API-TAIL Temperature-Aligned Surprisal Tail Detector (arXiv:2610.36801): aligns
  *    shared effective temperature across the batch with a robust estimator to catch
@@ -291,6 +305,10 @@ export async function runLogprobTracker(
     return {
       passed: false,
       logprobsAvailable: false,
+      verificationTrack: 'track-a-djs-logprob',
+      calibrationSource: baseline.calibrationSource,
+      meanJsDivergence: null,
+      maxJsDivergence: null,
       meanLogprobDrift: null,
       maxBatchZScore: null,
       topKOverlap: null,
@@ -316,8 +334,13 @@ export async function runLogprobTracker(
     batchZScore: Number(m.batchZScore.toFixed(4)),
     topKOverlap: Number(m.topKOverlap.toFixed(4)),
     alignedSurprisalResidual: Number((residuals[idx] ?? 0).toFixed(4)),
+    jsDivergence: m.jsDivergence,
+    calibrationSource: m.calibrationSource,
   }));
 
+  const meanJsDivergence =
+    alignedMetrics.reduce((acc, m) => acc + m.jsDivergence, 0) / alignedMetrics.length;
+  const maxJsDivergence = Math.max(...alignedMetrics.map((m) => m.jsDivergence));
   const meanLogprobDrift =
     alignedMetrics.reduce((acc, m) => acc + m.weightedLogprobDiff, 0) / alignedMetrics.length;
   const maxBatchZScore = Math.max(...alignedMetrics.map((m) => m.batchZScore));
@@ -325,12 +348,18 @@ export async function runLogprobTracker(
     alignedMetrics.reduce((acc, m) => acc + m.topKOverlap, 0) / alignedMetrics.length;
   const apiTailScore = Math.max(...residuals);
 
+  const jsDivergenceFailed = meanJsDivergence > baseline.maxJsDivergence;
   const apiTailAnomalyDetected = apiTailScore > baseline.maxApiTailScore;
   const driftFailed = meanLogprobDrift > baseline.maxMeanLogprobDrift;
   const overlapFailed = avgTopKOverlap < baseline.minTopKOverlap;
   const batchZFailed = maxBatchZScore > baseline.maxBatchZScore && apiTailAnomalyDetected;
 
   const reasons: string[] = [];
+  if (jsDivergenceFailed) {
+    reasons.push(
+      `D_JS distributional divergence exceeded bound (${meanJsDivergence.toFixed(3)} > ${baseline.maxJsDivergence})`,
+    );
+  }
   if (apiTailAnomalyDetected) {
     reasons.push(
       `API-TAIL surprisal tail anomaly (${apiTailScore.toFixed(2)} > ${baseline.maxApiTailScore})`,
@@ -352,11 +381,20 @@ export async function runLogprobTracker(
     );
   }
 
-  const passed = !apiTailAnomalyDetected && !driftFailed && !overlapFailed && !batchZFailed;
+  const passed =
+    !jsDivergenceFailed &&
+    !apiTailAnomalyDetected &&
+    !driftFailed &&
+    !overlapFailed &&
+    !batchZFailed;
 
   return {
     passed,
     logprobsAvailable: true,
+    verificationTrack: 'track-a-djs-logprob',
+    calibrationSource: baseline.calibrationSource,
+    meanJsDivergence: Number(meanJsDivergence.toFixed(4)),
+    maxJsDivergence: Number(maxJsDivergence.toFixed(4)),
     meanLogprobDrift: Number(meanLogprobDrift.toFixed(4)),
     maxBatchZScore: Number(maxBatchZScore.toFixed(4)),
     topKOverlap: Number(avgTopKOverlap.toFixed(4)),

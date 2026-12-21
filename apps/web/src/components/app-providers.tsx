@@ -32,6 +32,9 @@ interface WiresealContextValue {
   readonly closeProof: () => void;
   readonly paletteOpen: boolean;
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  /** Strictly RAM-only plaintext key from the current session (NEVER stored in localStorage). */
+  readonly lastMintedKey: string | null;
+  readonly setLastMintedKey: (key: string | null) => void;
 }
 
 const WiresealContext = React.createContext<WiresealContextValue | null>(null);
@@ -71,6 +74,7 @@ export function AppProviders({
   const [keyModalModel, setKeyModalModel] = React.useState<EnrichedModelEntry | null>(null);
   const [proofTarget, setProofTarget] = React.useState<ProofDrawerTarget | null>(null);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     const rawPref = document.documentElement.dataset.themePref;
@@ -198,6 +202,8 @@ export function AppProviders({
       closeProof,
       paletteOpen,
       setPaletteOpen,
+      lastMintedKey,
+      setLastMintedKey,
     }),
     [
       directory,
@@ -215,6 +221,7 @@ export function AppProviders({
       openProofForModel,
       closeProof,
       paletteOpen,
+      lastMintedKey,
     ],
   );
 

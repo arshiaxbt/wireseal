@@ -115,7 +115,42 @@ export const apikey = pgTable(
 );
 
 /**
+ * Typed metadata stored inside Better Auth's `apikey.metadata` JSON column.
+ * Storing per-key `zdrOnly` inside `apikey.metadata` keeps 100% compatibility
+ * with `@better-auth/api-key` with zero schema-migration risk.
+ */
+export interface ApiKeyMetadata {
+  readonly zdrOnly?: boolean;
+  readonly noTrainingOnly?: boolean;
+  readonly [key: string]: unknown;
+}
+
+export function parseApiKeyMetadata(metadata: string | null | undefined): ApiKeyMetadata {
+  if (!metadata) return {};
+  try {
+    const parsed: unknown = JSON.parse(metadata);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as ApiKeyMetadata;
+  } catch {
+    return {};
+  }
+}
+
+export function isApiKeyZdrOnly(metadata: string | null | undefined): boolean {
+  const parsed = parseApiKeyMetadata(metadata);
+  return parsed.zdrOnly === true || parsed.noTrainingOnly === true;
+}
+
+export function serializeApiKeyMetadata(metadata: ApiKeyMetadata): string {
+  return JSON.stringify(metadata);
+}
+
+/**
  * Optional AES-256-GCM envelope-encrypted user provider credentials (OpenRouter OAuth PKCE or BYOK).
+ * Supports multi-key rotation per provider via `keyLabel` (default `'primary'`) and optional
+ * `expiresAt` tracking (e.g. Pollinations 30-day token expiry).
  * Stateless X-Provider-Key headers are NEVER persisted to this table.
  */
 export const userProviderCredentials = pgTable(
@@ -126,6 +161,7 @@ export const userProviderCredentials = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     provider: text('provider').notNull(),
+    keyLabel: text('key_label').notNull().default('primary'),
     credentialType: text('credential_type').notNull().default('byok'),
     ciphertext: text('ciphertext').notNull(),
     iv: text('iv').notNull(),
@@ -133,13 +169,23 @@ export const userProviderCredentials = pgTable(
     keyHint: text('key_hint'),
     complianceGate: text('compliance_gate'),
     complianceAttestedAt: timestamp('compliance_attested_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('idx_user_provider_creds_user_provider').on(table.userId, table.provider),
+    uniqueIndex('idx_user_provider_creds_user_provider_label').on(
+      table.userId,
+      table.provider,
+      table.keyLabel,
+    ),
+    index('idx_user_provider_creds_user_provider').on(table.userId, table.provider),
+    index('idx_user_provider_creds_expires_at').on(table.expiresAt),
   ],
 );
+
+/** Alias of `userProviderCredentials` for V3.0 multi-key vault consumers. */
+export const providerCredentials = userProviderCredentials;
 
 /**
  * Compact 15-minute authenticity verification probe summaries written by apps/verifier.

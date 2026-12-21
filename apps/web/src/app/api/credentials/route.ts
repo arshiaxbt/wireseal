@@ -5,6 +5,7 @@ import { UPSTREAM_PROVIDER_IDS, type ComplianceGate } from '@wireseal/shared';
 import {
   deleteUserCredential,
   listUserCredentials,
+  normalizeKeyLabel,
   resolveCredentialActor,
   upsertEncryptedCredential,
   type StoredCredentialSummary,
@@ -14,13 +15,16 @@ export type { StoredCredentialSummary };
 
 const SaveCredentialSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS),
+  keyLabel: z.string().trim().min(1).max(32).optional().default('primary'),
   credentialType: z.enum(['oauth-openrouter', 'oauth-pollinations', 'byok']).default('byok'),
   apiKey: z.string().trim().min(6).max(512),
   complianceAttested: z.boolean().default(false),
+  expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
 const DeleteCredentialSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS),
+  keyLabel: z.string().trim().min(1).max(32).optional(),
 });
 
 export async function GET(request: Request) {
@@ -59,7 +63,9 @@ export async function POST(request: Request) {
   }
 
   const { provider, credentialType, complianceAttested } = parsed.data;
+  const keyLabel = normalizeKeyLabel(parsed.data.keyLabel);
   const secretToStore = parsed.data.apiKey.trim();
+  const expiresAt = parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
 
   // Strictly reject publishable pk_... keys on pollinations-byop
   if (provider === 'pollinations-byop') {
@@ -105,9 +111,11 @@ export async function POST(request: Request) {
   const saved = await upsertEncryptedCredential({
     actor,
     provider,
+    keyLabel,
     credentialType,
     secret: secretToStore,
     complianceGate,
+    expiresAt,
   });
 
   if (!saved.ok) {
@@ -140,6 +148,10 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: 'Valid provider ID is required.' }, { status: 400 });
   }
 
-  await deleteUserCredential(actor, parsed.data.provider);
-  return NextResponse.json({ removed: true, provider: parsed.data.provider });
+  await deleteUserCredential(actor, parsed.data.provider, parsed.data.keyLabel);
+  return NextResponse.json({
+    removed: true,
+    provider: parsed.data.provider,
+    ...(parsed.data.keyLabel ? { keyLabel: normalizeKeyLabel(parsed.data.keyLabel) } : {}),
+  });
 }

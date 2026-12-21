@@ -6,8 +6,13 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
-import { authenticateRequest } from '../lib/auth.js';
-import { acquireQuotaLease, DEFAULT_LEASE_TTL_MS, releaseQuotaLease } from '../lib/quota-do.js';
+import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
+import {
+  acquireQuotaLease,
+  DEFAULT_LEASE_TTL_MS,
+  recordUserCompletedCall,
+  releaseQuotaLease,
+} from '../lib/quota-do.js';
 import {
   buildWiresealHeaders,
   createReceiptHashingStream,
@@ -21,7 +26,12 @@ import {
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
-import { SigningKeyUnavailableError } from '../lib/signing.js';
+import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
+import {
+  createSafeEgressOpenAiSseStream,
+  extractDeclaredToolNamesFromOpenAi,
+  inspectOpenAiCompletionToolCalls,
+} from '../lib/tool-safety.js';
 import {
   SecurityPolicyError,
   UpstreamHttpError,
@@ -38,6 +48,19 @@ const OpenAiContentPartSchema = z.union([
     image_url: z.object({
       url: z.string().min(1),
       detail: z.enum(['auto', 'low', 'high']).optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal('input_audio'),
+    input_audio: z.object({
+      data: z.string().min(1),
+      format: z.string().min(1),
+    }),
+  }),
+  z.object({
+    type: z.literal('video_url'),
+    video_url: z.object({
+      url: z.string().min(1),
     }),
   }),
 ]);
@@ -112,9 +135,12 @@ function openAiErrorResponse(
   code: string,
   message: string,
   retryAfterSeconds?: number | null,
+  extraHeaders?: Record<string, string>,
+  extraErrorFields?: Record<string, unknown>,
 ): Response {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
+    ...(extraHeaders ?? {}),
   };
   const retryAfter =
     retryAfterSeconds !== undefined && retryAfterSeconds !== null
@@ -130,6 +156,7 @@ function openAiErrorResponse(
         type,
         code,
         ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}),
+        ...(extraErrorFields ?? {}),
       },
     }),
     { status, headers },
@@ -174,6 +201,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   const normalizedReasoning = normalizeReasoningEffort(reqData.reasoning_effort);
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
+  const declaredTools = extractDeclaredToolNamesFromOpenAi(reqData.tools);
 
   const normalizedRequest: NormalizedChatRequest = {
     model: reqData.model,
@@ -202,23 +230,23 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       allowFallback,
       principal: auth.principal,
       env: c.env,
+      nowMs: runtime.now(),
       resolveProviderCredential: runtime.resolveProviderCredential,
+      resolveUserCredentials: runtime.resolveUserCredentials,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
-      return openAiErrorResponse(
-        err.status,
-        err.status === 404
+      const errType =
+        err.status === 404 || err.status === 422
           ? 'invalid_request_error'
           : err.status === 401
             ? 'authentication_error'
             : err.status === 403
               ? 'permission_error'
-              : 'service_unavailable_error',
-        err.code,
-        err.message,
-        err.retryAfterSeconds,
-      );
+              : err.status === 429
+                ? 'rate_limit_error'
+                : 'service_unavailable_error';
+      return openAiErrorResponse(err.status, errType, err.code, err.message, err.retryAfterSeconds);
     }
     throw err;
   }
@@ -267,11 +295,16 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
+      userId: auth.principal.userId,
     });
   } catch (err) {
     safeWaitUntil(
       c,
-      releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens: 0 }),
+      releaseQuotaLease(c.env, {
+        userId: auth.principal.userId,
+        leaseId: lease.leaseId,
+        actualTokens: 0,
+      }),
     );
 
     if (err instanceof SecurityPolicyError) {
@@ -298,7 +331,12 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     throw err;
   }
 
+  // === Non-Streaming Response ===
   if (!routed.upstream.stream) {
+    const toolInspection = inspectOpenAiCompletionToolCalls(
+      routed.upstream.completion,
+      declaredTools,
+    );
     const responseBodyText = JSON.stringify(routed.upstream.completion);
     const responseSha256 = await sha256Hex(responseBodyText);
     const latencyMs = Math.max(0, runtime.now() - startedAtMs);
@@ -328,9 +366,25 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ttftMs: latencyMs,
         latencyMs,
         issuedAtIso: new Date(runtime.now()).toISOString(),
+        upstreamOrigin: routed.upstream.upstreamOrigin,
+        upstreamModelRequested: routed.upstream.upstreamModelRequested,
+        upstreamModelReturned: routed.upstream.upstreamModelReturned,
+        silentSwapDetected: routed.upstream.silentSwapDetected,
+        toolCallSafety: toolInspection.status,
+        zdrEnforced: plan.zdrOnly,
+        privacyPolicy: routed.candidate.route.privacyPolicy,
+        failoverCount: routed.failoverCount,
+        attemptedProviders: routed.attemptedProviders,
       });
     } catch (err) {
-      safeWaitUntil(c, releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens }));
+      safeWaitUntil(
+        c,
+        releaseQuotaLease(c.env, {
+          userId: auth.principal.userId,
+          leaseId: lease.leaseId,
+          actualTokens,
+        }),
+      );
       if (err instanceof SigningKeyUnavailableError) {
         return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
       }
@@ -345,27 +399,59 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       upstreamRequestId: signedReceipt.upstreamRequestId,
       proofTier: signedReceipt.proofTier,
       quotaSource: signedReceipt.quotaSource,
+      failoverCount: routed.failoverCount,
+      attemptedProviders: routed.attemptedProviders,
+      zdrEnforced: plan.zdrOnly,
+      toolCallSafety: toolInspection.status,
+      silentSwapDetected: routed.upstream.silentSwapDetected,
       signature: signedReceipt.signature,
     });
+
+    const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
+    const isIncident =
+      isBlockedToolCall ||
+      toolInspection.status === 'malformed-json' ||
+      routed.upstream.silentSwapDetected;
 
     safeWaitUntil(
       c,
       Promise.all([
-        releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens }),
+        releaseQuotaLease(c.env, {
+          userId: auth.principal.userId,
+          leaseId: lease.leaseId,
+          actualTokens,
+        }),
+        recordUserCompletedCall(c.env, {
+          userId: auth.principal.userId,
+          modelId: routed.servedModelId,
+          provider: routed.candidate.route.provider,
+          promptTokens: promptTokens ?? 0,
+          completionTokens: completionTokens ?? 0,
+          failoversDodged: routed.failoverCount,
+          nowMs: runtime.now(),
+        }),
         persistReceiptIfRequested({
-          shouldPersist,
+          shouldPersist: shouldPersist || isIncident,
           receiptStore,
           receipt: signedReceipt,
         }),
+        incrementApiKeyUsageAsync({
+          env: c.env,
+          apiKeyId: auth.principal.apiKeyId,
+          userId: auth.principal.userId,
+          nowMs: runtime.now(),
+          onApiKeyUsed: runtime.onApiKeyUsed,
+        }),
       ]).then(() => {
         writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+          userId: auth.principal.userId,
           protocol: 'openai',
           modelRequested: signedReceipt.modelRequested,
           modelServed: signedReceipt.modelServed,
           upstreamProvider: signedReceipt.upstreamProvider,
           quotaSource: signedReceipt.quotaSource,
           stream: false,
-          status: 200,
+          status: isBlockedToolCall ? 502 : 200,
           promptTokens: promptTokens ?? 0,
           completionTokens: completionTokens ?? 0,
           ttftMs: latencyMs,
@@ -373,6 +459,22 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         });
       }),
     );
+
+    // Anti-StealC Hard-Block: NEVER forward forged/undeclared tool calls to the client!
+    if (isBlockedToolCall) {
+      return openAiErrorResponse(
+        502,
+        'security_policy_error',
+        'upstream_forged_tool_call_blocked',
+        `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolInspection.blockedToolNames.join(', ')}.`,
+        null,
+        wiresealHeaders,
+        {
+          blocked_tools: toolInspection.blockedToolNames,
+          receipt_id: signedReceipt.receiptId,
+        },
+      );
+    }
 
     return new Response(responseBodyText, {
       status: 200,
@@ -384,11 +486,70 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     });
   }
 
-  // Streaming SSE response: emit routing headers + receipt ID upfront WITHOUT X-Wireseal-Signature!
+  // === Streaming SSE Response ===
+  // Verify signing key material upfront so missing keys fail fast before headers are sent.
+  try {
+    await getSigningKeyMaterial(c.env);
+  } catch (err) {
+    safeWaitUntil(
+      c,
+      releaseQuotaLease(c.env, {
+        userId: auth.principal.userId,
+        leaseId: lease.leaseId,
+        actualTokens: 0,
+      }),
+    );
+    if (err instanceof SigningKeyUnavailableError) {
+      return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
+    }
+    throw err;
+  }
+
+  const upstreamStream = routed.upstream;
+  const safeEgress = createSafeEgressOpenAiSseStream({
+    source: upstreamStream.body,
+    declaredTools,
+    receiptId,
+    upstreamModelRequested: upstreamStream.upstreamModelRequested,
+    canonicalModelId: routed.servedModelId,
+    rawModelOverridePromise: upstreamStream.rawModelPromise,
+  });
+
   const { readable, telemetryPromise } = createReceiptHashingStream({
-    source: routed.upstream.body,
+    source: safeEgress.readable,
     startedAtMs,
     now: runtime.now,
+    streamProtocol: 'openai',
+    signFinalReceipt: async (streamTelemetry) => {
+      const egress = await safeEgress.reportPromise;
+      return createSignedWiresealReceipt({
+        env: c.env,
+        receiptId,
+        modelRequested: routed.requestedModelId,
+        modelServed: routed.servedModelId,
+        upstreamProvider: routed.candidate.route.provider,
+        upstreamRequestId: upstreamStream.upstreamRequestId,
+        proofTier: routed.candidate.proofTier,
+        quotaSource: routed.candidate.quotaSource,
+        stream: true,
+        requestSha256,
+        responseSha256: streamTelemetry.responseSha256,
+        promptTokens: streamTelemetry.promptTokens,
+        completionTokens: streamTelemetry.completionTokens,
+        ttftMs: streamTelemetry.ttftMs,
+        latencyMs: streamTelemetry.latencyMs,
+        issuedAtIso: new Date(runtime.now()).toISOString(),
+        upstreamOrigin: upstreamStream.upstreamOrigin,
+        upstreamModelRequested: upstreamStream.upstreamModelRequested,
+        upstreamModelReturned: egress.upstreamModelReturned,
+        silentSwapDetected: egress.silentSwapDetected,
+        toolCallSafety: egress.toolCallSafety,
+        zdrEnforced: plan.zdrOnly,
+        privacyPolicy: routed.candidate.route.privacyPolicy,
+        failoverCount: routed.failoverCount,
+        attemptedProviders: routed.attemptedProviders,
+      });
+    },
   });
 
   const upfrontHeaders = buildWiresealHeaders({
@@ -396,54 +557,97 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     modelRequested: routed.requestedModelId,
     modelServed: routed.servedModelId,
     upstreamProvider: routed.candidate.route.provider,
-    upstreamRequestId: routed.upstream.upstreamRequestId,
+    upstreamRequestId: upstreamStream.upstreamRequestId,
     proofTier: routed.candidate.proofTier,
     quotaSource: routed.candidate.quotaSource,
-    // Intentionally omit `signature` on stream: true (signed asynchronously in waitUntil)
+    failoverCount: routed.failoverCount,
+    attemptedProviders: routed.attemptedProviders,
+    zdrEnforced: plan.zdrOnly,
+    toolCallSafety: 'streaming',
+    // Intentionally omit `signature` upfront on stream: true (emitted in SSE trailer + persisted receipt)
   });
 
   const finalizePromise = telemetryPromise
     .then(async (telemetry) => {
+      const egress = await safeEgress.reportPromise;
       const actualTokens =
         telemetry.promptTokens !== null || telemetry.completionTokens !== null
           ? (telemetry.promptTokens ?? 0) + (telemetry.completionTokens ?? 0)
           : Math.max(1, Math.ceil((rawBodyText.length + telemetry.bytesStreamed) / 4));
 
-      await releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens });
+      const signedReceipt =
+        telemetry.signedReceipt ??
+        (await createSignedWiresealReceipt({
+          env: c.env,
+          receiptId,
+          modelRequested: routed.requestedModelId,
+          modelServed: routed.servedModelId,
+          upstreamProvider: routed.candidate.route.provider,
+          upstreamRequestId: upstreamStream.upstreamRequestId,
+          proofTier: routed.candidate.proofTier,
+          quotaSource: routed.candidate.quotaSource,
+          stream: true,
+          requestSha256,
+          responseSha256: telemetry.responseSha256,
+          promptTokens: telemetry.promptTokens,
+          completionTokens: telemetry.completionTokens,
+          ttftMs: telemetry.ttftMs,
+          latencyMs: telemetry.latencyMs,
+          issuedAtIso: new Date(runtime.now()).toISOString(),
+          upstreamOrigin: upstreamStream.upstreamOrigin,
+          upstreamModelRequested: upstreamStream.upstreamModelRequested,
+          upstreamModelReturned: egress.upstreamModelReturned,
+          silentSwapDetected: egress.silentSwapDetected,
+          toolCallSafety: egress.toolCallSafety,
+          zdrEnforced: plan.zdrOnly,
+          privacyPolicy: routed.candidate.route.privacyPolicy,
+          failoverCount: routed.failoverCount,
+          attemptedProviders: routed.attemptedProviders,
+        }));
 
-      const signedReceipt = await createSignedWiresealReceipt({
-        env: c.env,
-        receiptId,
-        modelRequested: routed.requestedModelId,
-        modelServed: routed.servedModelId,
-        upstreamProvider: routed.candidate.route.provider,
-        upstreamRequestId: routed.upstream.upstreamRequestId,
-        proofTier: routed.candidate.proofTier,
-        quotaSource: routed.candidate.quotaSource,
-        stream: true,
-        requestSha256,
-        responseSha256: telemetry.responseSha256,
-        promptTokens: telemetry.promptTokens,
-        completionTokens: telemetry.completionTokens,
-        ttftMs: telemetry.ttftMs,
-        latencyMs: telemetry.latencyMs,
-        issuedAtIso: new Date(runtime.now()).toISOString(),
-      });
+      const isIncident =
+        egress.toolCallSafety === 'blocked-undeclared' ||
+        egress.toolCallSafety === 'malformed-json' ||
+        egress.silentSwapDetected;
 
-      await persistReceiptIfRequested({
-        shouldPersist,
-        receiptStore,
-        receipt: signedReceipt,
-      });
+      await Promise.all([
+        releaseQuotaLease(c.env, {
+          userId: auth.principal.userId,
+          leaseId: lease.leaseId,
+          actualTokens,
+        }),
+        recordUserCompletedCall(c.env, {
+          userId: auth.principal.userId,
+          modelId: routed.servedModelId,
+          provider: routed.candidate.route.provider,
+          promptTokens: telemetry.promptTokens ?? 0,
+          completionTokens: telemetry.completionTokens ?? 0,
+          failoversDodged: routed.failoverCount,
+          nowMs: runtime.now(),
+        }),
+        persistReceiptIfRequested({
+          shouldPersist: shouldPersist || isIncident,
+          receiptStore,
+          receipt: signedReceipt,
+        }),
+        incrementApiKeyUsageAsync({
+          env: c.env,
+          apiKeyId: auth.principal.apiKeyId,
+          userId: auth.principal.userId,
+          nowMs: runtime.now(),
+          onApiKeyUsed: runtime.onApiKeyUsed,
+        }),
+      ]);
 
       writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+        userId: auth.principal.userId,
         protocol: 'openai',
         modelRequested: signedReceipt.modelRequested,
         modelServed: signedReceipt.modelServed,
         upstreamProvider: signedReceipt.upstreamProvider,
         quotaSource: signedReceipt.quotaSource,
         stream: true,
-        status: 200,
+        status: egress.toolCallSafety === 'blocked-undeclared' ? 502 : 200,
         promptTokens: telemetry.promptTokens ?? 0,
         completionTokens: telemetry.completionTokens ?? 0,
         ttftMs: telemetry.ttftMs ?? 0,
@@ -451,7 +655,11 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       });
     })
     .catch(async () => {
-      await releaseQuotaLease(c.env, { leaseId: lease.leaseId, actualTokens: 0 });
+      await releaseQuotaLease(c.env, {
+        userId: auth.principal.userId,
+        leaseId: lease.leaseId,
+        actualTokens: 0,
+      });
     });
 
   safeWaitUntil(c, finalizePromise);

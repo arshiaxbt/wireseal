@@ -1,4 +1,9 @@
-import type { UpstreamRoute, WiresealModel } from '@wireseal/shared';
+import {
+  ALL_MODELS,
+  type QuantizationSummary,
+  type UpstreamRoute,
+  type WiresealModel,
+} from '@wireseal/shared';
 import type { GatewayBindings } from '../env.js';
 
 export const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
@@ -6,6 +11,10 @@ export const POLLINATIONS_MODELS_API_URL = 'https://gen.pollinations.ai/v1/model
 export const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
 export const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
 
+/** Consolidated single KV key (<= 144 writes/day across ALL providers + OpenRouter quantization metadata). */
+export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+
+/** Legacy read-compatibility keys (never written in V3.0). */
 export const KV_OPENROUTER_FREE_SYNC_KEY = 'openrouter:free:live-ids:v1';
 export const KV_POLLINATIONS_BYOP_SYNC_KEY = 'pollinations:byop:live-ids:v1';
 export const KV_NVIDIA_NIM_SYNC_KEY = 'nvidia-nim:free:live-ids:v1';
@@ -14,6 +23,8 @@ export const KV_KILO_GATEWAY_FREE_SYNC_KEY = 'kilo-gateway:free:live-ids:v1';
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const CATALOG_SYNC_KV_TTL_SECONDS = 600;
 export const CATALOG_SYNC_TIMEOUT_MS = 4000;
+const ENDPOINTS_FETCH_TIMEOUT_MS = 2500;
+const ENDPOINTS_CONCURRENCY = 3;
 
 export type SyncedCatalogProviderId =
   | 'openrouter'
@@ -21,12 +32,36 @@ export type SyncedCatalogProviderId =
   | 'nvidia-nim'
   | 'kilo-gateway';
 
+export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] = [
+  'openrouter',
+  'pollinations-byop',
+  'nvidia-nim',
+  'kilo-gateway',
+] as const;
+
 export type CatalogSyncSource = 'memory-cache' | 'kv-cache' | 'live-fetch' | 'fallback-catalog';
 
-interface CachedCatalogRecord {
+interface LegacyCachedCatalogRecord {
   readonly ids: readonly string[];
   readonly syncedAt: string;
   readonly fetchedAtMs: number;
+}
+
+export interface ConsolidatedCatalogCacheV2 {
+  readonly version: 2;
+  readonly syncedAt: string | null;
+  readonly fetchedAtMs: number;
+  readonly providers: Readonly<
+    Record<
+      SyncedCatalogProviderId,
+      {
+        readonly ids: readonly string[];
+        readonly source: CatalogSyncSource;
+        readonly syncedAt: string | null;
+      }
+    >
+  >;
+  readonly quantization: Readonly<Record<string, QuantizationSummary>>;
 }
 
 export interface ProviderCatalogSyncResult {
@@ -51,6 +86,7 @@ export interface MultiProviderCatalogSyncSummary {
 export interface MultiProviderCatalogSyncResult {
   readonly providers: Readonly<Record<SyncedCatalogProviderId, ProviderCatalogSyncResult>>;
   readonly openrouter: ProviderCatalogSyncResult;
+  readonly quantization: Readonly<Record<string, QuantizationSummary>>;
   readonly summary: MultiProviderCatalogSyncSummary;
 }
 
@@ -61,10 +97,12 @@ export interface FetchLiveCatalogOptions {
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
 }
 
-const memoryCaches = new Map<SyncedCatalogProviderId, CachedCatalogRecord>();
+let memoryConsolidatedCache: ConsolidatedCatalogCacheV2 | null = null;
+const memorySingleProviderCaches = new Map<SyncedCatalogProviderId, LegacyCachedCatalogRecord>();
 
 export function resetCatalogSyncCacheForTests(): void {
-  memoryCaches.clear();
+  memoryConsolidatedCache = null;
+  memorySingleProviderCaches.clear();
 }
 
 function isZeroPrice(value: unknown): boolean {
@@ -146,18 +184,14 @@ function extractFreePricingModelIds(payload: unknown): string[] {
 
 /**
  * Extracts live `$0` text-capable OpenRouter model IDs from `GET /api/v1/models`.
- * Filters `pricing.prompt === "0" && pricing.completion === "0"`, excludes positive
- * `pricing.request` (e.g. per-song Google Lyria), and requires text output when declared.
  */
 export function extractLiveOpenRouterFreeIds(payload: unknown): string[] {
   return extractFreePricingModelIds(payload);
 }
 
 /**
- * Extracts live official Pollinations BYOP text model IDs from `GET /v1/models` (or `/text/models`).
- * Mandatory security & authenticity filter:
- * - Strictly requires `community === false && paid_only === false`
- * - Requires text category or text output modality when declared
+ * Extracts live official Pollinations BYOP text model IDs from `GET /v1/models`.
+ * Strictly requires `community === false && paid_only === false` and text capability.
  */
 export function extractLivePollinationsByopIds(payload: unknown): string[] {
   const items = Array.isArray(payload)
@@ -182,7 +216,6 @@ export function extractLivePollinationsByopIds(payload: unknown): string[] {
       output_modalities?: unknown;
     };
 
-    // Mandatory filter: exclude community proxies and paid-only models!
     if (record.community !== false || record.paid_only !== false) {
       continue;
     }
@@ -240,15 +273,85 @@ export function extractLiveNvidiaNimIds(payload: unknown): string[] {
 
 /**
  * Extracts live `$0` text-capable Kilo Gateway model IDs from `GET /api/v1/models`.
- * Filters `pricing.prompt === "0" && pricing.completion === "0"` and excludes `pricing.request > 0` / Lyria.
  */
 export function extractLiveKiloGatewayFreeIds(payload: unknown): string[] {
   return extractFreePricingModelIds(payload);
 }
 
+/**
+ * Summarizes quantization distribution & 30m uptime from OpenRouter's free unauthenticated
+ * `GET /api/v1/models/<id>/endpoints` response (`0` AI tokens spent).
+ */
+export function extractOpenRouterQuantizationSummary(
+  payload: unknown,
+  updatedAtIso: string,
+): QuantizationSummary | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const data = (payload as { data?: unknown }).data;
+  const endpoints =
+    data && typeof data === 'object' && Array.isArray((data as { endpoints?: unknown }).endpoints)
+      ? ((data as { endpoints: unknown[] }).endpoints)
+      : Array.isArray((payload as { endpoints?: unknown }).endpoints)
+        ? ((payload as { endpoints: unknown[] }).endpoints)
+        : null;
+
+  if (!endpoints || endpoints.length === 0) {
+    return null;
+  }
+
+  let unknownCount = 0;
+  let fourBitCount = 0;
+  let fp8PlusCount = 0;
+  const uptimes: number[] = [];
+
+  for (const ep of endpoints) {
+    if (!ep || typeof ep !== 'object') continue;
+    const rec = ep as { quantization?: unknown; uptime_last_30m?: unknown };
+    const rawQuant =
+      typeof rec.quantization === 'string' ? rec.quantization.trim().toLowerCase() : '';
+
+    if (!rawQuant || rawQuant === 'unknown') {
+      unknownCount++;
+    } else if (/^(?:int4|fp4|nf4|mxfp4|nvfp4|awq|gptq|q4|4bit)/i.test(rawQuant)) {
+      fourBitCount++;
+    } else if (/(?:fp8|fp16|bf16|fp32|int8|8bit|16bit|32bit)/i.test(rawQuant)) {
+      fp8PlusCount++;
+    } else {
+      unknownCount++;
+    }
+
+    if (
+      typeof rec.uptime_last_30m === 'number' &&
+      Number.isFinite(rec.uptime_last_30m) &&
+      rec.uptime_last_30m >= 0
+    ) {
+      const normalized =
+        rec.uptime_last_30m <= 1 ? rec.uptime_last_30m * 100 : rec.uptime_last_30m;
+      uptimes.push(Math.min(100, Math.max(0, normalized)));
+    }
+  }
+
+  const total = unknownCount + fourBitCount + fp8PlusCount;
+  if (total === 0) return null;
+
+  const uptime30mPct =
+    uptimes.length > 0
+      ? Number((uptimes.reduce((acc, v) => acc + v, 0) / uptimes.length).toFixed(1))
+      : null;
+
+  return {
+    unknownPct: Number(((unknownCount / total) * 100).toFixed(1)),
+    fourBitPct: Number(((fourBitCount / total) * 100).toFixed(1)),
+    fp8PlusPct: Number(((fp8PlusCount / total) * 100).toFixed(1)),
+    endpointCount: total,
+    uptime30mPct,
+    updatedAt: updatedAtIso,
+  };
+}
+
 interface ProviderSyncSpec {
   readonly provider: SyncedCatalogProviderId;
-  readonly kvKey: string;
+  readonly legacyKvKey: string;
   readonly resolveEndpoint: (env: GatewayBindings) => string;
   readonly extractIds: (payload: unknown) => string[];
 }
@@ -256,152 +359,52 @@ interface ProviderSyncSpec {
 const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSyncSpec>> = {
   openrouter: {
     provider: 'openrouter',
-    kvKey: KV_OPENROUTER_FREE_SYNC_KEY,
+    legacyKvKey: KV_OPENROUTER_FREE_SYNC_KEY,
     resolveEndpoint: (env) => env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL,
     extractIds: extractLiveOpenRouterFreeIds,
   },
   'pollinations-byop': {
     provider: 'pollinations-byop',
-    kvKey: KV_POLLINATIONS_BYOP_SYNC_KEY,
+    legacyKvKey: KV_POLLINATIONS_BYOP_SYNC_KEY,
     resolveEndpoint: (env) => env.POLLINATIONS_MODELS_URL?.trim() || POLLINATIONS_MODELS_API_URL,
     extractIds: extractLivePollinationsByopIds,
   },
   'nvidia-nim': {
     provider: 'nvidia-nim',
-    kvKey: KV_NVIDIA_NIM_SYNC_KEY,
+    legacyKvKey: KV_NVIDIA_NIM_SYNC_KEY,
     resolveEndpoint: (env) => env.NVIDIA_NIM_MODELS_URL?.trim() || NVIDIA_NIM_MODELS_API_URL,
     extractIds: extractLiveNvidiaNimIds,
   },
   'kilo-gateway': {
     provider: 'kilo-gateway',
-    kvKey: KV_KILO_GATEWAY_FREE_SYNC_KEY,
+    legacyKvKey: KV_KILO_GATEWAY_FREE_SYNC_KEY,
     resolveEndpoint: (env) => env.KILO_GATEWAY_MODELS_URL?.trim() || KILO_GATEWAY_MODELS_API_URL,
     extractIds: extractLiveKiloGatewayFreeIds,
   },
 };
 
-export async function fetchLiveProviderCatalogIds(
-  provider: SyncedCatalogProviderId,
-  options: FetchLiveCatalogOptions,
-): Promise<ProviderCatalogSyncResult> {
-  const spec = PROVIDER_SYNC_SPECS[provider];
-  const nowMs = options.nowMs ?? Date.now();
-
-  const cachedMem = memoryCaches.get(provider);
-  if (cachedMem && nowMs - cachedMem.fetchedAtMs < CATALOG_SYNC_TTL_MS) {
+function buildMultiProviderResultFromConsolidated(
+  cache: ConsolidatedCatalogCacheV2,
+  sourceOverride?: 'memory-cache' | 'kv-cache',
+): MultiProviderCatalogSyncResult {
+  const buildEntry = (provider: SyncedCatalogProviderId): ProviderCatalogSyncResult => {
+    const raw = cache.providers[provider];
+    const source: CatalogSyncSource =
+      raw?.source === 'fallback-catalog'
+        ? 'fallback-catalog'
+        : (sourceOverride ?? raw?.source ?? 'fallback-catalog');
     return {
       provider,
-      ids: new Set(cachedMem.ids),
-      source: 'memory-cache',
-      syncedAt: cachedMem.syncedAt,
+      ids: new Set(raw?.ids ?? []),
+      source,
+      syncedAt: raw?.syncedAt ?? null,
     };
-  }
+  };
 
-  if (options.env.GATEWAY_KV) {
-    try {
-      const cachedKv = await options.env.GATEWAY_KV.get<CachedCatalogRecord>(spec.kvKey, 'json');
-      if (
-        cachedKv &&
-        Array.isArray(cachedKv.ids) &&
-        typeof cachedKv.fetchedAtMs === 'number' &&
-        nowMs - cachedKv.fetchedAtMs < CATALOG_SYNC_TTL_MS
-      ) {
-        memoryCaches.set(provider, cachedKv);
-        return {
-          provider,
-          ids: new Set(cachedKv.ids),
-          source: 'kv-cache',
-          syncedAt: cachedKv.syncedAt,
-        };
-      }
-    } catch {
-      // Ignore KV read errors and proceed to live fetch or fallback
-    }
-  }
-
-  const endpoint = spec.resolveEndpoint(options.env);
-
-  try {
-    const response = await options.fetchImpl(endpoint, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(CATALOG_SYNC_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      return {
-        provider,
-        ids: new Set(),
-        source: 'fallback-catalog',
-        syncedAt: null,
-      };
-    }
-
-    const json = (await response.json()) as unknown;
-    const ids = spec.extractIds(json);
-    if (ids.length === 0) {
-      return {
-        provider,
-        ids: new Set(),
-        source: 'fallback-catalog',
-        syncedAt: null,
-      };
-    }
-
-    const syncedAt = new Date(nowMs).toISOString();
-    const record: CachedCatalogRecord = {
-      ids,
-      syncedAt,
-      fetchedAtMs: nowMs,
-    };
-    memoryCaches.set(provider, record);
-
-    if (options.env.GATEWAY_KV) {
-      const kvWrite = options.env.GATEWAY_KV
-        .put(spec.kvKey, JSON.stringify(record), {
-          expirationTtl: CATALOG_SYNC_KV_TTL_SECONDS,
-        })
-        .catch(() => {
-          // Non-fatal cache write failure
-        });
-      if (options.onBackgroundWrite) {
-        options.onBackgroundWrite(kvWrite);
-      } else {
-        await kvWrite;
-      }
-    }
-
-    return {
-      provider,
-      ids: new Set(ids),
-      source: 'live-fetch',
-      syncedAt,
-    };
-  } catch {
-    return {
-      provider,
-      ids: new Set(),
-      source: 'fallback-catalog',
-      syncedAt: null,
-    };
-  }
-}
-
-/**
- * Syncs live free catalogs across OpenRouter, Pollinations BYOP, NVIDIA NIM, and Kilo Gateway
- * in parallel with 10-minute memory + KV caching, 4s per-provider timeout, and graceful fallback.
- */
-export async function fetchLiveMultiProviderCatalogSync(
-  options: FetchLiveCatalogOptions,
-): Promise<MultiProviderCatalogSyncResult> {
-  const [openrouter, pollinations, nvidiaNim, kiloGateway] = await Promise.all([
-    fetchLiveProviderCatalogIds('openrouter', options),
-    fetchLiveProviderCatalogIds('pollinations-byop', options),
-    fetchLiveProviderCatalogIds('nvidia-nim', options),
-    fetchLiveProviderCatalogIds('kilo-gateway', options),
-  ]);
+  const openrouter = buildEntry('openrouter');
+  const pollinations = buildEntry('pollinations-byop');
+  const nvidiaNim = buildEntry('nvidia-nim');
+  const kiloGateway = buildEntry('kilo-gateway');
 
   const providers: Readonly<Record<SyncedCatalogProviderId, ProviderCatalogSyncResult>> = {
     openrouter,
@@ -411,14 +414,17 @@ export async function fetchLiveMultiProviderCatalogSync(
   };
 
   const latestSyncedAt =
-    [openrouter.syncedAt, pollinations.syncedAt, nvidiaNim.syncedAt, kiloGateway.syncedAt]
+    cache.syncedAt ??
+    ([openrouter.syncedAt, pollinations.syncedAt, nvidiaNim.syncedAt, kiloGateway.syncedAt]
       .filter((ts): ts is string => ts !== null)
       .sort()
-      .pop() ?? null;
+      .pop() ??
+      null);
 
   return {
     providers,
     openrouter,
+    quantization: cache.quantization ?? {},
     summary: {
       synced_at: latestSyncedAt,
       providers: {
@@ -445,6 +451,309 @@ export async function fetchLiveMultiProviderCatalogSync(
       },
     },
   };
+}
+
+function isValidConsolidatedCache(
+  raw: unknown,
+  nowMs: number,
+): raw is ConsolidatedCatalogCacheV2 {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Partial<ConsolidatedCatalogCacheV2>;
+  return (
+    obj.version === 2 &&
+    typeof obj.fetchedAtMs === 'number' &&
+    nowMs - obj.fetchedAtMs < CATALOG_SYNC_TTL_MS &&
+    Boolean(obj.providers) &&
+    typeof obj.providers === 'object'
+  );
+}
+
+/**
+ * Read-only lookup of the consolidated `catalog:live:v2` cache from memory or KV.
+ * Performs ZERO network calls — safe for the inference hot-path in `router.ts`.
+ */
+export async function readCachedCatalogSyncV2(
+  env: GatewayBindings,
+  nowMs = Date.now(),
+): Promise<MultiProviderCatalogSyncResult | null> {
+  if (memoryConsolidatedCache && nowMs - memoryConsolidatedCache.fetchedAtMs < CATALOG_SYNC_TTL_MS) {
+    return buildMultiProviderResultFromConsolidated(memoryConsolidatedCache, 'memory-cache');
+  }
+  if (!env.GATEWAY_KV) {
+    return null;
+  }
+  try {
+    const cached = await env.GATEWAY_KV.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');
+    if (isValidConsolidatedCache(cached, nowMs)) {
+      memoryConsolidatedCache = cached;
+      return buildMultiProviderResultFromConsolidated(cached, 'kv-cache');
+    }
+  } catch {
+    // Non-fatal KV error
+  }
+  return null;
+}
+
+async function fetchSingleProviderLive(
+  provider: SyncedCatalogProviderId,
+  options: FetchLiveCatalogOptions,
+  nowMs: number,
+): Promise<{
+  readonly ids: string[];
+  readonly source: CatalogSyncSource;
+  readonly syncedAt: string | null;
+}> {
+  const spec = PROVIDER_SYNC_SPECS[provider];
+  const endpoint = spec.resolveEndpoint(options.env);
+
+  try {
+    const response = await options.fetchImpl(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(CATALOG_SYNC_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      return { ids: [], source: 'fallback-catalog', syncedAt: null };
+    }
+
+    const json = (await response.json()) as unknown;
+    const ids = spec.extractIds(json);
+    if (ids.length === 0) {
+      return { ids: [], source: 'fallback-catalog', syncedAt: null };
+    }
+
+    return {
+      ids,
+      source: 'live-fetch',
+      syncedAt: new Date(nowMs).toISOString(),
+    };
+  } catch {
+    return { ids: [], source: 'fallback-catalog', syncedAt: null };
+  }
+}
+
+async function fetchOpenRouterEndpointsQuantization(options: {
+  readonly env: GatewayBindings;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly liveOpenRouterIds: ReadonlySet<string>;
+  readonly syncedAtIso: string;
+}): Promise<Record<string, QuantizationSummary>> {
+  const results: Record<string, QuantizationSummary> = {};
+  if (options.liveOpenRouterIds.size === 0) {
+    return results;
+  }
+
+  const baseModelsUrl = (
+    options.env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL
+  ).replace(/\/+$/, '');
+
+  const targets = ALL_MODELS.flatMap((model) => {
+    const orRoute = model.routes.find((r) => r.provider === 'openrouter');
+    if (!orRoute || !options.liveOpenRouterIds.has(orRoute.upstreamModelId)) {
+      return [];
+    }
+    return [{ modelId: model.id, upstreamModelId: orRoute.upstreamModelId }];
+  });
+
+  if (targets.length === 0) {
+    return results;
+  }
+
+  // Bounded concurrency fetch (`0` AI tokens spent — unauthenticated metadata GET only)
+  for (let i = 0; i < targets.length; i += ENDPOINTS_CONCURRENCY) {
+    const batch = targets.slice(i, i + ENDPOINTS_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (target) => {
+        const endpointSlug = target.upstreamModelId.replace(/:free$/i, '');
+        const url = `${baseModelsUrl}/${endpointSlug}/endpoints`;
+        try {
+          const res = await options.fetchImpl(url, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
+          });
+          if (!res.ok) return;
+          const json = (await res.json()) as unknown;
+          const summary = extractOpenRouterQuantizationSummary(json, options.syncedAtIso);
+          if (summary) {
+            results[target.modelId] = summary;
+          }
+        } catch {
+          // Graceful timeout / network fallback — never blocks catalog sync
+        }
+      }),
+    );
+  }
+
+  return results;
+}
+
+/**
+ * Fetches a single provider's live catalog IDs.
+ * Reads from the consolidated `catalog:live:v2` cache first (with graceful read fallback to legacy key),
+ * and writes ONLY to `catalog:live:v2` on live refresh (<= 144 KV writes/day).
+ */
+export async function fetchLiveProviderCatalogIds(
+  provider: SyncedCatalogProviderId,
+  options: FetchLiveCatalogOptions,
+): Promise<ProviderCatalogSyncResult> {
+  const nowMs = options.nowMs ?? Date.now();
+  const spec = PROVIDER_SYNC_SPECS[provider];
+
+  if (memoryConsolidatedCache && nowMs - memoryConsolidatedCache.fetchedAtMs < CATALOG_SYNC_TTL_MS) {
+    const cached = buildMultiProviderResultFromConsolidated(memoryConsolidatedCache, 'memory-cache');
+    return cached.providers[provider];
+  }
+
+  const singleMem = memorySingleProviderCaches.get(provider);
+  if (singleMem && nowMs - singleMem.fetchedAtMs < CATALOG_SYNC_TTL_MS) {
+    return {
+      provider,
+      ids: new Set(singleMem.ids),
+      source: 'memory-cache',
+      syncedAt: singleMem.syncedAt,
+    };
+  }
+
+  if (options.env.GATEWAY_KV) {
+    try {
+      const consolidatedKv = await options.env.GATEWAY_KV.get<ConsolidatedCatalogCacheV2>(
+        KV_CATALOG_LIVE_KEY,
+        'json',
+      );
+      if (isValidConsolidatedCache(consolidatedKv, nowMs)) {
+        memoryConsolidatedCache = consolidatedKv;
+        return buildMultiProviderResultFromConsolidated(consolidatedKv, 'kv-cache').providers[
+          provider
+        ];
+      }
+
+      // Backward-compatible read fallback for legacy per-provider KV keys
+      const legacyKv = await options.env.GATEWAY_KV.get<LegacyCachedCatalogRecord>(
+        spec.legacyKvKey,
+        'json',
+      );
+      if (
+        legacyKv &&
+        Array.isArray(legacyKv.ids) &&
+        typeof legacyKv.fetchedAtMs === 'number' &&
+        nowMs - legacyKv.fetchedAtMs < CATALOG_SYNC_TTL_MS
+      ) {
+        memorySingleProviderCaches.set(provider, legacyKv);
+        return {
+          provider,
+          ids: new Set(legacyKv.ids),
+          source: 'kv-cache',
+          syncedAt: legacyKv.syncedAt,
+        };
+      }
+    } catch {
+      // Ignore KV read errors
+    }
+  }
+
+  const live = await fetchSingleProviderLive(provider, options, nowMs);
+  if (live.source === 'live-fetch' && live.syncedAt) {
+    memorySingleProviderCaches.set(provider, {
+      ids: live.ids,
+      syncedAt: live.syncedAt,
+      fetchedAtMs: nowMs,
+    });
+  }
+
+  return {
+    provider,
+    ids: new Set(live.ids),
+    source: live.source,
+    syncedAt: live.syncedAt,
+  };
+}
+
+/**
+ * Syncs live free catalogs across OpenRouter, Pollinations BYOP, NVIDIA NIM, and Kilo Gateway
+ * plus OpenRouter `/endpoints` quantization & 30m uptime metadata, consolidated into
+ * **1 single KV key (`catalog:live:v2`, <=144 KV writes/day)** with 10-minute memory + KV caching.
+ */
+export async function fetchLiveMultiProviderCatalogSync(
+  options: FetchLiveCatalogOptions,
+): Promise<MultiProviderCatalogSyncResult> {
+  const nowMs = options.nowMs ?? Date.now();
+
+  if (memoryConsolidatedCache && nowMs - memoryConsolidatedCache.fetchedAtMs < CATALOG_SYNC_TTL_MS) {
+    return buildMultiProviderResultFromConsolidated(memoryConsolidatedCache, 'memory-cache');
+  }
+
+  if (options.env.GATEWAY_KV) {
+    try {
+      const cachedKv = await options.env.GATEWAY_KV.get<ConsolidatedCatalogCacheV2>(
+        KV_CATALOG_LIVE_KEY,
+        'json',
+      );
+      if (isValidConsolidatedCache(cachedKv, nowMs)) {
+        memoryConsolidatedCache = cachedKv;
+        return buildMultiProviderResultFromConsolidated(cachedKv, 'kv-cache');
+      }
+    } catch {
+      // Ignore KV read errors and proceed to live fetch
+    }
+  }
+
+  const [openrouterRaw, pollinationsRaw, nvidiaNimRaw, kiloGatewayRaw] = await Promise.all([
+    fetchSingleProviderLive('openrouter', options, nowMs),
+    fetchSingleProviderLive('pollinations-byop', options, nowMs),
+    fetchSingleProviderLive('nvidia-nim', options, nowMs),
+    fetchSingleProviderLive('kilo-gateway', options, nowMs),
+  ]);
+
+  const syncedAtIso = new Date(nowMs).toISOString();
+  const quantization = await fetchOpenRouterEndpointsQuantization({
+    env: options.env,
+    fetchImpl: options.fetchImpl,
+    liveOpenRouterIds: new Set(openrouterRaw.ids),
+    syncedAtIso,
+  });
+
+  const anyLive =
+    openrouterRaw.source === 'live-fetch' ||
+    pollinationsRaw.source === 'live-fetch' ||
+    nvidiaNimRaw.source === 'live-fetch' ||
+    kiloGatewayRaw.source === 'live-fetch';
+
+  const record: ConsolidatedCatalogCacheV2 = {
+    version: 2,
+    syncedAt: anyLive ? syncedAtIso : null,
+    fetchedAtMs: nowMs,
+    providers: {
+      openrouter: openrouterRaw,
+      'pollinations-byop': pollinationsRaw,
+      'nvidia-nim': nvidiaNimRaw,
+      'kilo-gateway': kiloGatewayRaw,
+    },
+    quantization,
+  };
+
+  if (anyLive) {
+    memoryConsolidatedCache = record;
+
+    // Single consolidated KV write (<= 144 writes/day across all 4 providers + quantization!)
+    if (options.env.GATEWAY_KV) {
+      const kvWrite = options.env.GATEWAY_KV
+        .put(KV_CATALOG_LIVE_KEY, JSON.stringify(record), {
+          expirationTtl: CATALOG_SYNC_KV_TTL_SECONDS,
+        })
+        .catch(() => {
+          // Non-fatal cache write failure
+        });
+      if (options.onBackgroundWrite) {
+        options.onBackgroundWrite(kvWrite);
+      } else {
+        await kvWrite;
+      }
+    }
+  }
+
+  return buildMultiProviderResultFromConsolidated(record);
 }
 
 function isSyncedProvider(provider: string): provider is SyncedCatalogProviderId {
@@ -474,11 +783,7 @@ export function isRouteLiveAvailable(
 }
 
 /**
- * Evaluates whether a canonical model is currently live-available across its routes:
- * - If any live-synced route is confirmed present -> `true`.
- * - If all synced providers for the model fell back to catalog metadata -> `true` (graceful fallback).
- * - If a BYOK model has a non-synced provider route (Google, Groq, Z.ai, SambaNova) -> `true`.
- * - If the model's primary synced provider responded live and omitted it (and no other live-synced route has it) -> `false`.
+ * Evaluates whether a canonical model is currently live-available across its routes.
  */
 export function isModelLiveAvailable(
   model: WiresealModel,

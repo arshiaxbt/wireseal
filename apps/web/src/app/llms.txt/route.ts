@@ -13,15 +13,18 @@ export async function GET() {
   const appUrl = getPublicAppUrl();
 
   const lines = [
-    `# Wireseal V2.5 — ${ALL_MODELS.length} Live-Verified Free Frontier AI Models Across ${PROVIDER_LIST.length} Zero-Card Providers`,
+    `# Wireseal V3.0 — ${ALL_MODELS.length} Live-Verified Free Frontier AI Models Across ${PROVIDER_LIST.length} Zero-Card Providers`,
     '',
-    '> Dual-protocol (OpenAI `/v1/chat/completions` + Anthropic `/v1/messages`) Zero-KYC, Zero-Operator-AI-Spend gateway with continuous `T1 Audited` verification, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
+    '> Dual-protocol (OpenAI `/v1/chat/completions`, `/v1/responses` + Anthropic `/v1/messages`) Zero-KYC, Zero-Operator-AI-Spend gateway with OmniRoute failover, Anti-StealC tool-call safety, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
     '',
     '## Base Endpoints',
     `- Portal: ${appUrl}`,
+    `- Live Free LLM Registry: ${appUrl}/status`,
     `- API Keys & Provider Hub: ${appUrl}/keys`,
-    `- Connect Guide (8 Clients + cURL): ${appUrl}/connect`,
-    `- Live Authenticity Proof & Receipt Lookup: ${appUrl}/verify`,
+    `- Connect Guide (8 Clients + cURL + npx wireseal init): ${appUrl}/connect`,
+    `- Live Authenticity Proof, Merkle Tile Verifier & Drift Radar: ${appUrl}/verify`,
+    `- Live Status JSON: ${appUrl}/api/status`,
+    `- Drift & Tool-Hijack Incidents (JSON / RSS): ${appUrl}/api/incidents (?format=rss)`,
     `- OpenAI-compatible Base URL: ${apiBase}/v1`,
     `- Chat Completions (OpenAI): POST ${apiBase}/v1/chat/completions`,
     `- Messages API (Anthropic / Claude Code): POST ${apiBase}/v1/messages`,
@@ -77,11 +80,12 @@ export async function GET() {
     '',
     `## Total Live-Verified Models: ${ALL_MODELS.length}`,
     '',
-    '## Independent Verification CLI',
+    '## 10-Second Auto Setup & Independent Verification CLI',
+    '- Auto-configure Cursor / Claude Code / Cline / .env: `npx wireseal init`',
     '- Verify a receipt offline: `npx wireseal-verify receipt <receipt_id>`',
     '- Verify append-only Merkle log: `npx wireseal-verify log-verify`',
     '- Run blind probe from your own IP: `npx wireseal-verify probe prime-intellect/intellect-4:free`',
-    '- Blind A/B diff against official BYOK key: `npx wireseal-verify diff prime-intellect/intellect-4:free --byok $OFFICIAL_KEY`',
+    '- Blind A/B diff against official BYOK key: `npx wireseal-verify diff prime-intellect/intellect-4:free --provider openrouter --byok $OFFICIAL_KEY`',
     '',
   ];
 

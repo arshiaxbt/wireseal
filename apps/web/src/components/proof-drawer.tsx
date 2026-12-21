@@ -1,10 +1,13 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
+  KeyRound,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -14,32 +17,54 @@ import {
 } from 'lucide-react';
 import {
   resolveModelOrAlias,
+  WIRESEAL_HEADERS,
   type Ed25519PublicJwk,
   type WiresealReceipt,
 } from '@wireseal/shared';
 import {
   createClientNonce,
   verifyReceiptInBrowser,
+  verifyReceiptMerkleInclusionInBrowser,
+  type BrowserMerkleVerifyResult,
   type LiveVerifyApiResponse,
 } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
-import { TurnstileWidget } from './turnstile-widget';
 import { EASE_OUT } from '@/lib/motion';
 import {
   cn,
   formatProviderName,
+  formatProviderShort,
   formatRelativeTime,
+  getModelDirectOAuthStart,
   truncateMiddle,
 } from '@/lib/utils';
 
 type LocalVerifyState =
   | { status: 'idle' }
   | { status: 'verifying' }
-  | { status: 'valid'; durationMs: number; kid: string }
+  | {
+      status: 'valid';
+      durationMs: number;
+      kid: string;
+      merkle: BrowserMerkleVerifyResult;
+    }
   | { status: 'invalid'; reason: string };
+
+function formatVerificationStateLabel(state: string): string {
+  switch (state) {
+    case 'challenge-verified':
+      return 'Challenge-Verified';
+    case 'traffic-observed':
+      return 'Traffic-Observed';
+    case 'offline':
+      return 'Upstream Offline';
+    default:
+      return 'Catalog Live';
+  }
+}
 
 export function ProofDrawer() {
   const { proofTarget, closeProof, directory } = useWireseal();
@@ -52,9 +77,10 @@ export function ProofDrawer() {
   const [verifyState, setVerifyState] = React.useState<LocalVerifyState>({ status: 'idle' });
   const [nonce, setNonce] = React.useState<string>(() => createClientNonce());
   const [customPrompt, setCustomPrompt] = React.useState<string>('');
-  const [turnstileToken, setTurnstileToken] = React.useState<string>('dev-local-turnstile-pass');
+  const [ephemeralProviderKey, setEphemeralProviderKey] = React.useState<string>('');
   const [runningLive, setRunningLive] = React.useState(false);
   const [liveError, setLiveError] = React.useState<string | null>(null);
+  const [missingCredError, setMissingCredError] = React.useState(false);
   const [liveOutput, setLiveOutput] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -63,7 +89,9 @@ export function ProofDrawer() {
     setActivePublicJwk(undefined);
     setVerifyState({ status: 'idle' });
     setLiveError(null);
+    setMissingCredError(false);
     setLiveOutput(null);
+    setEphemeralProviderKey('');
     const freshNonce = createClientNonce();
     setNonce(freshNonce);
     setCustomPrompt(
@@ -74,11 +102,19 @@ export function ProofDrawer() {
   const runBrowserEd25519Verify = React.useCallback(
     async (receiptToVerify: WiresealReceipt, preferredJwk?: Ed25519PublicJwk) => {
       setVerifyState({ status: 'verifying' });
-      const result = await verifyReceiptInBrowser(receiptToVerify, directory.jwks, preferredJwk);
-      if (result.ok) {
-        setVerifyState({ status: 'valid', durationMs: result.durationMs, kid: result.kid });
+      const [sigResult, merkleResult] = await Promise.all([
+        verifyReceiptInBrowser(receiptToVerify, directory.jwks, preferredJwk),
+        verifyReceiptMerkleInclusionInBrowser(receiptToVerify, directory.jwks, preferredJwk),
+      ]);
+      if (sigResult.ok) {
+        setVerifyState({
+          status: 'valid',
+          durationMs: sigResult.durationMs,
+          kid: sigResult.kid,
+          merkle: merkleResult,
+        });
       } else {
-        setVerifyState({ status: 'invalid', reason: result.reason });
+        setVerifyState({ status: 'invalid', reason: sigResult.reason });
       }
     },
     [directory.jwks],
@@ -88,27 +124,36 @@ export function ProofDrawer() {
     if (!proofTarget) return;
     setRunningLive(true);
     setLiveError(null);
+    setMissingCredError(false);
     try {
+      const reqHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      const trimmedKey = ephemeralProviderKey.trim();
+      if (trimmedKey) {
+        reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = trimmedKey;
+      }
+
       const res = await fetch('/api/verify/live', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: reqHeaders,
         body: JSON.stringify({
           modelId: proofTarget.modelEntry.model.id,
-          prompt: customPrompt,
+          prompt: customPrompt.trim() || undefined,
           nonce,
-          turnstileToken,
         }),
       });
 
       const data = (await res.json()) as LiveVerifyApiResponse;
       if (!res.ok || !data.receipt) {
+        if (data.code === 'missing_user_credential') {
+          setMissingCredError(true);
+        }
         setLiveError(data.error ?? `Live proof challenge failed (HTTP ${res.status}).`);
         return;
       }
 
       setActiveReceipt(data.receipt);
       setActivePublicJwk(data.publicJwk);
-      setLiveOutput(data.outputPreview);
+      setLiveOutput(data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2));
       await runBrowserEd25519Verify(data.receipt, data.publicJwk);
     } catch {
       setLiveError('Network error while contacting /api/verify/live.');
@@ -118,21 +163,29 @@ export function ProofDrawer() {
   }
 
   const entry = proofTarget?.modelEntry;
-  const receipt = activeReceipt ?? entry?.latestReceipt;
+  const receipt = activeReceipt ?? entry?.latestReceipt ?? null;
   const cliCmd = receipt
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
-    : 'npx wireseal-verify log-verify';
+    : entry
+      ? `npx wireseal-verify diff ${entry.model.id} --provider ${entry.activeProvider} --byok $OFFICIAL_KEY`
+      : 'npx wireseal-verify log-verify';
 
   const activeRoute = entry?.model.routes.find(
     (r) => r.provider === (receipt?.upstreamProvider ?? entry.activeProvider),
   );
   const isLogprobTrack = activeRoute
     ? activeRoute.probeTrack === 'track-a-logprob' && activeRoute.supportsLogprobs
-    : entry?.telemetry.probeTrack === 'track-a-logprob' && entry?.telemetry.supportsLogprobs;
+    : entry?.model.probeTrack === 'track-a-logprob' && entry?.model.supportsLogprobs;
+
+  const directOAuth = entry ? getModelDirectOAuthStart(entry.model) : null;
+  const primaryProvider = entry?.activeProvider ?? 'openrouter';
+  const setupHref = entry
+    ? `/keys?provider=${encodeURIComponent(primaryProvider)}&model=${encodeURIComponent(entry.model.id)}`
+    : '/keys';
 
   return (
     <AnimatePresence>
-      {proofTarget && entry && receipt && (
+      {proofTarget && entry && (
         <div
           key="proof-drawer-dialog"
           className="fixed inset-0 z-50 flex justify-end"
@@ -180,30 +233,40 @@ export function ProofDrawer() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant={
-                      entry.snapshot.status === 'verified'
-                        ? 'verified'
-                        : entry.snapshot.status === 'quarantined'
-                          ? 'failed'
-                          : 'degraded'
+                      !entry.liveAvailable || entry.verificationState === 'offline'
+                        ? 'failed'
+                        : entry.verificationState === 'challenge-verified'
+                          ? 'verified'
+                          : entry.verificationState === 'traffic-observed'
+                            ? 'verified'
+                            : 'neutral'
                     }
                   >
                     <span
                       className={cn(
                         'size-1.5 rounded-full',
-                        entry.snapshot.status === 'verified'
-                          ? 'bg-verified'
-                          : entry.snapshot.status === 'quarantined'
-                            ? 'bg-failed'
-                            : 'bg-degraded',
+                        !entry.liveAvailable || entry.verificationState === 'offline'
+                          ? 'bg-failed'
+                          : entry.verificationState === 'catalog-live'
+                            ? 'bg-muted-foreground'
+                            : 'bg-verified',
                       )}
                     />
-                    {entry.snapshot.proofTier.replace('-', ' ')}
+                    {formatVerificationStateLabel(entry.verificationState)}
                   </Badge>
-                  <Badge variant="neutral" className="font-mono tabular-nums">
-                    {entry.snapshot.trustScore.total} / 100 Trust Score
-                  </Badge>
-                  {entry.model.privacyPolicy === 'zdr' ? (
-                    <Badge variant="verified">ZDR: No-Training</Badge>
+
+                  {entry.trustScore ? (
+                    <Badge variant="neutral" className="font-mono tabular-nums">
+                      {entry.trustScore.total} / 100 Trust Score
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="font-mono tabular-nums">
+                      {entry.passive.observedCalls24h} calls (24h)
+                    </Badge>
+                  )}
+
+                  {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') ? (
+                    <Badge variant="verified">ZDR Route</Badge>
                   ) : (
                     <Badge variant="degraded">Upstream Trains</Badge>
                   )}
@@ -216,8 +279,16 @@ export function ProofDrawer() {
                   {entry.model.name}
                 </h2>
                 <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {receipt.modelServed} · {formatProviderName(receipt.upstreamProvider)} · Probed{' '}
-                  <span suppressHydrationWarning>{formatRelativeTime(receipt.issuedAt)}</span>
+                  {receipt ? receipt.modelServed : entry.model.id} ·{' '}
+                  {formatProviderName(receipt?.upstreamProvider ?? entry.activeProvider)} ·{' '}
+                  {receipt ? (
+                    <>
+                      Signed{' '}
+                      <span suppressHydrationWarning>{formatRelativeTime(receipt.issuedAt)}</span>
+                    </>
+                  ) : (
+                    <span>No persisted receipt yet</span>
+                  )}
                 </p>
               </div>
 
@@ -234,277 +305,338 @@ export function ProofDrawer() {
             {/* Scrollable Body — Strictly 4 Crisp Blocks */}
             <div className="flex-1 overflow-y-auto px-5 py-4">
               <div className="flex flex-col gap-5">
-                {/* BLOCK 1: Honest Scope */}
+                {/* BLOCK 1: Honest V3.0 Scope */}
                 <section className="rounded-xl border border-border bg-surface px-3.5 py-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Honest Scope · What T1 Audited Proves
+                      Honest Scope · Zero Synthetic Proofs
                     </h3>
                     <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      Cap: 85/100
+                      $0 Operator Spend
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                    Continuous empirical probes, Ed25519 signed receipts, and append-only C2SP
-                    Merkle logs verify upstream model fidelity and detect silent swaps. Run{' '}
+                    Wireseal never fabricates receipts or scores. Every receipt below is signed by
+                    the Gateway or Verifier from real upstream traffic or a caller-triggered BYOK
+                    challenge, pinned to origin, checked for Anti-StealC tool safety, and compacted
+                    into C2SP Merkle tiles every 15m. Run{' '}
                     <code className="rounded bg-inset px-1 py-0.5 text-[11px] text-foreground">
-                      npx wireseal-verify diff --byok
+                      npx wireseal-verify diff {entry.model.id} --provider {entry.activeProvider}{' '}
+                      --byok $KEY
                     </code>{' '}
-                    for independent verification from your own IP.
+                    from your own IP for independent A/B verification.
                   </p>
                 </section>
 
-                {/* BLOCK 2: Cryptographic Receipt + [Verify Local] */}
+                {/* BLOCK 2: Real Persisted Cryptographic Receipt + [Verify Local] */}
                 <section className="flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
                       Cryptographic Receipt (Digest-Only)
                     </h3>
-                    <div className="flex items-center gap-1.5">
-                      <CopyButton
-                        value={JSON.stringify(receipt, null, 2)}
-                        label="Copy JSON"
-                        copiedLabel="Copied"
-                      />
-                      <Button
-                        variant="primary"
-                        size="xs"
-                        onClick={() => void runBrowserEd25519Verify(receipt, activePublicJwk)}
-                        disabled={verifyState.status === 'verifying'}
-                      >
-                        {verifyState.status === 'verifying' ? (
-                          <Loader2 className="animate-spin" />
-                        ) : (
-                          <ShieldCheck />
-                        )}
-                        Verify Local
-                      </Button>
+                    {receipt && (
+                      <div className="flex items-center gap-1.5">
+                        <CopyButton
+                          value={JSON.stringify(receipt, null, 2)}
+                          label="Copy JSON"
+                          copiedLabel="Copied"
+                        />
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          onClick={() => void runBrowserEd25519Verify(receipt, activePublicJwk)}
+                          disabled={verifyState.status === 'verifying'}
+                        >
+                          {verifyState.status === 'verifying' ? (
+                            <Loader2 className="animate-spin" />
+                          ) : (
+                            <ShieldCheck />
+                          )}
+                          Verify Local
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {!receipt ? (
+                    <div className="rounded-xl border border-dashed border-border bg-inset px-4 py-4 text-xs text-muted-foreground">
+                      No persisted receipt exists yet for{' '}
+                      <span className="font-mono text-foreground">{entry.model.id}</span>. Run a
+                      real BYOK challenge below using your connected free provider (or one-time{' '}
+                      <code className="text-foreground">X-Provider-Key</code>) to mint &amp; verify
+                      a live Ed25519 receipt right now.
                     </div>
-                  </div>
+                  ) : (
+                    <>
+                      <AnimatePresence initial={false}>
+                        {verifyState.status === 'valid' && (
+                          <motion.div
+                            key="verify-valid"
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.1 } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.2, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.08 } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.15, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <div className="space-y-1.5 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex items-center gap-1.5 font-medium">
+                                  <CheckCircle2 className="size-3.5 shrink-0" />
+                                  Ed25519 signature valid via browser WebCrypto
+                                </span>
+                                <span className="font-mono text-[11px] tabular-nums">
+                                  {verifyState.durationMs}ms · {verifyState.kid}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[10.5px] opacity-90">
+                                {verifyState.merkle.status === 'verified'
+                                  ? `RFC 6962 Tile Inclusion Verified · Leaf #${verifyState.merkle.merkleIndex}/${verifyState.merkle.treeSize} (depth ${verifyState.merkle.proofDepth})`
+                                  : verifyState.merkle.reason}
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
 
-                  <AnimatePresence initial={false}>
-                    {verifyState.status === 'valid' && (
-                      <motion.div
-                        key="verify-valid"
-                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                        animate={
-                          reduceMotion
-                            ? { opacity: 1, transition: { duration: 0.1 } }
-                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
-                        }
-                        exit={
-                          reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.08 } }
-                            : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
-                        }
-                        className="overflow-hidden"
-                      >
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
-                          <span className="flex items-center gap-1.5 font-medium">
-                            <CheckCircle2 className="size-3.5 shrink-0" />
-                            Ed25519 signature valid via browser WebCrypto
-                          </span>
-                          <span className="font-mono text-[11px] tabular-nums">
-                            {verifyState.durationMs}ms · {verifyState.kid}
-                          </span>
-                        </div>
-                      </motion.div>
-                    )}
+                        {verifyState.status === 'invalid' && (
+                          <motion.div
+                            key="verify-invalid"
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.1 } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.2, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.08 } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.15, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+                              <AlertTriangle className="size-3.5 shrink-0" />
+                              <span>{verifyState.reason}</span>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
 
-                    {verifyState.status === 'invalid' && (
-                      <motion.div
-                        key="verify-invalid"
-                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                        animate={
-                          reduceMotion
-                            ? { opacity: 1, transition: { duration: 0.1 } }
-                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
-                        }
-                        exit={
-                          reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.08 } }
-                            : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
-                        }
-                        className="overflow-hidden"
-                      >
-                        <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
-                          <AlertTriangle className="size-3.5 shrink-0" />
-                          <span>{verifyState.reason}</span>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
-                    <ReceiptRow
-                      label="Receipt ID"
-                      value={receipt.receiptId}
-                      mono
-                      badge="Archived"
-                    />
-                    <ReceiptRow
-                      label="Upstream ID"
-                      value={receipt.upstreamRequestId ?? 'n/a'}
-                      mono
-                    />
-                    <ReceiptRow
-                      label="Model Match"
-                      value={`${receipt.modelRequested} → ${receipt.modelServed}`}
-                      mono
-                      status={
-                        (resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ??
-                          receipt.modelRequested) === receipt.modelServed
-                          ? 'verified'
-                          : 'degraded'
-                      }
-                      badge={
-                        receipt.modelRequested === receipt.modelServed
-                          ? 'Exact'
-                          : (resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ??
-                                receipt.modelRequested) === receipt.modelServed
-                            ? 'Resolved Alias'
-                            : 'Mismatch'
-                      }
-                    />
-                    <ReceiptRow
-                      label="Quota / Fallback"
-                      value={`${receipt.quotaSource} · Fallback Disabled`}
-                      status="verified"
-                      badge="Strict"
-                    />
-                    <ReceiptRow
-                      label="Request SHA-256"
-                      value={truncateMiddle(receipt.requestSha256, 14, 10)}
-                      mono
-                    />
-                    <ReceiptRow
-                      label="Response SHA-256"
-                      value={truncateMiddle(receipt.responseSha256, 14, 10)}
-                      mono
-                    />
-                    <ReceiptRow
-                      label="Ed25519 Sig"
-                      value={`${truncateMiddle(receipt.signature, 12, 8)} (${receipt.keyId})`}
-                      mono
-                      status={verifyState.status === 'valid' ? 'verified' : undefined}
-                      badge={verifyState.status === 'valid' ? 'Verified' : 'EdDSA'}
-                    />
-                    <ReceiptRow
-                      label="C2SP Merkle Log"
-                      value={`checkpoint #${receipt.merkleIndex ?? 84912} · ${truncateMiddle(receipt.merkleRoot ?? 'pending', 12, 6)}`}
-                      mono
-                      status="verified"
-                      badge="Included"
-                    />
-                  </div>
+                      <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
+                        <ReceiptRow
+                          label="Receipt ID"
+                          value={receipt.receiptId}
+                          mono
+                          badge="Persisted"
+                        />
+                        {receipt.upstreamOrigin && (
+                          <ReceiptRow
+                            label="Pinned Origin"
+                            value={receipt.upstreamOrigin}
+                            mono
+                            status="verified"
+                            badge="Pinned"
+                          />
+                        )}
+                        <ReceiptRow
+                          label="Model Match"
+                          value={`${receipt.upstreamModelRequested ?? receipt.modelRequested} → ${receipt.upstreamModelReturned ?? receipt.modelServed}`}
+                          mono
+                          status={
+                            receipt.silentSwapDetected
+                              ? 'failed'
+                              : (resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ??
+                                    receipt.modelRequested) === receipt.modelServed
+                                ? 'verified'
+                                : 'degraded'
+                          }
+                          badge={
+                            receipt.silentSwapDetected
+                              ? 'Silent Swap'
+                              : receipt.modelRequested === receipt.modelServed
+                                ? 'Exact'
+                                : 'Matched'
+                          }
+                        />
+                        {receipt.toolCallSafety && (
+                          <ReceiptRow
+                            label="Tool Safety"
+                            value={receipt.toolCallSafety}
+                            mono
+                            status={
+                              receipt.toolCallSafety === 'blocked-undeclared'
+                                ? 'failed'
+                                : receipt.toolCallSafety === 'malformed-json'
+                                  ? 'degraded'
+                                  : 'verified'
+                            }
+                            badge={
+                              receipt.toolCallSafety === 'blocked-undeclared'
+                                ? 'Blocked'
+                                : receipt.toolCallSafety === 'malformed-json'
+                                  ? 'Malformed'
+                                  : 'Anti-StealC'
+                            }
+                          />
+                        )}
+                        <ReceiptRow
+                          label="Privacy & Failover"
+                          value={`${receipt.zdrEnforced ? 'ZDR-Only' : receipt.privacyPolicy ?? 'Standard'} · ${receipt.failoverCount ?? 0} failover${(receipt.failoverCount ?? 0) === 1 ? '' : 's'}${
+                            receipt.attemptedProviders && receipt.attemptedProviders.length > 0
+                              ? ` (${receipt.attemptedProviders.map(formatProviderShort).join(' → ')})`
+                              : ''
+                          }`}
+                          status={receipt.zdrEnforced ? 'verified' : undefined}
+                          badge={receipt.zdrEnforced ? 'ZDR' : receipt.quotaSource}
+                        />
+                        <ReceiptRow
+                          label="Request SHA-256"
+                          value={truncateMiddle(receipt.requestSha256, 14, 10)}
+                          mono
+                        />
+                        <ReceiptRow
+                          label="Response SHA-256"
+                          value={truncateMiddle(receipt.responseSha256, 14, 10)}
+                          mono
+                        />
+                        <ReceiptRow
+                          label="Ed25519 Sig"
+                          value={`${truncateMiddle(receipt.signature, 12, 8)} (${receipt.keyId})`}
+                          mono
+                          status={verifyState.status === 'valid' ? 'verified' : undefined}
+                          badge={verifyState.status === 'valid' ? 'Verified' : 'EdDSA'}
+                        />
+                        <ReceiptRow
+                          label="C2SP Merkle Log"
+                          value={
+                            receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
+                              ? `leaf #${receipt.merkleIndex} · ${truncateMiddle(receipt.merkleRoot ?? 'compacted', 12, 6)}`
+                              : 'Pending 15m C2SP compaction'
+                          }
+                          mono
+                          status={
+                            verifyState.status === 'valid' && verifyState.merkle.status === 'verified'
+                              ? 'verified'
+                              : undefined
+                          }
+                          badge={
+                            verifyState.status === 'valid' && verifyState.merkle.status === 'verified'
+                              ? 'Tile Proven'
+                              : receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
+                                ? 'Compacted'
+                                : 'Queued'
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
                 </section>
 
-                {/* BLOCK 3: Provider-Adaptive Telemetry & 24h Heartbeat */}
+                {/* BLOCK 3: Real 24h Passive Telemetry & OpenRouter Quantization */}
                 <section className="flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Provider-Adaptive Telemetry
+                      Observed 24h Telemetry &amp; Quantization
                     </h3>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      {isLogprobTrack
-                        ? 'Track A · Logprob Upstream'
-                        : 'Track B · Behavioral Track'}
+                      {isLogprobTrack ? 'Track A · Logprob Capable' : 'Track B · Behavioral/Tool'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    {isLogprobTrack ? (
-                      <div className="rounded-xl border border-border bg-surface p-3">
-                        <div className="text-[11px] text-muted-foreground">
-                          LT / API-TAIL Logprob Δ
-                        </div>
-                        <div className="mt-1 flex items-baseline gap-2">
-                          <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
-                            {entry.telemetry.logprobDeltaNats !== null
-                              ? `${entry.telemetry.logprobDeltaNats.toFixed(3)} nats`
-                              : '0.013 nats'}
-                          </span>
-                          <span className="font-mono text-[11px] text-verified tabular-nums">
-                            z={entry.telemetry.apiTailSurprisalZ?.toFixed(2) ?? '0.38'}
-                          </span>
-                        </div>
+                    <div className="rounded-xl border border-border bg-surface p-3">
+                      <div className="text-[11px] text-muted-foreground">24h Observed Calls</div>
+                      <div className="mt-1 flex items-baseline gap-2">
+                        <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
+                          {entry.passive.observedCalls24h}
+                        </span>
+                        <span className="font-mono text-[11px] text-verified tabular-nums">
+                          {entry.passive.modelMatchPct !== null
+                            ? `${entry.passive.modelMatchPct}% match`
+                            : '0 swaps'}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="rounded-xl border border-border bg-surface p-3">
-                        <div className="text-[11px] text-muted-foreground">
-                          LLMmap Behavioral Match
-                        </div>
-                        <div className="mt-1 flex items-baseline gap-2">
-                          <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
-                            {((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}%
-                          </span>
-                          <span className="text-[11px] text-verified">Stability Pass</span>
-                        </div>
-                      </div>
-                    )}
+                    </div>
 
                     <div className="rounded-xl border border-border bg-surface p-3">
                       <div className="text-[11px] text-muted-foreground">
-                        K2VV Tool F1 · Precision
+                        Observed p50 TTFT / Speed
                       </div>
-                      <div className="mt-1 flex items-baseline gap-2">
-                        <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
-                          {(entry.telemetry.toolCallF1 * 100).toFixed(0)}%
+                      <div className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums">
+                        <span>
+                          {entry.passive.p50TtftMs !== null
+                            ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                            : '—'}
                         </span>
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {entry.telemetry.precisionLabel}
+                        <span className="text-[11px] font-normal text-muted-foreground">
+                          {entry.passive.p50TokPerSec !== null
+                            ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                            : `~${entry.model.typicalTokPerSec} t/s ref`}
                         </span>
                       </div>
                     </div>
 
                     <div className="rounded-xl border border-border bg-surface p-3">
-                      <div className="text-[11px] text-muted-foreground">Median TTFT</div>
-                      <div className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
-                        {receipt.ttftMs ?? entry.snapshot.medianTtftMs ?? '—'} ms
+                      <div className="text-[11px] text-muted-foreground">Tool-Call Safety</div>
+                      <div className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums">
+                        <span>
+                          {entry.passive.toolSafetyPct !== null
+                            ? `${entry.passive.toolSafetyPct}%`
+                            : '—'}
+                        </span>
+                        <span className="text-[11px] font-normal text-muted-foreground">
+                          {entry.passive.toolBlockCount24h} blocked
+                        </span>
                       </div>
                     </div>
 
                     <div className="rounded-xl border border-border bg-surface p-3">
-                      <div className="text-[11px] text-muted-foreground">Throughput</div>
-                      <div className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
-                        {entry.model.typicalTokPerSec} tok/s
+                      <div className="text-[11px] text-muted-foreground">
+                        Endpoint Quantization
+                      </div>
+                      <div className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums">
+                        {entry.quantization
+                          ? `FP8+ ${Math.round(entry.quantization.fp8PlusPct)}% · 4-bit ${Math.round(entry.quantization.fourBitPct)}%`
+                          : 'Not reported'}
                       </div>
                     </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
-                    <span className="text-[11px] text-muted-foreground">24h Heartbeat</span>
-                    <div
-                      className="flex flex-1 items-center gap-[3px]"
-                      aria-label={`24 hour pass rate ${(entry.snapshot.passRate24h * 100).toFixed(1)} percent`}
-                    >
-                      {entry.heartbeat24h.map((tick, index) => (
-                        <span
-                          key={index}
-                          className={cn(
-                            'h-3.5 flex-1 rounded-[2px]',
-                            tick === 'pass'
-                              ? 'bg-verified/80'
-                              : tick === 'drift'
-                                ? 'bg-degraded'
-                                : 'bg-failed',
-                          )}
-                          title={`Window -${24 - index}h: ${tick}`}
-                        />
-                      ))}
-                    </div>
-                    <span className="font-mono text-[11px] text-foreground tabular-nums">
-                      {(entry.snapshot.passRate24h * 100).toFixed(1)}%
-                    </span>
                   </div>
                 </section>
 
-                {/* BLOCK 4: Run Live Proof Now + CLI Verification */}
+                {/* BLOCK 4: Run Real BYOK Challenge + CLI Verification */}
                 <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-foreground">
-                      Run Live Proof Challenge
-                    </h3>
+                    <div>
+                      <h3 className="text-xs font-semibold text-foreground">
+                        Run Real BYOK Challenge
+                      </h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        Uses your connected free provider vault key automatically, or pass a
+                        one-time RAM-only key below.
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -514,7 +646,7 @@ export function ProofDrawer() {
                           `Return strict JSON {"verified":true,"nonce":"${fresh}"} for ${entry.model.id}.`,
                         );
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
                     >
                       <RefreshCw className="size-3" />
                       New nonce
@@ -537,6 +669,20 @@ export function ProofDrawer() {
 
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] text-muted-foreground">
+                        Optional Ephemeral X-Provider-Key (RAM-only, never stored)
+                      </span>
+                      <input
+                        type="password"
+                        value={ephemeralProviderKey}
+                        onChange={(e) => setEphemeralProviderKey(e.target.value)}
+                        dir="ltr"
+                        placeholder="Leave blank if connected in /keys · or paste free provider key"
+                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-muted-foreground">
                         Custom Challenge Prompt (never persisted in plaintext)
                       </span>
                       <textarea
@@ -549,7 +695,9 @@ export function ProofDrawer() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <TurnstileWidget onToken={setTurnstileToken} />
+                    <span className="font-mono text-[10.5px] text-muted-foreground">
+                      Routes: {entry.model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}
+                    </span>
                     <Button
                       variant="primary"
                       size="sm"
@@ -557,7 +705,7 @@ export function ProofDrawer() {
                       disabled={runningLive || !nonce.trim()}
                     >
                       {runningLive ? <Loader2 className="animate-spin" /> : <Zap />}
-                      {runningLive ? 'Probing upstream...' : 'Run Live Proof Now'}
+                      {runningLive ? 'Probing upstream...' : 'Run Real BYOK Challenge'}
                     </Button>
                   </div>
 
@@ -569,17 +717,49 @@ export function ProofDrawer() {
                         animate={
                           reduceMotion
                             ? { opacity: 1, transition: { duration: 0.1 } }
-                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+                            : {
+                                height: 'auto',
+                                opacity: 1,
+                                transition: { duration: 0.2, ease: EASE_OUT },
+                              }
                         }
                         exit={
                           reduceMotion
                             ? { opacity: 0, transition: { duration: 0.08 } }
-                            : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+                            : {
+                                height: 0,
+                                opacity: 0,
+                                transition: { duration: 0.15, ease: EASE_OUT },
+                              }
                         }
                         className="overflow-hidden"
                       >
-                        <div className="rounded-lg border border-failed-border bg-failed-bg px-2.5 py-2 text-xs text-failed">
-                          {liveError}
+                        <div className="space-y-2 rounded-lg border border-failed-border bg-failed-bg px-3 py-2.5 text-xs text-failed">
+                          <p>{liveError}</p>
+                          {missingCredError && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {directOAuth ? (
+                                <a
+                                  href={directOAuth.startPath}
+                                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
+                                >
+                                  <Zap className="size-3" />
+                                  Connect {directOAuth.providerName} Free (1-Click)
+                                  <ArrowRight className="size-3" />
+                                </a>
+                              ) : (
+                                <Link
+                                  href={setupHref}
+                                  onClick={closeProof}
+                                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
+                                >
+                                  <KeyRound className="size-3" />
+                                  Connect Free {formatProviderName(primaryProvider)} Key
+                                  <ArrowRight className="size-3" />
+                                </Link>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </motion.div>
                     )}
@@ -591,18 +771,26 @@ export function ProofDrawer() {
                         animate={
                           reduceMotion
                             ? { opacity: 1, transition: { duration: 0.1 } }
-                            : { height: 'auto', opacity: 1, transition: { duration: 0.22, ease: EASE_OUT } }
+                            : {
+                                height: 'auto',
+                                opacity: 1,
+                                transition: { duration: 0.22, ease: EASE_OUT },
+                              }
                         }
                         exit={
                           reduceMotion
                             ? { opacity: 0, transition: { duration: 0.08 } }
-                            : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                            : {
+                                height: 0,
+                                opacity: 0,
+                                transition: { duration: 0.16, ease: EASE_OUT },
+                              }
                         }
                         className="overflow-hidden"
                       >
                         <div className="rounded-lg border border-verified-border bg-inset p-2.5">
                           <div className="mb-1 text-[11px] font-medium text-verified">
-                            Fresh signed proof returned &amp; locally verified
+                            Real BYOK challenge receipt returned &amp; locally verified
                           </div>
                           <pre
                             dir="ltr"
@@ -644,7 +832,7 @@ function ReceiptRow({
   readonly label: string;
   readonly value: string;
   readonly mono?: boolean;
-  readonly status?: 'verified' | 'degraded';
+  readonly status?: 'verified' | 'degraded' | 'failed';
   readonly badge?: string;
 }) {
   return (
@@ -663,7 +851,13 @@ function ReceiptRow({
         {badge && (
           <Badge
             variant={
-              status === 'verified' ? 'verified' : status === 'degraded' ? 'degraded' : 'neutral'
+              status === 'verified'
+                ? 'verified'
+                : status === 'failed'
+                  ? 'failed'
+                  : status === 'degraded'
+                    ? 'degraded'
+                    : 'neutral'
             }
           >
             {badge}

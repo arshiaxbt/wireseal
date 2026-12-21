@@ -1,12 +1,75 @@
 import {
+  aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
+  extractIncidentsFromReceipts,
   WiresealReceiptSchema,
+  type IncidentRecord,
+  type MerkleReceiptUpdate,
   type NewLogEntry,
+  type PassiveModelMetrics,
   type ReceiptStore,
   type StoredCheckpoint,
   type StoredLogEntry,
+  type StoredReceiptRecord,
   type WiresealReceipt,
 } from '@wireseal/shared';
+
+/**
+ * Canonical idempotent Cloudflare D1 (SQLite) schema for receipts and C2SP tlog-tiles.
+ * Kept byte-identical to `packages/db/src/d1-receipt-schema.sql`.
+ */
+export const D1_RECEIPTS_SCHEMA_SQL = `-- Zero-Card Cloudflare D1 (SQLite) Receipt & C2SP tlog-tiles Schema
+-- Default V1/V3 driver: RECEIPT_STORE_DRIVER=d1
+
+CREATE TABLE IF NOT EXISTS receipts (
+  receipt_id TEXT PRIMARY KEY,
+  model_requested TEXT NOT NULL,
+  model_served TEXT NOT NULL,
+  upstream_provider TEXT NOT NULL,
+  proof_tier TEXT NOT NULL,
+  receipt_json TEXT NOT NULL,
+  issued_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  merkle_index INTEGER,
+  merkle_root TEXT,
+  silent_swap_detected INTEGER NOT NULL DEFAULT 0,
+  tool_call_safety TEXT,
+  ttft_ms REAL,
+  latency_ms REAL,
+  completion_tokens INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipts_expires_at ON receipts (expires_at);
+CREATE INDEX IF NOT EXISTS idx_receipts_model_issued ON receipts (model_served, issued_at DESC);
+CREATE INDEX IF NOT EXISTS idx_receipts_merkle_null ON receipts (issued_at ASC, created_at ASC) WHERE merkle_index IS NULL;
+CREATE INDEX IF NOT EXISTS idx_receipts_model_created ON receipts (model_served, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_receipts_incidents ON receipts (issued_at DESC) WHERE silent_swap_detected = 1 OR tool_call_safety IN ('blocked-undeclared', 'malformed-json');
+
+CREATE TABLE IF NOT EXISTS tlog_entries (
+  merkle_index INTEGER PRIMARY KEY,
+  receipt_id TEXT NOT NULL UNIQUE,
+  leaf_hash_hex TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tlog_tiles (
+  tile_path TEXT PRIMARY KEY,
+  tile_data BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tlog_checkpoints (
+  origin TEXT PRIMARY KEY,
+  tree_size INTEGER NOT NULL,
+  root_hash_base64 TEXT NOT NULL,
+  note TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tlog_checkpoints_updated_at ON tlog_checkpoints (updated_at DESC);
+`;
 
 /**
  * Minimal structural subset of Cloudflare Workers D1 bindings so @wireseal/db
@@ -32,10 +95,22 @@ export interface D1PreparedStatementLike {
 
 export interface D1DatabaseLike {
   prepare(query: string): D1PreparedStatementLike;
+  batch?<T = Record<string, unknown>>(
+    statements: readonly D1PreparedStatementLike[],
+  ): Promise<D1ResultLike<T>[]>;
 }
 
 interface ReceiptRow {
   readonly receipt_json: string;
+  readonly merkle_index?: number | null;
+  readonly merkle_root?: string | null;
+}
+
+interface FullReceiptRow extends ReceiptRow {
+  readonly receipt_id: string;
+  readonly issued_at: string;
+  readonly created_at: string;
+  readonly expires_at: string;
 }
 
 interface TileRow {
@@ -91,6 +166,20 @@ function toUint8Array(value: unknown): Uint8Array {
   throw new Error('Unexpected BLOB column value returned from D1');
 }
 
+function parseReceiptRow(row: ReceiptRow): WiresealReceipt {
+  const parsed = WiresealReceiptSchema.parse(JSON.parse(row.receipt_json) as unknown);
+  if (row.merkle_index !== undefined && row.merkle_index !== null) {
+    return {
+      ...parsed,
+      merkleIndex: Number(row.merkle_index),
+      ...(row.merkle_root !== undefined && row.merkle_root !== null
+        ? { merkleRoot: row.merkle_root }
+        : {}),
+    };
+  }
+  return parsed;
+}
+
 /**
  * Production Zero-Card Cloudflare D1 implementation of ReceiptStore.
  * Every SQL statement uses strictly parameterized bindings (zero string interpolation).
@@ -105,6 +194,19 @@ export class D1ReceiptStore implements ReceiptStore {
     const validated = WiresealReceiptSchema.parse(receipt);
     const expiresAt = new Date(Date.now() + Math.max(1, ttlSeconds) * 1000).toISOString();
     const receiptJson = JSON.stringify(validated);
+    const merkleIndex =
+      validated.merkleIndex !== undefined && validated.merkleIndex !== null
+        ? validated.merkleIndex
+        : null;
+    const merkleRoot =
+      validated.merkleRoot !== undefined && validated.merkleRoot !== null
+        ? validated.merkleRoot
+        : null;
+    const silentSwapDetected = validated.silentSwapDetected === true ? 1 : 0;
+    const toolCallSafety = validated.toolCallSafety ?? null;
+    const ttftMs = validated.ttftMs ?? null;
+    const latencyMs = validated.latencyMs ?? null;
+    const completionTokens = validated.completionTokens ?? null;
 
     await this.db
       .prepare(
@@ -116,8 +218,15 @@ export class D1ReceiptStore implements ReceiptStore {
            proof_tier,
            receipt_json,
            issued_at,
-           expires_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           expires_at,
+           merkle_index,
+           merkle_root,
+           silent_swap_detected,
+           tool_call_safety,
+           ttft_ms,
+           latency_ms,
+           completion_tokens
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(receipt_id) DO UPDATE SET
            model_requested = excluded.model_requested,
            model_served = excluded.model_served,
@@ -125,7 +234,14 @@ export class D1ReceiptStore implements ReceiptStore {
            proof_tier = excluded.proof_tier,
            receipt_json = excluded.receipt_json,
            issued_at = excluded.issued_at,
-           expires_at = excluded.expires_at`,
+           expires_at = excluded.expires_at,
+           merkle_index = COALESCE(excluded.merkle_index, receipts.merkle_index),
+           merkle_root = COALESCE(excluded.merkle_root, receipts.merkle_root),
+           silent_swap_detected = excluded.silent_swap_detected,
+           tool_call_safety = excluded.tool_call_safety,
+           ttft_ms = excluded.ttft_ms,
+           latency_ms = excluded.latency_ms,
+           completion_tokens = excluded.completion_tokens`,
       )
       .bind(
         validated.receiptId,
@@ -136,6 +252,13 @@ export class D1ReceiptStore implements ReceiptStore {
         receiptJson,
         validated.issuedAt,
         expiresAt,
+        merkleIndex,
+        merkleRoot,
+        silentSwapDetected,
+        toolCallSafety,
+        ttftMs,
+        latencyMs,
+        completionTokens,
       )
       .run();
   }
@@ -144,7 +267,7 @@ export class D1ReceiptStore implements ReceiptStore {
     const nowIso = new Date().toISOString();
     const row = await this.db
       .prepare(
-        `SELECT receipt_json
+        `SELECT receipt_json, merkle_index, merkle_root
          FROM receipts
          WHERE receipt_id = ? AND expires_at > ?
          LIMIT 1`,
@@ -153,8 +276,7 @@ export class D1ReceiptStore implements ReceiptStore {
       .first<ReceiptRow>();
 
     if (!row) return null;
-    const parsed = JSON.parse(row.receipt_json) as unknown;
-    return WiresealReceiptSchema.parse(parsed);
+    return parseReceiptRow(row);
   }
 
   async deleteExpiredReceipts(nowIso = new Date().toISOString()): Promise<number> {
@@ -163,6 +285,103 @@ export class D1ReceiptStore implements ReceiptStore {
       .bind(nowIso)
       .run();
     return result.meta?.changes ?? 0;
+  }
+
+  async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {
+    const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
+    if (safeLimit === 0) return [];
+
+    const nowIso = new Date().toISOString();
+    const res = await this.db
+      .prepare(
+        `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
+         FROM receipts
+         WHERE merkle_index IS NULL AND expires_at > ?
+         ORDER BY issued_at ASC, created_at ASC, receipt_id ASC
+         LIMIT ?`,
+      )
+      .bind(nowIso, safeLimit)
+      .all<FullReceiptRow>();
+
+    const rows = res.results ?? [];
+    return rows.map((row) => ({
+      receiptId: row.receipt_id,
+      receipt: parseReceiptRow(row),
+      merkleIndex:
+        row.merkle_index !== undefined && row.merkle_index !== null
+          ? Number(row.merkle_index)
+          : null,
+      merkleRoot: row.merkle_root ?? null,
+      issuedAt: row.issued_at,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    }));
+  }
+
+  async markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void> {
+    if (updates.length === 0) return;
+
+    const sql = `UPDATE receipts
+                 SET merkle_index = ?, merkle_root = ?
+                 WHERE receipt_id = ?`;
+
+    if (typeof this.db.batch === 'function') {
+      const statements = updates.map((u) =>
+        this.db.prepare(sql).bind(u.merkleIndex, u.merkleRoot, u.receiptId),
+      );
+      await this.db.batch(statements);
+      return;
+    }
+
+    for (const u of updates) {
+      await this.db.prepare(sql).bind(u.merkleIndex, u.merkleRoot, u.receiptId).run();
+    }
+  }
+
+  async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
+    const result = await this.db
+      .prepare(`DELETE FROM receipts WHERE issued_at < ? OR expires_at <= ?`)
+      .bind(olderThanIso, olderThanIso)
+      .run();
+    return result.meta?.changes ?? 0;
+  }
+
+  async getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>> {
+    const nowIso = new Date().toISOString();
+    const res = await this.db
+      .prepare(
+        `SELECT receipt_json, merkle_index, merkle_root
+         FROM receipts
+         WHERE issued_at >= ? AND expires_at > ?
+         ORDER BY issued_at DESC`,
+      )
+      .bind(sinceIso, nowIso)
+      .all<ReceiptRow>();
+
+    const receipts = (res.results ?? []).map(parseReceiptRow);
+    return aggregatePassiveMetrics24h(receipts, sinceIso);
+  }
+
+  async listIncidents(limit = 50): Promise<IncidentRecord[]> {
+    const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
+    const nowIso = new Date().toISOString();
+    const res = await this.db
+      .prepare(
+        `SELECT receipt_json, merkle_index, merkle_root
+         FROM receipts
+         WHERE expires_at > ?
+           AND (
+             silent_swap_detected = 1
+             OR tool_call_safety IN ('blocked-undeclared', 'malformed-json')
+           )
+         ORDER BY issued_at DESC
+         LIMIT ?`,
+      )
+      .bind(nowIso, safeLimit)
+      .all<ReceiptRow>();
+
+    const receipts = (res.results ?? []).map(parseReceiptRow);
+    return extractIncidentsFromReceipts(receipts, safeLimit);
   }
 
   async putTile(tilePath: string, data: Uint8Array): Promise<void> {

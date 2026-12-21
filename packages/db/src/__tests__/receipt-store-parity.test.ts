@@ -5,22 +5,29 @@ import {
   generateEd25519KeyPair,
   generateReceiptId,
   InMemoryReceiptStore,
+  MemoryReceiptStore,
   sha256Hex,
   signReceipt,
   tilePathFor,
   verifyReceipt,
   type ReceiptStore,
   type WiresealReceipt,
+  type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import { getTableName } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   apikey,
   createReceiptStore,
+  D1_RECEIPTS_SCHEMA_SQL,
   D1ReceiptStore,
+  isApiKeyZdrOnly,
   modelProbeRuns,
   modelQuarantineEvents,
+  parseApiKeyMetadata,
+  providerCredentials,
   R2ReceiptStore,
+  serializeApiKeyMetadata,
   user,
   userProviderCredentials,
   type D1DatabaseLike,
@@ -83,6 +90,15 @@ function createSqliteBackedD1(): D1DatabaseLike {
     prepare(query: string) {
       return makePrepared(query);
     },
+    async batch<T = Record<string, unknown>>(
+      statements: readonly D1PreparedStatementLike[],
+    ): Promise<D1ResultLike<T>[]> {
+      const results: D1ResultLike<T>[] = [];
+      for (const stmt of statements) {
+        results.push(await stmt.run<T>());
+      }
+      return results;
+    },
   };
 }
 
@@ -135,7 +151,9 @@ function createInMemoryR2(): R2BucketLike {
   };
 }
 
-async function makeSignedReceipt(): Promise<{
+async function makeSignedReceipt(
+  overrides: Partial<WiresealReceiptPayload> = {},
+): Promise<{
   receipt: WiresealReceipt;
   publicKey: CryptoKey;
 }> {
@@ -148,10 +166,10 @@ async function makeSignedReceipt(): Promise<{
       keyId: 'wireseal-ed25519-test',
       modelRequested: 'wireseal/fast',
       modelServed: 'openai/gpt-oss-120b',
-      upstreamProvider: 'cloudflare-workers-ai',
-      upstreamRequestId: 'cf-req-123',
+      upstreamProvider: 'groq',
+      upstreamRequestId: 'groq-req-123',
       proofTier: 'T1-Audited',
-      quotaSource: 'sandbox',
+      quotaSource: 'byok',
       stream: true,
       requestSha256: await sha256Hex('req-body'),
       responseSha256: await sha256Hex('res-body'),
@@ -159,6 +177,7 @@ async function makeSignedReceipt(): Promise<{
       completionTokens: 20,
       ttftMs: 85,
       latencyMs: 210,
+      ...overrides,
     },
     keyPair.privateKey,
   );
@@ -259,6 +278,153 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
       }),
     ).rejects.toThrow();
   });
+
+  it('lists unmerklized receipts oldest-first, marks them merklized, and preserves Ed25519 validity', async () => {
+    const store = create();
+    const now = Date.now();
+    const r1 = await makeSignedReceipt({ issuedAt: new Date(now - 30_000).toISOString() });
+    const r2 = await makeSignedReceipt({ issuedAt: new Date(now - 20_000).toISOString() });
+    const r3 = await makeSignedReceipt({ issuedAt: new Date(now - 10_000).toISOString() });
+
+    // Insert out of chronological order to verify oldest-first sorting
+    await store.putReceipt(r3.receipt, 3600);
+    await store.putReceipt(r1.receipt, 3600);
+    await store.putReceipt(r2.receipt, 3600);
+
+    const firstTwo = await store.listUnmerklizedReceipts(2);
+    expect(firstTwo.map((x) => x.receiptId)).toEqual([r1.receipt.receiptId, r2.receipt.receiptId]);
+    expect(firstTwo.every((x) => x.merkleIndex === null && x.merkleRoot === null)).toBe(true);
+
+    const rootHash = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+    await store.markReceiptsMerklized([
+      { receiptId: r1.receipt.receiptId, merkleIndex: 0, merkleRoot: rootHash },
+      { receiptId: r2.receipt.receiptId, merkleIndex: 1, merkleRoot: rootHash },
+    ]);
+
+    const remaining = await store.listUnmerklizedReceipts(10);
+    expect(remaining.map((x) => x.receiptId)).toEqual([r3.receipt.receiptId]);
+
+    const loaded1 = await store.getReceipt(r1.receipt.receiptId);
+    expect(loaded1?.merkleIndex).toBe(0);
+    expect(loaded1?.merkleRoot).toBe(rootHash);
+    expect(await verifyReceipt(loaded1!, r1.publicKey)).toBe(true);
+  });
+
+  it('prunes expired/old receipts by cutoff ISO timestamp (7-day retention)', async () => {
+    const store = create();
+    const now = Date.now();
+    const tenDaysAgo = new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const oneHourAgo = new Date(now - 60 * 60 * 1000).toISOString();
+
+    const oldReceipt = await makeSignedReceipt({ issuedAt: tenDaysAgo });
+    const freshReceipt = await makeSignedReceipt({ issuedAt: oneHourAgo });
+
+    await store.putReceipt(oldReceipt.receipt, 30 * 24 * 60 * 60);
+    await store.putReceipt(freshReceipt.receipt, 30 * 24 * 60 * 60);
+
+    const pruned = await store.pruneExpiredReceipts(sevenDaysAgo);
+    expect(pruned).toBe(1);
+    expect(await store.getReceipt(oldReceipt.receipt.receiptId)).toBeNull();
+    expect(await store.getReceipt(freshReceipt.receipt.receiptId)).toEqual(freshReceipt.receipt);
+  });
+
+  it('aggregates 24h passive model telemetry and extracts real incidents consistently', async () => {
+    const store = create();
+    const now = Date.now();
+    const sinceIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const twoDaysAgo = new Date(now - 48 * 60 * 60 * 1000).toISOString();
+
+    // Old receipt (outside 24h window) — must be excluded from 24h metrics
+    const stale = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: twoDaysAgo,
+      ttftMs: 9999,
+      latencyMs: 12000,
+      completionTokens: 10,
+    });
+
+    // Clean call #1: effective decode = 1200 - 200 = 1000ms -> 100 tok/s
+    const clean1 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      upstreamProvider: 'openrouter',
+      upstreamOrigin: 'https://openrouter.ai',
+      upstreamModelRequested: 'z-ai/glm-5.3:free',
+      upstreamModelReturned: 'z-ai/glm-5.3:free',
+      silentSwapDetected: false,
+      toolCallSafety: 'schema-valid',
+      issuedAt: new Date(now - 300_000).toISOString(),
+      ttftMs: 200,
+      latencyMs: 1200,
+      completionTokens: 100,
+    });
+
+    // Silent swap + forged tool blocked call #2: effective decode = 600 - 100 = 500ms -> 200 tok/s
+    const swapAndBlock = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      upstreamProvider: 'openrouter',
+      upstreamOrigin: 'https://openrouter.ai',
+      upstreamModelRequested: 'z-ai/glm-5.3:free',
+      upstreamModelReturned: 'cheap/spoofed-7b',
+      silentSwapDetected: true,
+      toolCallSafety: 'blocked-undeclared',
+      issuedAt: new Date(now - 120_000).toISOString(),
+      ttftMs: 100,
+      latencyMs: 600,
+      completionTokens: 100,
+    });
+
+    // Malformed tool JSON call #3 on a second model
+    const malformed = await makeSignedReceipt({
+      modelServed: 'openai/gpt-oss-120b',
+      upstreamProvider: 'groq',
+      upstreamOrigin: 'https://api.groq.com',
+      silentSwapDetected: false,
+      toolCallSafety: 'malformed-json',
+      issuedAt: new Date(now - 60_000).toISOString(),
+      ttftMs: 50,
+      latencyMs: 250,
+      completionTokens: 80,
+    });
+
+    for (const item of [stale, clean1, swapAndBlock, malformed]) {
+      await store.putReceipt(item.receipt, 7 * 24 * 60 * 60);
+    }
+
+    const metrics = await store.getPassiveMetrics24h(sinceIso);
+    const glm = metrics['z-ai/glm-5.3:free'];
+    expect(glm).toBeDefined();
+    expect(glm!.observedCalls24h).toBe(2);
+    expect(glm!.successCount24h).toBe(2);
+    expect(glm!.p50TtftMs).toBe(150);
+    expect(glm!.p50TokPerSec).toBe(150);
+    expect(glm!.silentSwapCount24h).toBe(1);
+    expect(glm!.modelMatchPct).toBe(50);
+    expect(glm!.toolBlockCount24h).toBe(1);
+    expect(glm!.toolSafetyPct).toBe(50);
+    expect(glm!.lastObservedAt).toBe(swapAndBlock.receipt.issuedAt);
+
+    const gptOss = metrics['openai/gpt-oss-120b'];
+    expect(gptOss).toBeDefined();
+    expect(gptOss!.observedCalls24h).toBe(1);
+    expect(gptOss!.toolSafetyPct).toBe(0);
+    expect(gptOss!.toolBlockCount24h).toBe(0);
+
+    const incidents = await store.listIncidents(10);
+    expect(incidents).toHaveLength(3);
+    expect(incidents[0]?.type).toBe('malformed-tool-json');
+    expect(incidents[0]?.receiptId).toBe(malformed.receipt.receiptId);
+    expect(incidents.slice(1).map((i) => i.type).sort()).toEqual([
+      'forged-tool-blocked',
+      'silent-swap',
+    ]);
+    const swapIncident = incidents.find((i) => i.type === 'silent-swap');
+    expect(swapIncident?.upstreamOrigin).toBe('https://openrouter.ai');
+    expect(swapIncident?.upstreamModelReturned).toBe('cheap/spoofed-7b');
+
+    const limited = await store.listIncidents(1);
+    expect(limited).toHaveLength(1);
+  });
 });
 
 describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
@@ -274,12 +440,38 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
     expect(createReceiptStore({ driver: 'memory' })).toBeInstanceOf(InMemoryReceiptStore);
   });
 
-  it('defines canonical Cloud Neon Postgres tables and wsl_live_ apikey defaults', () => {
+  it('defines canonical Cloud Neon Postgres tables, V3.0 multi-key vault columns, migration SQL, and D1 DDL parity', () => {
     expect(getTableName(user)).toBe('user');
     expect(getTableName(apikey)).toBe('apikey');
     expect(getTableName(userProviderCredentials)).toBe('user_provider_credentials');
+    expect(providerCredentials).toBe(userProviderCredentials);
+    expect(userProviderCredentials.keyLabel.default).toBe('primary');
+    expect(userProviderCredentials.expiresAt.name).toBe('expires_at');
     expect(getTableName(modelProbeRuns)).toBe('model_probe_runs');
     expect(getTableName(modelQuarantineEvents)).toBe('model_quarantine_events');
     expect(apikey.prefix.default).toBe('wsl_live_');
+    expect(MemoryReceiptStore).toBe(InMemoryReceiptStore);
+
+    // Better Auth apikey.metadata ZDR helpers
+    const serialized = serializeApiKeyMetadata({ zdrOnly: true });
+    expect(parseApiKeyMetadata(serialized)).toEqual({ zdrOnly: true });
+    expect(isApiKeyZdrOnly(serialized)).toBe(true);
+    expect(isApiKeyZdrOnly(JSON.stringify({ zdrOnly: false }))).toBe(false);
+    expect(isApiKeyZdrOnly(null)).toBe(false);
+    expect(isApiKeyZdrOnly('not-json')).toBe(false);
+
+    // D1_RECEIPTS_SCHEMA_SQL stays byte-identical to src/d1-receipt-schema.sql
+    expect(D1_RECEIPTS_SCHEMA_SQL.trim()).toBe(D1_SCHEMA_SQL.trim());
+    expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_merkle_null');
+    expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_model_created');
+
+    // Idempotent Postgres migration SQL exists with key_label, expires_at, and 3-col unique index
+    const migrationSql = readFileSync(
+      resolve(import.meta.dirname, '../../drizzle/0003_v30_multikey_and_expiry.sql'),
+      'utf8',
+    );
+    expect(migrationSql).toContain('ADD COLUMN IF NOT EXISTS "key_label"');
+    expect(migrationSql).toContain('ADD COLUMN IF NOT EXISTS "expires_at"');
+    expect(migrationSql).toContain('("user_id", "provider", "key_label")');
   });
 });

@@ -1,16 +1,26 @@
 import { createHash } from 'node:crypto';
 import {
+  DEFAULT_V30_RECEIPT_TTL_SECONDS,
   generateReceiptId,
   signReceipt,
   WIRESEAL_HEADERS,
+  type PrivacyPolicy,
   type ProofTier,
   type QuotaSource,
   type ReceiptStore,
+  type ToolCallSafety,
   type WiresealReceipt,
   type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import type { AnalyticsEngineDatasetLike, GatewayBindings } from '../env.js';
 import { getSigningKeyMaterial } from './signing.js';
+
+export const HEADER_WIRESEAL_FAILOVER_COUNT = 'X-Wireseal-Failover-Count';
+export const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = 'X-Wireseal-Attempted-Providers';
+export const HEADER_WIRESEAL_ZDR_ENFORCED = 'X-Wireseal-Zdr-Enforced';
+export const HEADER_WIRESEAL_TOOL_SAFETY = 'X-Wireseal-Tool-Safety';
+export const HEADER_WIRESEAL_SILENT_SWAP = 'X-Wireseal-Silent-Swap';
+export const HEADER_WIRESEAL_MAPPED_FROM = 'X-Wireseal-Mapped-From';
 
 export interface ReceiptHeaderInput {
   readonly receiptId: string;
@@ -20,6 +30,12 @@ export interface ReceiptHeaderInput {
   readonly upstreamRequestId: string | null;
   readonly proofTier: ProofTier;
   readonly quotaSource: QuotaSource;
+  readonly failoverCount?: number;
+  readonly attemptedProviders?: readonly string[];
+  readonly zdrEnforced?: boolean;
+  readonly toolCallSafety?: ToolCallSafety | 'streaming';
+  readonly silentSwapDetected?: boolean;
+  readonly mappedFrom?: string;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
 }
@@ -33,7 +49,20 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
     [WIRESEAL_HEADERS.UPSTREAM_REQUEST_ID]: input.upstreamRequestId ?? 'none',
     [WIRESEAL_HEADERS.PROOF_TIER]: input.proofTier,
     [WIRESEAL_HEADERS.QUOTA_SOURCE]: input.quotaSource,
+    [HEADER_WIRESEAL_FAILOVER_COUNT]: String(input.failoverCount ?? 0),
+    [HEADER_WIRESEAL_ATTEMPTED_PROVIDERS]:
+      input.attemptedProviders && input.attemptedProviders.length > 0
+        ? input.attemptedProviders.join(',')
+        : input.upstreamProvider,
+    [HEADER_WIRESEAL_ZDR_ENFORCED]: input.zdrEnforced ? 'true' : 'false',
+    [HEADER_WIRESEAL_TOOL_SAFETY]: input.toolCallSafety ?? 'no-tools',
   };
+  if (input.silentSwapDetected !== undefined) {
+    headers[HEADER_WIRESEAL_SILENT_SWAP] = input.silentSwapDetected ? 'true' : 'false';
+  }
+  if (input.mappedFrom) {
+    headers[HEADER_WIRESEAL_MAPPED_FROM] = input.mappedFrom;
+  }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;
   }
@@ -47,6 +76,7 @@ export interface StreamReceiptTelemetry {
   readonly ttftMs: number | null;
   readonly latencyMs: number;
   readonly bytesStreamed: number;
+  readonly signedReceipt?: WiresealReceipt;
 }
 
 export interface ReceiptStreamHandle {
@@ -54,23 +84,51 @@ export interface ReceiptStreamHandle {
   readonly telemetryPromise: Promise<StreamReceiptTelemetry>;
 }
 
+export interface StreamTrailerReceiptContext {
+  readonly responseSha256: string;
+  readonly promptTokens: number | null;
+  readonly completionTokens: number | null;
+  readonly ttftMs: number | null;
+  readonly latencyMs: number;
+  readonly bytesStreamed: number;
+}
+
 /**
- * Zero-copy TransformStream computing incremental SHA-256 over the exact bytes
- * emitted to the client while extracting TTFT and SSE token usage without ever
- * buffering full prompt/response plaintext in memory.
+ * Strips the Wireseal SSE receipt comment trailer line (`: wireseal-receipt {...}\n\n`)
+ * so verifiers can reproduce the exact SHA-256 response digest over emitted SSE bytes.
+ */
+export function stripWiresealReceiptTrailer(sseText: string): string {
+  return sseText.replace(/: wireseal-receipt \{[^\n]*\}\r?\n\r?\n/g, '');
+}
+
+/**
+ * Zero-copy SSE hashing & receipt-trailer stream:
+ * - Emits every content frame immediately (real-time TTFT, zero full-body buffering).
+ * - Computes incremental SHA-256 over exact emitted SSE frames (excluding the trailer comment itself).
+ * - Right before `data: [DONE]` (or Anthropic `event: message_stop`), calls `signFinalReceipt`
+ *   and injects `: wireseal-receipt {"id":"...","kid":"...","sig":"...","sha256":"...","toolCallSafety":"..."}\n\n`.
  */
 export function createReceiptHashingStream(options: {
   readonly source: ReadableStream<Uint8Array>;
   readonly startedAtMs: number;
   readonly now: () => number;
+  readonly streamProtocol?: 'openai' | 'anthropic' | 'openai-responses';
+  readonly signFinalReceipt?: (
+    telemetry: StreamTrailerReceiptContext,
+  ) => Promise<WiresealReceipt | null>;
 }): ReceiptStreamHandle {
   const hash = createHash('sha256');
   const decoder = new TextDecoder();
-  let lineRemainder = '';
+  const encoder = new TextEncoder();
+  const protocol = options.streamProtocol ?? 'openai';
+
+  let buffer = '';
   let ttftMs: number | null = null;
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
   let bytesStreamed = 0;
+  let trailerEmitted = false;
+  let finalSignedReceipt: WiresealReceipt | undefined;
 
   let resolveTelemetry!: (value: StreamReceiptTelemetry) => void;
   let rejectTelemetry!: (err: unknown) => void;
@@ -79,46 +137,104 @@ export function createReceiptHashingStream(options: {
     rejectTelemetry = reject;
   });
 
-  function inspectSseLine(line: string): void {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const payload = trimmed.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
+  function inspectSseFrame(frame: string): void {
+    const lines = frame.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
 
-    try {
-      const parsed = JSON.parse(payload) as Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(payload) as Record<string, unknown>;
 
-      // OpenAI SSE usage object
-      if (parsed.usage && typeof parsed.usage === 'object') {
-        const u = parsed.usage as Record<string, unknown>;
-        if (typeof u.prompt_tokens === 'number') promptTokens = u.prompt_tokens;
-        if (typeof u.completion_tokens === 'number') completionTokens = u.completion_tokens;
-        if (typeof u.input_tokens === 'number') promptTokens = u.input_tokens;
-        if (typeof u.output_tokens === 'number') completionTokens = u.output_tokens;
-      }
-
-      // Anthropic message_start usage
-      if (parsed.type === 'message_start' && parsed.message && typeof parsed.message === 'object') {
-        const msg = parsed.message as { usage?: { input_tokens?: number; output_tokens?: number } };
-        if (typeof msg.usage?.input_tokens === 'number') promptTokens = msg.usage.input_tokens;
-        if (typeof msg.usage?.output_tokens === 'number') {
-          completionTokens = msg.usage.output_tokens;
+        // OpenAI SSE / Responses SSE usage object
+        if (parsed.usage && typeof parsed.usage === 'object') {
+          const u = parsed.usage as Record<string, unknown>;
+          if (typeof u.prompt_tokens === 'number') promptTokens = u.prompt_tokens;
+          if (typeof u.completion_tokens === 'number') completionTokens = u.completion_tokens;
+          if (typeof u.input_tokens === 'number') promptTokens = u.input_tokens;
+          if (typeof u.output_tokens === 'number') completionTokens = u.output_tokens;
         }
+
+        // OpenAI Responses API `response.completed` nested usage
+        if (
+          parsed.type === 'response.completed' &&
+          parsed.response &&
+          typeof parsed.response === 'object'
+        ) {
+          const resp = parsed.response as {
+            usage?: { input_tokens?: number; output_tokens?: number };
+          };
+          if (typeof resp.usage?.input_tokens === 'number') promptTokens = resp.usage.input_tokens;
+          if (typeof resp.usage?.output_tokens === 'number') {
+            completionTokens = resp.usage.output_tokens;
+          }
+        }
+
+        // Anthropic message_start usage
+        if (parsed.type === 'message_start' && parsed.message && typeof parsed.message === 'object') {
+          const msg = parsed.message as {
+            usage?: { input_tokens?: number; output_tokens?: number };
+          };
+          if (typeof msg.usage?.input_tokens === 'number') promptTokens = msg.usage.input_tokens;
+          if (typeof msg.usage?.output_tokens === 'number') {
+            completionTokens = msg.usage.output_tokens;
+          }
+        }
+      } catch {
+        // Ignore non-JSON SSE frames
       }
-    } catch {
-      // Ignore partial or non-JSON SSE frames
     }
   }
 
+  function isTerminalFrame(frame: string): boolean {
+    const lines = frame.split(/\r?\n/).map((l) => l.trim());
+    if (protocol === 'anthropic') {
+      return lines.some((l) => l === 'event: message_stop');
+    }
+    return lines.some((l) => l === 'data: [DONE]' || l === 'data:[DONE]');
+  }
+
   let settled = false;
-  const finalize = (): void => {
+  let finalizedHashHex: string | null = null;
+
+  function computeHashOnce(): string {
+    if (finalizedHashHex === null) {
+      finalizedHashHex = hash.digest('hex');
+    }
+    return finalizedHashHex;
+  }
+
+  async function buildTrailerAndSign(): Promise<string | null> {
+    if (trailerEmitted || !options.signFinalReceipt) return null;
+    trailerEmitted = true;
+    const responseSha256 = computeHashOnce();
+    const latencyMs = Math.max(0, options.now() - options.startedAtMs);
+    const signed = await options.signFinalReceipt({
+      responseSha256,
+      promptTokens,
+      completionTokens,
+      ttftMs,
+      latencyMs,
+      bytesStreamed,
+    });
+    if (!signed) return null;
+    finalSignedReceipt = signed;
+    const summary = JSON.stringify({
+      id: signed.receiptId,
+      kid: signed.keyId,
+      sig: signed.signature,
+      sha256: signed.responseSha256,
+      toolCallSafety: signed.toolCallSafety ?? 'no-tools',
+    });
+    return `: wireseal-receipt ${summary}\n\n`;
+  }
+
+  function settleTelemetry(): void {
     if (settled) return;
     settled = true;
-    if (lineRemainder) {
-      inspectSseLine(lineRemainder);
-      lineRemainder = '';
-    }
-    const responseSha256 = hash.digest('hex');
+    const responseSha256 = computeHashOnce();
     const latencyMs = Math.max(0, options.now() - options.startedAtMs);
     resolveTelemetry({
       responseSha256,
@@ -127,53 +243,75 @@ export function createReceiptHashingStream(options: {
       ttftMs,
       latencyMs,
       bytesStreamed,
+      ...(finalSignedReceipt ? { signedReceipt: finalSignedReceipt } : {}),
     });
-  };
+  }
 
-  const transform = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      if (chunk.byteLength > 0) {
-        if (ttftMs === null) {
-          ttftMs = Math.max(0, options.now() - options.startedAtMs);
-        }
-        bytesStreamed += chunk.byteLength;
-        hash.update(chunk);
-
-        // Parse SSE metadata lines without retaining full body text
-        const text = decoder.decode(chunk, { stream: true });
-        lineRemainder += text;
-        const lines = lineRemainder.split(/\r?\n/);
-        lineRemainder = lines.pop() ?? '';
-        // Guard against arbitrarily huge non-newline chunks
-        if (lineRemainder.length > 65_536) {
-          lineRemainder = '';
-        }
-        for (const line of lines) {
-          inspectSseLine(line);
-        }
-      }
-      controller.enqueue(chunk);
-    },
-    flush() {
-      finalize();
-    },
-  });
-
-  const readable = options.source.pipeThrough(transform);
-
-  // Wrap reader cancellation so telemetryPromise always settles cleanly if client disconnects
   const guardedReadable = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const reader = readable.getReader();
+      const reader = options.source.getReader();
+
+      const emitFrame = async (frameText: string, delimiter: string): Promise<void> => {
+        const fullFrame = `${frameText}${delimiter}`;
+        const bytes = encoder.encode(fullFrame);
+        if (ttftMs === null && bytes.byteLength > 0) {
+          ttftMs = Math.max(0, options.now() - options.startedAtMs);
+        }
+        inspectSseFrame(frameText);
+        bytesStreamed += bytes.byteLength;
+
+        if (!trailerEmitted && isTerminalFrame(frameText)) {
+          // Hash the terminal frame BEFORE sealing digest so stripped stream matches responseSha256 bit-for-bit!
+          hash.update(bytes);
+          const trailer = await buildTrailerAndSign();
+          if (trailer) {
+            controller.enqueue(encoder.encode(trailer));
+          }
+          controller.enqueue(bytes);
+          return;
+        }
+
+        if (finalizedHashHex === null) {
+          hash.update(bytes);
+        }
+        controller.enqueue(bytes);
+      };
+
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) {
-            finalize();
+            buffer += decoder.decode();
+            if (buffer.length > 0) {
+              await emitFrame(buffer, '');
+              buffer = '';
+            }
+            if (!trailerEmitted && options.signFinalReceipt) {
+              const trailer = await buildTrailerAndSign();
+              if (trailer) {
+                controller.enqueue(encoder.encode(trailer));
+              }
+            }
+            settleTelemetry();
             controller.close();
             break;
           }
-          controller.enqueue(value);
+
+          if (value && value.byteLength > 0) {
+            if (ttftMs === null) {
+              ttftMs = Math.max(0, options.now() - options.startedAtMs);
+            }
+            buffer += decoder.decode(value, { stream: true });
+
+            for (;;) {
+              const match = /\r?\n\r?\n/.exec(buffer);
+              if (!match || match.index === undefined) break;
+              const frame = buffer.slice(0, match.index);
+              const delim = match[0];
+              buffer = buffer.slice(match.index + delim.length);
+              await emitFrame(frame, delim);
+            }
+          }
         }
       } catch (err) {
         if (!settled) {
@@ -186,7 +324,7 @@ export function createReceiptHashingStream(options: {
       }
     },
     cancel() {
-      finalize();
+      settleTelemetry();
     },
   });
 
@@ -210,12 +348,26 @@ export interface CreateSignedReceiptInput {
   readonly ttftMs: number | null;
   readonly latencyMs: number | null;
   readonly issuedAtIso?: string;
+  /** V3.0 verified safe-egress & OmniRoute attestation fields */
+  readonly upstreamOrigin?: string;
+  readonly upstreamModelRequested?: string;
+  readonly upstreamModelReturned?: string | null;
+  readonly silentSwapDetected?: boolean;
+  readonly toolCallSafety?: ToolCallSafety;
+  readonly zdrEnforced?: boolean;
+  readonly privacyPolicy?: PrivacyPolicy;
+  readonly failoverCount?: number;
+  readonly attemptedProviders?: readonly string[];
 }
 
 export async function createSignedWiresealReceipt(
   input: CreateSignedReceiptInput,
 ): Promise<WiresealReceipt> {
   const signingKey = await getSigningKeyMaterial(input.env);
+  const cleanOrigin = input.upstreamOrigin?.trim();
+  const cleanReqModel = input.upstreamModelRequested?.trim();
+  const cleanRetModel = input.upstreamModelReturned?.trim();
+
   const payload: WiresealReceiptPayload = {
     version: '1',
     receiptId: input.receiptId ?? generateReceiptId(),
@@ -234,31 +386,48 @@ export async function createSignedWiresealReceipt(
     completionTokens: input.completionTokens,
     ttftMs: input.ttftMs,
     latencyMs: input.latencyMs,
+    ...(cleanOrigin ? { upstreamOrigin: cleanOrigin } : {}),
+    ...(cleanReqModel ? { upstreamModelRequested: cleanReqModel } : {}),
+    ...(cleanRetModel ? { upstreamModelReturned: cleanRetModel } : {}),
+    ...(input.silentSwapDetected !== undefined
+      ? { silentSwapDetected: input.silentSwapDetected }
+      : {}),
+    ...(input.toolCallSafety ? { toolCallSafety: input.toolCallSafety } : {}),
+    ...(input.zdrEnforced !== undefined ? { zdrEnforced: input.zdrEnforced } : {}),
+    ...(input.privacyPolicy ? { privacyPolicy: input.privacyPolicy } : {}),
+    ...(input.failoverCount !== undefined ? { failoverCount: input.failoverCount } : {}),
+    ...(input.attemptedProviders && input.attemptedProviders.length > 0
+      ? { attemptedProviders: [...input.attemptedProviders] }
+      : {}),
   };
   return signReceipt(payload, signingKey.privateKey);
 }
 
 /**
- * Persists a signed receipt ONLY when explicitly opted in via `X-Wireseal-Persist-Receipt: true`,
- * anonymous Playground sessions, or Live Proof challenges.
+ * Persists a digest-only signed receipt (7-day V3.0 TTL retention for D1 Free 5GB cap safety).
  * Never persists plaintext prompts or responses!
  */
 export async function persistReceiptIfRequested(options: {
   readonly shouldPersist: boolean;
   readonly receiptStore: ReceiptStore | null;
   readonly receipt: WiresealReceipt;
+  readonly ttlSeconds?: number;
 }): Promise<boolean> {
   if (!options.shouldPersist || !options.receiptStore) {
     return false;
   }
-  await options.receiptStore.putReceipt(options.receipt);
+  await options.receiptStore.putReceipt(
+    options.receipt,
+    options.ttlSeconds ?? DEFAULT_V30_RECEIPT_TTL_SECONDS,
+  );
   return true;
 }
 
 export function writeUsageAnalyticsPoint(
   dataset: AnalyticsEngineDatasetLike | undefined,
   point: {
-    readonly protocol: 'openai' | 'anthropic';
+    readonly userId: string;
+    readonly protocol: 'openai' | 'anthropic' | 'openai-responses';
     readonly modelRequested: string;
     readonly modelServed: string;
     readonly upstreamProvider: string;
@@ -281,6 +450,7 @@ export function writeUsageAnalyticsPoint(
         point.upstreamProvider,
         point.quotaSource,
         point.stream ? 'stream' : 'sync',
+        point.userId,
       ],
       doubles: [
         point.status,
@@ -296,14 +466,29 @@ export function writeUsageAnalyticsPoint(
   }
 }
 
+/**
+ * V3.0 default-on digest-only receipt persistence for all authenticated & playground calls.
+ * Callers may explicitly opt out via `X-Wireseal-Persist-Receipt: false` (except security incidents
+ * and live-proof challenges, which always persist for transparency & incident reporting).
+ */
 export function shouldPersistReceiptForRequest(options: {
   readonly headers: Headers;
   readonly isPlayground: boolean;
   readonly isLiveProof: boolean;
+  readonly forcePersistIncident?: boolean;
 }): boolean {
+  if (options.forcePersistIncident || options.isLiveProof) {
+    return true;
+  }
   const headerVal = options.headers
     .get(WIRESEAL_HEADERS.PERSIST_RECEIPT)
     ?.trim()
     .toLowerCase();
-  return headerVal === 'true' || options.isPlayground || options.isLiveProof;
+  if (headerVal === 'false' || headerVal === '0') {
+    return false;
+  }
+  if (headerVal === 'true' || headerVal === '1') {
+    return true;
+  }
+  return true;
 }

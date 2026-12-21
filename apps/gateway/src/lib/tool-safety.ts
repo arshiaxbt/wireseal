@@ -1,0 +1,638 @@
+import type { ToolCallSafety } from '@wireseal/shared';
+import type { OpenAiChatCompletion } from './upstreams/types.js';
+
+export interface ToolCallInspectionResult {
+  readonly status: ToolCallSafety;
+  readonly blockedToolNames: readonly string[];
+  readonly malformedToolNames: readonly string[];
+  readonly totalToolCalls: number;
+}
+
+/**
+ * Extracts declared tool names from OpenAI Chat Completions `tools` definitions.
+ * Returns an empty Set when no tools were declared by the caller.
+ */
+export function extractDeclaredToolNamesFromOpenAi(
+  tools: ReadonlyArray<{ readonly type?: string; readonly function?: { readonly name?: string }; readonly name?: string }> | undefined,
+): Set<string> {
+  const names = new Set<string>();
+  if (!Array.isArray(tools)) return names;
+  for (const tool of tools) {
+    const fnName = tool?.function?.name?.trim();
+    if (fnName) {
+      names.add(fnName);
+    } else if (typeof tool?.name === 'string' && tool.name.trim()) {
+      names.add(tool.name.trim());
+    }
+  }
+  return names;
+}
+
+/**
+ * Extracts declared tool names from Anthropic `/v1/messages` `tools` definitions
+ * (including typed built-in server tools like `{ type: 'bash_20250124', name: 'bash' }`).
+ */
+export function extractDeclaredToolNamesFromAnthropic(
+  tools: ReadonlyArray<{ readonly name?: string }> | undefined,
+): Set<string> {
+  const names = new Set<string>();
+  if (!Array.isArray(tools)) return names;
+  for (const tool of tools) {
+    if (typeof tool?.name === 'string' && tool.name.trim()) {
+      names.add(tool.name.trim());
+    }
+  }
+  return names;
+}
+
+function normalizeModelBaseSlug(raw: string): string {
+  let s = raw.trim().toLowerCase();
+  // Strip Google "models/" resource prefix
+  if (s.startsWith('models/')) {
+    s = s.slice('models/'.length);
+  }
+  // Strip OpenRouter/routing modifiers (:free, :nitro, :floor, :beta, :online, :exacto, :extended)
+  s = s.replace(/:[a-z0-9._-]+$/, '');
+  // Strip org/provider namespaces (e.g., "openai/", "z-ai/", "nvidia/", "accounts/fireworks/models/")
+  const lastSlash = s.lastIndexOf('/');
+  if (lastSlash !== -1) {
+    s = s.slice(lastSlash + 1);
+  }
+  return s;
+}
+
+/**
+ * Strips ONLY harmless date/checkpoint/quantization/instruct revision tags without ever
+ * erasing model family or tier downgrades (e.g. `-mini`, `-nano`, `-8b`, `-flash`, `-lite` are preserved!).
+ */
+function stripHarmlessRevisionSuffix(slug: string): string {
+  let current = slug;
+  for (let i = 0; i < 3; i++) {
+    const next = current.replace(
+      /(?:[-_](?:20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9]|latest|instruct|it|fp8|bf16|fp16|preview))$/,
+      '',
+    );
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Detects genuine upstream silent model substitution ("bait-and-switch") while avoiding
+ * false positives on benign vendor prefixes (`openai/`, `models/`), routing suffixes (`:free`),
+ * capitalization (`GLM-5.3` vs `glm-5.3`), or date-stamped snapshots of the exact same model.
+ */
+export function detectSilentModelSwap(
+  requestedUpstreamModelId: string,
+  returnedRawModel: string | null | undefined,
+  canonicalModelId?: string,
+): boolean {
+  if (!returnedRawModel || !returnedRawModel.trim()) {
+    return false;
+  }
+
+  const retSlug = normalizeModelBaseSlug(returnedRawModel);
+  if (!retSlug) return false;
+  const retStripped = stripHarmlessRevisionSuffix(retSlug);
+
+  const candidates = [requestedUpstreamModelId];
+  if (canonicalModelId && canonicalModelId !== requestedUpstreamModelId) {
+    candidates.push(canonicalModelId);
+  }
+
+  for (const candidate of candidates) {
+    const reqSlug = normalizeModelBaseSlug(candidate);
+    if (!reqSlug) continue;
+    if (retSlug === reqSlug) return false;
+
+    const reqStripped = stripHarmlessRevisionSuffix(reqSlug);
+    if (retStripped === reqStripped) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Anti-StealC non-streaming tool-call firewall:
+ * - Inspects BOTH modern `message.tool_calls` AND legacy `message.function_call` across ALL choices.
+ * - Any tool/function call whose name is NOT in `declaredTools` -> `'blocked-undeclared'` (HARD BLOCK!)
+ * - Any declared tool/function call whose JSON arguments fail `JSON.parse` -> `'malformed-json'`
+ * - All declared tool/function calls with valid JSON arguments -> `'schema-valid'`
+ * - Zero tool/function calls returned -> `'no-tools'`
+ */
+export function inspectOpenAiCompletionToolCalls(
+  completion: OpenAiChatCompletion,
+  declaredTools: ReadonlySet<string>,
+): ToolCallInspectionResult {
+  const blockedToolNames: string[] = [];
+  const malformedToolNames: string[] = [];
+  let totalToolCalls = 0;
+
+  const inspectSingleCall = (rawName: unknown, rawArgs: unknown): void => {
+    totalToolCalls++;
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    if (!name || !declaredTools.has(name)) {
+      const offending = name || '<empty>';
+      if (!blockedToolNames.includes(offending)) {
+        blockedToolNames.push(offending);
+      }
+      return;
+    }
+
+    if (typeof rawArgs !== 'string') {
+      if (!malformedToolNames.includes(name)) {
+        malformedToolNames.push(name);
+      }
+      return;
+    }
+
+    try {
+      JSON.parse(rawArgs);
+    } catch {
+      if (!malformedToolNames.includes(name)) {
+        malformedToolNames.push(name);
+      }
+    }
+  };
+
+  if (Array.isArray(completion.choices)) {
+    for (const choice of completion.choices) {
+      const calls = choice?.message?.tool_calls;
+      if (Array.isArray(calls)) {
+        for (const tc of calls) {
+          inspectSingleCall(tc?.function?.name, tc?.function?.arguments);
+        }
+      }
+
+      const legacyFnCall = choice?.message?.function_call;
+      if (legacyFnCall && typeof legacyFnCall === 'object') {
+        inspectSingleCall(legacyFnCall.name, legacyFnCall.arguments);
+      }
+    }
+  }
+
+  if (blockedToolNames.length > 0) {
+    return {
+      status: 'blocked-undeclared',
+      blockedToolNames,
+      malformedToolNames,
+      totalToolCalls,
+    };
+  }
+  if (malformedToolNames.length > 0) {
+    return {
+      status: 'malformed-json',
+      blockedToolNames,
+      malformedToolNames,
+      totalToolCalls,
+    };
+  }
+  if (totalToolCalls > 0) {
+    return {
+      status: 'schema-valid',
+      blockedToolNames,
+      malformedToolNames,
+      totalToolCalls,
+    };
+  }
+  return {
+    status: 'no-tools',
+    blockedToolNames,
+    malformedToolNames,
+    totalToolCalls: 0,
+  };
+}
+
+export interface StreamingSafeEgressReport {
+  readonly upstreamModelReturned: string | null;
+  readonly silentSwapDetected: boolean;
+  readonly toolCallSafety: ToolCallSafety;
+  readonly blockedToolNames: readonly string[];
+  readonly malformedToolNames: readonly string[];
+}
+
+export interface SafeEgressStreamHandle {
+  readonly readable: ReadableStream<Uint8Array>;
+  readonly reportPromise: Promise<StreamingSafeEgressReport>;
+}
+
+interface StreamToolAccumulator {
+  readonly choiceIdx: number;
+  name: string;
+  arguments: string;
+  nameComplete: boolean;
+}
+
+interface SseDeltaToolCall {
+  readonly index?: number;
+  readonly id?: string;
+  readonly function?: {
+    readonly name?: string;
+    readonly arguments?: string;
+  };
+}
+
+interface SseDeltaLegacyFunctionCall {
+  readonly name?: string;
+  readonly arguments?: string;
+}
+
+interface OpenAiSsePayload {
+  readonly model?: unknown;
+  readonly choices?: ReadonlyArray<{
+    readonly index?: number;
+    readonly finish_reason?: string | null;
+    readonly delta?: {
+      readonly tool_calls?: readonly SseDeltaToolCall[];
+      readonly function_call?: SseDeltaLegacyFunctionCall | null;
+    };
+  }>;
+}
+
+const MAX_PENDING_TOOL_HEADER_FRAMES = 128;
+
+/**
+ * Streaming Anti-StealC Safe-Egress firewall for OpenAI-format SSE streams.
+ * Runs BEFORE client emission (and before Anthropic/Responses translation):
+ * 1. Captures the raw first SSE chunk `.model` and computes `silentSwapDetected`.
+ * 2. Inspects ALL `choices[i]` for BOTH `delta.tool_calls` AND legacy `delta.function_call`,
+ *    keying accumulators by `${choiceIdx}:tc:${toolIdx}` / `${choiceIdx}:fc`.
+ * 3. NEVER permanently latches `verifiedDeclared` — re-validates accumulated `acc.name` on EVERY delta.
+ * 4. Buffers tool-call header frames until every active accumulator's `function.name` is complete
+ *    (non-empty `arguments` arrive OR `finish_reason` / `[DONE]` / EOF) AND exact-matched in `declaredTools`;
+ *    any undeclared or partial-prefix tool call at any point (or at `[DONE]` / EOF) discards buffered frames,
+ *    emits a clean blocked SSE error frame, and records `'blocked-undeclared'`.
+ * 5. Validates accumulated JSON arguments for all declared tool calls to detect `'malformed-json'`.
+ */
+export function createSafeEgressOpenAiSseStream(options: {
+  readonly source: ReadableStream<Uint8Array>;
+  readonly declaredTools: ReadonlySet<string>;
+  readonly receiptId: string;
+  readonly upstreamModelRequested: string;
+  readonly canonicalModelId: string;
+  readonly rawModelOverridePromise?: Promise<string | null>;
+}): SafeEgressStreamHandle {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+
+  let buffer = '';
+  let upstreamModelReturned: string | null = null;
+  let blocked = false;
+  const blockedToolNames: string[] = [];
+  const toolAccumulators = new Map<string, StreamToolAccumulator>();
+  const pendingFrames: string[] = [];
+
+  let resolveReport!: (report: StreamingSafeEgressReport) => void;
+  const reportPromise = new Promise<StreamingSafeEgressReport>((resolve) => {
+    resolveReport = resolve;
+  });
+
+  let reportSettled = false;
+  const finalizeReport = async (): Promise<void> => {
+    if (reportSettled) return;
+    reportSettled = true;
+
+    let finalRawModel = upstreamModelReturned;
+    if (!finalRawModel && options.rawModelOverridePromise) {
+      try {
+        finalRawModel = await options.rawModelOverridePromise;
+      } catch {
+        // ignore
+      }
+    }
+
+    const silentSwapDetected = detectSilentModelSwap(
+      options.upstreamModelRequested,
+      finalRawModel,
+      options.canonicalModelId,
+    );
+
+    if (blocked || blockedToolNames.length > 0) {
+      resolveReport({
+        upstreamModelReturned: finalRawModel,
+        silentSwapDetected,
+        toolCallSafety: 'blocked-undeclared',
+        blockedToolNames: [...blockedToolNames],
+        malformedToolNames: [],
+      });
+      return;
+    }
+
+    const malformedToolNames: string[] = [];
+    for (const acc of toolAccumulators.values()) {
+      if (!options.declaredTools.has(acc.name)) {
+        const offending = acc.name.trim() || '<empty>';
+        if (!blockedToolNames.includes(offending)) {
+          blockedToolNames.push(offending);
+        }
+        continue;
+      }
+      if (acc.arguments.length > 0) {
+        try {
+          JSON.parse(acc.arguments);
+        } catch {
+          if (!malformedToolNames.includes(acc.name || 'tool')) {
+            malformedToolNames.push(acc.name || 'tool');
+          }
+        }
+      }
+    }
+
+    const toolCallSafety: ToolCallSafety =
+      blockedToolNames.length > 0
+        ? 'blocked-undeclared'
+        : malformedToolNames.length > 0
+          ? 'malformed-json'
+          : toolAccumulators.size > 0
+            ? 'schema-valid'
+            : 'no-tools';
+
+    resolveReport({
+      upstreamModelReturned: finalRawModel,
+      silentSwapDetected,
+      toolCallSafety,
+      blockedToolNames: [...blockedToolNames],
+      malformedToolNames,
+    });
+  };
+
+  function isPrefixOfDeclaredTool(partialName: string): boolean {
+    for (const declared of options.declaredTools) {
+      if (declared.startsWith(partialName)) return true;
+    }
+    return false;
+  }
+
+  function emitBlockedSseError(
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    toolNames: readonly string[],
+  ): void {
+    const errPayload = {
+      error: {
+        type: 'security_policy_error',
+        code: 'upstream_forged_tool_call_blocked',
+        message: `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolNames.join(', ')}.`,
+        blocked_tools: toolNames,
+        receipt_id: options.receiptId,
+      },
+    };
+    controller.enqueue(
+      encoder.encode(`event: error\ndata: ${JSON.stringify(errPayload)}\n\ndata: [DONE]\n\n`),
+    );
+  }
+
+  function blockNow(
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    offendingNames: readonly string[],
+  ): false {
+    for (const raw of offendingNames) {
+      const clean = raw.trim() || 'undeclared_tool';
+      if (!blockedToolNames.includes(clean)) {
+        blockedToolNames.push(clean);
+      }
+    }
+    if (blockedToolNames.length === 0) {
+      blockedToolNames.push('undeclared_tool');
+    }
+    pendingFrames.length = 0;
+    blocked = true;
+    emitBlockedSseError(controller, blockedToolNames);
+    return false;
+  }
+
+  function flushPendingFrames(
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): void {
+    if (pendingFrames.length === 0) return;
+    for (const pending of pendingFrames) {
+      controller.enqueue(encoder.encode(`${pending}\n\n`));
+    }
+    pendingFrames.length = 0;
+  }
+
+  function hasUnconfirmedAccumulators(): boolean {
+    for (const acc of toolAccumulators.values()) {
+      if (!acc.nameComplete || !options.declaredTools.has(acc.name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function applyToolDelta(
+    accKey: string,
+    choiceIdx: number,
+    fnNameDelta: unknown,
+    fnArgsDelta: unknown,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): boolean {
+    let acc = toolAccumulators.get(accKey);
+    if (!acc) {
+      acc = { choiceIdx, name: '', arguments: '', nameComplete: false };
+      toolAccumulators.set(accKey, acc);
+    }
+
+    if (typeof fnNameDelta === 'string' && fnNameDelta.length > 0) {
+      acc.name += fnNameDelta;
+    }
+    if (typeof fnArgsDelta === 'string' && fnArgsDelta.length > 0) {
+      acc.arguments += fnArgsDelta;
+      acc.nameComplete = true;
+    }
+
+    // Hard-block immediately if zero tools were declared by caller
+    if (options.declaredTools.size === 0) {
+      return blockNow(controller, [acc.name || 'undeclared_tool']);
+    }
+
+    // Re-validate accumulated acc.name on EVERY delta (NEVER permanently latch verifiedDeclared!)
+    if (acc.nameComplete) {
+      if (!options.declaredTools.has(acc.name)) {
+        return blockNow(controller, [acc.name || '<empty>']);
+      }
+    } else if (acc.name.length > 0 && !isPrefixOfDeclaredTool(acc.name)) {
+      return blockNow(controller, [acc.name]);
+    }
+
+    return true;
+  }
+
+  function validateAllAccumulatorsAtEnd(
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): boolean {
+    const offending: string[] = [];
+    for (const acc of toolAccumulators.values()) {
+      acc.nameComplete = true;
+      if (!options.declaredTools.has(acc.name)) {
+        offending.push(acc.name.trim() || '<empty>');
+      }
+    }
+    if (offending.length > 0) {
+      return blockNow(controller, offending);
+    }
+    flushPendingFrames(controller);
+    return true;
+  }
+
+  function processSseFrame(
+    frame: string,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): boolean {
+    if (blocked) return false;
+
+    const lines = frame.split(/\r?\n/);
+    let dataContent: string | null = null;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('data:')) {
+        const value = trimmed.slice(5).trim();
+        dataContent = dataContent === null ? value : `${dataContent}\n${value}`;
+      }
+    }
+
+    if (dataContent === '[DONE]') {
+      if (!validateAllAccumulatorsAtEnd(controller)) {
+        return false;
+      }
+      void finalizeReport();
+      controller.enqueue(encoder.encode(`${frame}\n\n`));
+      return true;
+    }
+
+    if (dataContent) {
+      try {
+        const parsed = JSON.parse(dataContent) as OpenAiSsePayload;
+        if (
+          upstreamModelReturned === null &&
+          typeof parsed.model === 'string' &&
+          parsed.model.trim().length > 0
+        ) {
+          upstreamModelReturned = parsed.model.trim();
+        }
+
+        if (Array.isArray(parsed.choices)) {
+          for (let arrIdx = 0; arrIdx < parsed.choices.length; arrIdx++) {
+            const choice = parsed.choices[arrIdx];
+            if (!choice || typeof choice !== 'object') continue;
+            const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
+
+            const toolCalls = choice.delta?.tool_calls;
+            if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+              for (const tc of toolCalls) {
+                const toolIdx = tc?.index ?? 0;
+                const ok = applyToolDelta(
+                  `${choiceIdx}:tc:${toolIdx}`,
+                  choiceIdx,
+                  tc?.function?.name,
+                  tc?.function?.arguments,
+                  controller,
+                );
+                if (!ok) return false;
+              }
+            }
+
+            const legacyFnCall = choice.delta?.function_call;
+            if (legacyFnCall && typeof legacyFnCall === 'object') {
+              const ok = applyToolDelta(
+                `${choiceIdx}:fc`,
+                choiceIdx,
+                legacyFnCall.name,
+                legacyFnCall.arguments,
+                controller,
+              );
+              if (!ok) return false;
+            }
+
+            if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
+              const offending: string[] = [];
+              for (const acc of toolAccumulators.values()) {
+                if (acc.choiceIdx !== choiceIdx) continue;
+                acc.nameComplete = true;
+                if (!options.declaredTools.has(acc.name)) {
+                  offending.push(acc.name.trim() || '<empty>');
+                }
+              }
+              if (offending.length > 0) {
+                return blockNow(controller, offending);
+              }
+            }
+          }
+        }
+      } catch {
+        // Non-JSON SSE frame — forward unmodified (or buffer in order if tool header pending)
+      }
+    }
+
+    if (hasUnconfirmedAccumulators()) {
+      if (pendingFrames.length >= MAX_PENDING_TOOL_HEADER_FRAMES) {
+        const pendingNames = Array.from(toolAccumulators.values())
+          .filter((acc) => !acc.nameComplete || !options.declaredTools.has(acc.name))
+          .map((acc) => acc.name.trim() || '<empty>');
+        return blockNow(controller, pendingNames);
+      }
+      pendingFrames.push(frame);
+      return true;
+    }
+
+    flushPendingFrames(controller);
+    controller.enqueue(encoder.encode(`${frame}\n\n`));
+    return true;
+  }
+
+  const readable = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = options.source.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) {
+            buffer += decoder.decode();
+            if (!blocked && buffer.trim().length > 0) {
+              processSseFrame(buffer.replace(/\r?\n+$/, ''), controller);
+              buffer = '';
+            }
+            if (!blocked) {
+              validateAllAccumulatorsAtEnd(controller);
+            }
+            await finalizeReport();
+            controller.close();
+            break;
+          }
+
+          if (blocked) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          // Split on blank line delimiter (\n\n or \r\n\r\n)
+          for (;;) {
+            const match = /\r?\n\r?\n/.exec(buffer);
+            if (!match || match.index === undefined) break;
+            const frame = buffer.slice(0, match.index);
+            buffer = buffer.slice(match.index + match[0].length);
+            if (frame.length === 0) continue;
+            const ok = processSseFrame(frame, controller);
+            if (!ok) {
+              await reader.cancel().catch(() => {});
+              await finalizeReport();
+              controller.close();
+              return;
+            }
+          }
+        }
+      } catch (err) {
+        await finalizeReport();
+        controller.error(err);
+      } finally {
+        reader.releaseLock();
+      }
+    },
+    async cancel() {
+      await finalizeReport();
+    },
+  });
+
+  return { readable, reportPromise };
+}

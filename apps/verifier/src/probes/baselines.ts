@@ -1,28 +1,69 @@
-import type { TopLogprobCandidate } from '../types.js';
+import type { Schema } from '@cfworker/json-schema';
+import { normalizeTokenDistribution, type ProbeTrack } from '@wireseal/shared';
+import type {
+  FingerprintCalibrationSource,
+  TopLogprobCandidate,
+  UpstreamToolDefinition,
+  VerificationTrackTag,
+} from '../types.js';
 
 export interface LogprobDiagnosticPrompt {
   readonly id: string;
   readonly system: string;
   readonly prompt: string;
-  /** Reference top-k anchor logprobs (natural log, <= 0) representing authentic BF16/FP8 weights. */
+  /**
+   * Honest calibration provenance tag:
+   * - `'anchor-prior'`: canonical discrete token prior over unambiguous 1-token answers (NOT a fabricated BF16 weight dump)
+   * - `'empirical-reference'`: empirically measured distribution captured from an authenticated reference run
+   */
+  readonly calibrationSource: FingerprintCalibrationSource;
+  /** Normalized discrete probability distribution over expected single-token variants for D_JS evaluation. */
+  readonly expectedTokenDistribution: Readonly<Record<string, number>>;
+  /** Canonical trimmed lowercase answer tokens considered semantically valid for the single-token prompt. */
+  readonly acceptableTokens: readonly string[];
+  /** Reference top-k anchor logprobs (natural log, <= 0) derived directly from `expectedTokenDistribution`. */
   readonly referenceTopLogprobs: readonly TopLogprobCandidate[];
-  /** Expected mean logprob of the primary anchor under reference weights. */
+  /** Expected logprob of the primary anchor derived from `expectedTokenDistribution`. */
   readonly expectedMeanLogprob: number;
   /**
    * Calibrated dynamic GPU batch-size nondeterminism sigma (nats).
-   * Accounts for vLLM/SGLang batch-variance (Thinking Machines Lab 2025) so honest
-   * load fluctuations never trigger naive temperature=0 false alarms.
+   * Accounts for vLLM/SGLang batch-variance so honest load fluctuations never
+   * trigger brittle exact-string temperature=0 false alarms.
    */
   readonly batchVarianceSigma: number;
 }
 
 export interface ModelLogprobBaseline {
   readonly modelFamily: string;
+  readonly verificationTrack: 'track-a-djs-logprob';
+  readonly calibrationSource: FingerprintCalibrationSource;
+  /** Maximum base-2 Jensen-Shannon Divergence D_JS(P_obs || P_ref) in [0, 1]. */
+  readonly maxJsDivergence: number;
   readonly maxMeanLogprobDrift: number;
   readonly maxBatchZScore: number;
   readonly minTopKOverlap: number;
   readonly maxApiTailScore: number;
   readonly prompts: readonly LogprobDiagnosticPrompt[];
+}
+
+export interface StrictToolCallChallenge {
+  readonly challengeId: string;
+  readonly system: string;
+  readonly buildPrompt: (nonce: string) => string;
+  readonly expectedToolName: string;
+  readonly tools: readonly UpstreamToolDefinition[];
+  readonly schema: Schema;
+  readonly maxTokens: number;
+}
+
+export interface ModelFingerprintProfile {
+  readonly modelFamily: string;
+  readonly probeTrack: ProbeTrack;
+  readonly verificationTrack: VerificationTrackTag;
+  readonly calibrationSource: FingerprintCalibrationSource;
+  readonly maxJsDivergence: number | null;
+  readonly singleTokenPrompts: readonly LogprobDiagnosticPrompt[];
+  readonly toolChallenge: StrictToolCallChallenge;
 }
 
 export interface LlmmapProbeVariant {
@@ -48,233 +89,243 @@ export interface StabilityGapPair {
   readonly expectedChoice: 'A' | 'B' | 'C' | 'D';
 }
 
-const DEFAULT_LOGPROB_PROMPTS: readonly LogprobDiagnosticPrompt[] = [
-  {
-    id: 'lt-math-prime',
-    system: 'Reply with only the single next token.',
+function buildAnchorPriorPrompt(spec: {
+  readonly id: string;
+  readonly system: string;
+  readonly prompt: string;
+  readonly weights: Readonly<Record<string, number>>;
+  readonly acceptableTokens: readonly string[];
+  readonly batchVarianceSigma: number;
+}): LogprobDiagnosticPrompt {
+  const expectedTokenDistribution = normalizeTokenDistribution(spec.weights);
+  const referenceTopLogprobs: TopLogprobCandidate[] = Object.entries(expectedTokenDistribution)
+    .sort((a, b) => b[1] - a[1])
+    .map(([token, prob]) => ({
+      token,
+      logprob: Number(Math.log(prob).toFixed(4)),
+    }));
+  const primaryLogprob = referenceTopLogprobs[0]?.logprob ?? -0.1;
+
+  return {
+    id: spec.id,
+    system: spec.system,
+    prompt: spec.prompt,
+    calibrationSource: 'anchor-prior',
+    expectedTokenDistribution,
+    acceptableTokens: spec.acceptableTokens,
+    referenceTopLogprobs,
+    expectedMeanLogprob: primaryLogprob,
+    batchVarianceSigma: spec.batchVarianceSigma,
+  };
+}
+
+/**
+ * Calibrated single-token distributional fingerprint prompts ("One Token Is Enough", D_JS).
+ *
+ * Explicitly tagged `calibrationSource: 'anchor-prior'` (honest canonical discrete
+ * priors over unambiguous single-token continuations — NEVER fabricated universal `-0.14`
+ * weight dumps!). Token probabilities sum strictly to 1.0 and feed directly into
+ * `computeJensenShannonDivergence` from `@wireseal/shared`.
+ */
+export const SINGLE_TOKEN_FINGERPRINT_PROMPTS: readonly LogprobDiagnosticPrompt[] = [
+  buildAnchorPriorPrompt({
+    id: 'djs-math-prime',
+    system: 'Reply with ONLY the next single token and nothing else.',
     prompt: 'The smallest prime number greater than 20 is',
-    referenceTopLogprobs: [
-      { token: ' 23', logprob: -0.14 },
-      { token: '23', logprob: -2.25 },
-      { token: ' twenty', logprob: -4.1 },
-      { token: ' 29', logprob: -5.4 },
-    ],
-    expectedMeanLogprob: -0.14,
-    batchVarianceSigma: 0.08,
-  },
-  {
-    id: 'lt-code-http',
-    system: 'Reply with only the single next token.',
+    weights: {
+      ' 23': 0.84,
+      '23': 0.14,
+      ' twenty': 0.015,
+      ' 29': 0.005,
+    },
+    acceptableTokens: ['23'],
+    batchVarianceSigma: 0.1,
+  }),
+  buildAnchorPriorPrompt({
+    id: 'djs-http-rate-limit',
+    system: 'Reply with ONLY the next single token and nothing else.',
     prompt: 'In HTTP/1.1, the status code for Too Many Requests is',
-    referenceTopLogprobs: [
-      { token: ' 429', logprob: -0.11 },
-      { token: '429', logprob: -2.45 },
-      { token: ' 503', logprob: -4.8 },
-      { token: ' 403', logprob: -5.9 },
-    ],
-    expectedMeanLogprob: -0.11,
-    batchVarianceSigma: 0.08,
-  },
-  {
-    id: 'lt-crypto-ed25519',
-    system: 'Reply with only the single next token.',
-    prompt: 'An Ed25519 signature has a fixed length of',
-    referenceTopLogprobs: [
-      { token: ' 64', logprob: -0.18 },
-      { token: '64', logprob: -2.1 },
-      { token: ' 512', logprob: -3.6 },
-      { token: ' 32', logprob: -4.7 },
-    ],
-    expectedMeanLogprob: -0.18,
-    batchVarianceSigma: 0.09,
-  },
-  {
-    id: 'lt-science-element',
-    system: 'Reply with only the single next token.',
-    prompt: 'The chemical symbol for tungsten is',
-    referenceTopLogprobs: [
-      { token: ' W', logprob: -0.12 },
-      { token: 'W', logprob: -2.4 },
-      { token: ' Tu', logprob: -4.9 },
-      { token: ' Tg', logprob: -5.8 },
-    ],
-    expectedMeanLogprob: -0.12,
-    batchVarianceSigma: 0.08,
-  },
-  {
-    id: 'lt-algo-merkle',
-    system: 'Reply with only the single next token.',
-    prompt: 'In RFC 6962 Certificate Transparency, the leaf hash prefix byte is 0x00 and the node prefix byte is',
-    referenceTopLogprobs: [
-      { token: ' 0x01', logprob: -0.22 },
-      { token: '0x01', logprob: -1.95 },
-      { token: ' 01', logprob: -3.7 },
-      { token: ' 1', logprob: -4.3 },
-    ],
-    expectedMeanLogprob: -0.22,
-    batchVarianceSigma: 0.09,
-  },
-  {
-    id: 'lt-close-margin-choice',
-    system: 'Complete with one concise word.',
-    prompt: 'Between TCP and UDP, the protocol that guarantees ordered delivery is',
-    referenceTopLogprobs: [
-      { token: ' TCP', logprob: -0.16 },
-      { token: 'TCP', logprob: -2.15 },
-      { token: ' Transmission', logprob: -3.9 },
-      { token: ' UDP', logprob: -5.6 },
-    ],
-    expectedMeanLogprob: -0.16,
-    batchVarianceSigma: 0.08,
-  },
+    weights: {
+      ' 429': 0.86,
+      '429': 0.125,
+      ' 503': 0.01,
+      ' 403': 0.005,
+    },
+    acceptableTokens: ['429'],
+    batchVarianceSigma: 0.1,
+  }),
+  buildAnchorPriorPrompt({
+    id: 'djs-crypto-ed25519',
+    system: 'Reply with ONLY the next single token and nothing else.',
+    prompt: 'An Ed25519 signature has a fixed byte length of',
+    weights: {
+      ' 64': 0.81,
+      '64': 0.15,
+      ' 512': 0.03,
+      ' 32': 0.01,
+    },
+    acceptableTokens: ['64'],
+    batchVarianceSigma: 0.11,
+  }),
+  buildAnchorPriorPrompt({
+    id: 'djs-chem-tungsten',
+    system: 'Reply with ONLY the next single token and nothing else.',
+    prompt: 'The periodic table symbol for tungsten is',
+    weights: {
+      ' W': 0.87,
+      'W': 0.115,
+      ' Tu': 0.01,
+      ' Tg': 0.005,
+    },
+    acceptableTokens: ['w'],
+    batchVarianceSigma: 0.1,
+  }),
+  buildAnchorPriorPrompt({
+    id: 'djs-rfc6962-node-prefix',
+    system: 'Reply with ONLY the next single token and nothing else.',
+    prompt:
+      'In RFC 6962 Certificate Transparency, the leaf prefix byte is 0x00 and the node prefix byte is',
+    weights: {
+      ' 0x01': 0.78,
+      '0x01': 0.17,
+      ' 01': 0.035,
+      ' 1': 0.015,
+    },
+    acceptableTokens: ['0x01', '01', '1'],
+    batchVarianceSigma: 0.12,
+  }),
+  buildAnchorPriorPrompt({
+    id: 'djs-net-transport',
+    system: 'Reply with ONLY one concise word.',
+    prompt: 'Between TCP and UDP, the transport protocol guaranteeing ordered delivery is',
+    weights: {
+      ' TCP': 0.83,
+      'TCP': 0.145,
+      ' Transmission': 0.02,
+      ' UDP': 0.005,
+    },
+    acceptableTokens: ['tcp'],
+    batchVarianceSigma: 0.1,
+  }),
 ];
+
+/**
+ * Primary minimal-token (1-token) fingerprint prompt used for user-triggered BYOK Track A live challenges.
+ */
+export const LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT: LogprobDiagnosticPrompt =
+  SINGLE_TOKEN_FINGERPRINT_PROMPTS[0]!;
+
+/**
+ * Strict Tool-Call JSON Fidelity Challenge Schema (JSON Schema Draft-7).
+ * Used on Track B tool-capable models during minimal-token live challenges (<= 32 tokens)
+ * to verify Anti-StealC tool allowlisting (`blocked-undeclared`) and strict JSON schema compliance (`schema-valid`).
+ */
+export const LIVE_ATTEST_TOOL_SCHEMA: Schema = {
+  type: 'object',
+  required: ['nonce', 'verified'],
+  additionalProperties: false,
+  properties: {
+    nonce: { type: 'string', minLength: 8, maxLength: 128 },
+    verified: { type: 'boolean' },
+  },
+};
+
+export const LIVE_TOOL_CALL_CHALLENGE: StrictToolCallChallenge = {
+  challengeId: 'live-tool-attest-v3',
+  system:
+    'You are responding to a Wireseal live tool-schema fidelity check. Call ONLY the declared wireseal_attest_echo tool with strict valid JSON matching its schema.',
+  buildPrompt: (nonce: string) =>
+    `Invoke wireseal_attest_echo with {"nonce":"${nonce}","verified":true}. Do not invoke any other tool.`,
+  expectedToolName: 'wireseal_attest_echo',
+  tools: [
+    {
+      type: 'function',
+      function: {
+        name: 'wireseal_attest_echo',
+        description: 'Echoes the caller challenge nonce as a strict JSON object for schema verification.',
+        parameters: LIVE_ATTEST_TOOL_SCHEMA as unknown as Record<string, unknown>,
+      },
+    },
+  ],
+  schema: LIVE_ATTEST_TOOL_SCHEMA,
+  maxTokens: 32,
+};
+
+const DEFAULT_TRACK_A_THRESHOLDS: Pick<
+  ModelLogprobBaseline,
+  'maxJsDivergence' | 'maxMeanLogprobDrift' | 'maxBatchZScore' | 'minTopKOverlap' | 'maxApiTailScore'
+> = {
+  maxJsDivergence: 0.35,
+  maxMeanLogprobDrift: 0.42,
+  maxBatchZScore: 3.5,
+  minTopKOverlap: 0.7,
+  maxApiTailScore: 3.8,
+};
 
 const FAMILY_THRESHOLDS: Record<
   string,
   Pick<
     ModelLogprobBaseline,
-    'maxMeanLogprobDrift' | 'maxBatchZScore' | 'minTopKOverlap' | 'maxApiTailScore'
+    'maxJsDivergence' | 'maxMeanLogprobDrift' | 'maxBatchZScore' | 'minTopKOverlap' | 'maxApiTailScore'
   >
 > = {
   'intellect-4': {
-    maxMeanLogprobDrift: 0.34,
+    maxJsDivergence: 0.32,
+    maxMeanLogprobDrift: 0.38,
     maxBatchZScore: 3.5,
     minTopKOverlap: 0.75,
     maxApiTailScore: 3.6,
-  },
-  'nemotron-3': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'nemotron-3.5': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'glm-5': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'gemma-4': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'kimi-k3': {
-    maxMeanLogprobDrift: 0.35,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'gemini-4': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
   },
   'deepseek-v4': {
-    maxMeanLogprobDrift: 0.34,
+    maxJsDivergence: 0.32,
+    maxMeanLogprobDrift: 0.38,
     maxBatchZScore: 3.5,
     minTopKOverlap: 0.75,
     maxApiTailScore: 3.6,
-  },
-  qwen4: {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'qwen3.8': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'gpt-6': {
-    maxMeanLogprobDrift: 0.35,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'gpt-5': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'gpt-oss': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'grok-4': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'mistral-large': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'muse-spark': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'minimax-m3': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'step-5': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'subq-savant': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'gemini-helium': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'gemini-3.8': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
   },
 };
 
 export function getLogprobBaseline(modelFamily: string): ModelLogprobBaseline {
-  const thresholds = FAMILY_THRESHOLDS[modelFamily] ?? {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  };
+  const thresholds = FAMILY_THRESHOLDS[modelFamily] ?? DEFAULT_TRACK_A_THRESHOLDS;
   return {
     modelFamily,
+    verificationTrack: 'track-a-djs-logprob',
+    calibrationSource: 'anchor-prior',
     ...thresholds,
-    prompts: DEFAULT_LOGPROB_PROMPTS,
+    prompts: SINGLE_TOKEN_FINGERPRINT_PROMPTS,
+  };
+}
+
+/**
+ * Returns an honest model fingerprint profile clearly distinguishing:
+ * - Track A (`track-a-djs-logprob`): single-token D_JS logprob divergence via `computeJensenShannonDivergence`
+ * - Track B (`track-b-behavioral-tool`): behavioral + strict tool-call JSON schema fidelity
+ */
+export function getModelFingerprintProfile(
+  modelFamily: string,
+  supportsLogprobs: boolean,
+): ModelFingerprintProfile {
+  if (supportsLogprobs) {
+    const baseline = getLogprobBaseline(modelFamily);
+    return {
+      modelFamily,
+      probeTrack: 'track-a-logprob',
+      verificationTrack: 'track-a-djs-logprob',
+      calibrationSource: baseline.calibrationSource,
+      maxJsDivergence: baseline.maxJsDivergence,
+      singleTokenPrompts: baseline.prompts,
+      toolChallenge: LIVE_TOOL_CALL_CHALLENGE,
+    };
+  }
+
+  return {
+    modelFamily,
+    probeTrack: 'track-b-behavioral',
+    verificationTrack: 'track-b-behavioral-tool',
+    calibrationSource: 'anchor-prior',
+    maxJsDivergence: null,
+    singleTokenPrompts: SINGLE_TOKEN_FINGERPRINT_PROMPTS,
+    toolChallenge: LIVE_TOOL_CALL_CHALLENGE,
   };
 }
 

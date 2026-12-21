@@ -67,7 +67,7 @@
         "ENVIRONMENT": "staging",
         "RECEIPT_STORE_DRIVER": "d1",
         "WIRESEAL_ORIGIN": "staging.wireseal.dev/transparency/v1",
-        "WIRESEAL_ED25519_KEY_ID": "wireseal-staging-v1",
+        "WIRESEAL_ED25519_KEY_ID": "wireseal-staging-v2",
         "GLOBAL_DAILY_REQUEST_BUDGET": "50000",
         "GLOBAL_DAILY_TOKEN_BUDGET": "50000000"
       },

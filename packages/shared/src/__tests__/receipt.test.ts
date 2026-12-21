@@ -129,4 +129,55 @@ describe('Ed25519 receipt cryptography (WebCrypto)', () => {
     expect(await verifyReceipt({ ...receipt, signature: 'invalid-sig' }, keyPairA.publicKey)).toBe(false);
     expect(await verifyReceipt(receipt, keyPairB.publicKey)).toBe(false);
   });
+
+  it('signs and verifies V3.0 optional safe-egress attestation fields and catches tampering on every one', async () => {
+    const keyPair = await generateEd25519KeyPair(true);
+    const base = await makeSamplePayload();
+    const v3Payload: WiresealReceiptPayload = {
+      ...base,
+      upstreamOrigin: 'https://openrouter.ai',
+      upstreamModelRequested: 'z-ai/glm-5.3:free',
+      upstreamModelReturned: 'z-ai/glm-5.3:free',
+      silentSwapDetected: false,
+      toolCallSafety: 'schema-valid',
+      zdrEnforced: true,
+      privacyPolicy: 'zdr',
+      failoverCount: 1,
+      attemptedProviders: ['openrouter', 'sambanova'],
+    };
+
+    const signedV3 = await signReceipt(v3Payload, keyPair.privateKey);
+    expect(await verifyReceipt(signedV3, keyPair.publicKey)).toBe(true);
+
+    // Ensure canonical payload covers every V3.0 optional field
+    const canonical = canonicalReceiptPayload(v3Payload);
+    expect(canonical).toContain('"upstreamOrigin":"https://openrouter.ai"');
+    expect(canonical).toContain('"toolCallSafety":"schema-valid"');
+    expect(canonical).toContain('"zdrEnforced":true');
+
+    // Tampering with any V3.0 field MUST invalidate the Ed25519 signature
+    expect(
+      await verifyReceipt({ ...signedV3, upstreamOrigin: 'https://evil.example' }, keyPair.publicKey),
+    ).toBe(false);
+    expect(
+      await verifyReceipt({ ...signedV3, silentSwapDetected: true }, keyPair.publicKey),
+    ).toBe(false);
+    expect(
+      await verifyReceipt({ ...signedV3, toolCallSafety: 'blocked-undeclared' }, keyPair.publicKey),
+    ).toBe(false);
+    expect(
+      await verifyReceipt({ ...signedV3, zdrEnforced: false }, keyPair.publicKey),
+    ).toBe(false);
+    expect(
+      await verifyReceipt({ ...signedV3, failoverCount: 2 }, keyPair.publicKey),
+    ).toBe(false);
+    expect(
+      await verifyReceipt({ ...signedV3, attemptedProviders: ['openrouter'] }, keyPair.publicKey),
+    ).toBe(false);
+
+    // Backward compatibility: V1 payload without V3 optional fields omits them from canonical JSON
+    const canonicalV1 = canonicalReceiptPayload(base);
+    expect(canonicalV1).not.toContain('upstreamOrigin');
+    expect(canonicalV1).not.toContain('toolCallSafety');
+  });
 });

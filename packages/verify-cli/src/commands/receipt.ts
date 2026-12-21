@@ -206,7 +206,8 @@ export async function runReceiptVerification(
 
   const expectedModelServed =
     resolveModelOrAlias(receipt.modelRequested)?.resolvedModelId ?? receipt.modelRequested;
-  const silentFallbackDetected = receipt.modelServed !== expectedModelServed;
+  const silentFallbackDetected =
+    receipt.modelServed !== expectedModelServed || receipt.silentSwapDetected === true;
 
   let merkleChecked = false;
   let checkpointValid: boolean | null = null;
@@ -386,7 +387,41 @@ export function formatReceiptResult(
       ),
     );
     lines.push(formatKvLine(s, 'Upstream Provider', r.upstreamProvider));
+    if (r.upstreamOrigin) {
+      lines.push(formatKvLine(s, 'Upstream Origin', r.upstreamOrigin));
+    }
+    if (r.upstreamModelReturned) {
+      lines.push(
+        formatKvLine(
+          s,
+          'Upstream Model',
+          r.silentSwapDetected
+            ? s.red(`${r.upstreamModelReturned} (SWAP DETECTED; requested ${r.upstreamModelRequested ?? r.modelServed})`)
+            : r.upstreamModelReturned,
+        ),
+      );
+    }
     lines.push(formatKvLine(s, 'Upstream Request ID', r.upstreamRequestId ?? s.dim('n/a')));
+    if (r.toolCallSafety) {
+      lines.push(
+        formatKvLine(
+          s,
+          'Tool Call Safety',
+          r.toolCallSafety === 'blocked-undeclared' || r.toolCallSafety === 'malformed-json'
+            ? s.red(r.toolCallSafety)
+            : s.emerald(r.toolCallSafety),
+        ),
+      );
+    }
+    if (r.zdrEnforced !== undefined) {
+      lines.push(
+        formatKvLine(
+          s,
+          'ZDR Enforced',
+          r.zdrEnforced ? s.emerald('YES') : s.dim('no'),
+        ),
+      );
+    }
     lines.push(formatKvLine(s, 'Proof Tier', `${r.proofTier} (${r.quotaSource})`));
     lines.push(formatKvLine(s, 'Request SHA-256', s.dim(r.requestSha256)));
     lines.push(formatKvLine(s, 'Response SHA-256', s.dim(r.responseSha256)));

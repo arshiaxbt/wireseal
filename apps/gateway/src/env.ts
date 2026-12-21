@@ -26,6 +26,11 @@ export interface DurableObjectStubLike {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   acquire?(input: unknown): Promise<unknown>;
   release?(input: unknown): Promise<unknown>;
+  setCooldown?(input: unknown): Promise<unknown>;
+  getActiveCooldowns?(input: unknown): Promise<unknown>;
+  recordCompletedCall?(input: unknown): Promise<unknown>;
+  recordFailover?(input: unknown): Promise<unknown>;
+  getDailyTelemetry?(input: unknown): Promise<unknown>;
 }
 
 export interface DurableObjectNamespaceLike {
@@ -62,6 +67,8 @@ export interface GatewayBindings {
   WIRESEAL_ED25519_KEY_ID?: string;
   WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS?: string;
   WIRESEAL_BYOK_MASTER_KEY?: string;
+  WIRESEAL_INTERNAL_SECRET?: string;
+  INTERNAL_VERIFIER_SECRET?: string;
   TURNSTILE_SECRET_KEY?: string;
   DATABASE_URL?: string;
   OPENROUTER_BASE_URL?: string;
@@ -78,6 +85,7 @@ export interface GatewayBindings {
   GLOBAL_DAILY_REQUEST_BUDGET?: string;
   GLOBAL_DAILY_TOKEN_BUDGET?: string;
   USER_DEFAULT_RPM?: string;
+  USER_BYOK_RPM?: string;
   USER_DEFAULT_RPD?: string;
   USER_DEFAULT_TPD?: string;
   RECEIPTS_D1?: D1DatabaseLike;
@@ -88,15 +96,36 @@ export interface GatewayBindings {
   USAGE_AE?: AnalyticsEngineDatasetLike;
 }
 
+export interface ProviderCredentialEntry {
+  readonly apiKey: string;
+  readonly quotaSource: QuotaSource;
+  readonly keyLabel?: string;
+  readonly expiresAt?: string | null;
+}
+
 export type ProviderCredentialResolver = (options: {
   readonly userId: string;
   readonly provider: UpstreamProviderId;
-}) => Promise<{ readonly apiKey: string; readonly quotaSource: QuotaSource } | null>;
+}) => Promise<ProviderCredentialEntry | readonly ProviderCredentialEntry[] | null>;
+
+export type UserCredentialsListResolver = (
+  userId: string,
+) => Promise<
+  readonly (ProviderCredentialEntry & { readonly provider: UpstreamProviderId })[]
+>;
+
+export type ApiKeyUsedHook = (info: {
+  readonly apiKeyId: string;
+  readonly userId: string;
+  readonly timestampMs: number;
+}) => Promise<void> | void;
 
 export interface GatewayRuntimeDeps {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
+  readonly resolveUserCredentials?: UserCredentialsListResolver;
+  readonly onApiKeyUsed?: ApiKeyUsedHook;
   readonly now: () => number;
 }
 

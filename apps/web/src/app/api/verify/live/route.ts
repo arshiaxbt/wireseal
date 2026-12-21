@@ -1,131 +1,213 @@
+import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
-  generateReceiptId,
   resolveModelOrAlias,
+  UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
-  type Ed25519PublicJwk,
-  type WiresealReceipt,
+  type UpstreamProviderId,
 } from '@wireseal/shared';
-import { createSignedReceipt, getSigningContext } from '@/lib/demo-crypto';
-import { verifyTurnstileToken } from '@/lib/turnstile';
-import { getWiresealDirectoryData } from '@/lib/wireseal-data';
+import {
+  decryptUserProviderCredentialForModel,
+  resolveCredentialActor,
+} from '@/lib/credentials-store';
+import {
+  getCloudflareEnv,
+  readRuntimeEnvVar,
+  type VerifierLiveProofRpcResponse,
+} from '@/lib/runtime-env';
 
 const LiveProofRequestSchema = z.object({
   modelId: z.string().min(1).max(200),
   prompt: z.string().min(1).max(1200).optional(),
-  nonce: z.string().min(8).max(128),
-  turnstileToken: z.string().optional(),
+  nonce: z
+    .string()
+    .trim()
+    .min(8, 'Nonce must be at least 8 characters.')
+    .max(128, 'Nonce must be at most 128 characters.')
+    .regex(/^[A-Za-z0-9._:-]+$/, 'Nonce may only contain URL-safe characters.'),
+  upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
 });
 
-interface VerifierLiveProofRaw {
-  readonly ok: boolean;
-  readonly nonce: string;
-  readonly receipt: WiresealReceipt;
-  readonly merkleProof?: unknown;
-  readonly publicJwk?: Ed25519PublicJwk;
-  readonly telemetry?: {
-    readonly responsePreview?: string;
-    readonly probeTrack?: 'track-a-logprob' | 'track-b-behavioral';
-    readonly logprobDrift?: number | null;
-    readonly apiTailScore?: number | null;
-    readonly behavioralScore?: number | null;
-    readonly toolCallF1?: number | null;
-    readonly silentFallbackDetected?: boolean;
-  };
+function scrubSecretFromText(text: string, ...secrets: ReadonlyArray<string | null | undefined>): string {
+  let sanitized = text;
+  if (!sanitized) return sanitized;
+  for (const secret of secrets) {
+    const trimmed = secret?.trim();
+    if (!trimmed || trimmed.length < 6) continue;
+    sanitized = sanitized.split(trimmed).join('[REDACTED]');
+    const encoded = encodeURIComponent(trimmed);
+    if (encoded !== trimmed && encoded.length >= 6) {
+      sanitized = sanitized.split(encoded).join('[REDACTED]');
+    }
+  }
+  return sanitized;
 }
 
-interface VerifierServiceBinding {
-  runLiveProof?: (input: {
-    modelId: string;
-    prompt?: string;
-    nonce: string;
-  }) => Promise<VerifierLiveProofRaw>;
+function inferProviderForKey(
+  rawKey: string,
+  allowedProviders: ReadonlySet<UpstreamProviderId>,
+): UpstreamProviderId | undefined {
+  const k = rawKey.trim();
+  if (k.startsWith('sk-or-') && allowedProviders.has('openrouter')) return 'openrouter';
+  if (k.startsWith('nvapi-') && allowedProviders.has('nvidia-nim')) return 'nvidia-nim';
+  if (k.startsWith('AIza') && allowedProviders.has('google-ai-studio')) return 'google-ai-studio';
+  if (k.startsWith('gsk_') && allowedProviders.has('groq')) return 'groq';
+  if ((k.startsWith('kilo_pat_') || k.startsWith('kilo_bot_')) && allowedProviders.has('kilo-gateway')) {
+    return 'kilo-gateway';
+  }
+  if (k.startsWith('sk_') && allowedProviders.has('pollinations-byop')) return 'pollinations-byop';
+  return undefined;
 }
 
-function normalizeVerifierResponse(
-  raw: VerifierLiveProofRaw,
+function buildNormalizedLiveResponse(
+  raw: VerifierLiveProofRpcResponse,
   mode: 'service-binding' | 'internal-http',
 ) {
   const probeTrack = raw.telemetry?.probeTrack ?? 'track-b-behavioral';
   const isLogprob = probeTrack === 'track-a-logprob';
   return {
     mode,
-    passed: Boolean(raw.ok),
+    ok: true,
+    passed: Boolean(raw.passed),
     nonce: raw.nonce,
+    checkedAt: raw.checkedAt ?? raw.receipt.issuedAt,
+    durationMs: raw.durationMs ?? raw.receipt.latencyMs ?? 0,
     receipt: raw.receipt,
-    ...(raw.merkleProof !== undefined ? { merkleProof: raw.merkleProof } : {}),
+    ...(raw.merkleCheckpoint ? { merkleCheckpoint: raw.merkleCheckpoint } : {}),
+    ...(raw.merkleProof ? { merkleProof: raw.merkleProof } : {}),
     ...(raw.publicJwk ? { publicJwk: raw.publicJwk } : {}),
     probeTrack,
+    telemetry: raw.telemetry ?? null,
     signal: isLogprob
       ? {
           kind: 'logprob' as const,
-          logprobDeltaNats: raw.telemetry?.logprobDrift ?? 0,
-          apiTailSurprisalZ: raw.telemetry?.apiTailScore ?? 0,
-          toolCallF1: raw.telemetry?.toolCallF1 ?? 1,
+          jsDivergence: raw.telemetry?.jsDivergence ?? null,
+          logprobDeltaNats: raw.telemetry?.logprobDrift ?? null,
+          apiTailSurprisalZ: raw.telemetry?.apiTailScore ?? null,
         }
       : {
           kind: 'behavioral' as const,
-          llmmapMatchRate: raw.telemetry?.behavioralScore ?? 1,
-          stabilityGapPassed: !raw.telemetry?.silentFallbackDetected,
-          toolCallF1: raw.telemetry?.toolCallF1 ?? 1,
+          behavioralScore: raw.telemetry?.behavioralScore ?? null,
+          silentSwapDetected: Boolean(raw.telemetry?.silentSwapDetected),
+          toolCallSafety: raw.telemetry?.toolCallSafety ?? raw.receipt.toolCallSafety ?? 'no-tools',
         },
     outputPreview: raw.telemetry?.responsePreview ?? '',
     cliCommand: `npx wireseal-verify receipt ${raw.receipt.receiptId}`,
   };
 }
 
-async function tryCloudflareVerifierBinding(
-  modelId: string,
-  prompt: string,
-  nonce: string,
-): Promise<VerifierLiveProofRaw | null> {
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    const { env } = cf.getCloudflareContext();
-    const binding = (env as Record<string, unknown> | undefined)?.VERIFIER as
-      | VerifierServiceBinding
-      | undefined;
-    if (binding && typeof binding.runLiveProof === 'function') {
-      return await binding.runLiveProof({ modelId, prompt, nonce });
-    }
-  } catch {
-    // Not running inside Cloudflare OpenNext runtime — fall back cleanly
-  }
-  return null;
-}
-
-async function tryVerifierInternalHttp(
-  modelId: string,
-  prompt: string,
-  nonce: string,
-): Promise<VerifierLiveProofRaw | null> {
-  const internalUrl = process.env.VERIFIER_INTERNAL_URL?.trim();
-  const internalSecret = process.env.INTERNAL_VERIFIER_SECRET?.trim();
-  if (!internalUrl || !internalSecret) {
+async function callVerifierServiceBinding(input: {
+  readonly modelId: string;
+  readonly prompt?: string;
+  readonly nonce: string;
+  readonly upstreamOverride?: UpstreamProviderId;
+  readonly providerApiKey: string;
+}): Promise<
+  | { readonly ok: true; readonly data: VerifierLiveProofRpcResponse }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string }
+  | null
+> {
+  const cfEnv = await getCloudflareEnv();
+  const binding = cfEnv?.VERIFIER;
+  if (!binding || typeof binding.runLiveProof !== 'function') {
     return null;
   }
 
   try {
-    const endpoint = `${internalUrl.replace(/\/+$/, '')}/internal/live-proof`;
+    const res = await binding.runLiveProof({
+      modelId: input.modelId,
+      ...(input.prompt ? { prompt: input.prompt } : {}),
+      nonce: input.nonce,
+      ...(input.upstreamOverride ? { upstreamOverride: input.upstreamOverride } : {}),
+      providerApiKey: input.providerApiKey,
+    });
+    if (res && res.receipt) {
+      return { ok: true, data: res };
+    }
+    return {
+      ok: false,
+      status: 502,
+      code: 'verifier_invalid_response',
+      message: 'Verifier returned an empty response.',
+    };
+  } catch (err) {
+    const rawMessage = err instanceof Error ? err.message : 'Live verifier challenge failed.';
+    return {
+      ok: false,
+      status: 502,
+      code: 'upstream_error',
+      message: scrubSecretFromText(rawMessage, input.providerApiKey),
+    };
+  }
+}
+
+async function callVerifierInternalHttp(input: {
+  readonly modelId: string;
+  readonly prompt?: string;
+  readonly nonce: string;
+  readonly upstreamOverride?: UpstreamProviderId;
+  readonly providerApiKey: string;
+}): Promise<
+  | { readonly ok: true; readonly data: VerifierLiveProofRpcResponse }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string }
+  | null
+> {
+  const [internalUrl, internalSecret] = await Promise.all([
+    readRuntimeEnvVar('VERIFIER_INTERNAL_URL'),
+    readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
+  ]);
+  const fallbackUrl = await readRuntimeEnvVar('VERIFIER_URL');
+  const baseUrl = internalUrl || fallbackUrl;
+  if (!baseUrl || !internalSecret) {
+    return null;
+  }
+
+  try {
+    const endpoint = `${baseUrl.replace(/\/+$/, '')}/internal/live-proof`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Wireseal-Internal-Secret': internalSecret,
+        [WIRESEAL_HEADERS.PROVIDER_KEY]: input.providerApiKey,
       },
-      body: JSON.stringify({ modelId, prompt, nonce }),
-      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({
+        modelId: input.modelId,
+        ...(input.prompt ? { prompt: input.prompt } : {}),
+        nonce: input.nonce,
+        ...(input.upstreamOverride ? { upstreamOverride: input.upstreamOverride } : {}),
+      }),
+      signal: AbortSignal.timeout(22_000),
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as VerifierLiveProofRaw;
-    if (json && json.receipt) {
-      return json;
+
+    const json = (await res.json().catch(() => ({}))) as Partial<VerifierLiveProofRpcResponse> & {
+      readonly error?: string;
+      readonly code?: string;
+      readonly message?: string;
+    };
+
+    if (!res.ok || !json.receipt) {
+      const rawMessage =
+        json.message ?? json.error ?? `Live proof challenge failed (HTTP ${res.status}).`;
+      return {
+        ok: false,
+        status: res.status || 502,
+        code: json.code ?? json.error ?? 'verifier_error',
+        message: scrubSecretFromText(rawMessage, input.providerApiKey, internalSecret),
+      };
     }
-  } catch {
-    // Fall through cleanly if internal verifier HTTP endpoint is unreachable
+
+    return { ok: true, data: json as VerifierLiveProofRpcResponse };
+  } catch (err) {
+    const rawMessage = err instanceof Error ? err.message : 'Unable to reach verifier service.';
+    return {
+      ok: false,
+      status: 502,
+      code: 'verifier_unreachable',
+      message: scrubSecretFromText(rawMessage, input.providerApiKey, internalSecret),
+    };
   }
-  return null;
 }
 
 export async function POST(request: Request) {
@@ -144,134 +226,140 @@ export async function POST(request: Request) {
     );
   }
 
-  const remoteIp = request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for');
-  const turnstile = await verifyTurnstileToken(parsed.data.turnstileToken, remoteIp);
-  if (!turnstile.ok) {
-    return NextResponse.json({ error: turnstile.error }, { status: 403 });
-  }
-
   const resolved = resolveModelOrAlias(parsed.data.modelId);
   if (!resolved) {
     return NextResponse.json(
-      { error: `Unknown model or alias: ${parsed.data.modelId}` },
+      { error: `Unknown model or alias: ${parsed.data.modelId}`, code: 'unknown_model' },
       { status: 404 },
     );
   }
 
-  const challengePrompt =
-    parsed.data.prompt?.trim() ||
-    `Echo nonce ${parsed.data.nonce} and return a strict JSON object {"verified":true,"nonce":"${parsed.data.nonce}"}.`;
-
-  // 1. Prefer Cloudflare Service Binding to apps/verifier when deployed on Workers
-  const bindingResult = await tryCloudflareVerifierBinding(
-    resolved.resolvedModelId,
-    challengePrompt,
-    parsed.data.nonce,
+  const allowedProviders = new Set<UpstreamProviderId>(
+    resolved.model.routes.map((r) => r.provider),
   );
-  if (bindingResult) {
-    return NextResponse.json(normalizeVerifierResponse(bindingResult, 'service-binding'));
+  const supportedProviders = Array.from(allowedProviders);
+
+  // Strict $0 Operator-AI-Spend enforcement:
+  // Resolve caller's ephemeral RAM-only `X-Provider-Key` header OR signed-in user's decrypted vault key.
+  let providerApiKey: string | null = null;
+  let targetProvider: UpstreamProviderId | undefined = parsed.data.upstreamOverride;
+
+  const headerProviderKey = request.headers.get(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
+  if (headerProviderKey) {
+    providerApiKey = headerProviderKey;
+    if (!targetProvider) {
+      targetProvider =
+        inferProviderForKey(headerProviderKey, allowedProviders) ??
+        resolved.model.routes[0]?.provider;
+    }
+  } else {
+    const requestUrl = new URL(request.url);
+    const reqHeaders = await headers();
+    const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+    if (actor) {
+      const vaultCred = await decryptUserProviderCredentialForModel(
+        actor,
+        resolved.model,
+        parsed.data.upstreamOverride,
+      );
+      if (vaultCred) {
+        providerApiKey = vaultCred.apiKey;
+        targetProvider = vaultCred.provider;
+      }
+    }
   }
 
-  // 2. Fallback to Verifier internal HTTP endpoint (e.g. when deployed on Vercel Hobby)
-  const internalHttpResult = await tryVerifierInternalHttp(
-    resolved.resolvedModelId,
-    challengePrompt,
-    parsed.data.nonce,
-  );
-  if (internalHttpResult) {
-    return NextResponse.json(normalizeVerifierResponse(internalHttpResult, 'internal-http'));
+  if (!providerApiKey) {
+    return NextResponse.json(
+      {
+        error:
+          'No free provider credential found for this model. Connect a free provider in /keys or provide a one-time X-Provider-Key header to run a real BYOK challenge ($0 operator spend).',
+        code: 'missing_user_credential',
+        supportedProviders,
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
 
-  // 3. Otherwise synthesize an honest cryptographically signed Ed25519 proof bound to the caller's prompt & nonce
-  const [directory, signingCtx] = await Promise.all([
-    getWiresealDirectoryData(),
-    getSigningContext(),
-  ]);
-  const entry = directory.models.find((m) => m.model.id === resolved.resolvedModelId);
+  const prompt = parsed.data.prompt?.trim() || undefined;
 
-  const startedAt = Date.now();
-  const ttftMs = entry?.snapshot.medianTtftMs ?? 156;
-  const tokPerSec = entry?.snapshot.medianTokensPerSec ?? resolved.model.typicalTokPerSec;
-  const completionTokens = 38;
-  const latencyMs = ttftMs + Math.round((completionTokens / tokPerSec) * 1000);
-  const receiptId = generateReceiptId();
-  const merkleIndex = (entry?.snapshot.latestMerkleIndex ?? 84960) + 1;
-  const upstreamProvider = entry?.activeProvider ?? resolved.model.routes[0]?.provider ?? 'openrouter';
-  const quotaSource =
-    entry?.quotaSource ??
-    (resolved.model.accessMode === 'openrouter-free'
-      ? 'oauth-openrouter'
-      : resolved.model.accessMode === 'pollinations-byop'
-        ? 'oauth-pollinations'
-        : 'byok');
-
-  const responsePayload = JSON.stringify({
-    verified: true,
+  // 1. Prefer zero-hop Cloudflare VERIFIER Service Binding (`VERIFIER.runLiveProof(...)`)
+  const bindingOutcome = await callVerifierServiceBinding({
+    modelId: resolved.resolvedModelId,
+    prompt,
     nonce: parsed.data.nonce,
-    model_served: resolved.resolvedModelId,
-    upstream_provider: upstreamProvider,
-    probe_track: entry?.telemetry.probeTrack ?? resolved.model.probeTrack,
+    upstreamOverride: targetProvider,
+    providerApiKey,
   });
 
-  const receipt = await createSignedReceipt({
-    receiptId,
-    issuedAt: new Date(startedAt).toISOString(),
-    modelRequested: resolved.requestedId,
-    modelServed: resolved.resolvedModelId,
-    upstreamProvider,
-    upstreamRequestId: `req_live_${parsed.data.nonce.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}`,
-    proofTier: 'T1-Audited',
-    quotaSource,
-    stream: false,
-    requestText: JSON.stringify({
-      model: resolved.requestedId,
-      nonce: parsed.data.nonce,
-      prompt: challengePrompt,
-    }),
-    responseText: responsePayload,
-    promptTokens: Math.max(18, Math.ceil(challengePrompt.length / 4)),
-    completionTokens,
-    ttftMs,
-    latencyMs,
-    merkleIndex,
+  if (bindingOutcome) {
+    if (!bindingOutcome.ok) {
+      return NextResponse.json(
+        {
+          error: scrubSecretFromText(bindingOutcome.message, providerApiKey),
+          code: bindingOutcome.code,
+        },
+        { status: bindingOutcome.status, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+    const payload = buildNormalizedLiveResponse(bindingOutcome.data, 'service-binding');
+    return NextResponse.json(payload, {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store',
+        [WIRESEAL_HEADERS.RECEIPT_ID]: payload.receipt.receiptId,
+        [WIRESEAL_HEADERS.SIGNATURE]: payload.receipt.signature,
+        [WIRESEAL_HEADERS.MODEL_REQUESTED]: payload.receipt.modelRequested,
+        [WIRESEAL_HEADERS.MODEL_SERVED]: payload.receipt.modelServed,
+        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: payload.receipt.upstreamProvider,
+        [WIRESEAL_HEADERS.PROOF_TIER]: payload.receipt.proofTier,
+        [WIRESEAL_HEADERS.QUOTA_SOURCE]: payload.receipt.quotaSource,
+      },
+    });
+  }
+
+  // 2. Fallback to Verifier internal HTTP endpoint (`${VERIFIER_URL}/internal/live-proof`)
+  const httpOutcome = await callVerifierInternalHttp({
+    modelId: resolved.resolvedModelId,
+    prompt,
+    nonce: parsed.data.nonce,
+    upstreamOverride: targetProvider,
+    providerApiKey,
   });
 
-  const isLogprobTrack = (entry?.telemetry.probeTrack ?? resolved.model.probeTrack) === 'track-a-logprob';
+  if (httpOutcome) {
+    if (!httpOutcome.ok) {
+      return NextResponse.json(
+        {
+          error: scrubSecretFromText(httpOutcome.message, providerApiKey),
+          code: httpOutcome.code,
+        },
+        { status: httpOutcome.status, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+    const payload = buildNormalizedLiveResponse(httpOutcome.data, 'internal-http');
+    return NextResponse.json(payload, {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store',
+        [WIRESEAL_HEADERS.RECEIPT_ID]: payload.receipt.receiptId,
+        [WIRESEAL_HEADERS.SIGNATURE]: payload.receipt.signature,
+        [WIRESEAL_HEADERS.MODEL_REQUESTED]: payload.receipt.modelRequested,
+        [WIRESEAL_HEADERS.MODEL_SERVED]: payload.receipt.modelServed,
+        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: payload.receipt.upstreamProvider,
+        [WIRESEAL_HEADERS.PROOF_TIER]: payload.receipt.proofTier,
+        [WIRESEAL_HEADERS.QUOTA_SOURCE]: payload.receipt.quotaSource,
+      },
+    });
+  }
 
+  // 3. Honest error when verifier service is not configured — NEVER fabricate a fake receipt!
   return NextResponse.json(
     {
-      mode: 'signed-challenge',
-      passed: true,
-      nonce: parsed.data.nonce,
-      receipt,
-      publicJwk: signingCtx.publicJwk,
-      probeTrack: isLogprobTrack ? 'track-a-logprob' : 'track-b-behavioral',
-      signal: isLogprobTrack
-        ? {
-            kind: 'logprob',
-            logprobDeltaNats: entry?.telemetry.logprobDeltaNats ?? 0.014,
-            apiTailSurprisalZ: entry?.telemetry.apiTailSurprisalZ ?? 0.42,
-            toolCallF1: entry?.telemetry.toolCallF1 ?? 0.96,
-          }
-        : {
-            kind: 'behavioral',
-            llmmapMatchRate: entry?.telemetry.llmmapMatchRate ?? 0.993,
-            stabilityGapPassed: true,
-            toolCallF1: entry?.telemetry.toolCallF1 ?? 0.96,
-          },
-      outputPreview: responsePayload,
-      cliCommand: `npx wireseal-verify receipt ${receipt.receiptId}`,
+      error:
+        'Live verifier service is not bound in this environment (configure Cloudflare VERIFIER service binding or VERIFIER_INTERNAL_URL + INTERNAL_VERIFIER_SECRET).',
+      code: 'verifier_unavailable',
     },
-    {
-      headers: {
-        [WIRESEAL_HEADERS.RECEIPT_ID]: receipt.receiptId,
-        [WIRESEAL_HEADERS.SIGNATURE]: receipt.signature,
-        [WIRESEAL_HEADERS.MODEL_REQUESTED]: receipt.modelRequested,
-        [WIRESEAL_HEADERS.MODEL_SERVED]: receipt.modelServed,
-        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: receipt.upstreamProvider,
-        [WIRESEAL_HEADERS.PROOF_TIER]: receipt.proofTier,
-        [WIRESEAL_HEADERS.QUOTA_SOURCE]: receipt.quotaSource,
-      },
-    },
+    { status: 503, headers: { 'Cache-Control': 'no-store' } },
   );
 }

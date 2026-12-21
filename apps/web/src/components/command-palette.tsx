@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  Activity,
   ArrowRight,
   Code2,
   Copy,
@@ -95,9 +96,19 @@ export function CommandPalette() {
         label: 'Connect Guide (Python, JS, Cursor, Claude Code, Cline, Kilo, OpenWebUI, n8n)',
         hint: '/connect',
         keywords:
-          'connect setup python javascript cursor claude code cline kilo openwebui n8n anthropic curl test key',
+          'connect setup python javascript cursor claude code cline kilo openwebui n8n anthropic curl test key init',
         icon: Code2,
         run: () => router.push('/connect'),
+      },
+      {
+        id: 'nav-status',
+        group: 'Navigate',
+        label: 'Live Free LLM Registry & Provider Status (26 Models · 7 Providers)',
+        hint: '/status',
+        keywords:
+          'status registry live uptime quantization zdr limits reset schedule free-llm-api-resources table',
+        icon: Activity,
+        run: () => router.push('/status'),
       },
       {
         id: 'action-copy-base',
@@ -181,7 +192,13 @@ export function CommandPalette() {
         id: `proof-${entry.model.id}`,
         group: 'Inspect Proof',
         label: `Inspect Proof — ${entry.model.name}`,
-        hint: `${entry.snapshot.trustScore.total}/100`,
+        hint: !entry.liveAvailable
+          ? 'OFFLINE'
+          : entry.trustScore
+            ? `${entry.trustScore.total}/100`
+            : entry.passive.observedCalls24h > 0
+              ? `${entry.passive.observedCalls24h} calls`
+              : 'LIVE',
         keywords: `${entry.model.id} ${entry.model.name} ${maker} ${providersText} proof receipt ed25519`,
         icon: ShieldCheck,
         run: () => openProofForModel(entry.model.id),

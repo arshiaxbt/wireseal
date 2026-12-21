@@ -1,4 +1,5 @@
 import {
+  buildInclusionProofFromTiles,
   computeMerkleRoot,
   hashNode,
   parseTileBytes,
@@ -153,6 +154,27 @@ export class TileFetcher {
       this.computeSubtreeHash(start + split, end, treeSize),
     ]);
     return hashNode(left, right);
+  }
+
+  /**
+   * Builds an RFC 6962 / C2SP inclusion proof for `leafIndex` in a tree of size `treeSize`
+   * using C2SP tiles fetched from this API base URL.
+   */
+  async buildInclusionProof(
+    leafIndex: number,
+    treeSize: number,
+  ): Promise<Uint8Array<ArrayBuffer>[]> {
+    return buildInclusionProofFromTiles(leafIndex, treeSize, async (tilePath) => {
+      const res = await this.fetchFn(`${this.baseUrl}/v1/transparency/${tilePath}`, {
+        method: 'GET',
+        headers: { Accept: 'application/octet-stream' },
+      });
+      if (!res.ok) {
+        return null;
+      }
+      this.fetchedTileCount++;
+      return new Uint8Array(await res.arrayBuffer());
+    });
   }
 
   /**

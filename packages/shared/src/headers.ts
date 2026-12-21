@@ -16,6 +16,7 @@ export const WIRESEAL_HEADERS = {
   QUOTA_SOURCE: 'X-Wireseal-Quota-Source',
   ALLOW_FALLBACK: 'X-Wireseal-Allow-Fallback',
   PERSIST_RECEIPT: 'X-Wireseal-Persist-Receipt',
+  ZDR_ONLY: 'X-Wireseal-Zdr-Only',
   PROVIDER_KEY: 'X-Provider-Key',
 } as const;
 
@@ -31,6 +32,7 @@ export const HEADER_WIRESEAL_PROOF_TIER = WIRESEAL_HEADERS.PROOF_TIER;
 export const HEADER_WIRESEAL_QUOTA_SOURCE = WIRESEAL_HEADERS.QUOTA_SOURCE;
 export const HEADER_WIRESEAL_ALLOW_FALLBACK = WIRESEAL_HEADERS.ALLOW_FALLBACK;
 export const HEADER_WIRESEAL_PERSIST_RECEIPT = WIRESEAL_HEADERS.PERSIST_RECEIPT;
+export const HEADER_WIRESEAL_ZDR_ONLY = WIRESEAL_HEADERS.ZDR_ONLY;
 export const HEADER_PROVIDER_KEY = WIRESEAL_HEADERS.PROVIDER_KEY;
 
 export const ProofTierSchema = z.enum(['T1-Audited', 'T2-Proven', 'T3-Attested']);
@@ -46,6 +48,14 @@ export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
 
 export const PrivacyPolicySchema = z.enum(['zdr', 'upstream-trains']);
 export type PrivacyPolicy = z.infer<typeof PrivacyPolicySchema>;
+
+export const ToolCallSafetySchema = z.enum([
+  'no-tools',
+  'schema-valid',
+  'malformed-json',
+  'blocked-undeclared',
+]);
+export type ToolCallSafety = z.infer<typeof ToolCallSafetySchema>;
 
 export const ProbeTrackSchema = z.enum(['track-a-logprob', 'track-b-behavioral']);
 export type ProbeTrack = z.infer<typeof ProbeTrackSchema>;
@@ -110,6 +120,16 @@ export const WiresealReceiptPayloadSchema = z
     completionTokens: z.number().int().nonnegative().nullable(),
     ttftMs: z.number().nonnegative().nullable(),
     latencyMs: z.number().nonnegative().nullable(),
+    /** V3.0 optional verified egress & safety attestation fields (signed whenever present). */
+    upstreamOrigin: z.string().url().max(256).optional(),
+    upstreamModelRequested: z.string().min(1).max(200).optional(),
+    upstreamModelReturned: z.string().min(1).max(200).optional(),
+    silentSwapDetected: z.boolean().optional(),
+    toolCallSafety: ToolCallSafetySchema.optional(),
+    zdrEnforced: z.boolean().optional(),
+    privacyPolicy: PrivacyPolicySchema.optional(),
+    failoverCount: z.number().int().nonnegative().optional(),
+    attemptedProviders: z.array(z.string().min(1).max(100)).optional(),
   })
   .strict();
 export type WiresealReceiptPayload = z.infer<typeof WiresealReceiptPayloadSchema>;

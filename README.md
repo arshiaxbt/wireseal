@@ -11,7 +11,7 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/wireseal-logo-static.png">
   <source srcset="docs/assets/wireseal-logo-animated.gif" type="image/gif">
-  <img alt="Wireseal L6 Threaded Conduit Gate emblem" src="docs/assets/wireseal-logo-static.png" width="56" height="56">
+  <img alt="Wireseal Emerald-Core Seal Prism emblem" src="docs/assets/wireseal-logo-static.png" width="56" height="56">
 </picture>
 
 ### Free AI APIs. Cryptographically proven.
@@ -242,7 +242,7 @@ wireseal/
 │   ├── shared/         # Apache-2.0: catalog, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM, Trust Score
 │   ├── verify-cli/     # Apache-2.0: standalone zero-dep `wireseal` & `wireseal-verify` CLI
 │   └── db/             # AGPL-3.0: Drizzle Neon Postgres, D1 receipt store & R2 NDJSON shard archive
-├── docs/assets/        # Adaptive dark/light banners, animated L6 logo stack, terminal demos & OG card
+├── docs/assets/        # Adaptive dark/light banners, animated Emerald-Core Seal Prism logo stack, terminal demos & OG card
 └── scripts/            # SPDX linter, OSS boundary guard & deterministic asset renderer
 ```
 

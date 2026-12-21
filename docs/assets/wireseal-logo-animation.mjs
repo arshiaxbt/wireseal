@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Deterministic animation recipe for Wireseal's L6 Threaded Conduit Gate logo.
+ * Deterministic animation recipe for Wireseal's Emerald-Core Seal Prism logo.
  * Conforms to animated-readme-logo export-recipe schemaVersion 1.
  */
 export default {
@@ -18,31 +18,33 @@ export default {
   renderFrame({ frameIndex, width, height, frameCount }) {
     const p = frameCount > 0 ? (frameIndex % frameCount) / frameCount : 0;
     const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * p); // 0 -> 1 -> 0 seamless loop
-    const rippleEase = 1 - Math.pow(1 - p, 2);
+    const shift = 0.5 - 0.5 * Math.cos(2 * Math.PI * ((p + 0.25) % 1));
 
-    const wireOpacity = (0.55 + 0.3 * wave).toFixed(3);
-    const gateFillOpacity = (0.06 + 0.09 * wave).toFixed(3);
-    const beamWidth = (10.0 + 1.4 * wave).toFixed(2);
-    const beamOpacity = (0.9 + 0.1 * wave).toFixed(3);
-    const ringRadius = (10 + 15 * rippleEase).toFixed(2);
-    const ringOpacity = (frameIndex === 0 ? 0.35 : Math.max(0, 0.55 * (1 - rippleEase))).toFixed(3);
-    const coreRadius = (9.6 + 1.6 * wave).toFixed(2);
+    const topOp = (0.86 + 0.14 * shift).toFixed(3);
+    const leftOp = (0.88 + 0.12 * (1 - shift)).toFixed(3);
+    const rightOp = (0.88 + 0.12 * shift).toFixed(3);
+    const upperEmOp = (0.80 + 0.20 * wave).toFixed(3);
+    const sheenOp = (0.0 + 0.45 * wave).toFixed(3);
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="${width}" height="${height}" fill="none">
-  <g id="conduit-wire">
-    <path d="M28 132L132 28" stroke="#64748B" stroke-opacity="${wireOpacity}" stroke-width="8" stroke-linecap="round" />
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${width}" height="${height}" fill="none">
+  <g id="prism-shell-top">
+    <polygon points="32,6 55,19 32,32 9,19" fill="#3F3F46" fill-opacity="${topOp}" />
   </g>
-  <g id="gate-frame">
-    <path d="M52 52H108V108H52V52Z" fill="#10B981" fill-opacity="${gateFillOpacity}" stroke="#64748B" stroke-width="8.4" stroke-linejoin="round" />
+  <g id="prism-shell-left">
+    <polygon points="9,19 32,32 32,58 9,45" fill="#71717A" fill-opacity="${leftOp}" />
   </g>
-  <g id="emerald-beam">
-    <path d="M62 98L98 62" stroke="#10B981" stroke-opacity="${beamOpacity}" stroke-width="${beamWidth}" stroke-linecap="round" />
+  <g id="prism-shell-right">
+    <polygon points="55,19 55,45 32,58 32,32" fill="#27272A" fill-opacity="${rightOp}" />
   </g>
-  <g id="seal-ring">
-    <circle cx="80" cy="80" r="${ringRadius}" stroke="#10B981" stroke-opacity="${ringOpacity}" stroke-width="3" />
+  <g id="prism-fold-front">
+    <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="#E4E4E7" />
   </g>
-  <g id="seal-core">
-    <circle cx="80" cy="80" r="${coreRadius}" fill="#10B981" />
+  <g id="emerald-facet-upper">
+    <polygon points="32,32 19,24.5 32,17" fill="#059669" fill-opacity="${upperEmOp}" />
+  </g>
+  <g id="emerald-facet-core">
+    <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
+    <polygon points="32,32 45,24.5 32,48" fill="#34D399" fill-opacity="${sheenOp}" />
   </g>
 </svg>`;
   },

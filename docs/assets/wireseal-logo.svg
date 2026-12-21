@@ -1,19 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" fill="none" role="img" aria-labelledby="wireseal-logo-title wireseal-logo-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="160" height="160" fill="none" role="img" aria-labelledby="wireseal-logo-title wireseal-logo-desc">
   <title id="wireseal-logo-title">Wireseal Logo</title>
-  <desc id="wireseal-logo-desc">Wireseal L6 Threaded Conduit Gate emblem: a chamfered slate gate crossed by a diagonal conduit wire sealed with an emerald core.</desc>
-  <g id="conduit-wire">
-    <path d="M28 132L132 28" stroke="#64748B" stroke-opacity="0.65" stroke-width="8" stroke-linecap="round" />
+  <desc id="wireseal-logo-desc">Wireseal Emerald-Core Seal Prism: a sculptural isometric faceted hexagon sealed by an emerald cryptographic interior prism.</desc>
+  <g id="prism-shell-top">
+    <polygon points="32,6 55,19 32,32 9,19" fill="#3F3F46" />
   </g>
-  <g id="gate-frame">
-    <path d="M52 52H108V108H52V52Z" fill="#10B981" fill-opacity="0.08" stroke="#64748B" stroke-width="8.4" stroke-linejoin="round" />
+  <g id="prism-shell-left">
+    <polygon points="9,19 32,32 32,58 9,45" fill="#71717A" />
   </g>
-  <g id="emerald-beam">
-    <path d="M62 98L98 62" stroke="#10B981" stroke-width="10.4" stroke-linecap="round" />
+  <g id="prism-shell-right">
+    <polygon points="55,19 55,45 32,58 32,32" fill="#27272A" />
   </g>
-  <g id="seal-ring">
-    <circle cx="80" cy="80" r="10" stroke="#10B981" stroke-opacity="0.35" stroke-width="3" />
+  <g id="prism-fold-front">
+    <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="#E4E4E7" />
   </g>
-  <g id="seal-core">
-    <circle cx="80" cy="80" r="10" fill="#10B981" />
+  <g id="emerald-facet-upper">
+    <polygon points="32,32 19,24.5 32,17" fill="#059669" />
+  </g>
+  <g id="emerald-facet-core">
+    <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
   </g>
 </svg>

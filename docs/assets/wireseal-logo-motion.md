@@ -1,4 +1,4 @@
-# Wireseal L6 Logo — Motion Specification
+# Wireseal Emerald-Core Seal Prism — Motion Specification
 
 ## Overview
 
@@ -6,19 +6,19 @@
 - **Target Surfaces:** GitHub `README.md` hero emblem (conservative animated GIF + static PNG fallback inside `<picture>`).
 - **Duration & Loop:** `2.4s` seamless loop (`48` frames @ `20 fps`), `t = 0` matches `t = 2.4s` exactly.
 - **Transparency:** Preserved (`preserveTransparency: true`, zero background rectangle).
-- **Reduced Motion State:** Frame `0` (`docs/assets/wireseal-logo-static.png`) — identical to canonical static SVG first frame.
+- **Reduced Motion State:** Frame `0` (`docs/assets/wireseal-logo-static.png`) — matches canonical static SVG first frame.
 
 ## Named Layers & Keyframes
 
 | Layer ID | Property | Motion & Easing |
 | :--- | :--- | :--- |
-| `conduit-wire` | `stroke-opacity` | Subtle cosine shimmer between `0.55` and `0.85` over `2.4s` (`phase = 2πt/T`). |
-| `gate-frame` | `fill-opacity` | Calm emerald inner wash breathing from `0.06` to `0.15` synchronized with `seal-core`. |
-| `emerald-beam` | `stroke-width` & `stroke-opacity` | Gentle verification pulse: `stroke-width` `10.0 → 11.4 → 10.0`, `opacity` `0.90 → 1.0 → 0.90`. |
-| `seal-ring` | `r` & `stroke-opacity` | Expanding cryptographic seal ripple from `r = 10` (`opacity 0.55`) to `r = 25` (`opacity 0.0`) with smooth ease-out `(1 - (1 - p)^2)` per cycle. |
-| `seal-core` | `r` | Tactile emerald center breathe: `r = 9.6 → 11.2 → 9.6` (cosine wave). |
+| `prism-shell-top` | `fill-opacity` | Subtle architectural specular shift between `0.38` and `0.58` over `2.4s` (`phase = 2πt/T`). |
+| `prism-shell-left` | `fill-opacity` | Counter-phase facet depth modulation (`0.84` ↔ `1.00`) giving gentle isometric light rotation. |
+| `prism-fold-front` | `fill` | High-contrast architectural titanium surface anchored cleanly across both GitHub Dark & Light canvases. |
+| `emerald-facet-upper` | `fill-opacity` | Cryptographic seal charge wave (`0.72` → `1.00` → `0.72`, cosine wave). |
+| `emerald-facet-core` | `fill` & highlight overlay | Living `#10B981` → `#34D399` inner seal sheen pulsing smoothly once per `2.4s` loop. |
 
 ## Constraints
 
 - Self-contained SVG per frame: zero scripts, zero `<foreignObject>`, zero external URLs, zero background box.
-- Works legibly on both GitHub Dark (`#0D1117`) and GitHub Light (`#FFFFFF`) via mid-contrast `#64748B` slate frame + `#10B981` emerald seal.
+- Legible across both GitHub Dark (`#0D1117`) and GitHub Light (`#FFFFFF`) with crisp `#52525B` architectural facet edges.

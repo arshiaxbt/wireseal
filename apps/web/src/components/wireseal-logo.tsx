@@ -12,35 +12,21 @@ export function WiresealLogo({
     <svg
       width={size}
       height={size}
-      viewBox="0 0 40 40"
+      viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
       className={cn('shrink-0', className)}
     >
-      <path
-        className="logo-wire"
-        d="M7 33L33 7"
-        stroke="currentColor"
-        strokeOpacity="0.45"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M13 13H27V27H13V13Z"
-        fill="currentColor"
-        fillOpacity="0.06"
-        stroke="currentColor"
-        strokeWidth="2.1"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M15.5 24.5L24.5 15.5"
-        stroke="#10B981"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-      <circle className="seal-breathe" cx="20" cy="20" r="2.5" fill="#10B981" />
-      <circle cx="20" cy="20" r="2.5" fill="#10B981" />
+      {/* Sculptural 3-tone isometric faceted hexagon (Emerald-Core Seal Prism) */}
+      <polygon points="32,6 55,19 32,32 9,19" fill="currentColor" fillOpacity="0.16" />
+      <polygon points="9,19 32,32 32,58 9,45" fill="currentColor" fillOpacity="0.44" />
+      <polygon points="55,19 55,45 32,58 32,32" fill="currentColor" fillOpacity="0.16" />
+      {/* Forward interlocking folded prism silhouette */}
+      <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="currentColor" />
+      {/* Surgical Wireseal emerald cryptographic interior seal facets */}
+      <polygon points="32,32 19,24.5 32,17" fill="#059669" fillOpacity="0.88" />
+      <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
+      <polygon className="seal-breathe" points="32,32 45,24.5 32,48" fill="#34D399" />
     </svg>
   );
 }

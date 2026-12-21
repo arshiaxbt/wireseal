@@ -105,13 +105,17 @@ function tokensFor(theme) {
   };
 }
 
-/** Wireseal's actual L6 Threaded Conduit Gate SVG (monochrome frame + surgical emerald seal). */
+/** Wireseal's official Emerald-Core Seal Prism SVG (3-tone isometric facets + surgical emerald interior seal). */
 function wiresealMarkSvg(t, size = 34) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none">
-    <path d="M7 33L33 7" stroke="${t.text}" stroke-opacity="0.42" stroke-width="2" stroke-linecap="round" />
-    <path d="M13 13H27V27H13V13Z" fill="${t.text}" fill-opacity="0.05" stroke="${t.text}" stroke-width="2.1" stroke-linejoin="round" />
-    <path d="M15.5 24.5L24.5 15.5" stroke="${t.emeraldStroke}" stroke-width="2.6" stroke-linecap="round" />
-    <circle cx="20" cy="20" r="2.6" fill="${t.emeraldStroke}" />
+  const mid = '#71717a';
+  const dim = t.dark ? '#27272a' : '#d4d4d8';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none">
+    <polygon points="32,6 55,19 32,32 9,19" fill="${dim}" />
+    <polygon points="9,19 32,32 32,58 9,45" fill="${mid}" />
+    <polygon points="55,19 55,45 32,58 32,32" fill="${dim}" />
+    <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="${t.text}" />
+    <polygon points="32,32 19,24.5 32,17" fill="#059669" fill-opacity="0.88" />
+    <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
   </svg>`;
 }
 
@@ -939,7 +943,7 @@ async function main() {
 
   try {
     // 1. Official Animated L6 Logo Stack (static PNG + transparent GIF)
-    console.log('[1/5] Rendering animated L6 logo stack...');
+    console.log('[1/5] Rendering animated Emerald-Core Seal Prism logo stack...');
     const recipeMod = await import(pathToFileURL(path.join(assetsDir, 'wireseal-logo-animation.mjs')).href);
     const recipe = recipeMod.default;
     const sourceSvg = await fs.readFile(path.join(repoRoot, recipe.source), 'utf8');

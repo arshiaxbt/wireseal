@@ -91,6 +91,13 @@
       "source": "supabase/supabase",
       "sourceType": "github"
     },
+    "cost-aware-llm-pipeline": {
+      "commit": "2cf567c031dc11b42375b90924b6bbeed6bed43e",
+      "computedHash": "1cb7a3eedadde685d935199a53f380a0ad6c9bff6c2b26cfd4bc0a1f1e89cfcc",
+      "skillPath": "skills/cost-aware-llm-pipeline/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
     "devtools-elements": {
       "commit": "438f878f61ae5c3957726087589b9d28e719059b",
       "computedHash": "3a793bb82083eb9fd61a507eeaa4aff6a2bcb3f1310c4e7630ffea1debd80ff7",
@@ -208,6 +215,13 @@
       "computedHash": "7d034b06630d89c13d4ac440529eb1832ac8643beddb62ba68fc05324e0a21f1",
       "skillPath": "plugins/documentation-generation/skills/openapi-spec-generation/SKILL.md",
       "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "openrouter-models": {
+      "commit": "8df47ee76b2c3ff06ab8c7828d1d47a62e05872d",
+      "computedHash": "0d6c3c19a3f07bcd568701fed22fb97babc2d0387b42aeaa7900ddd6b0f1a4a0",
+      "skillPath": "skills/openrouter-models/SKILL.md",
+      "source": "OpenRouterTeam/skills",
       "sourceType": "github"
     },
     "playwright-cli": {

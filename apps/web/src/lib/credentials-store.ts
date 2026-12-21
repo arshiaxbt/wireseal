@@ -12,7 +12,12 @@ import {
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
 import { getAuth } from './auth';
-import { getCloudflareEnv, readRuntimeEnvVar } from './runtime-env';
+import {
+  getCloudflareEnv,
+  getCloudflareExecutionContext,
+  getGatewayServiceBinding,
+  readRuntimeEnvVar,
+} from './runtime-env';
 
 export { readRuntimeEnvVar };
 
@@ -30,6 +35,48 @@ export async function purgeUserCredentialCache(userId: string): Promise<void> {
     }
   } catch {
     // Non-fatal: Gateway cache TTL expires cleanly
+  }
+}
+
+/**
+ * Fire-and-forget clears any stale Durable Object 402/429 cooldown on Gateway when a user
+ * saves or refreshes a provider credential so newly topped-up or rotated keys recover immediately.
+ */
+export async function clearGatewayCredentialCooldown(
+  userId: string,
+  provider: string,
+  keyLabel: string,
+): Promise<void> {
+  if (!userId || !provider) return;
+  try {
+    const [gateway, verifierSecret, internalSecret] = await Promise.all([
+      getGatewayServiceBinding(),
+      readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
+      readRuntimeEnvVar('WIRESEAL_INTERNAL_SECRET'),
+    ]);
+    const secret = verifierSecret || internalSecret;
+    if (!gateway || !secret) return;
+
+    const reqPromise = gateway
+      .fetch('https://wireseal-gateway.internal/v1/account/cooldowns/clear', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Wireseal-Internal-Secret': secret,
+        },
+        body: JSON.stringify({ userId, provider, keyLabel }),
+        signal: AbortSignal.timeout(2_500),
+      })
+      .catch(() => undefined);
+
+    const cfCtx = await getCloudflareExecutionContext();
+    if (cfCtx) {
+      cfCtx.waitUntil(reqPromise);
+    } else {
+      void reqPromise;
+    }
+  } catch {
+    // Non-fatal fire-and-forget
   }
 }
 

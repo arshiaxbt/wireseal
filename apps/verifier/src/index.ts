@@ -63,7 +63,7 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
           {
             service: 'wireseal-verifier',
             environment: this.env?.ENVIRONMENT ?? 'dev',
-            release: '3.3.0',
+            release: '3.4.0',
             tags: {
               trigger: 'scheduled',
               cron: controller.cron,

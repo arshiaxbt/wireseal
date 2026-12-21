@@ -106,8 +106,12 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'StepFun';
     case 'qwen':
       return 'Qwen';
-    case 'subquadratic':
-      return 'SubQuadratic';
+    case 'reflection':
+      return 'Reflection AI';
+    case 'recursive':
+      return 'Recursive';
+    case 'cohere':
+      return 'Cohere';
     case 'upstage':
       return 'Upstage';
     default:
@@ -166,7 +170,7 @@ export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
 }
 
 /**
- * Concise micro-tag for rows in the 26-model list (`PKCE`, `BYOP`, `BYOK`).
+ * Concise micro-tag for rows in the curated model list (`OAuth`, `Pollinations`, `BYOK`).
  */
 export function formatModelRowTag(model: WiresealModel): {
   readonly label: string;

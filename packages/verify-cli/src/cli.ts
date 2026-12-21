@@ -26,7 +26,7 @@ import {
   SUPPORTED_DIFF_PROVIDERS,
 } from './commands/diff.js';
 
-export const CLI_VERSION = '3.2.0';
+export const CLI_VERSION = '3.4.0';
 
 export interface CliIo {
   readonly stdout: (text: string) => void;

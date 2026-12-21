@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
+import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import './globals.css';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 import { getPublicAppUrl } from '@/lib/utils';
@@ -38,27 +39,27 @@ export const dynamic = 'force-dynamic';
 
 const appUrl = getPublicAppUrl();
 
+const modelCount = ALL_MODELS.length;
+const providerCount = UPSTREAM_PROVIDER_IDS.length;
+
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
   title: {
-    default: 'Wireseal — 26 Verified Free Frontier AI Models · Zero Silent Swaps',
+    default: `Wireseal — ${modelCount} Verified Free Frontier AI Models · Zero Silent Swaps`,
     template: '%s · Wireseal',
   },
-  description:
-    'Access 26 live-verified free frontier AI models across 7 zero-card providers via one OpenAI & Anthropic gateway — backed by Ed25519 receipts, C2SP Merkle logs, and zero silent swaps.',
+  description: `Access ${modelCount} live-verified free frontier AI models across ${providerCount} zero-card providers via one OpenAI & Anthropic gateway — backed by Ed25519 receipts, C2SP Merkle logs, and zero silent swaps.`,
   openGraph: {
     type: 'website',
     url: appUrl,
     siteName: 'Wireseal',
-    title: 'Wireseal — 26 Verified Free Frontier AI Models · Zero Silent Swaps',
-    description:
-      'Dual-protocol (OpenAI & Anthropic) Zero-KYC free AI API gateway across 7 zero-card providers with continuous Ed25519 cryptographic receipts.',
+    title: `Wireseal — ${modelCount} Verified Free Frontier AI Models · Zero Silent Swaps`,
+    description: `Dual-protocol (OpenAI & Anthropic) Zero-KYC free AI API gateway across ${providerCount} zero-card providers with continuous Ed25519 cryptographic receipts.`,
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Wireseal — 26 Verified Free Frontier AI Models',
-    description:
-      'Compare and route 26 live-verified free frontier models across 7 zero-card providers with Ed25519 receipts and zero silent swaps.',
+    title: `Wireseal — ${modelCount} Verified Free Frontier AI Models`,
+    description: `Compare and route ${modelCount} live-verified free frontier models across ${providerCount} zero-card providers with Ed25519 receipts and zero silent swaps.`,
   },
 };
 

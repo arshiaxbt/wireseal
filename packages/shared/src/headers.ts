@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UPSTREAM_PROVIDER_IDS } from './models.js';
 
 export {
   WIRESEAL_HEADERS,
@@ -24,9 +25,12 @@ export {
   HEADER_WIRESEAL_ROUTE_TIER,
   HEADER_WIRESEAL_ROUTE_REASON,
   HEADER_WIRESEAL_QUEUED_MS,
+  HEADER_WIRESEAL_FAILOVER_REASON,
   type RouteComplexityTier,
   type HourlyMetricBucket,
 } from './header-constants.js';
+
+export const UpstreamProviderIdSchema = z.enum(UPSTREAM_PROVIDER_IDS);
 
 export const RouteComplexityTierSchema = z.enum(['trivial', 'standard', 'frontier']);
 
@@ -140,6 +144,8 @@ export const WiresealReceiptPayloadSchema = z
     routeTier: RouteComplexityTierSchema.optional(),
     routeReason: z.string().min(1).max(200).optional(),
     comboSlug: z.string().min(1).max(64).optional(),
+    /** V3.4 optional failover reason emitted via `X-Wireseal-Failover-Reason`. */
+    failoverReason: z.string().min(1).max(200).optional(),
   })
   .strict();
 export type WiresealReceiptPayload = z.infer<typeof WiresealReceiptPayloadSchema>;

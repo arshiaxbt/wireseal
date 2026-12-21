@@ -65,6 +65,8 @@ export interface VerifierEnv {
   readonly POLLINATIONS_MODELS_URL?: string;
   readonly NVIDIA_NIM_MODELS_URL?: string;
   readonly KILO_GATEWAY_MODELS_URL?: string;
+  readonly REQUESTY_MODELS_URL?: string;
+  readonly MODELSCOPE_MODELS_URL?: string;
 }
 
 export type CallerProviderKeys = Partial<Record<UpstreamProviderId, string>>;

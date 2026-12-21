@@ -35,6 +35,9 @@ const DEFAULT_FREE_STACK: readonly UpstreamProviderId[] = [
   'pollinations-byop',
   'google-ai-studio',
   'groq',
+  'cloudflare-workers-ai',
+  'requesty',
+  'z-ai',
 ];
 
 function formatCompact(n: number): string {
@@ -343,8 +346,13 @@ export function QuotaCalculator({
                     </span>
                     <span className="truncate font-medium">{provider.shortName}</span>
                     {provider.privacyPolicy === 'zdr' && (
-                      <span className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-verified">
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-verified">
                         ZDR
+                      </span>
+                    )}
+                    {provider.id === 'modelscope' && (
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        CN KYC
                       </span>
                     )}
                   </div>

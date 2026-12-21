@@ -886,6 +886,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         zdrEnforced: plan.zdrOnly,
         privacyPolicy: routed.candidate.route.privacyPolicy,
         failoverCount: routed.failoverCount,
+        ...(routed.failoverCount > 0 && routed.failoverReason
+          ? { failoverReason: routed.failoverReason }
+          : {}),
         attemptedProviders: routed.attemptedProviders,
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -915,6 +918,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       proofTier: signedReceipt.proofTier,
       quotaSource: signedReceipt.quotaSource,
       failoverCount: routed.failoverCount,
+      ...(routed.failoverCount > 0 && routed.failoverReason
+        ? { failoverReason: routed.failoverReason }
+        : {}),
       attemptedProviders: routed.attemptedProviders,
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: toolInspection.status,
@@ -1067,6 +1073,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         zdrEnforced: plan.zdrOnly,
         privacyPolicy: routed.candidate.route.privacyPolicy,
         failoverCount: routed.failoverCount,
+        ...(routed.failoverCount > 0 && routed.failoverReason
+          ? { failoverReason: routed.failoverReason }
+          : {}),
         attemptedProviders: routed.attemptedProviders,
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -1084,6 +1093,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     proofTier: routed.candidate.proofTier,
     quotaSource: routed.candidate.quotaSource,
     failoverCount: routed.failoverCount,
+    ...(routed.failoverCount > 0 && routed.failoverReason
+      ? { failoverReason: routed.failoverReason }
+      : {}),
     attemptedProviders: routed.attemptedProviders,
     zdrEnforced: plan.zdrOnly,
     toolCallSafety: 'streaming',
@@ -1127,6 +1139,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           zdrEnforced: plan.zdrOnly,
           privacyPolicy: routed.candidate.route.privacyPolicy,
           failoverCount: routed.failoverCount,
+          ...(routed.failoverCount > 0 && routed.failoverReason
+            ? { failoverReason: routed.failoverReason }
+            : {}),
           attemptedProviders: routed.attemptedProviders,
           ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
           ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),

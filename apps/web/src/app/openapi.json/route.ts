@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { ALL_MODELS, PROVIDER_LIST, SEMANTIC_ALIASES } from '@wireseal/shared/models';
+import {
+  ALL_MODELS,
+  PROVIDER_LIST,
+  SEMANTIC_ALIASES,
+  STARTER_COMBO_TEMPLATES,
+} from '@wireseal/shared/models';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -15,9 +20,9 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V3.2 Public Gateway, MCP & Authenticity API',
-      version: '3.2.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages & Streamable HTTP MCP) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with complexity routing (wireseal/auto-code), custom failover combos (wireseal/combo/<slug>), inline slug modifiers (:zdr, :fast, :fallback), OmniRoute failover, Anti-StealC tool-call safety, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
+      title: 'Wireseal V3.4 Public Gateway, MCP & Authenticity API',
+      version: '3.4.0',
+      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages & Streamable HTTP MCP) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with complexity routing (wireseal/auto-code), 1-click starter & custom failover combos (${STARTER_COMBO_TEMPLATES.map((c) => `wireseal/combo/${c.slug}`).join(', ')}), inline slug modifiers (:zdr, :fast, :fallback), OmniRoute 402/429 failover, Anti-StealC tool-call safety, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -106,7 +111,7 @@ export async function GET() {
         },
         [WIRESEAL_HEADERS.ROUTE_TIER]: {
           description:
-            'V3.2 transparent complexity routing tier selected by wireseal/auto or wireseal/auto-code.',
+            'Transparent complexity routing tier selected by wireseal/auto or wireseal/auto-code.',
           schema: { type: 'string', enum: ['trivial', 'standard', 'frontier'] },
         },
         [WIRESEAL_HEADERS.ROUTE_REASON]: {
@@ -117,6 +122,11 @@ export async function GET() {
           description:
             'Optional smooth-queue delay in milliseconds applied before upstream dispatch when avoiding burst 429s.',
           schema: { type: 'integer', minimum: 0 },
+        },
+        [WIRESEAL_HEADERS.FAILOVER_REASON]: {
+          description:
+            'Structured cause of an OmniRoute failover hop (e.g. rate_limit_429, payment_required_402, concurrency_limit, upstream_5xx, timeout).',
+          schema: { type: 'string' },
         },
       },
     },
@@ -311,6 +321,16 @@ export async function GET() {
           summary: 'Delete a custom failover combo and purge Edge KV',
           responses: {
             '200': { description: 'Deleted combo preset.' },
+          },
+        },
+      },
+      '/api/credentials/balances': {
+        get: {
+          summary:
+            'Fetch live remaining Pollen/OpenRouter balances for the authenticated user (RAM-only decrypt, Cache-Control: no-store)',
+          responses: {
+            '200': { description: 'Live balances keyed by provider ID (pollinations-byop, openrouter).' },
+            '401': { description: 'Authentication required.' },
           },
         },
       },

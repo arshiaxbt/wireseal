@@ -1,4 +1,4 @@
-import type { UpstreamProviderId } from '@wireseal/shared';
+import { parseCloudflareByokCredential, type UpstreamProviderId } from '@wireseal/shared';
 import type {
   CallerProviderKeys,
   TokenLogprobEntry,
@@ -25,9 +25,14 @@ const OPENAI_COMPAT_ENDPOINTS: Record<
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
   sambanova: 'https://api.sambanova.ai/v1/chat/completions',
+  'cloudflare-workers-ai': 'https://api.cloudflare.com/client/v4',
+  requesty: 'https://router.requesty.ai/v1/chat/completions',
+  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
+  cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
+  modelscope: 'https://api-inference.modelscope.cn/v1/chat/completions',
 };
 
-const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter']);
+const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter', 'modelscope']);
 
 const GOOGLE_AI_STUDIO_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -272,11 +277,11 @@ async function invokeOpenAiCompatible(
   request: UpstreamCompletionRequest,
   fetchFn: FetchLike,
 ): Promise<UpstreamCompletionResponse> {
-  const endpoint =
+  const baseEndpoint =
     request.provider === 'google-ai-studio'
       ? undefined
       : OPENAI_COMPAT_ENDPOINTS[request.provider];
-  if (!endpoint) {
+  if (!baseEndpoint) {
     throw new Error(`Unsupported OpenAI-compatible provider: ${request.provider}`);
   }
 
@@ -285,6 +290,19 @@ async function invokeOpenAiCompatible(
     throw new Error(
       `Caller-owned credential required for provider "${request.provider}" (Wireseal never uses operator AI keys)`,
     );
+  }
+
+  let endpoint = baseEndpoint;
+  let effectiveBearerToken = apiKey;
+  if (request.provider === 'cloudflare-workers-ai') {
+    const parsedCf = parseCloudflareByokCredential(apiKey);
+    if (!parsedCf) {
+      throw new Error(
+        'Invalid Cloudflare Workers AI BYOK credential. Expected "<32-char-lowercase-hex-accountId>:<apiToken>"',
+      );
+    }
+    endpoint = `https://api.cloudflare.com/client/v4/accounts/${parsedCf.accountId}/ai/v1/chat/completions`;
+    effectiveBearerToken = parsedCf.apiToken;
   }
 
   if (request.provider === 'pollinations-byop' && apiKey.startsWith('pk_')) {
@@ -334,7 +352,7 @@ async function invokeOpenAiCompatible(
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
-    authorization: `Bearer ${apiKey}`,
+    authorization: `Bearer ${effectiveBearerToken}`,
   };
   if (request.provider === 'openrouter') {
     headers['http-referer'] = 'https://wireseal.dev';
@@ -355,7 +373,10 @@ async function invokeOpenAiCompatible(
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const rawResponseBody = await response.text();
     if (!response.ok) {
-      const safeBody = scrubSecretFromText(rawResponseBody, apiKey).slice(0, 240);
+      const safeBody = scrubSecretFromText(
+        scrubSecretFromText(rawResponseBody, apiKey),
+        effectiveBearerToken,
+      ).slice(0, 240);
       throw new Error(`Upstream ${request.provider} HTTP ${response.status}: ${safeBody}`);
     }
 

@@ -1,4 +1,5 @@
 import {
+  ALL_MODELS,
   importPublicKeyFromJwk,
   sha256Hex,
   verifyReceipt,
@@ -698,7 +699,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
       models: Record<string, ModelStatusRecord>;
     };
     expect(statusJson.source).toBe('live-fallback');
-    expect(statusJson.summary.total_models).toBe(26);
+    expect(statusJson.summary.total_models).toBe(ALL_MODELS.length);
     expect(statusJson.models['prime-intellect/intellect-4:free']?.verificationState).toBe('catalog-live');
     expect(statusJson.models['prime-intellect/intellect-4:free']?.trustScore).toBeNull();
     expect(statusJson.models['prime-intellect/intellect-4:free']?.quantization?.endpointCount).toBe(2);

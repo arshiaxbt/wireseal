@@ -5,6 +5,7 @@ import {
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
   SEMANTIC_ALIASES,
+  STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -13,7 +14,7 @@ export async function GET() {
   const appUrl = getPublicAppUrl();
 
   const lines = [
-    `# Wireseal V3.2 — ${ALL_MODELS.length} Live-Verified Free Frontier AI Models Across ${PROVIDER_LIST.length} Zero-Card Providers`,
+    `# Wireseal V3.4 — ${ALL_MODELS.length} Live-Verified Free Frontier AI Models Across ${PROVIDER_LIST.length} Zero-Card Providers`,
     '',
     '> Dual-protocol (OpenAI `/v1/chat/completions`, `/v1/responses`, Anthropic `/v1/messages` + Streamable HTTP MCP `/mcp`) Zero-KYC, Zero-Operator-AI-Spend gateway with `wireseal/auto-code` complexity routing, custom failover combos (`wireseal/combo/<slug>`), inline slug modifiers (`:zdr`, `:fast`, `:fallback`), OmniRoute failover, Anti-StealC tool-call safety, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
     '',
@@ -34,7 +35,7 @@ export async function GET() {
     `- Signed Receipt Lookup: GET ${apiBase}/v1/receipts/{receipt_id}`,
     `- Public Ed25519 JWKS: GET ${apiBase}/.well-known/wireseal-jwks.json`,
     `- C2SP Merkle Checkpoint: GET ${apiBase}/v1/transparency/checkpoint`,
-    `- OpenAPI 3.1 Spec (v3.2.0): ${appUrl}/openapi.json`,
+    `- OpenAPI 3.1 Spec (v3.4.0): ${appUrl}/openapi.json`,
     '',
     '## Authentication & Headers',
     '- OpenAI SDKs: `Authorization: Bearer wsl_live_...`',
@@ -51,9 +52,11 @@ export async function GET() {
     '  - `X-Wireseal-Quota-Source` (`oauth-openrouter` | `oauth-pollinations` | `byok`)',
     '  - `X-Wireseal-Signature` (emitted in HTTP header only on `stream: false`)',
     '  - `X-Wireseal-Route-Tier` (`trivial` | `standard` | `frontier`), `X-Wireseal-Route-Reason`, `X-Wireseal-Queued-Ms`',
+    '  - `X-Wireseal-Failover-Count`, `X-Wireseal-Attempted-Providers`, `X-Wireseal-Failover-Reason`',
     '- Inline Slug Modifiers & Custom Combos:',
     '  - Append `:zdr` (ZDR-only), `:fast` (lowest-latency provider), or `:fallback` (opt-in multi-model failover) to any model or alias',
     '  - Route through your own ordered fallback chain via `wireseal/combo/<slug>` (configured in `/keys`)',
+    `  - 1-Click Starter Combos: ${STARTER_COMBO_TEMPLATES.map((c) => `\`wireseal/combo/${c.slug}\``).join(', ')}`,
     '',
     `## Approved Zero-Card Providers (${PROVIDER_LIST.length})`,
     ...PROVIDER_LIST.map(

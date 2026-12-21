@@ -146,6 +146,21 @@ export const fa: Messages = {
     comboNoCombos:
       'هنوز زنجیره سفارشی نساخته‌اید. یک زنجیره بسازید تا مدل‌ها به‌صورت خودکار پشت سر هم جایگزین شوند.',
     comboNonAsciiHint: 'برای شناسه مسیر (Slug) فقط از حروف کوچک انگلیسی، عدد و خط تیره (a-z, 0-9, -) استفاده کنید.',
+    starterCombosTitle: 'زنجیره‌های آماده یک‌کلیکی',
+    starterCombosSub:
+      'زنجیره‌های جایگزینی چندسرویس‌دهنده آماده را تنها با یک کلیک به حساب خود اضافه کنید.',
+    addCombo: 'افزودن زنجیره',
+    savedCheck: 'ذخیره شد ✓',
+    edit: 'ویرایش',
+    quickAddTitle: 'افزودن سریع هر کلید (تشخیص خودکار)',
+    quickAddPlaceholder:
+      'کلید هر سرویس‌دهنده را جای‌گذاری کنید (AIza..., gsk_..., nvapi-..., accountId:token)...',
+    quickAddDetected: 'تشخیص داده‌شد',
+    quickAddSelectProvider: 'انتخاب سرویس‌دهنده',
+    quickAddSave: 'ذخیره کلید',
+    openrouterTip: 'موجودی مادام‌العمر ۱۰ دلار بدون مصرف شدن، سقف :free را به ۱٬۰۰۰ درخواست روزانه افزایش می‌دهد.',
+    regionalOptInTitle: 'سرویس‌دهنده منطقه‌ای اختیاری',
+    refreshBalances: 'بروزرسانی موجودی زنده',
   },
   status: {
     title: 'وضعیت زنده مدل‌های رایگان',
@@ -309,7 +324,7 @@ export const fa: Messages = {
     enforceZdrLabel: 'اعمال حالت فقط ZDR (فقط مسیرهای بدون آموزش)',
     oneClickPollinations: 'اتصال یک‌کلیکی Pollinations BYOP',
     oneClickOpenRouter: 'اتصال یک‌کلیکی OpenRouter رایگان',
-    addByokInKeys: 'یا افزودن کلید رایگان BYOK (Google AI Studio · Groq · NVIDIA NIM) در /keys',
+    addByokInKeys: 'یا افزودن کلیدهای رایگان BYOK (Google · Groq · Cloudflare · Requesty · NIM) در /keys',
     liveHandshakeTitle: 'تست زنده امضای Ed25519',
     liveHandshakeDesc: 'یک درخواست واقعی با کلید BYOK شما و رسید امضاشده ارسال می‌کند',
     signInToPingDesc: 'ابتدا در مرحله ۲ یک سرویس‌دهنده رایگان وصل کنید تا تست زنده اجرا شود',

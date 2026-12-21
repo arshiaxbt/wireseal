@@ -372,7 +372,7 @@ export function ConnectGuide() {
     [target],
   );
 
-  // Searchable 26-Model Picker Popover
+  // Searchable Curated Model Picker Popover
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);

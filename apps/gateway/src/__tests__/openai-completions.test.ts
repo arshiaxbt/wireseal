@@ -5,6 +5,7 @@ import {
   importPublicKeyFromJwk,
   SEMANTIC_ALIASES,
   sha256Hex,
+  UPSTREAM_PROVIDER_IDS,
   verifyReceipt,
   WIRESEAL_HEADERS,
   type ModelStatusSnapshot,
@@ -192,7 +193,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(payload.openrouter_sync.source).toBe('live-fetch');
     expect(payload.openrouter_sync.live_free_count).toBe(2);
     expect(payload.catalog_sync.providers['openrouter']?.live_count).toBe(2);
-    expect(Object.keys(payload.providers)).toHaveLength(7);
+    expect(Object.keys(payload.providers)).toHaveLength(UPSTREAM_PROVIDER_IDS.length);
     expect(payload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
     expect(payload.data[0]?.id).toBe('openai/gpt-6.2-astra');
     expect(payload.data[0]?.popularity_rank).toBe(1);
@@ -688,7 +689,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(badPollBody.error.code).toBe('invalid_pollinations_key_type');
     expect(seenCalls.length).toBe(callCountBeforePk);
 
-    // 4. Kilo Gateway -> subquadratic/subq-savant-1.4 (4M ctx)
+    // 4. Kilo Gateway -> prime-intellect/intellect-4:free (strictly strips logprobs on kilo-gateway!)
     const kiloRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -699,10 +700,10 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'kilo_pat_user_token_123',
         },
         body: JSON.stringify({
-          model: 'subquadratic/subq-savant-1.4',
+          model: 'prime-intellect/intellect-4:free',
           logprobs: true,
           top_logprobs: 5,
-          messages: [{ role: 'user', content: 'hi 4M' }],
+          messages: [{ role: 'user', content: 'hi kilo' }],
         }),
       },
       env,
@@ -712,7 +713,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(seenCalls[2]).toEqual({
       url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
       auth: 'Bearer kilo_pat_user_token_123',
-      model: 'subquadratic/subq-savant-1.4',
+      model: 'prime-intellect/intellect-4:free',
       logprobs: undefined,
       topLogprobs: undefined,
     });

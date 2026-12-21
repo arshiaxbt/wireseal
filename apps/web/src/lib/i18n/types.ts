@@ -175,6 +175,19 @@ export interface Messages {
     readonly comboShareUrl: string;
     readonly comboNoCombos: string;
     readonly comboNonAsciiHint: string;
+    readonly starterCombosTitle: string;
+    readonly starterCombosSub: string;
+    readonly addCombo: string;
+    readonly savedCheck: string;
+    readonly edit: string;
+    readonly quickAddTitle: string;
+    readonly quickAddPlaceholder: string;
+    readonly quickAddDetected: string;
+    readonly quickAddSelectProvider: string;
+    readonly quickAddSave: string;
+    readonly openrouterTip: string;
+    readonly regionalOptInTitle: string;
+    readonly refreshBalances: string;
   };
   readonly status: {
     readonly title: string;

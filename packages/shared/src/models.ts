@@ -2,12 +2,12 @@ import type { PrivacyPolicy, ProbeTrack } from './headers.js';
 export type { HourlyMetricBucket, RouteComplexityTier } from './header-constants.js';
 
 /**
- * Approved single-credential, zero-credit-card upstream providers (live-verified Dec 21, 2026).
+ * Approved single-credential, zero-credit-card upstream providers (V3.4 — live-verified Dec 21, 2026).
  * Enforces 100% Zero-Operator-AI-Spend structurally:
- * - No operator Cloudflare Workers AI binding (`cloudflare-workers-ai` removed).
+ * - Cloudflare Workers AI runs strictly on the user's OWN BYOK `accountId:apiToken` (zero operator `[ai]` binding).
  * - No broken keyless Pollinations server proxy (replaced by user OAuth `pollinations-byop`).
  * - No client-locked OpenCode Zen free routes (`opencode-zen` removed).
- * - Every route requires a user-owned credential (1-Click OAuth PKCE or Free BYOK).
+ * - Every route requires a user-owned credential (1-Click OAuth PKCE or Free BYOK) with hard-stop free tiers.
  */
 export const UPSTREAM_PROVIDER_IDS = [
   'openrouter',
@@ -17,6 +17,11 @@ export const UPSTREAM_PROVIDER_IDS = [
   'groq',
   'kilo-gateway',
   'sambanova',
+  'cloudflare-workers-ai',
+  'requesty',
+  'z-ai',
+  'cohere',
+  'modelscope',
 ] as const;
 
 export type UpstreamProviderId = (typeof UPSTREAM_PROVIDER_IDS)[number];
@@ -24,7 +29,15 @@ export type UpstreamProviderId = (typeof UPSTREAM_PROVIDER_IDS)[number];
 export type ComplianceGate =
   | 'google-geo'
   | 'nim-non-commercial'
-  | 'pollinations-quest-balance';
+  | 'pollinations-quest-balance'
+  | 'cohere-non-commercial'
+  | 'modelscope-cn-kyc';
+
+/** Alias of ComplianceGate for V3.4 consumers. */
+export type ComplianceGateId = ComplianceGate;
+
+/** Maximum encrypted BYOK / OAuth credential slots stored per user account across all 12 providers. */
+export const MAX_CREDENTIALS_PER_USER = 36;
 
 export type ModelCategory = 'reasoning' | 'coding' | 'vision' | 'fast';
 
@@ -76,11 +89,14 @@ export interface ProviderMetadata {
   readonly tokenExpiryDays: number | null;
   readonly privacyPolicy: PrivacyPolicy;
   readonly complianceGate?: ComplianceGate;
+  /** True when the upstream free tier enforces a hard stop (zero credit card / zero surprise overage billing). */
+  readonly hardStopGuaranteed: boolean;
   readonly badgeLabel: string;
 }
 
 /**
- * Single source of truth for all 7 live-verified single-credential zero-card providers.
+ * Single source of truth for all 12 live-verified single-credential zero-card providers.
+ * Pool-deduped quota estimates reflect honest per-account ceilings without double-counting models.
  * Consumed by both `apps/gateway` and `apps/web`.
  */
 export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMetadata>> = {
@@ -101,6 +117,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     resetScheduleType: 'utc-midnight',
     tokenExpiryDays: null,
     privacyPolicy: 'zdr',
+    hardStopGuaranteed: true,
     badgeLabel: '1-Click PKCE',
   },
   'pollinations-byop': {
@@ -122,6 +139,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     tokenExpiryDays: 30,
     privacyPolicy: 'zdr',
     complianceGate: 'pollinations-quest-balance',
+    hardStopGuaranteed: true,
     badgeLabel: '1-Click BYOP',
   },
   'nvidia-nim': {
@@ -141,6 +159,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
     complianceGate: 'nim-non-commercial',
+    hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
   },
   'google-ai-studio': {
@@ -161,6 +180,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
     complianceGate: 'google-geo',
+    hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
   },
   groq: {
@@ -172,13 +192,15 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     inferenceBaseUrl: 'https://api.groq.com/openai/v1',
     signupUrl: 'https://console.groq.com/keys',
     keyPrefixHint: 'gsk_...',
-    freeLimits: '10 RPM / 100 RPD / 8,000 TPM / 200,000 TPD per active Free Plan model',
+    freeLimits:
+      '10 RPM / 100 RPD / 8,000 TPM / 200,000 TPD per model (~400 RPD / ~800K TPD pooled; zero card)',
     resetSchedule: 'Rolling 24h',
-    estimatedDailyRequests: 1000,
-    estimatedDailyTokens: 200_000,
+    estimatedDailyRequests: 400,
+    estimatedDailyTokens: 800_000,
     resetScheduleType: 'rolling-rpm',
     tokenExpiryDays: null,
     privacyPolicy: 'zdr',
+    hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
   },
   'kilo-gateway': {
@@ -197,6 +219,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     resetScheduleType: 'rolling-rpm',
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
+    hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
   },
   sambanova: {
@@ -215,7 +238,107 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     resetScheduleType: 'rolling-rpm',
     tokenExpiryDays: null,
     privacyPolicy: 'zdr',
+    hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
+  },
+  'cloudflare-workers-ai': {
+    id: 'cloudflare-workers-ai',
+    name: 'Cloudflare Workers AI',
+    shortName: 'Cloudflare AI',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.cloudflare.com/client/v4',
+    signupUrl: 'https://dash.cloudflare.com/profile/api-tokens',
+    keyPrefixHint: 'accountId:apiToken',
+    freeLimits:
+      '10,000 Neurons/day (~750K tok/day, ~23M/mo) on your own Cloudflare BYOK account; resets 00:00 UTC (zero card)',
+    resetSchedule: '00:00 UTC',
+    estimatedDailyRequests: 500,
+    estimatedDailyTokens: 750_000,
+    resetScheduleType: 'utc-midnight',
+    tokenExpiryDays: null,
+    privacyPolicy: 'zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free BYOK',
+  },
+  requesty: {
+    id: 'requesty',
+    name: 'Requesty Free',
+    shortName: 'Requesty',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://router.requesty.ai/v1',
+    signupUrl: 'https://app.requesty.ai',
+    keyPrefixHint: 'rqsty-...',
+    freeLimits: '20 RPM / 200 RPD across $0 free-tier models; resets 00:00 UTC (zero card)',
+    resetSchedule: '00:00 UTC',
+    estimatedDailyRequests: 200,
+    estimatedDailyTokens: 320_000,
+    resetScheduleType: 'utc-midnight',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free BYOK',
+  },
+  'z-ai': {
+    id: 'z-ai',
+    name: 'Z.ai International',
+    shortName: 'Z.ai',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.z.ai/api/paas/v4',
+    signupUrl: 'https://z.ai/manage-apikey/apikey-list',
+    keyPrefixHint: 'id.secret',
+    freeLimits: 'Permanently $0 GLM Flash models (concurrency-limited, zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 400,
+    estimatedDailyTokens: 600_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free BYOK',
+  },
+  cohere: {
+    id: 'cohere',
+    name: 'Cohere Trial',
+    shortName: 'Cohere',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.cohere.com/compatibility/v1',
+    signupUrl: 'https://dashboard.cohere.com/api-keys',
+    keyPrefixHint: 'cohere-trial-key',
+    freeLimits: '20 RPM / 1,000 req/mo (~33 RPD) permanent Trial key (non-commercial, zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 33,
+    estimatedDailyTokens: 50_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'cohere-non-commercial',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free BYOK',
+  },
+  modelscope: {
+    id: 'modelscope',
+    name: 'ModelScope Inference',
+    shortName: 'ModelScope',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api-inference.modelscope.cn/v1',
+    signupUrl: 'https://modelscope.cn/my/myaccesstoken',
+    keyPrefixHint: 'ms-...',
+    freeLimits:
+      '2,000 req/day (500/model/day); resets 00:00 UTC (zero card; opt-in CN/Alibaba KYC)',
+    resetSchedule: '00:00 UTC',
+    estimatedDailyRequests: 2000,
+    estimatedDailyTokens: 2_000_000,
+    resetScheduleType: 'utc-midnight',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'modelscope-cn-kyc',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Opt-in BYOK',
   },
 } as const;
 
@@ -272,9 +395,11 @@ export interface WiresealModel {
   readonly contextLength: number;
   readonly maxOutputTokens: number;
   readonly license: string;
-  /** Strictly unique ascending popularity/utility rank (1..26 across the curated roster). */
+  /** ISO date (`YYYY-MM-DD`) of model release for freshness sorting and badges. */
+  readonly releasedAt?: string;
+  /** Strictly unique ascending popularity/utility rank (1..33 across the curated roster). */
   readonly popularityRank: number;
-  /** True for the 22 featured models across 10 famous brands (popularityRank 1..22); false for 4 specialist AI lab models (23..26). */
+  /** True for the 27 featured models across 10 famous brands (popularityRank 1..27); false for 6 specialist AI lab models (28..33). */
   readonly isFeaturedTop: boolean;
   /** True for Tier-1 1-Click OpenRouter :free roster models. */
   readonly isElite: boolean;
@@ -337,6 +462,67 @@ export interface UserRoutingPreset {
   readonly updatedAt: string;
 }
 
+export interface StarterComboTemplate {
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly zdrOnly: boolean;
+  readonly steps: readonly UserRoutingPresetStep[];
+}
+
+export interface CloudflareByokCredential {
+  readonly accountId: string;
+  readonly apiToken: string;
+}
+
+export const CLOUDFLARE_ACCOUNT_ID_REGEX = /^[a-f0-9]{32}$/;
+const CLOUDFLARE_API_TOKEN_REGEX = /^[\x21-\x7e]{8,512}$/;
+const ZAI_KEY_REGEX = /^[a-f0-9]{32}\.[A-Za-z0-9_-]{12,64}$/;
+
+/**
+ * Parses and validates a user-supplied Cloudflare Workers AI BYOK credential (`<accountId>:<apiToken>`).
+ * Strictly enforces lowercase 32-char hex `accountId` (`^[a-f0-9]{32}$`) for SSRF safety before
+ * interpolating into `https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1`.
+ */
+export function parseCloudflareByokCredential(rawKey: string): CloudflareByokCredential | null {
+  const trimmed = rawKey.trim();
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx <= 0 || colonIdx !== trimmed.lastIndexOf(':')) {
+    return null;
+  }
+  const accountId = trimmed.slice(0, colonIdx);
+  const apiToken = trimmed.slice(colonIdx + 1);
+  if (!CLOUDFLARE_ACCOUNT_ID_REGEX.test(accountId)) {
+    return null;
+  }
+  if (!CLOUDFLARE_API_TOKEN_REGEX.test(apiToken)) {
+    return null;
+  }
+  return { accountId, apiToken };
+}
+
+/**
+ * Infers an unambiguous upstream provider from a raw API key prefix or structural format.
+ * Returns `null` for generic/ambiguous keys (e.g., SambaNova UUIDs, Cohere Trial keys).
+ */
+export function detectProviderFromKeyPrefix(rawKey: string): UpstreamProviderId | null {
+  const trimmed = rawKey.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('sk-or-')) return 'openrouter';
+  if (trimmed.startsWith('nvapi-')) return 'nvidia-nim';
+  if (trimmed.startsWith('AIza')) return 'google-ai-studio';
+  if (trimmed.startsWith('gsk_')) return 'groq';
+  if (trimmed.startsWith('kilo_pat_') || trimmed.startsWith('kilo_bot_')) return 'kilo-gateway';
+  if (trimmed.startsWith('rqsty-')) return 'requesty';
+  if (trimmed.startsWith('ms-')) return 'modelscope';
+  if (trimmed.startsWith('sk_') || trimmed.startsWith('pk_')) return 'pollinations-byop';
+  if (parseCloudflareByokCredential(trimmed) !== null) return 'cloudflare-workers-ai';
+  if (ZAI_KEY_REGEX.test(trimmed)) return 'z-ai';
+
+  return null;
+}
+
 const SLUG_MODIFIER_SUFFIX_REGEX = /:(zdr|fast|fallback)$/i;
 
 /**
@@ -391,7 +577,7 @@ export function isComboModelId(id: string): boolean {
 }
 
 /**
- * Tier 1 — 5 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
+ * Tier 1 — 9 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
  * Every route strictly enforces `requiresUserCredential: true` (Zero-Operator-AI-Spend).
  */
 export const ELITE_MODELS: readonly WiresealModel[] = (
@@ -410,7 +596,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       contextLength: 1_048_576,
       maxOutputTokens: 131_072,
       license: 'MIT',
-      popularityRank: 23,
+      releasedAt: '2026-10-15',
+      popularityRank: 28,
       isFeaturedTop: false,
       isElite: true,
     isFlagship: true,
@@ -459,7 +646,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     contextLength: 1_000_000,
     maxOutputTokens: 65_536,
     license: 'OpenMDW-1.1',
-    popularityRank: 12,
+    releasedAt: '2026-10-01',
+    popularityRank: 13,
     isFeaturedTop: true,
     isElite: true,
     isFlagship: true,
@@ -470,7 +658,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     privacyPolicy: 'zdr',
     probeTrack: 'track-b-behavioral',
     description:
-      'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and 4-provider same-model failover across OpenRouter, Pollinations BYOP, NVIDIA NIM, and Kilo Gateway.',
+      'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and 5-provider same-model failover across OpenRouter, Requesty, Pollinations BYOP, NVIDIA NIM, and Kilo Gateway.',
     routes: [
       {
         provider: 'openrouter',
@@ -483,6 +671,16 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         priority: 1,
       },
       {
+        provider: 'requesty',
+        upstreamModelId: 'nvidia/nemotron-3-ultra-550b-a55b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 2,
+      },
+      {
         provider: 'pollinations-byop',
         upstreamModelId: 'nvidia/nemotron-3-ultra',
         zeroKyc: true,
@@ -491,7 +689,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'zdr',
         complianceGate: 'pollinations-quest-balance',
-        priority: 2,
+        priority: 3,
       },
       {
         provider: 'nvidia-nim',
@@ -502,7 +700,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
-        priority: 3,
+        priority: 4,
       },
       {
         provider: 'kilo-gateway',
@@ -512,7 +710,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
-        priority: 4,
+        priority: 5,
       },
     ],
   },
@@ -530,7 +728,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 943_718,
     license: 'MIT',
-    popularityRank: 8,
+    releasedAt: '2026-11-05',
+    popularityRank: 9,
     isFeaturedTop: true,
     isElite: true,
     isFlagship: true,
@@ -590,7 +789,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'OpenMDW-1.1',
-    popularityRank: 21,
+    releasedAt: '2026-11-12',
+    popularityRank: 22,
     isFeaturedTop: true,
     isElite: true,
     supportsLogprobs: false,
@@ -649,7 +849,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     contextLength: 262_144,
     maxOutputTokens: 32_768,
     license: 'Apache-2.0',
-    popularityRank: 15,
+    releasedAt: '2026-10-20',
+    popularityRank: 16,
     isFeaturedTop: true,
     isElite: true,
     supportsLogprobs: false,
@@ -659,7 +860,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     privacyPolicy: 'zdr',
     probeTrack: 'track-b-behavioral',
     description:
-      'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context.',
+      'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 4-provider failover.',
     routes: [
       {
         provider: 'openrouter',
@@ -672,6 +873,16 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         priority: 1,
       },
       {
+        provider: 'requesty',
+        upstreamModelId: 'google/gemma-4-31b-it',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 2,
+      },
+      {
         provider: 'sambanova',
         upstreamModelId: 'gemma-4-31B-it',
         zeroKyc: false,
@@ -679,7 +890,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'zdr',
-        priority: 2,
+        priority: 3,
       },
       {
         provider: 'google-ai-studio',
@@ -690,7 +901,257 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'google-geo',
+        priority: 4,
+      },
+    ],
+  },
+  {
+    id: 'nvidia/nemotron-3.5-lightning:free',
+    name: 'Nemotron 3.5 Lightning',
+    family: 'nemotron-3.5',
+    bestFor: 'Fast 1M MoE',
+    category: 'fast',
+    scores: { reasoning: 80, coding: 80, speed: 97 },
+    typicalTokPerSec: 265,
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.1, output: 0.3 },
+    contextLength: 1_000_000,
+    maxOutputTokens: 65_536,
+    license: 'OpenMDW-1.1',
+    releasedAt: '2026-11-15',
+    popularityRank: 24,
+    isFeaturedTop: true,
+    isElite: true,
+    supportsLogprobs: false,
+    supportsTools: true,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy: 'zdr',
+    probeTrack: 'track-b-behavioral',
+    description:
+      'Ultra-fast 30B-A3B MoE agentic model with 1M context and 5-provider same-model failover across OpenRouter, Requesty, Pollinations BYOP, NVIDIA NIM, and Kilo Gateway.',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      {
+        provider: 'requesty',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 2,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 3,
+      },
+      {
+        provider: 'nvidia-nim',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'nim-non-commercial',
+        priority: 4,
+      },
+      {
+        provider: 'kilo-gateway',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 5,
+      },
+    ],
+  },
+  {
+    id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    name: 'Nemotron 3 Nano Omni',
+    family: 'nemotron-3',
+    bestFor: 'Omni Audio/Video',
+    category: 'vision',
+    scores: { reasoning: 79, coding: 75, speed: 93 },
+    typicalTokPerSec: 220,
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.1, output: 0.3 },
+    contextLength: 262_144,
+    maxOutputTokens: 65_536,
+    license: 'OpenMDW-1.1',
+    releasedAt: '2026-11-18',
+    popularityRank: 27,
+    isFeaturedTop: true,
+    isElite: true,
+    supportsLogprobs: false,
+    supportsTools: true,
+    supportsVision: true,
+    inputModalities: ['text', 'image', 'audio', 'video'],
+    privacyPolicy: 'zdr',
+    probeTrack: 'track-b-behavioral',
+    description:
+      'Full omni-modal 30B-A3B perception and reasoning model accepting text, image, audio, and video over 256K context with 4-provider failover.',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      {
+        provider: 'requesty',
+        upstreamModelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 2,
+      },
+      {
+        provider: 'nvidia-nim',
+        upstreamModelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'nim-non-commercial',
+        priority: 3,
+      },
+      {
+        provider: 'kilo-gateway',
+        upstreamModelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 4,
+      },
+    ],
+  },
+  {
+    id: 'google/gemma-4-26b-a4b-it:free',
+    name: 'Gemma 4 26B MoE',
+    family: 'gemma-4',
+    bestFor: 'Fast Multimodal',
+    category: 'fast',
+    scores: { reasoning: 79, coding: 78, speed: 94 },
+    typicalTokPerSec: 215,
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.1, output: 0.3 },
+    contextLength: 262_144,
+    maxOutputTokens: 32_768,
+    license: 'Apache-2.0',
+    releasedAt: '2026-10-20',
+    popularityRank: 25,
+    isFeaturedTop: true,
+    isElite: true,
+    supportsLogprobs: false,
+    supportsTools: true,
+    supportsVision: true,
+    inputModalities: ['text', 'image', 'video'],
+    privacyPolicy: 'zdr',
+    probeTrack: 'track-b-behavioral',
+    description:
+      'Apache-2.0 sparse 26B-A4B MoE multimodal model with vision and video understanding over 256K context across OpenRouter (ZDR) and Google AI Studio.',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'google/gemma-4-26b-a4b-it:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      {
+        provider: 'google-ai-studio',
+        upstreamModelId: 'gemma-4-26b-a4b-it',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'google-geo',
+        priority: 2,
+      },
+    ],
+  },
+  {
+    id: 'recursive/flint-v1.1:free',
+    name: 'Recursive Flint 1.1',
+    family: 'flint-1',
+    bestFor: '40B Open Coder',
+    category: 'coding',
+    scores: { reasoning: 84, coding: 89, speed: 93 },
+    typicalTokPerSec: 195,
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.15, output: 0.6 },
+    contextLength: 262_144,
+    maxOutputTokens: 65_536,
+    license: 'Apache-2.0',
+    releasedAt: '2026-12-02',
+    popularityRank: 32,
+    isFeaturedTop: false,
+    isElite: true,
+    supportsLogprobs: true,
+    supportsTools: true,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy: 'zdr',
+    probeTrack: 'track-a-logprob',
+    description:
+      'Apache-2.0 40B-A2.5B open coding specialist with 256K context, native Track-A logprob verification, and failover across OpenRouter and Kilo Gateway.',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'recursive/flint-v1.1:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: true,
+        probeTrack: 'track-a-logprob',
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      {
+        provider: 'kilo-gateway',
+        upstreamModelId: 'recursive/flint-v1.1:free',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 2,
       },
     ],
   },
@@ -799,7 +1260,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
-    popularityRank: 16,
+    popularityRank: 17,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -839,7 +1300,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
-    popularityRank: 19,
+    popularityRank: 20,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -879,7 +1340,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 400_000,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
-    popularityRank: 7,
+    popularityRank: 8,
     isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
@@ -920,7 +1381,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 500_000,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
-    popularityRank: 6,
+    popularityRank: 7,
     isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
@@ -961,7 +1422,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 262_144,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
-    popularityRank: 20,
+    popularityRank: 21,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1001,7 +1462,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 524_288,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
-    popularityRank: 10,
+    popularityRank: 11,
     isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
@@ -1042,7 +1503,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'Llama-4-Community',
-    popularityRank: 11,
+    popularityRank: 12,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1082,7 +1543,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
-    popularityRank: 5,
+    releasedAt: '2026-10-17',
+    popularityRank: 6,
     isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
@@ -1094,7 +1556,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     complianceGate: 'pollinations-quest-balance',
     probeTrack: 'track-b-behavioral',
     description:
-      'MIT-licensed DeepSeek V4.1 Flash (1017) combining 1M context, vision, and 249 tok/s software engineering throughput.',
+      'MIT-licensed DeepSeek V4.1 Flash (1017) combining 1M context, vision, and 249 tok/s software engineering throughput across Pollinations BYOP and ModelScope.',
     routes: [
       {
         provider: 'pollinations-byop',
@@ -1107,18 +1569,29 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
         complianceGate: 'pollinations-quest-balance',
         priority: 1,
       },
+      {
+        provider: 'modelscope',
+        upstreamModelId: 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'modelscope-cn-kyc',
+        priority: 2,
+      },
     ],
   },
   ] satisfies readonly WiresealModel[]
 ).slice().sort((a, b) => a.popularityRank - b.popularityRank);
 
 /**
- * Tier 3 (8 Open/Speed/4M BYOK) + Tier 4 (3 Direct Proprietary Gemini BYOK) = 11 Zero-Card Free BYOK models.
+ * Tier 3 (11 Open/Speed/Overflow BYOK) + Tier 4 (3 Direct Proprietary Gemini BYOK) = 14 Zero-Card Free BYOK models.
  * User-supplied credentials only, never pooled, never operator-owned, with explicit privacyPolicy & complianceGate.
  */
 export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
   [
-  // --- Tier 3: Open-Weights, 4M-Context & LPU Superchargers (8 Models) ---
+  // --- Tier 3: Open-Weights, LPU Superchargers & High-Quota BYOK (11 Models) ---
   {
     id: 'moonshotai/kimi-k3.1-pro',
     name: 'Kimi K3.1 Pro (2.8T MoE)',
@@ -1133,6 +1606,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
+    releasedAt: '2026-11-10',
     popularityRank: 4,
     isFeaturedTop: true,
     isElite: false,
@@ -1145,7 +1619,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     complianceGate: 'pollinations-quest-balance',
     probeTrack: 'track-b-behavioral',
     description:
-      '#1 open-weights model globally (2.8T MoE, 1M context, vision + tools) via Pollinations BYOP (ZDR) or NVIDIA NIM Free BYOK.',
+      '#1 open-weights model globally (2.8T MoE, 1M context, vision + tools) via Pollinations BYOP (ZDR), NVIDIA NIM, or ModelScope Free BYOK.',
     routes: [
       {
         provider: 'pollinations-byop',
@@ -1169,6 +1643,99 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         complianceGate: 'nim-non-commercial',
         priority: 2,
       },
+      {
+        provider: 'modelscope',
+        upstreamModelId: 'moonshotai/Kimi-K3.1-Pro',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'modelscope-cn-kyc',
+        priority: 3,
+      },
+    ],
+  },
+  {
+    id: 'deepseek/deepseek-v4.1-flash-1214',
+    name: 'DeepSeek V4.1 Flash 1214',
+    family: 'deepseek-v4',
+    bestFor: '1214 SWE MoE',
+    category: 'coding',
+    scores: { reasoning: 93, coding: 96, speed: 92 },
+    typicalTokPerSec: 185,
+    accessMode: 'free-byok',
+    resetSchedule: '00:00 UTC',
+    estimatedListPricePer1M: { input: 0.3, output: 1.2 },
+    contextLength: 1_000_000,
+    maxOutputTokens: 131_072,
+    license: 'MIT',
+    releasedAt: '2026-12-14',
+    popularityRank: 5,
+    isFeaturedTop: true,
+    isElite: false,
+    isFlagship: true,
+    supportsLogprobs: true,
+    supportsTools: true,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'modelscope-cn-kyc',
+    probeTrack: 'track-a-logprob',
+    description:
+      'Latest Dec 14, 2026 552B MoE DeepSeek V4.1 Flash checkpoint with 1M context, native Track-A logprobs, and 500 req/day ModelScope Inference BYOK.',
+    routes: [
+      {
+        provider: 'modelscope',
+        upstreamModelId: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: true,
+        probeTrack: 'track-a-logprob',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'modelscope-cn-kyc',
+        priority: 1,
+      },
+    ],
+  },
+  {
+    id: 'reflection/beam-contributor',
+    name: 'Reflection Beam 1.0 (501B)',
+    family: 'beam-1',
+    bestFor: '501B Coding MoE',
+    category: 'coding',
+    scores: { reasoning: 93, coding: 94, speed: 78 },
+    typicalTokPerSec: 85,
+    accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.6, output: 1.8 },
+    contextLength: 1_000_000,
+    maxOutputTokens: 131_072,
+    license: 'Apache-2.0',
+    releasedAt: '2026-12-01',
+    popularityRank: 29,
+    isFeaturedTop: false,
+    isElite: false,
+    isFlagship: true,
+    supportsLogprobs: false,
+    supportsTools: true,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy: 'upstream-trains',
+    probeTrack: 'track-b-behavioral',
+    description:
+      'Reflection 501B-A23B coding and reasoning MoE with 1M context routed at $0 via Kilo Gateway Free BYOK.',
+    routes: [
+      {
+        provider: 'kilo-gateway',
+        upstreamModelId: 'reflection/beam-contributor',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 1,
+      },
     ],
   },
   {
@@ -1185,7 +1752,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'Apache-2.0',
-    popularityRank: 24,
+    releasedAt: '2026-11-01',
+    popularityRank: 30,
     isFeaturedTop: false,
     isElite: false,
     isFlagship: true,
@@ -1197,7 +1765,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     complianceGate: 'nim-non-commercial',
     probeTrack: 'track-b-behavioral',
     description:
-      '600B MoE enterprise software engineering and video-capable multimodal model with 1M context via NVIDIA NIM Free BYOK.',
+      '600B MoE enterprise software engineering and video-capable multimodal model with 1M context via NVIDIA NIM and ModelScope Free BYOK.',
     routes: [
       {
         provider: 'nvidia-nim',
@@ -1209,6 +1777,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
         priority: 1,
+      },
+      {
+        provider: 'modelscope',
+        upstreamModelId: 'stepfun-ai/Step-5-Preview',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'modelscope-cn-kyc',
+        priority: 2,
       },
     ],
   },
@@ -1226,7 +1805,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
-    popularityRank: 25,
+    popularityRank: 31,
     isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
@@ -1275,7 +1854,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
-    popularityRank: 14,
+    popularityRank: 15,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1286,7 +1865,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     complianceGate: 'nim-non-commercial',
     probeTrack: 'track-b-behavioral',
     description:
-      'Qwen4 hybrid-attention sparse MoE (35B total / 3B active, 1M context, vision) via NVIDIA NIM Free BYOK.',
+      'Qwen4 hybrid-attention sparse MoE (35B total / 3B active, 1M context, vision) via NVIDIA NIM and ModelScope Free BYOK.',
     routes: [
       {
         provider: 'nvidia-nim',
@@ -1298,6 +1877,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
         priority: 1,
+      },
+      {
+        provider: 'modelscope',
+        upstreamModelId: 'Qwen/Qwen4-35B-A3B',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'modelscope-cn-kyc',
+        priority: 2,
       },
     ],
   },
@@ -1315,7 +1905,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
-    popularityRank: 18,
+    popularityRank: 19,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1366,7 +1956,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 131_072,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
-    popularityRank: 13,
+    popularityRank: 14,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1376,7 +1966,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     privacyPolicy: 'zdr',
     probeTrack: 'track-b-behavioral',
     description:
-      'OpenAI open-weights 120B reasoning model accelerated to ~500 tok/s on Groq LPU with automatic ZDR failover to SambaNova Cloud.',
+      'OpenAI open-weights 120B reasoning model accelerated to ~500 tok/s with 3-provider ZDR failover across Groq LPU, Cloudflare Workers AI (User BYOK), and SambaNova Cloud.',
     routes: [
       {
         provider: 'groq',
@@ -1389,6 +1979,16 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         priority: 1,
       },
       {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/openai/gpt-oss-120b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 2,
+      },
+      {
         provider: 'sambanova',
         upstreamModelId: 'gpt-oss-120b',
         zeroKyc: false,
@@ -1396,7 +1996,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'zdr',
-        priority: 2,
+        priority: 3,
       },
     ],
   },
@@ -1414,7 +2014,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 131_072,
     maxOutputTokens: 16_384,
     license: 'Apache-2.0',
-    popularityRank: 22,
+    popularityRank: 23,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1424,7 +2024,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     privacyPolicy: 'zdr',
     probeTrack: 'track-b-behavioral',
     description:
-      'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s on Groq Free LPU with ZDR.',
+      'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 3-provider failover across Groq LPU (ZDR), Cloudflare Workers AI (User BYOK ZDR), and ModelScope.',
     routes: [
       {
         provider: 'groq',
@@ -1436,43 +2036,115 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         privacyPolicy: 'zdr',
         priority: 1,
       },
-    ],
-  },
-  {
-    id: 'subquadratic/subq-savant-1.4',
-    name: 'SubQ Savant 1.4 (4M Ctx)',
-    family: 'subq-savant',
-    bestFor: '4M Ultra Context',
-    category: 'reasoning',
-    scores: { reasoning: 89, coding: 87, speed: 76 },
-    typicalTokPerSec: 95,
-    accessMode: 'free-byok',
-    resetSchedule: 'Rolling 24h',
-    estimatedListPricePer1M: { input: 1.2, output: 4.0 },
-    contextLength: 4_194_304,
-    maxOutputTokens: 4_194_304,
-    license: 'Proprietary',
-    popularityRank: 26,
-    isFeaturedTop: false,
-    isElite: false,
-    isFlagship: true,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: true,
-    inputModalities: ['text', 'image'],
-    privacyPolicy: 'upstream-trains',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Subquadratic 4-million-token ultra-context reasoning and vision model routed legally at $0 via Kilo Gateway Free BYOK.',
-    routes: [
       {
-        provider: 'kilo-gateway',
-        upstreamModelId: 'subquadratic/subq-savant-1.4',
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/qwen/qwen-3.8-27b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 2,
+      },
+      {
+        provider: 'modelscope',
+        upstreamModelId: 'Qwen/Qwen3.8-27B',
         zeroKyc: false,
         requiresUserCredential: true,
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
+        complianceGate: 'modelscope-cn-kyc',
+        priority: 3,
+      },
+    ],
+  },
+  {
+    id: 'z-ai/glm-4.7-flash',
+    name: 'GLM-4.7 Flash',
+    family: 'glm-4',
+    bestFor: 'Coding Overflow',
+    category: 'coding',
+    scores: { reasoning: 83, coding: 86, speed: 92 },
+    typicalTokPerSec: 165,
+    accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 0.1, output: 0.4 },
+    contextLength: 131_072,
+    maxOutputTokens: 65_536,
+    license: 'MIT',
+    releasedAt: '2026-09-10',
+    popularityRank: 26,
+    isFeaturedTop: true,
+    isElite: false,
+    supportsLogprobs: false,
+    supportsTools: true,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy: 'upstream-trains',
+    probeTrack: 'track-b-behavioral',
+    description:
+      'Abundant permanently $0 fast coding overflow model with 128K context routed via Z.ai International and Cloudflare Workers AI (User BYOK ZDR).',
+    routes: [
+      {
+        provider: 'z-ai',
+        upstreamModelId: 'glm-4.7-flash',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        priority: 1,
+      },
+      {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/zai-org/glm-4.7-flash',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 2,
+      },
+    ],
+  },
+  {
+    id: 'cohere/command-a',
+    name: 'Cohere Command A',
+    family: 'command-a',
+    bestFor: 'Enterprise RAG',
+    category: 'reasoning',
+    scores: { reasoning: 85, coding: 82, speed: 90 },
+    typicalTokPerSec: 156,
+    accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    estimatedListPricePer1M: { input: 2.5, output: 10.0 },
+    contextLength: 262_144,
+    maxOutputTokens: 8_192,
+    license: 'CC-BY-NC-4.0',
+    releasedAt: '2026-03-13',
+    popularityRank: 33,
+    isFeaturedTop: false,
+    isElite: false,
+    supportsLogprobs: false,
+    supportsTools: true,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'cohere-non-commercial',
+    probeTrack: 'track-b-behavioral',
+    description:
+      'Enterprise RAG, citation-grounded synthesis, and 23-language specialist with 256K context via Cohere Trial Free BYOK (non-commercial).',
+    routes: [
+      {
+        provider: 'cohere',
+        upstreamModelId: 'command-a-03-2025',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'cohere-non-commercial',
         priority: 1,
       },
     ],
@@ -1534,7 +2206,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
-    popularityRank: 9,
+    popularityRank: 10,
     isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
@@ -1575,7 +2247,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
-    popularityRank: 17,
+    popularityRank: 18,
     isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
@@ -1604,7 +2276,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
   ] satisfies readonly WiresealModel[]
 ).slice().sort((a, b) => a.popularityRank - b.popularityRank);
 
-/** Complete Curated 26-model roster across all 4 tiers & 7 zero-card single-credential providers, ranked by popularityRank ascending. */
+/** Complete Curated 33-model roster across all 4 tiers & 12 zero-card single-credential providers, ranked by popularityRank ascending. */
 export const ALL_MODELS: readonly WiresealModel[] = [
   ...ELITE_MODELS,
   ...POLLINATIONS_BYOP_MODELS,
@@ -1614,15 +2286,67 @@ export const ALL_MODELS: readonly WiresealModel[] = [
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
 export const CURATED_MODELS: readonly CuratedModel[] = ALL_MODELS;
 
-/** Featured 22 models across 10 famous AI brands (`popularityRank` 1..22). */
+/** Featured 27 models across 10 famous AI brands (`popularityRank` 1..27). */
 export const FEATURED_TOP_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
   (m) => m.isFeaturedTop,
 );
 
-/** Remaining 4 specialist AI lab models (`popularityRank` 23..26). */
+/** Remaining 6 specialist AI lab models (`popularityRank` 28..33). */
 export const SPECIALIST_EXTRA_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
   (m) => !m.isFeaturedTop,
 );
+
+/**
+ * Curated 1-click starter combo failover ladders referencing strictly valid `ALL_MODELS` IDs.
+ * Users can install any template into their routing presets with one click (`wireseal/combo/<slug>`).
+ */
+export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
+  {
+    slug: 'endless-flagship',
+    name: 'Endless Flagship',
+    description:
+      'Frontier reasoning failover ladder spanning OpenAI, Google, Kimi, NVIDIA Nemotron Ultra, INTELLECT-4, and GLM-5.3.',
+    zdrOnly: false,
+    steps: [
+      { modelId: 'openai/gpt-6.2-astra' },
+      { modelId: 'google/gemini-helium' },
+      { modelId: 'moonshotai/kimi-k3.1-pro' },
+      { modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
+      { modelId: 'prime-intellect/intellect-4:free' },
+      { modelId: 'z-ai/glm-5.3:free' },
+    ],
+  },
+  {
+    slug: 'endless-coding',
+    name: 'Endless Coding',
+    description:
+      'High-throughput SWE & agentic coding ladder stepping from GPT-6.2 Sol and DeepSeek V4.1 Flash down to abundant Z.ai/Cloudflare overflow.',
+    zdrOnly: false,
+    steps: [
+      { modelId: 'openai/gpt-6.2-sol' },
+      { modelId: 'deepseek/deepseek-v4.1-flash-1214' },
+      { modelId: 'deepseek/deepseek-v4.1-flash-1017' },
+      { modelId: 'z-ai/glm-5.3:free' },
+      { modelId: 'google/gemini-4-hydrogen' },
+      { modelId: 'qwen/qwen4-35b-a3b' },
+      { modelId: 'z-ai/glm-4.7-flash' },
+    ],
+  },
+  {
+    slug: 'strict-zdr',
+    name: 'Strict ZDR Pool',
+    description:
+      'Zero-Data-Retention failover pool restricted exclusively to ZDR-verified routes across OpenAI, GLM-5.3, INTELLECT-4, Groq/Cloudflare GPT-OSS 120B, and Qwen3.8.',
+    zdrOnly: true,
+    steps: [
+      { modelId: 'openai/gpt-6.2-astra' },
+      { modelId: 'z-ai/glm-5.3:free' },
+      { modelId: 'prime-intellect/intellect-4:free' },
+      { modelId: 'openai/gpt-oss-120b' },
+      { modelId: 'qwen/qwen3.8-27b' },
+    ],
+  },
+] as const;
 
 /**
  * Curated semantic aliases targeting active live-verified Wireseal models.

@@ -114,7 +114,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           {
             service: 'wireseal-gateway',
             environment: c.env?.ENVIRONMENT ?? 'dev',
-            release: '3.3.0',
+            release: '3.4.0',
             route: c.req.path,
             tags: {
               path: c.req.path,

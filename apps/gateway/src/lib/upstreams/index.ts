@@ -142,5 +142,80 @@ export async function dispatchToUpstream(
         nowMs,
       });
     }
+
+    case 'cloudflare-workers-ai': {
+      return invokeOpenAiCompat({
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.CLOUDFLARE_AI_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'requesty': {
+      return invokeOpenAiCompat({
+        provider: 'requesty',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.REQUESTY_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'z-ai': {
+      return invokeOpenAiCompat({
+        provider: 'z-ai',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.Z_AI_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'cohere': {
+      return invokeOpenAiCompat({
+        provider: 'cohere',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.COHERE_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'modelscope': {
+      return invokeOpenAiCompat({
+        provider: 'modelscope',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.MODELSCOPE_BASE_URL,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
   }
 }

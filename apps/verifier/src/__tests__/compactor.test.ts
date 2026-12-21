@@ -139,7 +139,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
           },
         },
         models: {
-          'subquadratic/subq-savant-1.4': {
+          'cohere/command-a': {
             liveAvailable: false,
           },
         },
@@ -225,7 +225,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(summary.treeSize).toBe(5);
     expect(summary.checkpointUpdated).toBe(true);
     expect(summary.checkpoint).not.toBeNull();
-    expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 26 curated models!
+    expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 33 curated models!
     expect(summary.incidentsObserved).toBe(2); // silent-swap + forged-tool-blocked
     expect(summary.kvWrites).toBe(1);
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
@@ -261,7 +261,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       expect(await verifyInclusionProof(leafHash, idx!, 5, proof, verifiedCp.rootHash!)).toBe(true);
     }
 
-    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 26 models + 86400s TTL!)
+    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 33 models + 86400s TTL!)
     const rawKv = await kv.get(KV_MODELS_STATUS_KEY);
     expect(rawKv).not.toBeNull();
     const published = JSON.parse(rawKv!) as Record<string, unknown>;
@@ -308,7 +308,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(trafficModel.latestReceiptId).not.toBeNull();
 
     // (d) liveAvailable === false -> 'offline' with trustScore: null
-    const offlineDirect = parsedById.get('subquadratic/subq-savant-1.4')!;
+    const offlineDirect = parsedById.get('cohere/command-a')!;
     expect(offlineDirect.liveAvailable).toBe(false);
     expect(offlineDirect.verificationState).toBe('offline');
     expect(offlineDirect.trustScore).toBeNull();
@@ -619,8 +619,8 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       fetchFn: mockFetch,
     });
 
-    // Lightweight GET /models fetched across all 4 synced catalog providers (0 AI tokens, strictly 1 KV write!)
-    expect(fetchedUrls).toHaveLength(4);
+    // Lightweight GET /models fetched across all 6 synced catalog providers (0 AI tokens, strictly 1 KV write!)
+    expect(fetchedUrls).toHaveLength(6);
     expect(summary.kvWrites).toBe(1);
     expect(kv.totalPuts()).toBe(1);
     expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(86400);
@@ -919,7 +919,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       environment: string;
       tags: Record<string, string>;
     };
-    expect(scheduledEvent.release).toBe('3.3.0');
+    expect(scheduledEvent.release).toBe('3.4.0');
     expect(scheduledEvent.environment).toBe('staging');
     expect(scheduledEvent.tags.service).toBe('wireseal-verifier');
     expect(scheduledEvent.tags.trigger).toBe('scheduled');
@@ -939,7 +939,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       release: string;
       tags: Record<string, string>;
     };
-    expect(httpEvent.release).toBe('3.3.0');
+    expect(httpEvent.release).toBe('3.4.0');
     expect(httpEvent.tags.service).toBe('wireseal-verifier');
     expect(httpEvent.tags.path).toBe('/internal/compact');
     expect(httpEvent.tags.method).toBe('POST');

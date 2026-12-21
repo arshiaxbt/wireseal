@@ -88,13 +88,13 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string | null;
   readonly jwks: WiresealJwks;
   readonly checkpoint: StoredCheckpoint | null;
-  /** Complete curated V3.0 26-model roster across 7 zero-card providers (ordered by popularityRank). */
+  /** Complete curated V3.4 33-model roster across 12 zero-card providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
-  /** Tier 1 — 5 1-Click OpenRouter Free PKCE models. */
+  /** Tier 1 — 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
-  /** Tier 2 — 10 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
+  /** Tier 2 — 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
   readonly pollinationsModels: readonly EnrichedModelEntry[];
-  /** Tiers 3 & 4 — 11 Zero-Card Free BYOK models. */
+  /** Tiers 3 & 4 — Zero-Card Free BYOK models. */
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
@@ -624,7 +624,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     }
   }
 
-  // Assemble honest EnrichedModelEntry across all 26 curated models
+  // Assemble honest EnrichedModelEntry across all curated models
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const rec = statusByModel?.[model.id];
     const realReceipt = latestReceiptByModel.get(model.id) ?? null;

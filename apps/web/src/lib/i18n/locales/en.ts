@@ -146,6 +146,21 @@ export const en: Messages = {
     comboNoCombos:
       'No custom failover combos yet. Create one to route wireseal/combo/my-stack across ordered models automatically.',
     comboNonAsciiHint: 'Use ASCII lowercase letters, digits, or hyphens (a-z, 0-9, -) for the slug.',
+    starterCombosTitle: '1-Click Starter Combos',
+    starterCombosSub:
+      'Install curated multi-provider failover ladders straight into your routing pool.',
+    addCombo: 'Add Combo',
+    savedCheck: 'Saved ✓',
+    edit: 'Edit',
+    quickAddTitle: 'Quick Add Any Key (Auto-Detect)',
+    quickAddPlaceholder:
+      'Paste any provider key (AIza..., gsk_..., nvapi-..., rqsty-..., accountId:token)...',
+    quickAddDetected: 'Detected',
+    quickAddSelectProvider: 'Select provider',
+    quickAddSave: 'Save Key',
+    openrouterTip: '$10 lifetime balance unlocks 1,000 RPD on :free without spending it.',
+    regionalOptInTitle: 'Regional Opt-In Provider',
+    refreshBalances: 'Refresh live balance',
   },
   status: {
     title: 'Live Free LLM Status',
@@ -309,7 +324,7 @@ export const en: Messages = {
     enforceZdrLabel: 'Enforce ZDR-Only (no-training routes only)',
     oneClickPollinations: '1-Click Connect Pollinations BYOP',
     oneClickOpenRouter: '1-Click Connect OpenRouter Free PKCE',
-    addByokInKeys: 'Or add Free BYOK Key (Google AI Studio · Groq · NVIDIA NIM) in /keys',
+    addByokInKeys: 'Or add Free BYOK Keys (Google · Groq · Cloudflare · Requesty · NIM) in /keys',
     liveHandshakeTitle: 'Ed25519 Live Handshake',
     liveHandshakeDesc: 'Fires a real max_tokens:8 BYOK call with signed receipt',
     signInToPingDesc: 'Sign in with a free provider in Step 2 to fire a live ping',

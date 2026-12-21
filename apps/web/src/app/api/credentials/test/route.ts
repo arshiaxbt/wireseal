@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { z } from 'zod';
 import {
   decryptSecret,
+  parseCloudflareByokCredential,
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared';
@@ -33,7 +34,7 @@ interface TestKeyResult {
   readonly latencyMs?: number;
 }
 
-const VALIDATION_TIMEOUT_MS = 8_000;
+const VALIDATION_TIMEOUT_MS = 5_000;
 const TEST_RATE_LIMIT_MAX = 15;
 const TEST_RATE_LIMIT_WINDOW_MS = 60_000;
 
@@ -253,7 +254,7 @@ async function probeProviderCredential(
       const candidateModels = [
         'prime-intellect/intellect-4:free',
         'nvidia/nemotron-3.5-super-vl:free',
-        'subquadratic/subq-savant-1.4',
+        'nvidia/nemotron-3-ultra-550b-a55b:free',
       ] as const;
       let lastFailureStatus: number | null = null;
 
@@ -325,6 +326,187 @@ async function probeProviderCredential(
         return { valid: false, error: 'Invalid SambaNova API key (HTTP 401).' };
       }
       return { valid: false, error: `SambaNova check failed (HTTP ${res.status}).` };
+    }
+
+    case 'cloudflare-workers-ai': {
+      const parsedCf = parseCloudflareByokCredential(apiKey);
+      if (!parsedCf) {
+        return {
+          valid: false,
+          error:
+            'Cloudflare Workers AI requires "<accountId>:<apiToken>" where accountId is a 32-char lowercase hex string.',
+        };
+      }
+      const res = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${parsedCf.accountId}/ai/models/search?per_page=1`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${parsedCf.apiToken}`,
+          },
+          signal,
+        },
+      );
+      if (res.status === 200) {
+        return {
+          valid: true,
+          detail: 'Cloudflare Workers AI BYOK token verified (10,000 Neurons/day ZDR).',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Cloudflare Workers AI token authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return {
+          valid: false,
+          error: 'Invalid Cloudflare accountId or Workers AI API token (HTTP 401/403).',
+        };
+      }
+      return {
+        valid: false,
+        error: `Cloudflare Workers AI check failed (HTTP ${res.status}).`,
+      };
+    }
+
+    case 'requesty': {
+      const res = await fetch('https://router.requesty.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'nvidia/nemotron-3-ultra-550b-a55b',
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 1,
+        }),
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Requesty API key authenticated live (200 RPD free tier).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Requesty API key authenticated (free tier rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Requesty API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Requesty check failed (HTTP ${res.status}).` };
+    }
+
+    case 'z-ai': {
+      const res = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'glm-4.7-flash',
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 1,
+        }),
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Z.ai International key authenticated live ($0 GLM Flash).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Z.ai key authenticated (concurrency limit active — HTTP 429).',
+        };
+      }
+      let zaiCode: string | null = null;
+      try {
+        const errJson = (await res.json()) as {
+          error?: { code?: string | number };
+          code?: string | number;
+        };
+        const rawCode = errJson.error?.code ?? errJson.code;
+        if (rawCode !== undefined && rawCode !== null) {
+          zaiCode = String(rawCode);
+        }
+      } catch {
+        // Ignore non-JSON error body
+      }
+      if (zaiCode === '1302' || zaiCode === '1305') {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: `Z.ai key authenticated (concurrency rate-limited — code ${zaiCode}).`,
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Z.ai API key (HTTP 401/403).' };
+      }
+      return {
+        valid: false,
+        error: `Z.ai check failed (HTTP ${res.status}${zaiCode ? ` · code ${zaiCode}` : ''}).`,
+      };
+    }
+
+    case 'cohere': {
+      const res = await fetch('https://api.cohere.com/v1/models?page_size=1', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Cohere Trial API key verified (0 tokens used).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Cohere Trial key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Cohere API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Cohere check failed (HTTP ${res.status}).` };
+    }
+
+    case 'modelscope': {
+      const res = await fetch('https://api-inference.modelscope.cn/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 1,
+        }),
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'ModelScope token authenticated live (2,000 req/d).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'ModelScope token authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid ModelScope access token (HTTP 401/403).' };
+      }
+      return { valid: false, error: `ModelScope check failed (HTTP ${res.status}).` };
     }
   }
 }
@@ -460,7 +642,8 @@ export async function POST(request: Request) {
         status:
           result.valid
             ? 200
-            : provider === 'pollinations-byop' && apiKey.startsWith('pk_')
+            : (provider === 'pollinations-byop' && apiKey.startsWith('pk_')) ||
+                (provider === 'cloudflare-workers-ai' && !parseCloudflareByokCredential(apiKey))
               ? 400
               : 200,
         headers: { 'Cache-Control': 'no-store' },
@@ -475,7 +658,7 @@ export async function POST(request: Request) {
         valid: false,
         latencyMs,
         error: timedOut
-          ? 'Upstream verification timed out after 8s. Try again.'
+          ? 'Upstream verification timed out after 5s. Try again.'
           : 'Unable to reach upstream verification endpoint.',
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },

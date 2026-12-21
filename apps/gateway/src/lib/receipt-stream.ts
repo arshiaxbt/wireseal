@@ -17,6 +17,7 @@ import type { AnalyticsEngineDatasetLike, GatewayBindings } from '../env.js';
 import { getSigningKeyMaterial } from './signing.js';
 
 export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
+export const HEADER_WIRESEAL_FAILOVER_REASON = WIRESEAL_HEADERS.FAILOVER_REASON;
 export const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS;
 export const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
 export const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
@@ -32,6 +33,7 @@ export interface ReceiptHeaderInput {
   readonly proofTier: ProofTier;
   readonly quotaSource: QuotaSource;
   readonly failoverCount?: number;
+  readonly failoverReason?: string;
   readonly attemptedProviders?: readonly string[];
   readonly zdrEnforced?: boolean;
   readonly toolCallSafety?: ToolCallSafety | 'streaming';
@@ -75,6 +77,9 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   }
   if (typeof input.queuedMs === 'number' && input.queuedMs > 0) {
     headers[WIRESEAL_HEADERS.QUEUED_MS] = String(Math.round(input.queuedMs));
+  }
+  if (input.failoverReason && (input.failoverCount ?? 0) > 0) {
+    headers[WIRESEAL_HEADERS.FAILOVER_REASON] = input.failoverReason;
   }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;
@@ -403,6 +408,7 @@ export interface CreateSignedReceiptInput {
   readonly zdrEnforced?: boolean;
   readonly privacyPolicy?: PrivacyPolicy;
   readonly failoverCount?: number;
+  readonly failoverReason?: string;
   readonly attemptedProviders?: readonly string[];
   /** V3.2 transparent routing & custom combo attestation fields */
   readonly routeTier?: RouteComplexityTier;
@@ -452,6 +458,9 @@ export async function createSignedWiresealReceipt(
     ...(input.routeTier ? { routeTier: input.routeTier } : {}),
     ...(input.routeReason ? { routeReason: input.routeReason.slice(0, 200) } : {}),
     ...(input.comboSlug ? { comboSlug: input.comboSlug.slice(0, 64) } : {}),
+    ...(input.failoverReason && (input.failoverCount ?? 0) > 0
+      ? { failoverReason: input.failoverReason.slice(0, 200) }
+      : {}),
   };
   return signReceipt(payload, signingKey.privateKey);
 }

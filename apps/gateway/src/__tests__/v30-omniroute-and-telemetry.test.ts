@@ -604,7 +604,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     );
 
     expect(res.status).toBe(200);
-    // z-ai/glm-5.3:free was marked offline, so wireseal/coding routed straight to live prime-intellect/intellect-4:free!
-    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('prime-intellect/intellect-4:free');
+    // z-ai/glm-5.3:free was marked offline, so wireseal/coding skipped it and routed straight to the top live OpenRouter coding model!
+    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('recursive/flint-v1.1:free');
   });
 });

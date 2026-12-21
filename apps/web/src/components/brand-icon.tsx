@@ -18,7 +18,9 @@ export type BrandKey =
   | 'stepfun-ai'
   | 'upstage'
   | 'openrouter'
-  | 'subquadratic';
+  | 'reflection'
+  | 'recursive'
+  | 'cohere';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -107,10 +109,20 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'OpenRouter',
     tagline: 'Multi-Provider Free Router',
   },
-  subquadratic: {
-    key: 'subquadratic',
-    name: 'SubQuadratic',
-    tagline: '4M Ultra-Context Strata',
+  reflection: {
+    key: 'reflection',
+    name: 'Reflection AI',
+    tagline: 'Agentic SWE & Code Systems',
+  },
+  recursive: {
+    key: 'recursive',
+    name: 'Recursive',
+    tagline: 'Reasoning & Recursive Loops',
+  },
+  cohere: {
+    key: 'cohere',
+    name: 'Cohere',
+    tagline: 'Enterprise Multilingual & RAG',
   },
 };
 
@@ -164,8 +176,16 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   openrouter: {
     d: 'M16.778 1.844v1.919q-.569-.026-1.138-.032q-.708-.008-1.415.037c-1.93.126-4.023.728-6.149 2.237c-2.911 2.066-2.731 1.95-4.14 2.75c-.396.223-1.342.574-2.185.798c-.841.225-1.753.333-1.751.333v4.229s.768.108 1.61.333c.842.224 1.789.575 2.185.799c1.41.798 1.228.683 4.14 2.75c2.126 1.509 4.22 2.11 6.148 2.236c.88.058 1.716.041 2.555.005v1.918l7.222-4.168l-7.222-4.17v2.176c-.86.038-1.611.065-2.278.021c-1.364-.09-2.417-.357-3.979-1.465c-2.244-1.593-2.866-2.027-3.68-2.508c.889-.518 1.449-.906 3.822-2.59c1.56-1.109 2.614-1.377 3.978-1.466c.667-.044 1.418-.017 2.278.02v2.176L24 6.014Z',
   },
-  subquadratic: {
-    d: 'M2 4.2C5.5 2.4 8.5 2.4 12 4.2S18.5 6 22 4.2v2.1C18.5 8.1 15.5 8.1 12 6.3S5.5 4.5 2 6.3ZM2 8.7C5.5 6.9 8.5 6.9 12 8.7S18.5 10.5 22 8.7v2.1C18.5 12.6 15.5 12.6 12 10.8S5.5 9 2 10.8ZM2 13.2C5.5 11.4 8.5 11.4 12 13.2S18.5 15 22 13.2v2.1C18.5 17.1 15.5 17.1 12 15.3S5.5 13.5 2 15.3ZM2 17.7C5.5 15.9 8.5 15.9 12 17.7S18.5 19.5 22 17.7v2.1C18.5 21.6 15.5 21.6 12 19.8S5.5 18 2 19.8Z',
+  reflection: {
+    fillRule: 'evenodd',
+    d: 'M11.25 3v18H9.5V8.6L4.2 15.5H2L9.4 5.5 11.25 3Zm1.5 0L22 15.5h-2.2l-5.3-6.9V21h-1.75V3ZM5.5 18.5h13V21h-13v-2.5Z',
+  },
+  recursive: {
+    fillRule: 'evenodd',
+    d: 'M4 4h11a5 5 0 0 1 0 10H9.5v2.2H15a7.2 7.2 0 1 0 0-14.4H4V4Zm0 4.5h10.5a.8.8 0 0 1 0 1.6H7v7.9h2.5v-5.4h3.2l4.1 5.4H20l-4.4-5.7a3.3 3.3 0 0 0-1.1-6.4H4v2.6Z',
+  },
+  cohere: {
+    d: 'M9.8 3.2C5.4 3.2 2 6.3 2 10.1c0 2.7 1.7 4.7 4.4 4.7 2.1 0 4.4-.9 7.6-2.4 3.1-1.4 5.3-2.1 6.7-2.1.8 0 1.3-.6 1.3-1.5 0-3.2-3.4-5.6-12.2-5.6Zm7.6 9.5c-2.4 0-5.1 1.3-5.1 4.1 0 2.3 1.8 4 4.4 4 3 0 5.3-2 5.3-4.6 0-2.1-1.9-3.5-4.6-3.5Zm-11.5 3.7c-2.2 0-3.9 1.6-3.9 3.6 0 1.8 1.5 3.1 3.7 3.1 2.2 0 3.9-1.4 3.9-3.4 0-2-1.6-3.3-3.7-3.3Z',
   },
 };
 
@@ -202,8 +222,12 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'stepfun-ai';
     case 'upstage':
       return 'upstage';
-    case 'subquadratic':
-      return 'subquadratic';
+    case 'reflection':
+      return 'reflection';
+    case 'recursive':
+      return 'recursive';
+    case 'cohere':
+      return 'cohere';
     case 'openrouter':
     default:
       return 'openrouter';

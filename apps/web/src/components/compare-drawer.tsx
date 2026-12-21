@@ -648,7 +648,7 @@ function ParetoScatterPlot({
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full select-none"
         role="group"
-        aria-label="Speed versus intelligence scatter plot of all 26 curated Wireseal free models"
+        aria-label={`Speed versus intelligence scatter plot of all ${allModels.length} curated Wireseal free models`}
       >
         {/* Subtle horizontal & vertical grid lines */}
         {yTicks.map((tick) => (

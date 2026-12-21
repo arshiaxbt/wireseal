@@ -14,6 +14,9 @@ export const MIN_COOLDOWN_SECONDS = 30;
 export const MIN_PROACTIVE_COOLDOWN_SECONDS = 5;
 export const MAX_COOLDOWN_SECONDS = 90;
 export const DEFAULT_COOLDOWN_SECONDS = 45;
+export const BALANCE_EXHAUSTED_COOLDOWN_SECONDS = 900;
+export const MAX_BALANCE_EXHAUSTED_COOLDOWN_SECONDS = 1800;
+export const BALANCE_EXHAUSTED_COOLDOWN_REASON = 'upstream_402_balance_exhausted';
 
 export interface QuotaLimitsOverride {
   readonly rpm?: number;
@@ -111,6 +114,19 @@ export interface CooldownRecord {
   readonly reason: string;
   readonly cooldownUntilMs: number;
   readonly remainingSeconds: number;
+}
+
+export interface ClearCooldownInput {
+  readonly userId: string;
+  readonly provider: string;
+  readonly keyLabel?: string;
+}
+
+export interface ClearCooldownResult {
+  readonly cleared: boolean;
+  readonly provider: string;
+  readonly keyLabel: string | null;
+  readonly clearedCount: number;
 }
 
 export interface GetCooldownsInput {
@@ -216,6 +232,15 @@ function resolveLimits(
 }
 
 export function clampCooldownSeconds(durationSeconds?: number, reason?: string): number {
+  if (reason === BALANCE_EXHAUSTED_COOLDOWN_REASON) {
+    if (durationSeconds === undefined || !Number.isFinite(durationSeconds)) {
+      return BALANCE_EXHAUSTED_COOLDOWN_SECONDS;
+    }
+    return Math.max(
+      BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
+      Math.min(MAX_BALANCE_EXHAUSTED_COOLDOWN_SECONDS, Math.round(durationSeconds)),
+    );
+  }
   const minSeconds =
     reason === 'proactive_ratelimit_exhausted'
       ? MIN_PROACTIVE_COOLDOWN_SECONDS
@@ -746,6 +771,57 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     };
   }
 
+  async clearCooldown(input: ClearCooldownInput): Promise<ClearCooldownResult> {
+    this.ensureSchema();
+    const trimmedLabel = input.keyLabel?.trim() || null;
+
+    let clearedCount = 0;
+    if (trimmedLabel) {
+      const existing = this.sql
+        .exec<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM provider_key_cooldowns
+           WHERE user_id = ? AND provider = ? AND key_label = ?`,
+          input.userId,
+          input.provider,
+          trimmedLabel,
+        )
+        .toArray();
+      clearedCount = Number(existing[0]?.cnt ?? 0);
+      this.sql.exec(
+        `DELETE FROM provider_key_cooldowns
+         WHERE user_id = ? AND provider = ? AND key_label = ?`,
+        input.userId,
+        input.provider,
+        trimmedLabel,
+      );
+    } else {
+      const existing = this.sql
+        .exec<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM provider_key_cooldowns
+           WHERE user_id = ? AND provider = ?`,
+          input.userId,
+          input.provider,
+        )
+        .toArray();
+      clearedCount = Number(existing[0]?.cnt ?? 0);
+      this.sql.exec(
+        `DELETE FROM provider_key_cooldowns
+         WHERE user_id = ? AND provider = ?`,
+        input.userId,
+        input.provider,
+      );
+    }
+
+    return {
+      cleared: clearedCount > 0,
+      provider: input.provider,
+      keyLabel: trimmedLabel,
+      clearedCount,
+    };
+  }
+
   async getActiveCooldowns(input: GetCooldownsInput): Promise<CooldownRecord[]> {
     this.ensureSchema();
     const nowMs = input.nowMs ?? Date.now();
@@ -916,6 +992,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     if (request.method === 'POST' && url.pathname === '/cooldown/set') {
       const payload = (await request.json()) as SetCooldownInput;
       return Response.json(await this.setCooldown(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/cooldown/clear') {
+      const payload = (await request.json()) as ClearCooldownInput;
+      return Response.json(await this.clearCooldown(payload));
     }
     if (request.method === 'POST' && url.pathname === '/cooldown/list') {
       const payload = (await request.json()) as GetCooldownsInput;
@@ -1196,6 +1276,30 @@ export class FallbackInMemoryQuotaLimiter {
     };
   }
 
+  clearCooldown(input: ClearCooldownInput): ClearCooldownResult {
+    const trimmedLabel = input.keyLabel?.trim() || null;
+    let clearedCount = 0;
+    if (trimmedLabel) {
+      const key = `${input.userId}:${input.provider}:${trimmedLabel}`;
+      if (this.cooldowns.delete(key)) {
+        clearedCount = 1;
+      }
+    } else {
+      for (const [key, item] of this.cooldowns.entries()) {
+        if (item.userId === input.userId && item.provider === input.provider) {
+          this.cooldowns.delete(key);
+          clearedCount++;
+        }
+      }
+    }
+    return {
+      cleared: clearedCount > 0,
+      provider: input.provider,
+      keyLabel: trimmedLabel,
+      clearedCount,
+    };
+  }
+
   getActiveCooldowns(input: GetCooldownsInput): CooldownRecord[] {
     const nowMs = input.nowMs ?? Date.now();
     const active: CooldownRecord[] = [];
@@ -1425,6 +1529,25 @@ export async function setProviderCooldown(
     body: JSON.stringify(input),
   });
   return (await response.json()) as CooldownRecord;
+}
+
+export async function clearProviderCooldown(
+  env: GatewayBindings,
+  input: ClearCooldownInput,
+): Promise<ClearCooldownResult> {
+  const stub = getShardedUserStub(env, input.userId);
+  if (!stub) {
+    return defaultFallbackLimiter.clearCooldown(input);
+  }
+  if (typeof stub.clearCooldown === 'function') {
+    return (await stub.clearCooldown(input)) as ClearCooldownResult;
+  }
+  const response = await stub.fetch('https://quota-do/cooldown/clear', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return (await response.json()) as ClearCooldownResult;
 }
 
 export async function getActiveProviderCooldowns(

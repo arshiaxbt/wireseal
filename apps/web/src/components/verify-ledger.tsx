@@ -678,7 +678,7 @@ export function VerifyLedger({
         )}
       </section>
 
-      {/* Filter Bar for All 26 Models */}
+      {/* Filter Bar for All Curated Models */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <LayoutGroup id="verify-access-tabs">
           <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
@@ -736,7 +736,7 @@ export function VerifyLedger({
         </div>
       </div>
 
-      {/* All 26 Models Honest Verification Table */}
+      {/* All Curated Models Honest Verification Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="divide-y divide-border">
           {filteredModels.map((entry) => {

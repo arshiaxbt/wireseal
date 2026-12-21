@@ -1,4 +1,7 @@
-import type { UpstreamProviderId } from '@wireseal/shared';
+import {
+  parseCloudflareByokCredential,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import {
@@ -23,7 +26,46 @@ const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
   sambanova: 'https://api.sambanova.ai/v1/chat/completions',
+  'cloudflare-workers-ai': 'https://api.cloudflare.com/client/v4',
+  requesty: 'https://router.requesty.ai/v1/chat/completions',
+  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
+  cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
+  modelscope: 'https://api-inference.modelscope.cn/v1/chat/completions',
 };
+
+const ZAI_CONCURRENCY_ERROR_CODES = new Set(['1302', '1305']);
+
+function extractZaiConcurrencyError(parsed: unknown): { readonly code: string; readonly message: string } | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = parsed as {
+    code?: unknown;
+    msg?: unknown;
+    message?: unknown;
+    error?: { code?: unknown; message?: unknown; msg?: unknown } | string;
+  };
+  const nestedError =
+    obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)
+      ? obj.error
+      : null;
+
+  const candidateCodes = [nestedError?.code, obj.code];
+  for (const rawCode of candidateCodes) {
+    if (rawCode === undefined || rawCode === null) continue;
+    const normalized = String(rawCode).trim();
+    if (ZAI_CONCURRENCY_ERROR_CODES.has(normalized)) {
+      const msg =
+        (typeof nestedError?.message === 'string' && nestedError.message.trim()) ||
+        (typeof nestedError?.msg === 'string' && nestedError.msg.trim()) ||
+        (typeof obj.message === 'string' && obj.message.trim()) ||
+        (typeof obj.msg === 'string' && obj.msg.trim()) ||
+        `Z.ai concurrency limit reached (code ${normalized})`;
+      return { code: normalized, message: msg };
+    }
+  }
+  return null;
+}
 
 export interface InvokeOpenAiCompatOptions {
   readonly provider: OpenAiCompatProviderId;
@@ -117,8 +159,6 @@ function buildPayload(
 export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
 ): Promise<UpstreamInvocationResult> {
-  const endpoint = resolveOpenAiCompatEndpoint(options.provider, options.baseUrlOverride);
-  const upstreamOrigin = extractUrlOrigin(endpoint);
   const trimmedKey = options.apiKey?.trim();
 
   if (!trimmedKey) {
@@ -129,6 +169,35 @@ export async function invokeOpenAiCompat(
       code: 'missing_user_credential',
     });
   }
+
+  let effectiveBearerToken = trimmedKey;
+  let endpoint = resolveOpenAiCompatEndpoint(options.provider, options.baseUrlOverride);
+
+  if (options.provider === 'cloudflare-workers-ai') {
+    const parsedCf = parseCloudflareByokCredential(trimmedKey);
+    if (!parsedCf) {
+      throw new UpstreamHttpError({
+        status: 400,
+        message:
+          'Invalid Cloudflare Workers AI BYOK credential. Expected "<32-char-lowercase-hex-accountId>:<apiToken>".',
+        provider: 'cloudflare-workers-ai',
+        code: 'invalid_cloudflare_credential',
+      });
+    }
+    effectiveBearerToken = parsedCf.apiToken;
+    if (!options.baseUrlOverride?.trim()) {
+      endpoint = `https://api.cloudflare.com/client/v4/accounts/${parsedCf.accountId}/ai/v1/chat/completions`;
+    }
+  }
+
+  const upstreamOrigin = extractUrlOrigin(endpoint);
+  const scrubSecrets = (text: string): string => {
+    let sanitized = scrubSecretFromText(text, trimmedKey);
+    if (effectiveBearerToken !== trimmedKey) {
+      sanitized = scrubSecretFromText(sanitized, effectiveBearerToken);
+    }
+    return sanitized;
+  };
 
   if (options.provider === 'pollinations-byop') {
     if (trimmedKey.startsWith('pk_')) {
@@ -151,7 +220,7 @@ export async function invokeOpenAiCompat(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: options.request.stream ? 'text/event-stream' : 'application/json',
-    Authorization: `Bearer ${trimmedKey}`,
+    Authorization: `Bearer ${effectiveBearerToken}`,
   };
 
   if (options.provider === 'openrouter') {
@@ -196,7 +265,7 @@ export async function invokeOpenAiCompat(
       status: 503,
       message:
         err instanceof Error
-          ? `Upstream network error (${options.provider}): ${scrubSecretFromText(err.message, trimmedKey)}`
+          ? `Upstream network error (${options.provider}): ${scrubSecrets(err.message)}`
           : `Upstream network error (${options.provider})`,
       provider: options.provider,
       retryAfterSeconds: 15,
@@ -217,12 +286,14 @@ export async function invokeOpenAiCompat(
       rateLimitHints.resetTokensSeconds ??
       parseRetryAfterSeconds(response.headers.get('retry-after'));
     let errorDetail = `Upstream ${options.provider} returned HTTP ${response.status}`;
+    let parsedErrorBody: unknown = null;
     try {
       const text = await response.text();
       if (text) {
-        const scrubbedText = scrubSecretFromText(text, trimmedKey);
+        const scrubbedText = scrubSecrets(text);
         try {
           const parsed = JSON.parse(scrubbedText) as { error?: { message?: string } | string };
+          parsedErrorBody = parsed;
           if (typeof parsed.error === 'string') {
             errorDetail = parsed.error;
           } else if (parsed.error?.message) {
@@ -235,7 +306,20 @@ export async function invokeOpenAiCompat(
     } catch {
       // ignore body read error on failed upstream response
     }
-    errorDetail = scrubSecretFromText(errorDetail, trimmedKey);
+    errorDetail = scrubSecrets(errorDetail);
+
+    if (options.provider === 'z-ai') {
+      const zaiConcurrency = extractZaiConcurrencyError(parsedErrorBody);
+      if (zaiConcurrency) {
+        throw new UpstreamHttpError({
+          status: 429,
+          message: scrubSecrets(zaiConcurrency.message),
+          provider: 'z-ai',
+          retryAfterSeconds: retryAfter ?? 30,
+          code: `zai_concurrency_${zaiConcurrency.code}`,
+        });
+      }
+    }
 
     throw new UpstreamHttpError({
       status:
@@ -248,11 +332,43 @@ export async function invokeOpenAiCompat(
               : response.status,
       message: errorDetail,
       provider: options.provider,
-      retryAfterSeconds: retryAfter ?? (response.status === 429 ? 30 : 15),
+      retryAfterSeconds:
+        response.status === 402
+          ? (retryAfter ?? 900)
+          : (retryAfter ?? (response.status === 429 ? 30 : 15)),
+      ...(response.status === 402 ? { code: 'upstream_402_balance_exhausted' } : {}),
     });
   }
 
   if (options.request.stream) {
+    if (
+      options.provider === 'z-ai' &&
+      (response.headers.get('content-type') ?? '').toLowerCase().includes('application/json')
+    ) {
+      const text = await response.text();
+      const scrubbed = scrubSecrets(text);
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(scrubbed);
+      } catch {
+        // non-JSON body
+      }
+      const zaiConcurrency = extractZaiConcurrencyError(parsed);
+      if (zaiConcurrency) {
+        throw new UpstreamHttpError({
+          status: 429,
+          message: scrubSecrets(zaiConcurrency.message),
+          provider: 'z-ai',
+          retryAfterSeconds: 30,
+          code: `zai_concurrency_${zaiConcurrency.code}`,
+        });
+      }
+      throw new UpstreamHttpError({
+        status: 502,
+        message: `Upstream z-ai returned unexpected JSON body for stream request: ${scrubbed.slice(0, 240)}`,
+        provider: 'z-ai',
+      });
+    }
     if (!response.body) {
       throw new UpstreamHttpError({
         status: 502,
@@ -271,6 +387,18 @@ export async function invokeOpenAiCompat(
   }
 
   const rawJson = (await response.json()) as OpenAiChatCompletion;
+  if (options.provider === 'z-ai') {
+    const zaiConcurrency = extractZaiConcurrencyError(rawJson);
+    if (zaiConcurrency) {
+      throw new UpstreamHttpError({
+        status: 429,
+        message: scrubSecrets(zaiConcurrency.message),
+        provider: 'z-ai',
+        retryAfterSeconds: 30,
+        code: `zai_concurrency_${zaiConcurrency.code}`,
+      });
+    }
+  }
   // Capture exact raw upstream model ID BEFORE normalizing to canonical servedModelId!
   const upstreamModelReturned =
     typeof rawJson.model === 'string' && rawJson.model.trim().length > 0

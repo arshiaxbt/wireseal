@@ -14,6 +14,7 @@ import {
   verifyCheckpoint,
   verifyInclusionProof,
   verifyReceipt,
+  WIRESEAL_HEADERS,
   type ModelCategory,
   type UpstreamProviderId,
 } from '@wireseal/shared';
@@ -228,7 +229,12 @@ export const MCP_TOOL_DEFINITIONS = [
 
 type JsonRpcId = string | number | null | undefined;
 
-function jsonRpcResult(id: JsonRpcId, result: unknown, status: 200 = 200): Response {
+function jsonRpcResult(
+  id: JsonRpcId,
+  result: unknown,
+  status: 200 = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(
     JSON.stringify({
       jsonrpc: '2.0',
@@ -240,6 +246,7 @@ function jsonRpcResult(id: JsonRpcId, result: unknown, status: 200 = 200): Respo
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        ...(extraHeaders ?? {}),
       },
     },
   );
@@ -428,7 +435,7 @@ async function handleListLiveModelsTool(
       name: model.name,
       category: model.category,
       liveAvailable,
-      zdr: model.privacyPolicy === 'zdr',
+      zdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
       contextLength: model.contextLength,
       supportsTools: model.supportsTools,
       supportsVision: model.supportsVision,
@@ -971,6 +978,9 @@ async function handleDelegateSubtaskTool(
       zdrEnforced: plan.zdrOnly,
       privacyPolicy: routed.candidate.route.privacyPolicy,
       failoverCount: routed.failoverCount,
+      ...(routed.failoverCount > 0 && routed.failoverReason
+        ? { failoverReason: routed.failoverReason }
+        : {}),
       attemptedProviders: routed.attemptedProviders,
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -1053,6 +1063,13 @@ async function handleDelegateSubtaskTool(
   }
 
   const assistantContent = routed.upstream.completion.choices[0]?.message?.content ?? '';
+  const mcpFailoverHeaders: Record<string, string> | undefined =
+    routed.failoverCount > 0 && routed.failoverReason
+      ? {
+          [WIRESEAL_HEADERS.FAILOVER_COUNT]: String(routed.failoverCount),
+          [WIRESEAL_HEADERS.FAILOVER_REASON]: routed.failoverReason,
+        }
+      : undefined;
 
   return jsonRpcResult(
     id,
@@ -1067,8 +1084,11 @@ async function handleDelegateSubtaskTool(
       ttft_ms: latencyMs,
       zdr_enforced: plan.zdrOnly,
       failover_count: routed.failoverCount,
+      failover_reason: routed.failoverCount > 0 ? (routed.failoverReason ?? null) : null,
       queued_ms: routed.queuedMs,
     }),
+    200,
+    mcpFailoverHeaders,
   );
 }
 

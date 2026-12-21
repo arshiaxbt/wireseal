@@ -30,6 +30,7 @@ export interface DurableObjectStubLike {
   release?(input: unknown): Promise<unknown>;
   releaseAndRecordCall?(input: unknown): Promise<unknown>;
   setCooldown?(input: unknown): Promise<unknown>;
+  clearCooldown?(input: unknown): Promise<unknown>;
   getActiveCooldowns?(input: unknown): Promise<unknown>;
   recordCompletedCall?(input: unknown): Promise<unknown>;
   recordFailover?(input: unknown): Promise<unknown>;
@@ -90,6 +91,13 @@ export interface GatewayBindings {
   KILO_GATEWAY_BASE_URL?: string;
   KILO_GATEWAY_MODELS_URL?: string;
   SAMBANOVA_BASE_URL?: string;
+  CLOUDFLARE_AI_BASE_URL?: string;
+  REQUESTY_BASE_URL?: string;
+  REQUESTY_MODELS_URL?: string;
+  Z_AI_BASE_URL?: string;
+  COHERE_BASE_URL?: string;
+  MODELSCOPE_BASE_URL?: string;
+  MODELSCOPE_MODELS_URL?: string;
   GLOBAL_DAILY_REQUEST_BUDGET?: string;
   GLOBAL_DAILY_TOKEN_BUDGET?: string;
   USER_DEFAULT_RPM?: string;

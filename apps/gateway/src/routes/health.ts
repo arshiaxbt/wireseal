@@ -5,7 +5,7 @@ export const healthRoute = new Hono<AppEnv>().get('/health', (c) => {
   return c.json({
     ok: true,
     service: 'wireseal-gateway',
-    version: '3.3.0',
+    version: '3.4.0',
     environment: c.env.ENVIRONMENT ?? 'dev',
     receiptStoreDriver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
     timestamp: new Date(c.get('runtime').now()).toISOString(),

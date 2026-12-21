@@ -59,6 +59,16 @@ function formatCompactLimitSummary(
       return `${provider} · Free tier (${reset})`;
     case 'sambanova':
       return `${provider} · Free daily (${reset})`;
+    case 'cloudflare-workers-ai':
+      return 'Cloudflare · 10K Neurons/d (ZDR)';
+    case 'requesty':
+      return 'Requesty · 200 req/d (00:00 UTC)';
+    case 'z-ai':
+      return 'Z.ai · $0 Flash (Concurrency)';
+    case 'cohere':
+      return 'Cohere · 1,000 req/mo (Trial)';
+    case 'modelscope':
+      return 'ModelScope · 2,000 req/d (CN KYC)';
     default:
       return primaryMeta
         ? `${provider} · ${reset}`
@@ -264,7 +274,7 @@ export function StatusRegistry() {
         </div>
       </div>
 
-      {/* Crisp ~44px 26-Model Live Registry Table */}
+      {/* Crisp ~45px Curated Live Registry Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] border-collapse text-start text-xs">
@@ -451,7 +461,7 @@ export function StatusRegistry() {
         </div>
       </section>
 
-      {/* 7 Approved Zero-Card Providers Reference Grid */}
+      {/* Approved Zero-Card Providers Reference Grid */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">

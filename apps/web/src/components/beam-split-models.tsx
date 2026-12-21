@@ -68,7 +68,7 @@ const SORT_OPTIONS: readonly { readonly id: SortMode; readonly label: string }[]
 const MAX_PINNED = 3;
 
 const REDUNDANT_BRAND_PREFIX_RE =
-  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage)\s+/i;
+  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere)\s+/i;
 
 function splitBrandPrefix(name: string): { readonly prefix: string | null; readonly rest: string } {
   const match = REDUNDANT_BRAND_PREFIX_RE.exec(name);

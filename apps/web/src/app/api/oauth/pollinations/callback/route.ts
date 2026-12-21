@@ -1,4 +1,5 @@
 import {
+  clearGatewayCredentialCooldown,
   isLocalDemoAllowed,
   purgeUserCredentialCache,
   resolveCredentialActor,
@@ -155,6 +156,7 @@ export async function GET(request: Request) {
 
   if (!provisioned.actor.isDemo) {
     await purgeUserCredentialCache(provisioned.actor.userId);
+    await clearGatewayCredentialCooldown(provisioned.actor.userId, 'pollinations-byop', 'primary');
   }
 
   const redirectParams: Record<string, string> = { connected: 'pollinations-byop' };

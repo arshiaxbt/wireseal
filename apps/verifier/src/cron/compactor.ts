@@ -34,6 +34,8 @@ const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
 const POLLINATIONS_MODELS_API_URL = 'https://gen.pollinations.ai/v1/models';
 const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
 const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
+const REQUESTY_MODELS_API_URL = 'https://router.requesty.ai/v1/models';
+const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1/models';
 const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 4000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +46,8 @@ const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
   'pollinations-byop',
   'nvidia-nim',
   'kilo-gateway',
+  'requesty',
+  'modelscope',
 ]);
 
 export interface RunBatchCompactionOptions {
@@ -269,6 +273,49 @@ function extractPollinationsModelIds(payload: unknown): string[] {
   return ids;
 }
 
+function extractRequestyFreeModelIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const data = (payload as { data?: unknown }).data;
+  if (!Array.isArray(data)) return [];
+  const ids: string[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as {
+      id?: unknown;
+      input_price?: unknown;
+      output_price?: unknown;
+      pricing?: { prompt?: unknown; completion?: unknown; input?: unknown; output?: unknown; request?: unknown };
+      architecture?: { output_modalities?: unknown };
+    };
+    if (typeof record.id !== 'string') continue;
+    const id = record.id.trim();
+    if (!id || id.toLowerCase().includes('lyria')) continue;
+    let isFree = false;
+    if (record.pricing && typeof record.pricing === 'object') {
+      if (hasPositiveNonZeroPrice(record.pricing.request)) continue;
+      const promptFree =
+        isZeroPrice(record.pricing.prompt) ||
+        (record.pricing.prompt === undefined && isZeroPrice(record.pricing.input));
+      const completionFree =
+        isZeroPrice(record.pricing.completion) ||
+        (record.pricing.completion === undefined && isZeroPrice(record.pricing.output));
+      isFree = promptFree && completionFree;
+    } else if ('input_price' in record || 'output_price' in record) {
+      isFree = isZeroPrice(record.input_price) && isZeroPrice(record.output_price);
+    }
+    if (!isFree) continue;
+    const outMods = record.architecture?.output_modalities;
+    if (Array.isArray(outMods) && outMods.length > 0) {
+      const hasTextOut = outMods.some(
+        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
+      );
+      if (!hasTextOut) continue;
+    }
+    ids.push(id);
+  }
+  return ids;
+}
+
 function extractNvidiaNimModelIds(payload: unknown): string[] {
   if (!payload || typeof payload !== 'object') return [];
   const data = (payload as { data?: unknown }).data;
@@ -321,6 +368,16 @@ async function fetchLightweightLiveCatalogFallback(
       provider: 'kilo-gateway',
       url: env.KILO_GATEWAY_MODELS_URL?.trim() || KILO_GATEWAY_MODELS_API_URL,
       extract: extractFreePricingModelIds,
+    },
+    {
+      provider: 'requesty',
+      url: env.REQUESTY_MODELS_URL?.trim() || REQUESTY_MODELS_API_URL,
+      extract: extractRequestyFreeModelIds,
+    },
+    {
+      provider: 'modelscope',
+      url: env.MODELSCOPE_MODELS_URL?.trim() || MODELSCOPE_MODELS_API_URL,
+      extract: extractNvidiaNimModelIds,
     },
   ];
 
@@ -542,7 +599,7 @@ function applyHonestStalenessToChallengeScore(
  * 3. Prunes receipts older than 7 days (`pruneExpiredReceipts`) to stay well under D1 Free 5GB.
  * 4. Aggregates real 24h passive telemetry (`getPassiveMetrics24h`) + real incidents (`listIncidents(50)`).
  * 5. Reads Gateway's consolidated `catalog:live:v2` from `GATEWAY_KV` and constructs an honest
- *    `Record<string, ModelStatusRecord>` across all 26 curated models (`trustScore: null` when
+ *    `Record<string, ModelStatusRecord>` across all 33 curated models (`trustScore: null` when
  *    `'catalog-live'`, `'traffic-observed'`, or `'offline'` — NEVER fabricates `85/100`!).
  * 6. Writes ONE consolidated KV key `models:status:latest` (`96` writes/day << KV Free 1,000/day).
  */
@@ -661,7 +718,7 @@ export async function runBatchCompaction(
     }
   }
 
-  // 5. Build honest Record<string, ModelStatusRecord> across all 26 curated models.
+  // 5. Build honest Record<string, ModelStatusRecord> across all 33 curated models.
   //    If `catalog:live:v2` is absent on compaction, perform a lightweight 0-token GET /models fetch
   //    instead of blindly marking offline models online!
   let catalog = parseCatalogLiveV2(rawCatalogJson);

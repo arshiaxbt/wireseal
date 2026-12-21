@@ -45,6 +45,8 @@ import {
 } from './complexity-classifier.js';
 import {
   acquireQuotaWithCooldowns,
+  BALANCE_EXHAUSTED_COOLDOWN_REASON,
+  BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
   getActiveProviderCooldowns,
   releaseQuotaLease,
   setProviderCooldown,
@@ -63,7 +65,24 @@ import {
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 export const MODEL_STATUS_ISOLATE_TTL_MS = 15_000;
-const RETRYABLE_UPSTREAM_STATUSES = new Set([429, 502, 503]);
+export const FAILOVER_UPSTREAM_STATUSES = new Set([402, 429, 502, 503]);
+const RETRYABLE_UPSTREAM_STATUSES = FAILOVER_UPSTREAM_STATUSES;
+
+function classifyFailoverReason(err: UpstreamHttpError): string {
+  if (err.status === 402) {
+    return BALANCE_EXHAUSTED_COOLDOWN_REASON;
+  }
+  if (err.status === 429) {
+    return 'upstream_429_rate_limited';
+  }
+  if (err.code === 'upstream_ttfb_timeout') {
+    return 'upstream_timeout';
+  }
+  if (err.status >= 500) {
+    return 'upstream_5xx';
+  }
+  return `upstream_${err.status}`;
+}
 
 export class RouteResolutionError extends Error {
   readonly status: 401 | 403 | 404 | 422 | 429 | 503;
@@ -100,6 +119,7 @@ export interface RoutedExecutionResult {
   readonly candidate: RouteCandidate;
   readonly upstream: UpstreamInvocationResult;
   readonly failoverCount: number;
+  readonly failoverReason?: string;
   readonly attemptedProviders: readonly string[];
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
@@ -350,11 +370,16 @@ const AUTO_CODE_FRONTIER_MODELS = new Set<string>([
 const PROVIDER_STATIC_SPEED_RANK: Record<UpstreamProviderId, number> = {
   groq: 1,
   sambanova: 2,
-  'google-ai-studio': 3,
-  openrouter: 4,
-  'pollinations-byop': 5,
-  'nvidia-nim': 6,
-  'kilo-gateway': 7,
+  'cloudflare-workers-ai': 3,
+  'google-ai-studio': 4,
+  openrouter: 5,
+  'pollinations-byop': 6,
+  requesty: 7,
+  'z-ai': 8,
+  cohere: 9,
+  'nvidia-nim': 10,
+  'kilo-gateway': 11,
+  modelscope: 12,
 };
 
 const MAX_MICRO_QUEUE_MS = 4_000;
@@ -1169,6 +1194,20 @@ export async function planRouteExecution(options: {
         fallbackModelIds.push(candidateModel.id);
       }
     }
+    for (const candidateModel of ALL_MODELS) {
+      if (
+        candidateModel.id !== targetModel.id &&
+        candidateModel.isFlagship &&
+        !fallbackModelIds.includes(candidateModel.id)
+      ) {
+        fallbackModelIds.push(candidateModel.id);
+      }
+    }
+    for (const candidateModel of ALL_MODELS) {
+      if (candidateModel.id !== targetModel.id && !fallbackModelIds.includes(candidateModel.id)) {
+        fallbackModelIds.push(candidateModel.id);
+      }
+    }
 
     // First collect strictly uncooled fallback candidates so healthy providers ALWAYS run ahead of 429-cooled providers!
     fallbackCandidates = expandFallbackCandidates(false);
@@ -1289,6 +1328,7 @@ export async function executeRoutedInference(options: {
   const { plan, request, env, fetchImpl, nowMs, userId, ttfbTimeoutMs, onBackgroundWrite } = options;
   const sleep = options.sleepImpl ?? defaultSleepImpl;
   let lastError: UpstreamHttpError | null = null;
+  let lastFailoverReason: string | undefined;
   let queuedMs = 0;
   let hasQueued = false;
   let failoverCount = 0;
@@ -1371,6 +1411,7 @@ export async function executeRoutedInference(options: {
         candidate,
         upstream,
         failoverCount,
+        ...(failoverCount > 0 && lastFailoverReason ? { failoverReason: lastFailoverReason } : {}),
         attemptedProviders,
         ...(plan.routeTier ? { routeTier: plan.routeTier } : {}),
         ...(plan.routeReason ? { routeReason: plan.routeReason } : {}),
@@ -1421,14 +1462,27 @@ export async function executeRoutedInference(options: {
         message: err.message,
       });
 
-      // Record short-TTL (30s–90s) cooldown in per-user DO non-blockingly via waitUntil so failover is instant!
+      const failoverReason = classifyFailoverReason(err);
+
+      // Record DO cooldown non-blockingly via waitUntil so failover is instant!
+      // HTTP 402 uses a long 15-min (900s) balance-exhausted cooldown; 429/5xx use 30s–90s.
       if (RETRYABLE_UPSTREAM_STATUSES.has(err.status) && userId) {
+        const cooldownDurationSeconds =
+          err.status === 402
+            ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
+            : (err.retryAfterSeconds ?? undefined);
+        const cooldownReason =
+          err.status === 402
+            ? BALANCE_EXHAUSTED_COOLDOWN_REASON
+            : err.code === 'upstream_ttfb_timeout'
+              ? 'upstream_timeout'
+              : `upstream_${err.status}`;
         const cooldownPromise = setProviderCooldown(env, {
           userId,
           provider: candidate.route.provider,
           keyLabel: candidate.keyLabel,
-          durationSeconds: err.retryAfterSeconds ?? undefined,
-          reason: err.code === 'upstream_ttfb_timeout' ? 'upstream_timeout' : `upstream_${err.status}`,
+          durationSeconds: cooldownDurationSeconds,
+          reason: cooldownReason,
           nowMs: nowMs + queuedMs,
         }).catch(() => {
           // Non-fatal DO cooldown write error
@@ -1440,8 +1494,8 @@ export async function executeRoutedInference(options: {
         }
       }
 
-      // On 4xx client errors (other than 429), do not mask caller/key errors with failover/fallback
-      if (err.status >= 400 && err.status < 500 && err.status !== 429) {
+      // On 4xx client errors (other than 402 and 429), do not mask caller/key errors with failover/fallback
+      if (err.status >= 400 && err.status < 500 && err.status !== 402 && err.status !== 429) {
         throw err;
       }
 
@@ -1449,6 +1503,7 @@ export async function executeRoutedInference(options: {
         break;
       }
 
+      lastFailoverReason = failoverReason;
       failoverCount++;
     }
   }

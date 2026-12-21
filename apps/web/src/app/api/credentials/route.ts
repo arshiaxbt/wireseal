@@ -1,19 +1,24 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
-import { UPSTREAM_PROVIDER_IDS, type ComplianceGate } from '@wireseal/shared';
+import {
+  MAX_CREDENTIALS_PER_USER,
+  parseCloudflareByokCredential,
+  UPSTREAM_PROVIDER_IDS,
+  type ComplianceGate,
+} from '@wireseal/shared/models';
 import {
   deleteUserCredential,
   listUserCredentials,
   normalizeKeyLabel,
+  readRuntimeEnvVar,
   resolveCredentialActor,
   upsertEncryptedCredential,
   type StoredCredentialSummary,
 } from '@/lib/credentials-store';
+import { getCloudflareExecutionContext, getGatewayServiceBinding } from '@/lib/runtime-env';
 
 export type { StoredCredentialSummary };
-
-const MAX_CREDENTIALS_PER_USER = 21;
 
 const SaveCredentialSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS),
@@ -82,6 +87,19 @@ export async function POST(request: Request) {
     }
   }
 
+  // Strictly validate Cloudflare Workers AI BYOK `<accountId>:<apiToken>` format (32-char lowercase hex accountId)
+  if (provider === 'cloudflare-workers-ai') {
+    if (!parseCloudflareByokCredential(secretToStore)) {
+      return NextResponse.json(
+        {
+          error:
+            'Cloudflare Workers AI requires "<accountId>:<apiToken>" format where accountId is a 32-character lowercase hex string (e.g. 0123456789abcdef0123456789abcdef:your_api_token).',
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   // Enforce mandatory legal/compliance attestations across providers
   let complianceGate: ComplianceGate | null = null;
   if (provider === 'google-ai-studio') {
@@ -102,6 +120,28 @@ export async function POST(request: Request) {
         {
           error:
             'NVIDIA NIM BYOK requires attesting to non-commercial development & prototyping use only.',
+        },
+        { status: 400 },
+      );
+    }
+  } else if (provider === 'cohere') {
+    complianceGate = 'cohere-non-commercial';
+    if (!complianceAttested) {
+      return NextResponse.json(
+        {
+          error:
+            'Cohere Trial BYOK requires attesting to non-commercial evaluation & prototyping use only.',
+        },
+        { status: 400 },
+      );
+    }
+  } else if (provider === 'modelscope') {
+    complianceGate = 'modelscope-cn-kyc';
+    if (!complianceAttested) {
+      return NextResponse.json(
+        {
+          error:
+            'ModelScope Inference is an opt-in regional CN provider requiring ModelScope/Alibaba account KYC attestation.',
         },
         { status: 400 },
       );
@@ -136,6 +176,39 @@ export async function POST(request: Request) {
 
   if (!saved.ok) {
     return NextResponse.json({ error: saved.error }, { status: saved.status });
+  }
+
+  // Fire-and-forget clear any stale Gateway Durable Object 402/429 cooldown for this slot
+  if (!actor.isDemo) {
+    try {
+      const [gateway, verifierSecret, internalSecret] = await Promise.all([
+        getGatewayServiceBinding(),
+        readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
+        readRuntimeEnvVar('WIRESEAL_INTERNAL_SECRET'),
+      ]);
+      const secret = verifierSecret || internalSecret;
+      if (gateway && secret) {
+        const clearPromise = gateway
+          .fetch('https://wireseal-gateway.internal/v1/account/cooldowns/clear', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Wireseal-Internal-Secret': secret,
+            },
+            body: JSON.stringify({ userId: actor.userId, provider, keyLabel }),
+            signal: AbortSignal.timeout(2_500),
+          })
+          .catch(() => undefined);
+        const cfCtx = await getCloudflareExecutionContext();
+        if (cfCtx) {
+          cfCtx.waitUntil(clearPromise);
+        } else {
+          void clearPromise;
+        }
+      }
+    } catch {
+      // Non-fatal fire-and-forget cooldown clear
+    }
   }
 
   return NextResponse.json({

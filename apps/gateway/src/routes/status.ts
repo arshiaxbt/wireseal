@@ -2,6 +2,7 @@ import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   ALL_MODELS,
   createEmptyPassiveModelMetrics,
+  UPSTREAM_PROVIDER_IDS,
   type HourlyMetricBucket,
   type IncidentRecord,
   type ModelStatusRecord,
@@ -9,6 +10,7 @@ import {
   type VerificationState,
 } from '@wireseal/shared';
 import { Hono } from 'hono';
+import { z } from 'zod';
 import {
   cloneMutableResponse,
   getEdgeCache,
@@ -23,7 +25,7 @@ import {
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
-import { getUserDailyTelemetry } from '../lib/quota-do.js';
+import { clearProviderCooldown, getUserDailyTelemetry } from '../lib/quota-do.js';
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -79,6 +81,14 @@ async function fetchQuarantineIncidentsFromPostgres(
     return [];
   }
 }
+
+const ClearCooldownBodySchema = z
+  .object({
+    userId: z.string().trim().min(1).max(200).optional(),
+    provider: z.enum(UPSTREAM_PROVIDER_IDS),
+    keyLabel: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
 
 export const statusRoute = new Hono<AppEnv>()
   .get('/v1/status', async (c) => {
@@ -418,4 +428,138 @@ export const statusRoute = new Hono<AppEnv>()
         'Cache-Control': 'private, no-store',
       },
     });
+  })
+  .post('/v1/account/cooldowns/clear', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json(
+        {
+          error: {
+            message: 'Request body must be valid JSON.',
+            type: 'invalid_request_error',
+            code: 'invalid_json',
+          },
+        },
+        400,
+      );
+    }
+
+    const parsed = ClearCooldownBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: {
+            message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+            type: 'invalid_request_error',
+            code: 'invalid_request_schema',
+          },
+        },
+        400,
+      );
+    }
+
+    const internalAuth = await verifyInternalSecretHeader(c.req.raw.headers, c.env);
+    let targetUserId: string;
+
+    if (internalAuth.present) {
+      if (!internalAuth.configured) {
+        return c.json(
+          {
+            error: {
+              message: 'Internal cooldown auth secret is not configured on gateway.',
+              type: 'server_error',
+              code: 'internal_secret_unconfigured',
+            },
+          },
+          503,
+        );
+      }
+      if (!internalAuth.valid) {
+        return c.json(
+          {
+            error: {
+              message: 'Invalid X-Wireseal-Internal-Secret header.',
+              type: 'authentication_error',
+              code: 'invalid_internal_secret',
+            },
+          },
+          401,
+        );
+      }
+      if (!parsed.data.userId) {
+        return c.json(
+          {
+            error: {
+              message: 'Body field "userId" is required when authenticating with X-Wireseal-Internal-Secret.',
+              type: 'invalid_request_error',
+              code: 'missing_user_id',
+            },
+          },
+          400,
+        );
+      }
+      targetUserId = parsed.data.userId;
+    } else {
+      const auth = await authenticateRequest(c);
+      if (!auth.ok) {
+        return c.json(
+          {
+            error: {
+              message: auth.message,
+              type: 'authentication_error',
+              code: auth.code,
+            },
+          },
+          auth.status,
+        );
+      }
+      if (auth.principal.isPlayground) {
+        return c.json(
+          {
+            error: {
+              message: 'Personal Wireseal API key (wsl_live_...) is required to clear cooldowns.',
+              type: 'authentication_error',
+              code: 'api_key_required',
+            },
+          },
+          401,
+        );
+      }
+      if (parsed.data.userId && parsed.data.userId !== auth.principal.userId) {
+        return c.json(
+          {
+            error: {
+              message: 'Callers may only clear cooldowns belonging to their own userId.',
+              type: 'permission_error',
+              code: 'forbidden_user_id',
+            },
+          },
+          403,
+        );
+      }
+      targetUserId = auth.principal.userId;
+    }
+
+    const result = await clearProviderCooldown(c.env, {
+      userId: targetUserId,
+      provider: parsed.data.provider,
+      ...(parsed.data.keyLabel ? { keyLabel: parsed.data.keyLabel } : {}),
+    });
+
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        userId: targetUserId,
+        ...result,
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    );
   });

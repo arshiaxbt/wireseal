@@ -2,6 +2,7 @@ import { createHyperdriveDb, createNeonHttpDb, isApiKeyZdrOnly } from '@wireseal
 import {
   constantTimeEqual,
   decryptSecret,
+  detectProviderFromKeyPrefix,
   sha256Hex,
   UPSTREAM_PROVIDER_IDS,
   utf8ToBytes,
@@ -357,16 +358,22 @@ export async function verifyInternalSecretHeader(
   if (!provided) {
     return { present: false, configured: false, valid: false };
   }
-  const expected =
-    env.WIRESEAL_INTERNAL_SECRET?.trim() || env.INTERNAL_VERIFIER_SECRET?.trim() || '';
-  if (!expected) {
+  const candidates = [
+    env.WIRESEAL_INTERNAL_SECRET?.trim(),
+    env.INTERNAL_VERIFIER_SECRET?.trim(),
+  ].filter((val): val is string => Boolean(val));
+  if (candidates.length === 0) {
     return { present: true, configured: false, valid: false };
   }
-  const [digestA, digestB] = await Promise.all([
-    crypto.subtle.digest('SHA-256', utf8ToBytes(provided)),
-    crypto.subtle.digest('SHA-256', utf8ToBytes(expected)),
-  ]);
-  const valid = constantTimeEqual(new Uint8Array(digestA), new Uint8Array(digestB));
+  const digestProvided = await crypto.subtle.digest('SHA-256', utf8ToBytes(provided));
+  const providedBytes = new Uint8Array(digestProvided);
+  let valid = false;
+  for (const expected of candidates) {
+    const digestExpected = await crypto.subtle.digest('SHA-256', utf8ToBytes(expected));
+    if (constantTimeEqual(providedBytes, new Uint8Array(digestExpected))) {
+      valid = true;
+    }
+  }
   return { present: true, configured: true, valid };
 }
 
@@ -525,31 +532,20 @@ export interface ResolvedProviderCredential {
 }
 
 /**
- * Infers an unambiguous upstream provider from a stateless `X-Provider-Key` prefix.
+ * Infers an unambiguous upstream provider from a stateless `X-Provider-Key` prefix
+ * by delegating to `@wireseal/shared`'s `detectProviderFromKeyPrefix`.
  */
 export function inferProviderFromKeyPrefix(
   apiKey: string | undefined,
   allowedProviders?: ReadonlySet<UpstreamProviderId>,
 ): UpstreamProviderId | undefined {
   if (!apiKey) return undefined;
-  const trimmed = apiKey.trim();
-  const allows = (provider: UpstreamProviderId) =>
-    !allowedProviders || allowedProviders.has(provider);
-
-  if (trimmed.startsWith('sk-or-') && allows('openrouter')) return 'openrouter';
-  if (trimmed.startsWith('nvapi-') && allows('nvidia-nim')) return 'nvidia-nim';
-  if (trimmed.startsWith('AIza') && allows('google-ai-studio')) return 'google-ai-studio';
-  if (trimmed.startsWith('gsk_') && allows('groq')) return 'groq';
-  if (
-    (trimmed.startsWith('kilo_pat_') || trimmed.startsWith('kilo_bot_')) &&
-    allows('kilo-gateway')
-  ) {
-    return 'kilo-gateway';
+  const detected = detectProviderFromKeyPrefix(apiKey);
+  if (!detected) return undefined;
+  if (allowedProviders && !allowedProviders.has(detected)) {
+    return undefined;
   }
-  if ((trimmed.startsWith('sk_') || trimmed.startsWith('pk_')) && allows('pollinations-byop')) {
-    return 'pollinations-byop';
-  }
-  return undefined;
+  return detected;
 }
 
 function isCredentialExpired(expiresAt: string | Date | null | undefined, nowMs: number): boolean {
@@ -588,7 +584,7 @@ function normalizeEntries(
 }
 
 /**
- * Loads ALL user provider credentials across all 7 approved zero-card providers,
+ * Loads ALL user provider credentials across all 12 approved zero-card providers,
  * including multiple labeled keys per provider (`keyLabel`) for OmniRoute multi-key rotation.
  * Automatically excludes expired credentials (`expiresAt <= nowMs`).
  */

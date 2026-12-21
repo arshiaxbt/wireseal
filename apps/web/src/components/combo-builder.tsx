@@ -21,6 +21,8 @@ import {
   COMBO_SLUG_REGEX,
   MAX_COMBO_STEPS,
   MAX_USER_ROUTING_PRESETS,
+  STARTER_COMBO_TEMPLATES,
+  type StarterComboTemplate,
   type UpstreamProviderId,
   type UserRoutingPreset,
   type UserRoutingPresetStep,
@@ -66,6 +68,22 @@ interface DecodedComboTemplate {
 }
 
 const KNOWN_MODEL_IDS = new Set(ALL_MODELS.map((m) => m.id));
+const MODEL_NAME_BY_ID = new Map(ALL_MODELS.map((m) => [m.id, m.name]));
+
+function formatStarterChainPreview(steps: readonly UserRoutingPresetStep[]): {
+  readonly compact: string;
+  readonly full: string;
+} {
+  const names = steps.map((s) => MODEL_NAME_BY_ID.get(s.modelId) ?? s.modelId);
+  const full = names.join(' → ');
+  if (names.length <= 3) {
+    return { compact: full, full };
+  }
+  return {
+    compact: `${names.slice(0, 3).join(' → ')} → +${names.length - 3}`,
+    full,
+  };
+}
 
 function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null {
   if (!raw) return null;
@@ -138,6 +156,8 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     { modelId: DEFAULT_MODEL_ID },
   ]);
   const [saving, setSaving] = React.useState(false);
+  const [addingStarterSlug, setAddingStarterSlug] = React.useState<string | null>(null);
+  const [starterError, setStarterError] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [copiedTemplateId, setCopiedTemplateId] = React.useState<string | null>(null);
@@ -296,6 +316,36 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     }
   }
 
+  async function handleAddStarterCombo(template: StarterComboTemplate) {
+    setAddingStarterSlug(template.slug);
+    setStarterError(null);
+    try {
+      const res = await fetch('/api/combos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          slug: template.slug,
+          name: template.name,
+          steps: template.steps,
+          zdrOnly: template.zdrOnly,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        combo?: UserRoutingPreset;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStarterError(data.error ?? `Failed to add starter combo (HTTP ${res.status}).`);
+        return;
+      }
+      await loadCombos();
+    } catch {
+      setStarterError('Network error while adding starter combo.');
+    } finally {
+      setAddingStarterSlug(null);
+    }
+  }
+
   async function handleDelete(combo: UserRoutingPreset) {
     setDeletingId(combo.id);
     try {
@@ -325,8 +375,119 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     }
   }
 
+  const combosBySlug = React.useMemo(
+    () => new Map(combos.map((c) => [c.slug, c])),
+    [combos],
+  );
+
   return (
-    <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+    <div className="space-y-5">
+      {/* 1-Click Starter Combos (Single Border + Hairline Dividers) */}
+      <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+        <div className="border-b border-border px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold text-foreground">
+                {t.keys.starterCombosTitle}
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {t.keys.starterCombosSub}
+              </p>
+            </div>
+            <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+              {STARTER_COMBO_TEMPLATES.length} presets
+            </span>
+          </div>
+          {starterError && (
+            <div className="mt-2 rounded-lg border border-failed-border bg-failed-bg px-3 py-1.5 text-[11px] text-failed">
+              {starterError}
+            </div>
+          )}
+        </div>
+
+        <div className="grid divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
+          {STARTER_COMBO_TEMPLATES.map((template) => {
+            const existing = combosBySlug.get(template.slug);
+            const fullSlug = `${COMBO_MODEL_PREFIX}${template.slug}`;
+            const chain = formatStarterChainPreview(template.steps);
+            const adding = addingStarterSlug === template.slug;
+            const atLimit = !existing && combos.length >= MAX_USER_ROUTING_PRESETS;
+
+            return (
+              <div key={template.slug} className="flex flex-col justify-between gap-3 p-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-xs font-semibold text-foreground">{template.name}</span>
+                    {template.zdrOnly && (
+                      <Badge variant="verified" className="font-mono text-[9.5px]">
+                        {t.common.zdrOnly}
+                      </Badge>
+                    )}
+                  </div>
+                  <div>
+                    <code
+                      dir="ltr"
+                      className="inline-block rounded bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
+                    >
+                      {fullSlug}
+                    </code>
+                  </div>
+                  <p
+                    dir="ltr"
+                    title={chain.full}
+                    className="font-mono text-[10px] leading-relaxed text-muted-foreground"
+                  >
+                    {chain.compact}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+                  {existing ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-verified">
+                        <Check className="size-3 shrink-0" />
+                        <span>{t.keys.savedCheck.replace(/\s*✓$/, '')}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <CopyButton
+                          value={fullSlug}
+                          label={t.common.copy}
+                          copiedLabel={t.common.copied}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => openEditEditor(existing)}
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-border bg-inset px-2 text-[10.5px] font-medium text-foreground hover:border-border-strong instrument-press"
+                        >
+                          <Pencil className="size-3" />
+                          <span>{t.keys.edit}</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={adding || atLimit}
+                      onClick={() => void handleAddStarterCombo(template)}
+                      className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+                    >
+                      {adding ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Plus className="size-3.5" />
+                      )}
+                      <span>{t.keys.addCombo}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Custom Combos Section */}
+      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
@@ -636,6 +797,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
           })}
         </div>
       )}
-    </section>
+      </section>
+    </div>
   );
 }

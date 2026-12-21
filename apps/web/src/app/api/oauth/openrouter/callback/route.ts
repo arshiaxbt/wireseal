@@ -1,4 +1,5 @@
 import {
+  clearGatewayCredentialCooldown,
   isLocalDemoAllowed,
   purgeUserCredentialCache,
   resolveCredentialActor,
@@ -128,6 +129,7 @@ export async function GET(request: Request) {
 
   if (!provisioned.actor.isDemo) {
     await purgeUserCredentialCache(provisioned.actor.userId);
+    await clearGatewayCredentialCooldown(provisioned.actor.userId, 'openrouter', 'primary');
   }
 
   const redirectParams: Record<string, string> = { connected: 'openrouter' };

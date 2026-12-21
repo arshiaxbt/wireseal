@@ -20,20 +20,25 @@ import {
   Mail,
   Plus,
   Radio,
+  RefreshCw,
   Shield,
   ShieldCheck,
   Trash2,
   Zap,
 } from 'lucide-react';
 import {
+  detectProviderFromKeyPrefix,
+  MAX_CREDENTIALS_PER_USER,
   PROVIDER_LIST,
   PROVIDER_METADATA,
+  UPSTREAM_PROVIDER_IDS,
   type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
+import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
@@ -100,21 +105,28 @@ export interface KeysConsoleProps {
   readonly initialDemoSignedIn?: boolean;
 }
 
-// Deduplicated Provider Layout:
-// - Section 3: 1-Click OAuth Providers (2): OpenRouter Free + Pollinations BYOP
-// - Section 4: Zero-Card Free BYOK Providers (5): Core (3) + Specialist (2)
+// Clean 12-Provider Layout:
+// - Section 1: 1-Click OAuth Providers (2): OpenRouter Free + Pollinations BYOP
+// - Section 2: Zero-Card Free BYOK Providers (9): Global zero-card providers
+// - Section 3: Regional Opt-In Provider (1): ModelScope (CN KYC)
 const OAUTH_PROVIDER_IDS: readonly UpstreamProviderId[] = ['openrouter', 'pollinations-byop'];
-const CORE_BYOK_PROVIDER_IDS: readonly UpstreamProviderId[] = [
+const FREE_BYOK_PROVIDER_IDS: readonly UpstreamProviderId[] = [
   'google-ai-studio',
-  'nvidia-nim',
   'groq',
+  'cloudflare-workers-ai',
+  'requesty',
+  'nvidia-nim',
+  'kilo-gateway',
+  'sambanova',
+  'z-ai',
+  'cohere',
 ];
-const SPECIALIST_BYOK_PROVIDER_IDS: readonly UpstreamProviderId[] = ['kilo-gateway', 'sambanova'];
+const REGIONAL_OPTIN_PROVIDER_IDS: readonly UpstreamProviderId[] = ['modelscope'];
 
-const CORE_BYOK_PROVIDERS: readonly ProviderMetadata[] = CORE_BYOK_PROVIDER_IDS.map(
+const FREE_BYOK_PROVIDERS: readonly ProviderMetadata[] = FREE_BYOK_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
-const SPECIALIST_BYOK_PROVIDERS: readonly ProviderMetadata[] = SPECIALIST_BYOK_PROVIDER_IDS.map(
+const REGIONAL_OPTIN_PROVIDERS: readonly ProviderMetadata[] = REGIONAL_OPTIN_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
 
@@ -133,6 +145,16 @@ const COMPLIANCE_COPY: Partial<
     title: 'NVIDIA NIM Non-Commercial Attestation',
     body: 'NVIDIA API Trial credits are licensed for non-commercial development, research, and prototyping only (de-identified logs may improve NIM).',
     checkbox: 'I attest this NVIDIA NIM key is used strictly for non-commercial development.',
+  },
+  cohere: {
+    title: 'Cohere Trial Non-Commercial Attestation',
+    body: 'Cohere Trial keys (20 RPM / 1,000 req/mo, zero card) are licensed strictly for non-commercial evaluation, research, and prototyping.',
+    checkbox: 'I attest this Cohere Trial key is used strictly for non-commercial development.',
+  },
+  modelscope: {
+    title: 'ModelScope Regional CN KYC Notice',
+    body: 'ModelScope Inference routes to api-inference.modelscope.cn (2,000 req/d) and requires an Alibaba/ModelScope verified account.',
+    checkbox: 'I opt in to ModelScope CN regional routing and confirm account eligibility.',
   },
 };
 
@@ -229,8 +251,7 @@ export function KeysConsole({
 
   // Provider Vault & Multi-Key Rotation
   const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
-  const [coreProvidersOpen, setCoreProvidersOpen] = React.useState(true);
-  const [specialistProvidersOpen, setSpecialistProvidersOpen] = React.useState(true);
+  const [regionalOpen, setRegionalOpen] = React.useState(false);
   const [oauthBackupOpen, setOauthBackupOpen] = React.useState<Record<string, boolean>>({});
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
   const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
@@ -240,6 +261,18 @@ export function KeysConsole({
   const [providerFeedback, setProviderFeedback] = React.useState<
     Record<string, ProviderTestFeedback>
   >({});
+
+  // Live OAuth Provider Balances (OpenRouter & Pollinations BYOP)
+  const [balances, setBalances] = React.useState<CredentialBalancesPayload['balances']>({});
+  const [balancesLoading, setBalancesLoading] = React.useState(false);
+
+  // Quick Add Any Key (Auto-Detect)
+  const [quickKey, setQuickKey] = React.useState('');
+  const [quickManualProvider, setQuickManualProvider] = React.useState<UpstreamProviderId | ''>('');
+  const [quickAttested, setQuickAttested] = React.useState(false);
+  const [quickSaving, setQuickSaving] = React.useState(false);
+  const [quickTesting, setQuickTesting] = React.useState(false);
+  const [quickFeedback, setQuickFeedback] = React.useState<ProviderTestFeedback | null>(null);
 
   const connectedParam = searchParams.get('connected')?.trim() ?? null;
   const cancelledParam = searchParams.get('oauth_cancelled')?.trim() ?? null;
@@ -640,6 +673,9 @@ export function KeysConsole({
         },
       }));
       await loadConsoleData();
+      if (provider === 'openrouter' || provider === 'pollinations-byop') {
+        void loadBalances();
+      }
     } catch {
       setProviderFeedback((prev) => ({
         ...prev,
@@ -666,6 +702,146 @@ export function KeysConsole({
 
   const openrouterCreds = credsByProvider.get('openrouter') ?? [];
   const pollinationsCreds = credsByProvider.get('pollinations-byop') ?? [];
+  const modelscopeCreds = credsByProvider.get('modelscope') ?? [];
+
+  const hasActiveOAuthBalanceTarget = React.useMemo(() => {
+    return [...openrouterCreds, ...pollinationsCreds].some(
+      (c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs,
+    );
+  }, [openrouterCreds, pollinationsCreds, nowMs]);
+
+  const loadBalances = React.useCallback(async () => {
+    if (!isAuthenticated || demoSignedIn || !hasActiveOAuthBalanceTarget) return;
+    setBalancesLoading(true);
+    try {
+      const res = await fetch('/api/credentials/balances', { headers: authHeaders() });
+      if (res.ok) {
+        const data = (await res.json()) as CredentialBalancesPayload;
+        setBalances(data.balances ?? {});
+      }
+    } catch {
+      // Non-fatal balance check error
+    } finally {
+      setBalancesLoading(false);
+    }
+  }, [authHeaders, demoSignedIn, hasActiveOAuthBalanceTarget, isAuthenticated]);
+
+  React.useEffect(() => {
+    if (isAuthenticated && !demoSignedIn && hasActiveOAuthBalanceTarget) {
+      void loadBalances();
+    } else {
+      setBalances({});
+    }
+  }, [demoSignedIn, hasActiveOAuthBalanceTarget, isAuthenticated, loadBalances]);
+
+  React.useEffect(() => {
+    if (focusedProviderParam === 'modelscope' || modelscopeCreds.length > 0) {
+      setRegionalOpen(true);
+    }
+  }, [focusedProviderParam, modelscopeCreds.length]);
+
+  const quickDetectedProvider = React.useMemo(
+    () => detectProviderFromKeyPrefix(quickKey),
+    [quickKey],
+  );
+  const quickEffectiveProvider: UpstreamProviderId | '' =
+    quickDetectedProvider ?? quickManualProvider;
+  const quickCompliance = quickEffectiveProvider
+    ? COMPLIANCE_COPY[quickEffectiveProvider]
+    : undefined;
+
+  async function handleQuickTestKey() {
+    const trimmed = quickKey.trim();
+    if (!trimmed || !quickEffectiveProvider) return;
+    setQuickTesting(true);
+    setQuickFeedback({ status: 'testing', message: 'Testing against auth-enforcing endpoint...' });
+    try {
+      const res = await fetch('/api/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ provider: quickEffectiveProvider, apiKey: trimmed }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        valid?: boolean;
+        warning?: 'rate_limited';
+        detail?: string;
+        error?: string;
+      };
+      if (json.valid) {
+        setQuickFeedback({
+          status: json.warning === 'rate_limited' ? 'warning' : 'valid',
+          message: json.detail ?? 'Key authenticated live.',
+        });
+      } else {
+        setQuickFeedback({
+          status: 'error',
+          message: json.error ?? `Validation failed (HTTP ${res.status}).`,
+        });
+      }
+    } catch {
+      setQuickFeedback({ status: 'error', message: 'Network error while testing key.' });
+    } finally {
+      setQuickTesting(false);
+    }
+  }
+
+  async function handleQuickSaveKey(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = quickKey.trim();
+    if (!trimmed || !quickEffectiveProvider) return;
+    if (quickCompliance && !quickAttested) {
+      setQuickFeedback({
+        status: 'error',
+        message: 'Please confirm the provider compliance attestation before saving.',
+      });
+      return;
+    }
+
+    const existingList = credsByProvider.get(quickEffectiveProvider) ?? [];
+    const effectiveLabel = suggestNextKeyLabel(existingList);
+
+    setQuickSaving(true);
+    setQuickFeedback(null);
+    try {
+      const res = await fetch('/api/credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          provider: quickEffectiveProvider,
+          keyLabel: effectiveLabel,
+          credentialType: 'byok',
+          apiKey: trimmed,
+          complianceAttested: Boolean(quickAttested),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setQuickFeedback({
+          status: 'error',
+          message: data.error ?? 'Failed to encrypt & save credential.',
+        });
+        return;
+      }
+
+      const savedProvider = quickEffectiveProvider;
+      const savedMeta = PROVIDER_METADATA[savedProvider];
+      setQuickKey('');
+      setQuickManualProvider('');
+      setQuickAttested(false);
+      setQuickFeedback({
+        status: 'valid',
+        message: `Saved ${savedMeta.name} (${effectiveLabel}) encrypted with AES-256-GCM.`,
+      });
+      await loadConsoleData();
+      if (savedProvider === 'openrouter' || savedProvider === 'pollinations-byop') {
+        void loadBalances();
+      }
+    } catch {
+      setQuickFeedback({ status: 'error', message: 'Network error while encrypting credential.' });
+    } finally {
+      setQuickSaving(false);
+    }
+  }
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-5 p-5 sm:p-8">
@@ -905,7 +1081,7 @@ export function KeysConsole({
           {/* Single Compact Merged Status Strip (~50px: Pool · Today · Dodged · Live 1s Resets · Cooldowns · Test Keys) */}
           <PoolResetHud
             connectedProviderCount={activeConnectedProviderCount}
-            totalProviders={PROVIDER_LIST.length}
+            totalProviders={UPSTREAM_PROVIDER_IDS.length}
             credentials={credentials}
             telemetry={telemetry}
             telemetryAvailable={Boolean(telemetry?.available)}
@@ -1394,6 +1570,10 @@ export function KeysConsole({
                     const inputVal = providerInputs[providerId] ?? '';
                     const labelVal = providerLabels[providerId] ?? '';
                     const suggestedLabel = suggestNextKeyLabel(storedList);
+                    const liveBalance =
+                      providerId === 'openrouter'
+                        ? balances.openrouter
+                        : balances['pollinations-byop'];
 
                     return (
                       <div
@@ -1410,16 +1590,49 @@ export function KeysConsole({
                                 <span className="text-xs font-semibold text-foreground">
                                   {meta.name}
                                 </span>
-                                <span className="font-mono text-[10px] text-muted-foreground">
+                                <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
                                   {modelCountsByProvider.get(providerId) ?? 0} models
                                 </span>
                                 <span className="font-mono text-[10px] text-verified">ZDR</span>
+                                {isConnected && liveBalance && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Badge
+                                      dir="ltr"
+                                      variant={liveBalance.ok ? 'verified' : 'outline'}
+                                      className="font-mono text-[9.5px]"
+                                    >
+                                      {liveBalance.label}
+                                    </Badge>
+                                    <button
+                                      type="button"
+                                      onClick={() => void loadBalances()}
+                                      disabled={balancesLoading}
+                                      aria-label={t.keys.refreshBalances}
+                                      title={t.keys.refreshBalances}
+                                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground disabled:opacity-45"
+                                    >
+                                      <RefreshCw
+                                        className={cn('size-2.5', balancesLoading && 'animate-spin')}
+                                      />
+                                    </button>
+                                  </span>
+                                )}
+                                {isConnected && !liveBalance && balancesLoading && (
+                                  <span className="inline-flex items-center gap-1 font-mono text-[9.5px] text-muted-foreground">
+                                    <Loader2 className="size-2.5 animate-spin" />
+                                  </span>
+                                )}
                               </div>
-                              <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                              <p dir="ltr" className="mt-1 text-[11px] leading-snug text-muted-foreground">
                                 {meta.freeLimits}
                               </p>
+                              {providerId === 'openrouter' && (
+                                <p className="mt-1 text-[10.5px] leading-snug text-secondary-foreground">
+                                  {t.keys.openrouterTip}
+                                </p>
+                              )}
                             </div>
-                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                            <span dir="ltr" className="shrink-0 font-mono text-[10px] text-muted-foreground">
                               {meta.resetSchedule}
                             </span>
                           </div>
@@ -1604,19 +1817,19 @@ export function KeysConsole({
                 </div>
               </section>
 
-              {/* 4. Deduplicated Zero-Card Free BYOK Providers (5 Providers: 3 Core + 2 Specialist) */}
+              {/* 4. Zero-Card Free BYOK Providers (9 Global Providers + Quick Auto-Detect Bar) */}
               <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xs font-semibold text-foreground">
-                  {t.keys.byokProvidersTitle} ({CORE_BYOK_PROVIDERS.length + SPECIALIST_BYOK_PROVIDERS.length})
+                  {t.keys.byokProvidersTitle} ({FREE_BYOK_PROVIDERS.length})
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Add a primary key or labeled backup slots (e.g.{' '}
-                  <code dir="ltr" className="text-foreground">
-                    backup-2
-                  </code>
-                  ) for automatic{' '}
+                  Add a primary key or labeled backup slots (up to{' '}
+                  <span dir="ltr" className="font-mono text-foreground">
+                    {MAX_CREDENTIALS_PER_USER}
+                  </span>{' '}
+                  encrypted slots) for automatic{' '}
                   <code dir="ltr" className="text-foreground">
                     429
                   </code>{' '}
@@ -1728,136 +1941,216 @@ export function KeysConsole({
                     }
                     className="space-y-4"
                   >
-                    <div>
-                      <button
-                        type="button"
-                        aria-expanded={coreProvidersOpen}
-                        onClick={() => setCoreProvidersOpen((prev) => !prev)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <span>
-                          {t.keys.coreByokProviders} ({CORE_BYOK_PROVIDERS.length})
+                    {/* Quick Add Any Key (Auto-Detect Prefix Bar) */}
+                    <form
+                      onSubmit={handleQuickSaveKey}
+                      className="space-y-2.5 rounded-xl bg-inset p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-foreground">
+                          {t.keys.quickAddTitle}
                         </span>
-                        <span className="flex items-center gap-2">
-                          <span className="hidden font-mono normal-case tracking-normal sm:inline">
-                            Google AI Studio · NVIDIA NIM · Groq
+                        {quickDetectedProvider ? (
+                          <Badge dir="ltr" variant="verified" className="font-mono text-[10px]">
+                            {t.keys.quickAddDetected}: {PROVIDER_METADATA[quickDetectedProvider].shortName}
+                          </Badge>
+                        ) : quickKey.trim().length > 0 ? (
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {t.keys.quickAddSelectProvider}
                           </span>
-                          <ChevronDown
-                            aria-hidden="true"
-                            className="size-3.5 shrink-0"
-                            style={{
-                              transform: coreProvidersOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
-                              transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
-                            }}
-                          />
-                        </span>
-                      </button>
+                        ) : null}
+                      </div>
 
-                      <AnimatePresence initial={false}>
-                        {coreProvidersOpen && (
-                          <motion.div
-                            key="core-providers-drawer"
-                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                            animate={
-                              reduceMotion
-                                ? { opacity: 1, transition: { duration: 0.1 } }
-                                : {
-                                    height: 'auto',
-                                    opacity: 1,
-                                    transition: { duration: 0.24, ease: EASE_OUT },
-                                  }
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="password"
+                          dir="ltr"
+                          value={quickKey}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setQuickKey(val);
+                            setQuickFeedback(null);
+                            const auto = detectProviderFromKeyPrefix(val);
+                            if (auto && auto !== quickEffectiveProvider) {
+                              setQuickAttested(false);
                             }
-                            exit={
-                              reduceMotion
-                                ? { opacity: 0, transition: { duration: 0.08 } }
-                                : {
-                                    height: 0,
-                                    opacity: 0,
-                                    transition: { duration: 0.18, ease: EASE_OUT },
-                                  }
+                          }}
+                          placeholder={t.keys.quickAddPlaceholder}
+                          aria-label={t.keys.quickAddTitle}
+                          className="h-9 min-w-52 flex-1 rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        />
+
+                        <select
+                          aria-label={t.keys.quickAddSelectProvider}
+                          value={quickEffectiveProvider}
+                          onChange={(e) => {
+                            setQuickManualProvider(e.target.value as UpstreamProviderId | '');
+                            setQuickAttested(false);
+                            setQuickFeedback(null);
+                          }}
+                          className="h-9 w-44 shrink-0 rounded-lg border border-border bg-surface-solid px-2.5 text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        >
+                          <option value="">{t.keys.quickAddSelectProvider}…</option>
+                          {PROVIDER_LIST.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickTestKey()}
+                          disabled={
+                            !quickKey.trim() ||
+                            !quickEffectiveProvider ||
+                            quickTesting ||
+                            quickSaving
+                          }
+                          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border-strong bg-surface px-2.5 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+                        >
+                          {quickTesting ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <FlaskConical className="size-3" />
+                          )}
+                          <span>Test</span>
+                        </button>
+
+                        <button
+                          type="submit"
+                          disabled={
+                            !quickKey.trim() ||
+                            !quickEffectiveProvider ||
+                            quickSaving ||
+                            quickTesting ||
+                            Boolean(quickCompliance && !quickAttested)
+                          }
+                          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+                        >
+                          {quickSaving ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Lock className="size-3" />
+                          )}
+                          <span>{t.keys.quickAddSave}</span>
+                        </button>
+                      </div>
+
+                      {quickCompliance && quickKey.trim().length > 0 && (
+                        <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-degraded-border bg-degraded-bg px-2.5 py-2 text-[11px] text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={quickAttested}
+                            onChange={(e) => setQuickAttested(e.target.checked)}
+                            className="mt-0.5 size-3.5 shrink-0 accent-current"
+                          />
+                          <span className="leading-snug">
+                            <strong className="text-degraded">{quickCompliance.title}:</strong>{' '}
+                            {quickCompliance.checkbox}
+                          </span>
+                        </label>
+                      )}
+
+                      {quickFeedback && (
+                        <div
+                          className={cn(
+                            'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                            quickFeedback.status === 'valid'
+                              ? 'border-verified-border bg-verified-bg text-verified'
+                              : quickFeedback.status === 'warning'
+                                ? 'border-degraded-border bg-degraded-bg text-degraded'
+                                : quickFeedback.status === 'error'
+                                  ? 'border-failed-border bg-failed-bg text-failed'
+                                  : 'border-border bg-surface text-muted-foreground',
+                          )}
+                        >
+                          {quickFeedback.message}
+                        </div>
+                      )}
+                    </form>
+
+                    {/* 9 Global Zero-Card Free BYOK Providers */}
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {FREE_BYOK_PROVIDERS.map((providerMeta) => {
+                        const storedList = credsByProvider.get(providerMeta.id) ?? [];
+                        return (
+                          <ProviderVaultCard
+                            key={providerMeta.id}
+                            providerMeta={providerMeta}
+                            displayNameOverride={
+                              providerMeta.id === 'cloudflare-workers-ai'
+                                ? 'Cloudflare Workers AI (Your Account)'
+                                : undefined
                             }
-                            className="overflow-hidden"
-                          >
-                            <div className="grid gap-3 pt-2.5 md:grid-cols-2">
-                              {CORE_BYOK_PROVIDERS.map((providerMeta) => {
-                                const storedList = credsByProvider.get(providerMeta.id) ?? [];
-                                return (
-                                  <ProviderVaultCard
-                                    key={providerMeta.id}
-                                    providerMeta={providerMeta}
-                                    modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
-                                    storedList={storedList}
-                                    highlighted={focusedProviderParam === providerMeta.id}
-                                    inputValue={providerInputs[providerMeta.id] ?? ''}
-                                    keyLabelValue={providerLabels[providerMeta.id] ?? ''}
-                                    suggestedLabel={suggestNextKeyLabel(storedList)}
-                                    attested={Boolean(providerAttested[providerMeta.id])}
-                                    saving={Boolean(providerSaving[providerMeta.id])}
-                                    feedback={providerFeedback[providerMeta.id]}
-                                    reduceMotion={reduceMotion}
-                                    onInputChange={(val) =>
-                                      setProviderInputs((prev) => ({
-                                        ...prev,
-                                        [providerMeta.id]: val,
-                                      }))
-                                    }
-                                    onKeyLabelChange={(val) =>
-                                      setProviderLabels((prev) => ({
-                                        ...prev,
-                                        [providerMeta.id]: val,
-                                      }))
-                                    }
-                                    onAttestChange={(checked) =>
-                                      setProviderAttested((prev) => ({
-                                        ...prev,
-                                        [providerMeta.id]: checked,
-                                      }))
-                                    }
-                                    onTest={() => void handleTestProviderKey(providerMeta.id)}
-                                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                                    onRemove={(label) =>
-                                      void handleRemoveCredential(providerMeta.id, label)
-                                    }
-                                  />
-                                );
-                              })}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
+                            modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                            storedList={storedList}
+                            highlighted={focusedProviderParam === providerMeta.id}
+                            inputValue={providerInputs[providerMeta.id] ?? ''}
+                            keyLabelValue={providerLabels[providerMeta.id] ?? ''}
+                            suggestedLabel={suggestNextKeyLabel(storedList)}
+                            attested={Boolean(providerAttested[providerMeta.id])}
+                            saving={Boolean(providerSaving[providerMeta.id])}
+                            feedback={providerFeedback[providerMeta.id]}
+                            reduceMotion={reduceMotion}
+                            onInputChange={(val) =>
+                              setProviderInputs((prev) => ({
+                                ...prev,
+                                [providerMeta.id]: val,
+                              }))
+                            }
+                            onKeyLabelChange={(val) =>
+                              setProviderLabels((prev) => ({
+                                ...prev,
+                                [providerMeta.id]: val,
+                              }))
+                            }
+                            onAttestChange={(checked) =>
+                              setProviderAttested((prev) => ({
+                                ...prev,
+                                [providerMeta.id]: checked,
+                              }))
+                            }
+                            onTest={() => void handleTestProviderKey(providerMeta.id)}
+                            onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                            onRemove={(label) =>
+                              void handleRemoveCredential(providerMeta.id, label)
+                            }
+                          />
+                        );
+                      })}
                     </div>
 
+                    {/* Section 3 (Collapsible/Subtle): Regional Opt-In Provider (ModelScope) */}
                     <div className="border-t border-border pt-4">
                       <button
                         type="button"
-                        aria-expanded={specialistProvidersOpen}
-                        onClick={() => setSpecialistProvidersOpen((prev) => !prev)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+                        aria-expanded={regionalOpen}
+                        onClick={() => setRegionalOpen((prev) => !prev)}
+                        className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg px-1 py-1 text-start text-xs text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>
-                          {t.keys.specialistByokProviders} ({SPECIALIST_BYOK_PROVIDERS.length})
-                        </span>
-                        <span className="flex items-center gap-2">
-                          <span className="font-mono normal-case tracking-normal">
-                            Kilo · SambaNova
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-secondary-foreground">
+                            {t.keys.regionalOptInTitle} ({REGIONAL_OPTIN_PROVIDERS.length})
                           </span>
-                          <ChevronDown
-                            aria-hidden="true"
-                            className="size-3.5 shrink-0"
-                            style={{
-                              transform: specialistProvidersOpen
-                                ? 'rotate(0deg)'
-                                : 'rotate(-90deg)',
-                              transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
-                            }}
-                          />
+                          <Badge dir="ltr" variant="outline" className="font-mono text-[9.5px]">
+                            ModelScope · CN KYC · 2,000 req/d · DeepSeek 1214
+                          </Badge>
                         </span>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0"
+                          style={{
+                            transform: regionalOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+                            transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+                          }}
+                        />
                       </button>
 
                       <AnimatePresence initial={false}>
-                        {specialistProvidersOpen && (
+                        {regionalOpen && (
                           <motion.div
-                            key="specialist-providers-drawer"
+                            key="regional-providers-drawer"
                             initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
                             animate={
                               reduceMotion
@@ -1880,7 +2173,7 @@ export function KeysConsole({
                             className="overflow-hidden"
                           >
                             <div className="grid gap-3 pt-2.5 md:grid-cols-2">
-                              {SPECIALIST_BYOK_PROVIDERS.map((providerMeta) => {
+                              {REGIONAL_OPTIN_PROVIDERS.map((providerMeta) => {
                                 const storedList = credsByProvider.get(providerMeta.id) ?? [];
                                 return (
                                   <ProviderVaultCard
@@ -1949,6 +2242,7 @@ export function KeysConsole({
 
 interface ProviderVaultCardProps {
   readonly providerMeta: ProviderMetadata;
+  readonly displayNameOverride?: string;
   readonly modelCount: number;
   readonly storedList: readonly StoredCredentialItem[];
   readonly highlighted: boolean;
@@ -1969,6 +2263,7 @@ interface ProviderVaultCardProps {
 
 function ProviderVaultCard({
   providerMeta,
+  displayNameOverride,
   modelCount,
   storedList,
   highlighted,
@@ -2003,21 +2298,24 @@ function ProviderVaultCard({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="text-xs font-semibold text-foreground">{providerMeta.name}</h3>
-              <Badge variant="neutral" className="font-mono text-[10px]">
+              <h3 className="text-xs font-semibold text-foreground">
+                {displayNameOverride ?? providerMeta.name}
+              </h3>
+              <Badge dir="ltr" variant="neutral" className="font-mono text-[10px]">
                 {modelCount} {modelCount === 1 ? 'model' : 'models'}
               </Badge>
               <Badge
+                dir="ltr"
                 variant={providerMeta.privacyPolicy === 'zdr' ? 'verified' : 'outline'}
                 className="text-[10px]"
               >
                 {providerMeta.privacyPolicy === 'zdr' ? 'ZDR' : 'Trains'}
               </Badge>
-              <Badge variant="outline" className="font-mono text-[9.5px]">
+              <Badge dir="ltr" variant="outline" className="font-mono text-[9.5px]">
                 {providerMeta.resetSchedule}
               </Badge>
             </div>
-            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+            <p dir="ltr" className="mt-1 text-[11px] leading-snug text-muted-foreground">
               {providerMeta.freeLimits}
             </p>
           </div>

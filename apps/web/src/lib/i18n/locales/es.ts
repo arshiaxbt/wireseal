@@ -147,6 +147,21 @@ export const es: Messages = {
     comboNoCombos:
       'Aún no tienes combos personalizados. Crea uno para encadenar modelos de respaldo automáticamente.',
     comboNonAsciiHint: 'El slug debe usar solo letras ASCII minúsculas, dígitos o guiones (a-z, 0-9, -).',
+    starterCombosTitle: 'Combos Iniciales en 1 Clic',
+    starterCombosSub:
+      'Instala escaleras de failover multiproveedor verificadas con un solo clic.',
+    addCombo: 'Añadir Combo',
+    savedCheck: 'Guardado ✓',
+    edit: 'Editar',
+    quickAddTitle: 'Añadir Cualquier Clave (Autodetección)',
+    quickAddPlaceholder:
+      'Pega cualquier clave (AIza..., gsk_..., nvapi-..., rqsty-..., accountId:token)...',
+    quickAddDetected: 'Detectado',
+    quickAddSelectProvider: 'Elegir proveedor',
+    quickAddSave: 'Guardar Clave',
+    openrouterTip: 'Un saldo histórico de $10 desbloquea 1,000 RPD en :free sin gastarlo.',
+    regionalOptInTitle: 'Proveedor Regional Opcional',
+    refreshBalances: 'Actualizar saldo en vivo',
   },
   status: {
     title: 'Estado en Vivo de Modelos',
@@ -310,7 +325,7 @@ export const es: Messages = {
     enforceZdrLabel: 'Forzar Solo ZDR (solo rutas sin entrenamiento)',
     oneClickPollinations: 'Conectar Pollinations BYOP en 1 Clic',
     oneClickOpenRouter: 'Conectar OpenRouter Gratis PKCE en 1 Clic',
-    addByokInKeys: 'O añade clave BYOK gratis (Google AI Studio · Groq · NVIDIA NIM) en /keys',
+    addByokInKeys: 'O añade claves BYOK gratis (Google · Groq · Cloudflare · Requesty · NIM) en /keys',
     liveHandshakeTitle: 'Handshake Ed25519 en Vivo',
     liveHandshakeDesc: 'Envía una llamada real max_tokens:8 BYOK con recibo firmado',
     signInToPingDesc: 'Inicia sesión con un proveedor gratis en el Paso 2 para probar en vivo',

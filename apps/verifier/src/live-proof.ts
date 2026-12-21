@@ -4,6 +4,7 @@ import {
   resolveModelOrAlias,
   sha256Hex,
   signReceipt,
+  UPSTREAM_PROVIDER_IDS,
   type ReceiptStore,
 } from '@wireseal/shared';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
@@ -49,13 +50,9 @@ export async function executeLiveProof(
   const { model } = resolved;
 
   const providerKeys = parsed.providerApiKey
-    ? {
-        openrouter: parsed.providerApiKey,
-        'nvidia-nim': parsed.providerApiKey,
-        'opencode-zen': parsed.providerApiKey,
-        'google-ai-studio': parsed.providerApiKey,
-        groq: parsed.providerApiKey,
-      }
+    ? parsed.upstreamOverride
+      ? { [parsed.upstreamOverride]: parsed.providerApiKey }
+      : Object.fromEntries(UPSTREAM_PROVIDER_IDS.map((provider) => [provider, parsed.providerApiKey]))
     : undefined;
 
   const route = selectProbeRoute(model, {
@@ -151,7 +148,12 @@ export async function executeLiveProof(
       upstreamProvider: route.provider,
       upstreamRequestId: response.upstreamRequestId,
       proofTier: 'T1-Audited',
-      quotaSource: route.provider === 'openrouter' ? 'oauth-openrouter' : 'byok',
+      quotaSource:
+        route.provider === 'openrouter'
+          ? 'oauth-openrouter'
+          : route.provider === 'pollinations-byop'
+            ? 'oauth-pollinations'
+            : 'byok',
       stream: false,
       requestSha256,
       responseSha256,

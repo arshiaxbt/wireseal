@@ -2,22 +2,28 @@ import {
   ALL_MODELS,
   ELITE_MODELS,
   getModelById,
+  POLLINATIONS_BYOP_MODELS,
+  PROVIDER_METADATA,
   SEMANTIC_ALIASES,
+  UPSTREAM_PROVIDER_IDS,
   type ModelAccessMode,
   type ModelCategory,
   type ModelStatusSnapshot,
+  type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
 import { getEdgeCache, safeWaitUntil, type AppEnv } from '../env.js';
 import {
-  fetchLiveOpenRouterFreeIds,
-  type LiveOpenRouterSyncResult,
-} from '../lib/openrouter-sync.js';
+  fetchLiveMultiProviderCatalogSync,
+  isModelLiveAvailable,
+  isRouteLiveAvailable,
+} from '../lib/catalog-sync.js';
 import { loadModelStatusMap } from '../lib/router.js';
 
 const MODELS_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=60';
 const CATALOG_CREATED_EPOCH = 1766275200; // 2026-12-21T00:00:00Z
+const VALID_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
 function buildVerificationBlock(model: WiresealModel, snapshot: ModelStatusSnapshot | undefined) {
   if (!snapshot) {
@@ -63,22 +69,6 @@ function buildPrivacyBlock(model: WiresealModel) {
   };
 }
 
-function isModelLiveAvailable(
-  model: WiresealModel,
-  liveSync: LiveOpenRouterSyncResult,
-): boolean {
-  if (liveSync.source === 'fallback-catalog') {
-    // Graceful fallback: never falsely mark curated catalog models unavailable if OpenRouter API is unreachable
-    return true;
-  }
-  const openRouterRoutes = model.routes.filter((r) => r.provider === 'openrouter');
-  if (openRouterRoutes.length === 0) {
-    // Free BYOK models (NVIDIA NIM, Google AI Studio, OpenCode Zen) are not gated on OpenRouter :free list
-    return true;
-  }
-  return openRouterRoutes.some((r) => liveSync.ids.has(r.upstreamModelId));
-}
-
 async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const edgeCache = getEdgeCache();
   const cacheKey = new Request(c.req.url, { method: 'GET' });
@@ -92,6 +82,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
 
   const runtime = c.get('runtime');
   const includeByok = c.req.query('include_byok')?.toLowerCase() === 'true';
+  const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const zdrOnly =
     c.req.query('zdr_only')?.toLowerCase() === 'true' ||
     c.req.query('no_training')?.toLowerCase() === 'true';
@@ -99,10 +90,15 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const accessMode = c.req.query('access_mode')?.trim().toLowerCase() as
     | ModelAccessMode
     | undefined;
+  const rawProvider = c.req.query('provider')?.trim().toLowerCase();
+  const providerFilter =
+    rawProvider && VALID_PROVIDER_SET.has(rawProvider)
+      ? (rawProvider as UpstreamProviderId)
+      : undefined;
 
-  const [statusMap, liveSync] = await Promise.all([
+  const [statusMap, catalogSync] = await Promise.all([
     loadModelStatusMap(c.env),
-    fetchLiveOpenRouterFreeIds({
+    fetchLiveMultiProviderCatalogSync({
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
@@ -113,20 +109,24 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const sourceModels =
     accessMode === 'free-byok'
       ? ALL_MODELS.filter((m) => m.accessMode === 'free-byok')
-      : accessMode === 'openrouter-free'
-        ? ELITE_MODELS
-        : includeByok
-          ? ALL_MODELS
-          : ELITE_MODELS;
+      : accessMode === 'pollinations-byop'
+        ? POLLINATIONS_BYOP_MODELS
+        : accessMode === 'openrouter-free'
+          ? ELITE_MODELS
+          : includeByok || flagshipOnly || providerFilter
+            ? ALL_MODELS
+            : ELITE_MODELS;
 
   const modelEntries = sourceModels
     .filter((model) => {
       if (zdrOnly && model.privacyPolicy !== 'zdr') return false;
       if (category && model.category !== category) return false;
+      if (flagshipOnly && !model.isFlagship) return false;
+      if (providerFilter && !model.routes.some((r) => r.provider === providerFilter)) return false;
       return true;
     })
     .map((model) => {
-      const liveAvailable = isModelLiveAvailable(model, liveSync);
+      const liveAvailable = isModelLiveAvailable(model, catalogSync);
       return {
         id: model.id,
         object: 'model' as const,
@@ -143,6 +143,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         input_modalities: model.inputModalities,
         license: model.license,
         is_elite: model.isElite,
+        is_flagship: Boolean(model.isFlagship),
         is_alias: false,
         liveAvailable,
         live_available: liveAvailable,
@@ -159,6 +160,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           privacy_policy: r.privacyPolicy,
           compliance_gate: r.complianceGate ?? null,
           priority: r.priority,
+          live_available: isRouteLiveAvailable(r, catalogSync),
         })),
         x_verification: buildVerificationBlock(model, statusMap.get(model.id)),
         x_privacy: buildPrivacyBlock(model),
@@ -171,8 +173,10 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (zdrOnly && target.privacyPolicy !== 'zdr') return null;
     if (category && target.category !== category) return null;
     if (accessMode && target.accessMode !== accessMode) return null;
+    if (flagshipOnly && !target.isFlagship) return null;
+    if (providerFilter && !target.routes.some((r) => r.provider === providerFilter)) return null;
 
-    const liveAvailable = isModelLiveAvailable(target, liveSync);
+    const liveAvailable = isModelLiveAvailable(target, catalogSync);
     return {
       id: alias.id,
       object: 'model' as const,
@@ -189,6 +193,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       input_modalities: target.inputModalities,
       license: target.license,
       is_elite: true,
+      is_flagship: Boolean(target.isFlagship),
       is_alias: true,
       liveAvailable,
       live_available: liveAvailable,
@@ -209,10 +214,12 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     JSON.stringify({
       object: 'list',
       openrouter_sync: {
-        source: liveSync.source,
-        synced_at: liveSync.syncedAt,
-        live_free_count: liveSync.ids.size,
+        source: catalogSync.openrouter.source,
+        synced_at: catalogSync.openrouter.syncedAt,
+        live_free_count: catalogSync.openrouter.ids.size,
       },
+      catalog_sync: catalogSync.summary,
+      providers: PROVIDER_METADATA,
       data: [...modelEntries, ...aliasEntries],
     }),
     {

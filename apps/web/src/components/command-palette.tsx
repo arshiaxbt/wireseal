@@ -14,7 +14,13 @@ import {
   Terminal,
 } from 'lucide-react';
 import { useWireseal } from './app-providers';
-import { cn, getPublicApiBaseUrl } from '@/lib/utils';
+import {
+  cn,
+  formatModelMaker,
+  formatProviderName,
+  formatProviderShort,
+  getPublicApiBaseUrl,
+} from '@/lib/utils';
 
 interface PaletteAction {
   readonly id: string;
@@ -57,36 +63,38 @@ export function CommandPalette() {
       {
         id: 'nav-models',
         group: 'Navigate',
-        label: 'Models Compare (Top 12 Curated)',
+        label: `Models Compare (${directory.models.length} Verified Free Models)`,
         hint: '/',
-        keywords: 'home directory models compare beam split free',
+        keywords: 'home directory models compare beam split free 45 frontier flagship',
         icon: ArrowRight,
         run: () => router.push('/'),
       },
       {
         id: 'nav-keys',
         group: 'Navigate',
-        label: 'API Keys, OpenRouter PKCE & Free BYOK Vault',
+        label: 'API Keys, 1-Click OAuth & 9 Zero-Card Providers',
         hint: '/keys',
-        keywords: 'api keys wsl_live auth github magic link byok openrouter nim zen',
+        keywords:
+          'api keys wsl_live auth github magic link byok openrouter pollinations nim google groq kilo cohere z-ai sambanova',
         icon: KeyRound,
         run: () => router.push('/keys'),
       },
       {
         id: 'nav-verify',
         group: 'Navigate',
-        label: 'Live Authenticity Proof & C2SP Merkle Ledger',
+        label: 'Authenticity Center, Receipt Lookup & C2SP Merkle Log',
         hint: '/verify',
-        keywords: 'verify merkle audit jwks trust score ed25519 cli',
+        keywords: 'verify merkle audit jwks trust score ed25519 receipt lookup cli',
         icon: ShieldCheck,
         run: () => router.push('/verify'),
       },
       {
         id: 'nav-connect',
         group: 'Navigate',
-        label: 'Connect Guide (Python, JS, Cursor, Claude Code, cURL)',
+        label: 'Connect Guide (Python, JS, Cursor, Claude Code, Cline, Kilo, OpenWebUI, n8n)',
         hint: '/connect',
-        keywords: 'connect setup python javascript cursor claude code anthropic curl',
+        keywords:
+          'connect setup python javascript cursor claude code cline kilo openwebui n8n anthropic curl test key',
         icon: Code2,
         run: () => router.push('/connect'),
       },
@@ -124,12 +132,18 @@ export function CommandPalette() {
     ];
 
     for (const entry of directory.models) {
+      const maker = formatModelMaker(entry.model);
+      const providersText = entry.model.routes
+        .map((r) => `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`)
+        .join(' ');
+      const flagshipWord = entry.model.isFlagship ? 'flagship' : '';
+
       list.push({
         id: `key-${entry.model.id}`,
         group: 'Get Key',
         label: `Get Key — ${entry.model.name}`,
-        hint: entry.model.bestFor,
-        keywords: `${entry.model.id} ${entry.model.name} ${entry.model.bestFor} ${entry.model.category} key`,
+        hint: `${entry.model.bestFor} · ${formatProviderShort(entry.activeProvider)}`,
+        keywords: `${entry.model.id} ${entry.model.name} ${maker} ${entry.model.bestFor} ${entry.model.category} ${entry.model.accessMode} ${providersText} ${flagshipWord} key`,
         icon: KeyRound,
         run: () => {
           setActiveModelId(entry.model.id);
@@ -139,12 +153,17 @@ export function CommandPalette() {
     }
 
     for (const entry of directory.models) {
+      const maker = formatModelMaker(entry.model);
+      const providersText = entry.model.routes
+        .map((r) => `${r.provider} ${formatProviderShort(r.provider)}`)
+        .join(' ');
+
       list.push({
         id: `proof-${entry.model.id}`,
         group: 'Inspect Proof',
         label: `Inspect Proof — ${entry.model.name}`,
         hint: `${entry.snapshot.trustScore.total}/100`,
-        keywords: `${entry.model.id} ${entry.model.name} ${entry.activeProvider} proof receipt ed25519`,
+        keywords: `${entry.model.id} ${entry.model.name} ${maker} ${providersText} proof receipt ed25519`,
         icon: ShieldCheck,
         run: () => openProofForModel(entry.model.id),
       });
@@ -194,7 +213,7 @@ export function CommandPalette() {
     }
   }
 
-  // Zero open/close animation by design (0ms instant keyboard response)
+  // Zero open/close animation by design (0ms instant keyboard response across all 45 models)
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[14vh] backdrop-blur-xs"
@@ -215,7 +234,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Jump to route, get key for a model, or inspect Ed25519 proof..."
+            placeholder={`Search ${directory.models.length} verified free models, providers, or routes...`}
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -259,7 +278,7 @@ export function CommandPalette() {
         </div>
 
         <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
-          <span>↑↓ Navigate · ↵ Select</span>
+          <span>↑↓ Navigate · ↵ Select · {filtered.length} matches</span>
           <span className="font-mono">Wireseal Command</span>
         </div>
       </div>

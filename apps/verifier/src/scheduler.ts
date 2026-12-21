@@ -52,7 +52,7 @@ function parseBatchSize(raw: string | undefined): number {
 }
 
 /**
- * Builds the deterministic staggered probe queue across the 8 curated 1-Click OpenRouter `:free` models.
+ * Builds the deterministic staggered probe queue across the 9 curated 1-Click OpenRouter `:free` models.
  * Enforces Zero-Operator-AI-Spend: never reads operator env API keys — requires either a mock invoker
  * (`requireConfigured === false`) or explicit caller-provided `providerKeys`.
  */

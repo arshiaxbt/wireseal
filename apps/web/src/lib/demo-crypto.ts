@@ -155,7 +155,7 @@ export async function createSignedReceipt(
   const rootBytes = await computeMerkleRoot([leafHash]);
   const fullReceipt: WiresealReceipt = {
     ...signed,
-    merkleIndex: params.merkleIndex ?? 84912,
+    merkleIndex: params.merkleIndex ?? 84960,
     merkleRoot: bytesToBase64(rootBytes),
   };
 
@@ -177,7 +177,7 @@ export async function buildSignedDemoCheckpoint(
   return signCheckpoint(
     {
       origin: 'wireseal.dev/transparency/v1',
-      treeSize: Math.max(84912, receipts.length),
+      treeSize: Math.max(84960, receipts.length),
       rootHash: root,
     },
     ctx.privateKey,

@@ -1,6 +1,11 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { UpstreamProviderId, WiresealModel } from '@wireseal/shared';
+import {
+  getProviderMetadata,
+  PROVIDER_METADATA,
+  type UpstreamProviderId,
+  type WiresealModel,
+} from '@wireseal/shared';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -8,22 +13,35 @@ export function cn(...inputs: ClassValue[]): string {
 
 export function formatContextLength(tokens: number): string {
   if (tokens >= 1_000_000) {
-    const roundedMillions = Math.round((tokens / 1_000_000) * 10) / 10;
-    if (Math.abs(tokens - 1_048_576) <= 65_536 || Math.abs(tokens - 1_000_000) <= 65_536) {
-      return '1M';
+    if (Math.abs(tokens - 4_194_304) <= 262_144 || Math.abs(tokens - 4_000_000) <= 262_144) {
+      return '4M';
     }
     if (Math.abs(tokens - 2_097_152) <= 131_072 || Math.abs(tokens - 2_000_000) <= 131_072) {
       return '2M';
     }
-    return Number.isInteger(roundedMillions) ? `${roundedMillions}M` : `${roundedMillions.toFixed(1)}M`;
+    if (Math.abs(tokens - 1_048_576) <= 65_536 || Math.abs(tokens - 1_000_000) <= 65_536) {
+      return '1M';
+    }
+    const roundedMillions = Math.round((tokens / 1_000_000) * 10) / 10;
+    return Number.isInteger(roundedMillions)
+      ? `${roundedMillions}M`
+      : `${roundedMillions.toFixed(1)}M`;
   }
   if (tokens >= 1_000) {
+    if (Math.abs(tokens - 524_288) <= 8_192) return '512K';
+    if (Math.abs(tokens - 500_000) <= 8_192) return '500K';
+    if (Math.abs(tokens - 400_000) <= 8_192) return '400K';
     if (Math.abs(tokens - 262_144) <= 8_192 || Math.abs(tokens - 256_000) <= 8_192) {
       return '256K';
     }
-    if (Math.abs(tokens - 200_000) <= 4_096) {
-      return '200K';
+    if (Math.abs(tokens - 200_000) <= 4_096) return '200K';
+    if (Math.abs(tokens - 131_072) <= 4_096 || Math.abs(tokens - 128_000) <= 4_096) {
+      return '128K';
     }
+    if (Math.abs(tokens - 65_536) <= 2_048) return '64K';
+    if (Math.abs(tokens - 32_768) <= 1_024) return '32K';
+    if (Math.abs(tokens - 16_384) <= 512) return '16K';
+    if (Math.abs(tokens - 8_192) <= 256) return '8K';
     return `${Math.round(tokens / 1_024)}K`;
   }
   return String(tokens);
@@ -48,33 +66,14 @@ export function truncateMiddle(value: string, head = 10, tail = 6): string {
   return `${value.slice(0, head)}...${value.slice(-tail)}`;
 }
 
-const PROVIDER_LABELS: Record<UpstreamProviderId | string, string> = {
-  openrouter: 'OpenRouter Free',
-  'nvidia-nim': 'NVIDIA NIM',
-  'opencode-zen': 'OpenCode Zen',
-  'google-ai-studio': 'Google AI Studio',
-  groq: 'Groq Free',
-};
-
 export function formatProviderName(provider: string): string {
-  return PROVIDER_LABELS[provider] ?? provider;
+  const meta = getProviderMetadata(provider);
+  return meta ? meta.name : provider;
 }
 
 export function formatProviderShort(provider: string): string {
-  switch (provider) {
-    case 'openrouter':
-      return 'OpenRouter';
-    case 'nvidia-nim':
-      return 'NVIDIA NIM';
-    case 'opencode-zen':
-      return 'OpenCode Zen';
-    case 'google-ai-studio':
-      return 'Google AI';
-    case 'groq':
-      return 'Groq';
-    default:
-      return provider;
-  }
+  const meta = getProviderMetadata(provider);
+  return meta ? meta.shortName : provider;
 }
 
 export function formatModelMaker(model: WiresealModel): string {
@@ -90,12 +89,37 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'Recursive';
     case 'google':
       return 'Google';
+    case 'openai':
+      return 'OpenAI';
+    case 'x-ai':
+      return 'xAI';
+    case 'mistralai':
+      return 'Mistral AI';
+    case 'meta':
+      return 'Meta';
+    case 'deepseek':
+      return 'DeepSeek';
+    case 'minimax':
+    case 'minimaxai':
+      return 'MiniMax';
+    case 'tencent':
+      return 'Tencent';
     case 'moonshotai':
       return 'Moonshot AI';
-    case 'opencode':
-      return 'DeepSeek · Zen';
+    case 'stepfun-ai':
+      return 'StepFun';
+    case 'thinkingmachines':
+      return 'Thinking Machines';
     case 'qwen':
       return 'Qwen';
+    case 'poolside':
+      return 'Poolside';
+    case 'subquadratic':
+      return 'SubQuadratic';
+    case 'upstage':
+      return 'Upstage';
+    case 'cohere':
+      return 'Cohere';
     default:
       return prefix ? prefix.charAt(0).toUpperCase() + prefix.slice(1) : 'Open Weights';
   }
@@ -121,6 +145,112 @@ export function formatModalitiesCompact(model: WiresealModel): string {
   if (mods.includes('video')) return 'Vision+';
   if (mods.includes('image')) return 'Vision';
   return model.supportsTools ? 'Text+' : 'Text';
+}
+
+/**
+ * Compact access-tier badge label shown in model rows and inspector headers.
+ */
+export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
+  const routeCount = model.routes.length;
+  const primaryProvider = model.routes[0]?.provider;
+
+  if (routeCount >= 3) {
+    return `${routeCount} Free Routes · Auto-Failover`;
+  }
+  if (model.accessMode === 'pollinations-byop') {
+    return '1-Click Pollinations';
+  }
+  if (model.accessMode === 'openrouter-free') {
+    return routeCount > 1 ? `OpenRouter Free · ${routeCount} Routes` : 'OpenRouter Free';
+  }
+  if (primaryProvider === 'pollinations-byop') {
+    return routeCount > 1
+      ? `1-Click Pollinations · ${routeCount} Routes`
+      : '1-Click Pollinations';
+  }
+  if (primaryProvider) {
+    const short = PROVIDER_METADATA[primaryProvider]?.shortName ?? primaryProvider;
+    return routeCount > 1 ? `${short} · ${routeCount} Routes` : `Free ${short} Key`;
+  }
+  return 'Free BYOK';
+}
+
+/**
+ * Concise micro-tag for rows in the 45-model list (`PKCE`, `BYOP`, `BYOK`).
+ */
+export function formatModelRowTag(model: WiresealModel): {
+  readonly label: string;
+  readonly isOAuth: boolean;
+} {
+  if (model.accessMode === 'openrouter-free') {
+    return { label: 'OAuth', isOAuth: true };
+  }
+  if (model.accessMode === 'pollinations-byop') {
+    return { label: 'Pollinations', isOAuth: true };
+  }
+  if (model.routes.some((r) => r.provider === 'pollinations-byop' || r.provider === 'openrouter')) {
+    return { label: 'OAuth · BYOK', isOAuth: true };
+  }
+  const primary = model.routes[0]?.provider;
+  return {
+    label: primary ? formatProviderShort(primary) : 'BYOK',
+    isOAuth: false,
+  };
+}
+
+/**
+ * Human-friendly unlock requirement shown in GetKeyModal & ConnectGuide.
+ */
+export function formatModelUnlockHint(model: WiresealModel): {
+  readonly headline: string;
+  readonly detail: string;
+  readonly isOAuth: boolean;
+  readonly primaryProvider: UpstreamProviderId;
+} {
+  const primaryProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
+  const primaryMeta = PROVIDER_METADATA[primaryProvider];
+
+  if (model.accessMode === 'openrouter-free') {
+    return {
+      headline: 'Requires 1-Click OpenRouter Free',
+      detail:
+        model.routes.length > 1
+          ? `Connect in 1 click at /keys (zero card) — auto-failover across ${model.routes.length} free routes.`
+          : 'Connect in 1 click at /keys (zero card, 20 RPM / 50–1,000 RPD on your personal quota).',
+      isOAuth: true,
+      primaryProvider,
+    };
+  }
+
+  if (model.accessMode === 'pollinations-byop' || primaryProvider === 'pollinations-byop') {
+    return {
+      headline: 'Requires 1-Click Pollinations Free',
+      detail:
+        model.routes.length > 1
+          ? `Connect 1-Click Pollinations BYOP (zero card) or add a free ${formatProviderName(model.routes[1]!.provider)} key in /keys.`
+          : 'Connect 1-Click Pollinations BYOP at /keys (zero card, uses your starter/Quest Pollen).',
+      isOAuth: true,
+      primaryProvider,
+    };
+  }
+
+  return {
+    headline: `Requires Free ${primaryMeta?.name ?? formatProviderName(primaryProvider)} Key`,
+    detail:
+      model.routes.length > 1
+        ? `Zero-card free key at /keys (${model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}) or pass X-Provider-Key.`
+        : `Add your free ${primaryMeta?.name ?? formatProviderName(primaryProvider)} key once in /keys (AES-256-GCM) or pass X-Provider-Key.`,
+    isOAuth: false,
+    primaryProvider,
+  };
+}
+
+export function isModelOAuthAccessible(model: WiresealModel): boolean {
+  return (
+    model.accessMode === 'openrouter-free' ||
+    model.accessMode === 'pollinations-byop' ||
+    model.routes.some((r) => r.provider === 'openrouter' || r.provider === 'pollinations-byop')
+  );
 }
 
 export function getPublicApiBaseUrl(): string {

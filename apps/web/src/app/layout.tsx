@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
+import { getPublicAppUrl } from '@/lib/utils';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { GetKeyModal } from '@/components/get-key-modal';
@@ -22,13 +23,30 @@ const geistMono = Geist_Mono({
 
 export const dynamic = 'force-dynamic';
 
+const appUrl = getPublicAppUrl();
+
 export const metadata: Metadata = {
+  metadataBase: new URL(appUrl),
   title: {
-    default: 'Wireseal — Curated Free AI Models · Cryptographically Verified',
+    default: 'Wireseal — 45 Verified Free Frontier AI Models · Zero Silent Swaps',
     template: '%s · Wireseal',
   },
   description:
-    'Dual-protocol (OpenAI & Anthropic) Zero-KYC free AI API gateway with continuous T1 Audited verification, Ed25519 receipts, and zero silent swaps.',
+    'Access 45 live-verified free frontier AI models across 9 zero-card providers via one OpenAI & Anthropic gateway — backed by Ed25519 receipts, C2SP Merkle logs, and zero silent swaps.',
+  openGraph: {
+    type: 'website',
+    url: appUrl,
+    siteName: 'Wireseal',
+    title: 'Wireseal — 45 Verified Free Frontier AI Models · Zero Silent Swaps',
+    description:
+      'Dual-protocol (OpenAI & Anthropic) Zero-KYC free AI API gateway across 9 zero-card providers with continuous Ed25519 cryptographic receipts.',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Wireseal — 45 Verified Free Frontier AI Models',
+    description:
+      'Compare and route 45 live-verified free frontier models across 9 zero-card providers with Ed25519 receipts and zero silent swaps.',
+  },
 };
 
 const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('wireseal-theme');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;}else{document.documentElement.dataset.theme='dark';}}catch(e){document.documentElement.dataset.theme='dark';}})();`;

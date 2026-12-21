@@ -2,12 +2,19 @@ import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   decryptSecret,
   sha256Hex,
+  UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
   type QuotaSource,
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import type { Context } from 'hono';
-import { isDevOrTestEnvironment, safeWaitUntil, type AppEnv, type GatewayBindings } from '../env.js';
+import {
+  isDevOrTestEnvironment,
+  safeWaitUntil,
+  type AppEnv,
+  type GatewayBindings,
+  type ProviderCredentialResolver,
+} from '../env.js';
 
 export interface AuthenticatedPrincipal {
   readonly userId: string;
@@ -19,7 +26,7 @@ export interface AuthenticatedPrincipal {
   readonly rateLimitRpd?: number;
   readonly rateLimitTpd?: number;
   readonly statelessProviderKey?: string;
-  readonly statelessProviderAuth?: 'byok' | 'oauth-openrouter';
+  readonly statelessProviderAuth?: 'byok' | 'oauth-openrouter' | 'oauth-pollinations';
   readonly preferredProvider?: UpstreamProviderId;
 }
 
@@ -176,13 +183,7 @@ async function verifyTurnstileToken(options: {
   }
 }
 
-const VALID_PROVIDERS = new Set<string>([
-  'openrouter',
-  'nvidia-nim',
-  'opencode-zen',
-  'google-ai-studio',
-  'groq',
-]);
+const VALID_PROVIDERS = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
 function parsePreferredProvider(headers: Headers): UpstreamProviderId | undefined {
   const raw = headers.get('x-wireseal-provider')?.trim().toLowerCase();
@@ -195,11 +196,14 @@ function parsePreferredProvider(headers: Headers): UpstreamProviderId | undefine
 function parseStatelessProviderAuth(
   headers: Headers,
   providerKey: string | undefined,
-): 'byok' | 'oauth-openrouter' | undefined {
+): 'byok' | 'oauth-openrouter' | 'oauth-pollinations' | undefined {
   if (!providerKey) return undefined;
   const explicit = headers.get('x-wireseal-provider-auth')?.trim().toLowerCase();
   if (explicit === 'oauth-openrouter') {
     return 'oauth-openrouter';
+  }
+  if (explicit === 'oauth-pollinations') {
+    return 'oauth-pollinations';
   }
   return 'byok';
 }
@@ -341,8 +345,10 @@ export async function resolveUserProviderCredential(options: {
   readonly env: GatewayBindings;
   /** Primary route provider used to bind stateless X-Provider-Key when X-Wireseal-Provider is omitted. */
   readonly defaultStatelessProvider?: UpstreamProviderId;
+  /** Optional runtime vault/test resolver checked for multi-provider user credentials. */
+  readonly runtimeResolver?: ProviderCredentialResolver;
 }): Promise<ResolvedProviderCredential | null> {
-  const { principal, provider, env, defaultStatelessProvider } = options;
+  const { principal, provider, env, defaultStatelessProvider, runtimeResolver } = options;
 
   if (principal.statelessProviderKey) {
     const allowedStatelessProvider = principal.preferredProvider ?? defaultStatelessProvider;
@@ -350,11 +356,21 @@ export async function resolveUserProviderCredential(options: {
       const quotaSource: QuotaSource =
         principal.statelessProviderAuth === 'oauth-openrouter' && provider === 'openrouter'
           ? 'oauth-openrouter'
-          : 'byok';
+          : principal.statelessProviderAuth === 'oauth-pollinations' &&
+              provider === 'pollinations-byop'
+            ? 'oauth-pollinations'
+            : 'byok';
       return {
         apiKey: principal.statelessProviderKey,
         quotaSource,
       };
+    }
+  }
+
+  if (runtimeResolver && !principal.isPlayground) {
+    const resolved = await runtimeResolver({ userId: principal.userId, provider });
+    if (resolved) {
+      return resolved;
     }
   }
 
@@ -393,7 +409,11 @@ export async function resolveUserProviderCredential(options: {
   );
 
   const quotaSource: QuotaSource =
-    row.credentialType === 'oauth-openrouter' ? 'oauth-openrouter' : 'byok';
+    row.credentialType === 'oauth-openrouter'
+      ? 'oauth-openrouter'
+      : row.credentialType === 'oauth-pollinations'
+        ? 'oauth-pollinations'
+        : 'byok';
 
   return {
     apiKey: decrypted,

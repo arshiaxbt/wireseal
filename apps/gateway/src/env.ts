@@ -3,7 +3,12 @@ import {
   type D1DatabaseLike,
   type R2BucketLike,
 } from '@wireseal/db';
-import { InMemoryReceiptStore, type ReceiptStore } from '@wireseal/shared';
+import {
+  InMemoryReceiptStore,
+  type QuotaSource,
+  type ReceiptStore,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
 import type { Context } from 'hono';
 
 export interface KVNamespaceLike {
@@ -61,10 +66,17 @@ export interface GatewayBindings {
   DATABASE_URL?: string;
   OPENROUTER_BASE_URL?: string;
   OPENROUTER_MODELS_URL?: string;
+  POLLINATIONS_BASE_URL?: string;
+  POLLINATIONS_MODELS_URL?: string;
   NVIDIA_NIM_BASE_URL?: string;
-  OPENCODE_ZEN_BASE_URL?: string;
+  NVIDIA_NIM_MODELS_URL?: string;
   GOOGLE_GEMINI_BASE_URL?: string;
   GROQ_BASE_URL?: string;
+  KILO_GATEWAY_BASE_URL?: string;
+  KILO_GATEWAY_MODELS_URL?: string;
+  COHERE_BASE_URL?: string;
+  Z_AI_BASE_URL?: string;
+  SAMBANOVA_BASE_URL?: string;
   GLOBAL_DAILY_REQUEST_BUDGET?: string;
   GLOBAL_DAILY_TOKEN_BUDGET?: string;
   USER_DEFAULT_RPM?: string;
@@ -78,9 +90,15 @@ export interface GatewayBindings {
   USAGE_AE?: AnalyticsEngineDatasetLike;
 }
 
+export type ProviderCredentialResolver = (options: {
+  readonly userId: string;
+  readonly provider: UpstreamProviderId;
+}) => Promise<{ readonly apiKey: string; readonly quotaSource: QuotaSource } | null>;
+
 export interface GatewayRuntimeDeps {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
+  readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly now: () => number;
 }
 

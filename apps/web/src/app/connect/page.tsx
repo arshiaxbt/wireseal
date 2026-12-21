@@ -3,9 +3,9 @@ import type { Metadata } from 'next';
 import { ConnectGuide } from '@/components/connect-guide';
 
 export const metadata: Metadata = {
-  title: 'Connect Guide',
+  title: 'Connect Hub',
   description:
-    'Drop-in Wireseal setup guides for Python, JavaScript, Cursor, Claude Code (Anthropic Messages API), and cURL.',
+    'Drop-in Wireseal setup guides for Python, JavaScript, Cursor, Claude Code, Cline, Kilo Code, OpenWebUI, n8n, and cURL across 45 verified free models, plus direct own-key gateway testing.',
 };
 
 export default function ConnectPage() {

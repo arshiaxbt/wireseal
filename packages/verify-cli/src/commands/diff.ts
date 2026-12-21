@@ -25,13 +25,24 @@ import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const SUPPORTED_DIFF_PROVIDERS = [
   'openrouter',
+  'pollinations-byop',
   'nvidia-nim',
-  'opencode-zen',
+  'google-ai-studio',
   'google',
   'groq',
+  'kilo-gateway',
+  'cohere',
+  'z-ai',
+  'sambanova',
   'openai',
   'deepseek',
 ] as const;
+
+const LOGPROB_SUPPORTED_DIFF_PROVIDERS = new Set<DiffProvider>([
+  'openrouter',
+  'openai',
+  'deepseek',
+]);
 
 export type DiffProvider = (typeof SUPPORTED_DIFF_PROVIDERS)[number];
 
@@ -112,11 +123,14 @@ function resolveOfficialModelId(provider: DiffProvider, model: string): string {
       return matchedRoute.upstreamModelId;
     }
   }
-  if (provider === 'google' && model.startsWith('google/')) {
+  if ((provider === 'google' || provider === 'google-ai-studio') && model.startsWith('google/')) {
     return model.slice('google/'.length);
   }
-  if (provider === 'opencode-zen' && model.startsWith('opencode/')) {
-    return model.slice('opencode/'.length);
+  if (provider === 'cohere' && model.startsWith('cohere/')) {
+    return model.slice('cohere/'.length);
+  }
+  if (provider === 'z-ai' && model.startsWith('z-ai/')) {
+    return model.slice('z-ai/'.length);
   }
   return model;
 }
@@ -127,15 +141,24 @@ function getOfficialEndpoint(provider: DiffProvider, model: string): string {
       return 'https://api.groq.com/openai/v1/chat/completions';
     case 'openrouter':
       return 'https://openrouter.ai/api/v1/chat/completions';
+    case 'pollinations-byop':
+      return 'https://gen.pollinations.ai/v1/chat/completions';
     case 'nvidia-nim':
       return 'https://integrate.api.nvidia.com/v1/chat/completions';
-    case 'opencode-zen':
-      return 'https://opencode.ai/zen/v1/chat/completions';
+    case 'kilo-gateway':
+      return 'https://ai-gateway.kilo.ai/api/v1/chat/completions';
+    case 'cohere':
+      return 'https://api.cohere.com/compatibility/v1/chat/completions';
+    case 'z-ai':
+      return 'https://api.z.ai/api/paas/v4/chat/completions';
+    case 'sambanova':
+      return 'https://api.sambanova.ai/v1/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':
       return 'https://api.deepseek.com/chat/completions';
     case 'google':
+    case 'google-ai-studio':
       // SECURITY: Never include `?key=` in URL query parameters! Key goes ONLY in `x-goog-api-key` header.
       return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   }
@@ -209,7 +232,13 @@ async function callOfficialUpstream(
   const officialModel = resolveOfficialModelId(provider, model);
   const url = getOfficialEndpoint(provider, officialModel);
 
-  if (provider === 'google') {
+  if (provider === 'pollinations-byop' && byokKey.startsWith('pk_')) {
+    throw new Error(
+      'Pollinations BYOP requires a secret user key (sk_...) via Authorization: Bearer; publishable pk_ keys are rejected',
+    );
+  }
+
+  if (provider === 'google' || provider === 'google-ai-studio') {
     const bodyObj: Record<string, unknown> = {
       contents: promptCase.messages.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -256,7 +285,7 @@ async function callOfficialUpstream(
     };
   }
 
-  // OpenAI-compatible upstream (openrouter, nvidia-nim, opencode-zen, groq, openai, deepseek)
+  // OpenAI-compatible upstream (all 8 non-Google providers + openai/deepseek)
   const payload: Record<string, unknown> = {
     model: officialModel,
     messages: promptCase.messages,
@@ -268,8 +297,8 @@ async function callOfficialUpstream(
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
   }
-  // Groq & OpenCode Zen omit or reject logprobs=true; only request logprobs on supporting providers
-  if (promptCase.requestLogprobs && provider !== 'groq' && provider !== 'opencode-zen') {
+  // Only request logprobs on providers that support them (avoid 400 on Cohere, Groq, Z.ai, SambaNova, etc.)
+  if (promptCase.requestLogprobs && LOGPROB_SUPPORTED_DIFF_PROVIDERS.has(provider)) {
     payload['logprobs'] = true;
     payload['top_logprobs'] = 5;
   }
@@ -328,7 +357,7 @@ async function callWiresealGateway(
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
   }
-  if (promptCase.requestLogprobs && provider !== 'groq' && provider !== 'opencode-zen') {
+  if (promptCase.requestLogprobs && LOGPROB_SUPPORTED_DIFF_PROVIDERS.has(provider)) {
     payload['logprobs'] = true;
     payload['top_logprobs'] = 5;
   }

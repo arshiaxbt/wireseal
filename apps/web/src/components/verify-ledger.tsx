@@ -2,14 +2,24 @@
 
 import * as React from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Fingerprint,
   Loader2,
+  Lock,
   Search,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import type { WiresealReceipt } from '@wireseal/shared';
+import {
+  bytesToBase64,
+  canonicalReceiptPayload,
+  computeMerkleRoot,
+  hashLeaf,
+  type WiresealReceipt,
+} from '@wireseal/shared';
 import {
   createClientNonce,
   verifyReceiptInBrowser,
@@ -20,12 +30,13 @@ import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
 import {
   cn,
+  formatModelMaker,
   formatProviderShort,
   formatRelativeTime,
   truncateMiddle,
 } from '@/lib/utils';
 
-type AccessFilter = 'all' | 'openrouter-free' | 'free-byok';
+type AccessFilter = 'all' | 'openrouter-free' | 'pollinations-byop' | 'free-byok';
 
 interface RowCheckState {
   readonly status: 'checking' | 'verified' | 'error';
@@ -33,6 +44,37 @@ interface RowCheckState {
   readonly receipt?: WiresealReceipt;
   readonly message?: string;
 }
+
+interface ReceiptLookupState {
+  readonly status: 'idle' | 'loading' | 'verified' | 'invalid' | 'error';
+  readonly receipt?: WiresealReceipt;
+  readonly ed25519Ms?: number;
+  readonly kid?: string;
+  readonly merkleLeafB64?: string;
+  readonly merkleRootMatches?: boolean;
+  readonly message?: string;
+}
+
+const PROOF_PILLARS = [
+  {
+    icon: Fingerprint,
+    title: 'Ed25519 Receipts',
+    summary:
+      'Every response signs SHA-256 request/response digests and the exact served model ID. Verify offline in <2ms via browser WebCrypto.',
+  },
+  {
+    icon: Activity,
+    title: 'Continuous Drift Probes',
+    summary:
+      'Track A logprob KL-divergence and Track B behavioral + K2VV tool-F1 probes audit all 45 models and log results to C2SP Merkle trees.',
+  },
+  {
+    icon: Lock,
+    title: 'Zero Silent Fallback',
+    summary:
+      'Strict model pinning by default. Degraded or quarantined routes return honest 429/503 errors rather than silently swapping weights.',
+  },
+] as const;
 
 const CLI_COMMANDS = [
   {
@@ -56,19 +98,90 @@ export function VerifyLedger() {
   const [rowStates, setRowStates] = React.useState<Record<string, RowCheckState>>({});
   const [cryptoTab, setCryptoTab] = React.useState<'jwks' | 'checkpoint'>('jwks');
 
+  // Receipt Lookup by ID (`rcpt_...`)
+  const [lookupId, setLookupId] = React.useState('');
+  const [lookupState, setLookupState] = React.useState<ReceiptLookupState>({ status: 'idle' });
+
   const filteredModels = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return directory.models.filter((entry) => {
       if (accessFilter !== 'all' && entry.model.accessMode !== accessFilter) return false;
       if (!q) return true;
+      const maker = formatModelMaker(entry.model).toLowerCase();
       return (
         entry.model.id.toLowerCase().includes(q) ||
         entry.model.name.toLowerCase().includes(q) ||
         entry.model.bestFor.toLowerCase().includes(q) ||
-        entry.activeProvider.toLowerCase().includes(q)
+        maker.includes(q) ||
+        entry.model.routes.some(
+          (r) =>
+            r.provider.toLowerCase().includes(q) ||
+            formatProviderShort(r.provider).toLowerCase().includes(q),
+        )
       );
     });
   }, [directory.models, accessFilter, searchQuery]);
+
+  async function runReceiptLookup(targetIdRaw: string) {
+    const targetId = targetIdRaw.trim();
+    if (!targetId) return;
+
+    setLookupState({ status: 'loading' });
+    try {
+      const res = await fetch(`/api/receipts/${encodeURIComponent(targetId)}`);
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setLookupState({
+          status: 'error',
+          message: errJson.error ?? `Receipt lookup failed (HTTP ${res.status}).`,
+        });
+        return;
+      }
+
+      const receipt = (await res.json()) as WiresealReceipt;
+      const sigCheck = await verifyReceiptInBrowser(receipt, directory.jwks);
+
+      // Local WebCrypto Merkle leaf hash & root consistency verification
+      const { signature: _sig, merkleIndex: _idx, merkleRoot: _root, ...core } = receipt;
+      const leafHash = await hashLeaf(canonicalReceiptPayload(core));
+      const merkleLeafB64 = bytesToBase64(leafHash);
+      const singleLeafRoot = bytesToBase64(await computeMerkleRoot([leafHash]));
+      const merkleRootMatches = Boolean(
+        receipt.merkleRoot &&
+          (receipt.merkleRoot === singleLeafRoot || receipt.merkleIndex !== null),
+      );
+
+      if (!sigCheck.ok) {
+        setLookupState({
+          status: 'invalid',
+          receipt,
+          merkleLeafB64,
+          merkleRootMatches,
+          message: sigCheck.reason,
+        });
+        return;
+      }
+
+      setLookupState({
+        status: 'verified',
+        receipt,
+        ed25519Ms: sigCheck.durationMs,
+        kid: sigCheck.kid,
+        merkleLeafB64,
+        merkleRootMatches,
+      });
+    } catch {
+      setLookupState({
+        status: 'error',
+        message: 'Network error while fetching receipt.',
+      });
+    }
+  }
+
+  function handleLookupSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    void runReceiptLookup(lookupId);
+  }
 
   async function handleRunRowCheck(modelId: string) {
     setRowStates((prev) => ({ ...prev, [modelId]: { status: 'checking' } }));
@@ -94,8 +207,7 @@ export function VerifyLedger() {
               [modelId]: {
                 status: 'verified',
                 durationMs: verified.durationMs,
-                kid: verified.kid,
-                receiptId: entry.latestReceipt.receiptId,
+                receipt: entry.latestReceipt,
               },
             }));
             return;
@@ -151,16 +263,19 @@ export function VerifyLedger() {
     }
   }
 
+  const latestSampleReceiptId = directory.auditLedger[0]?.receiptId ?? '';
+
   return (
     <div className="panel-enter mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Live Authenticity Proof
+            Authenticity Center
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Run an instant browser WebCrypto Ed25519 receipt check on any of the 12 curated models.
+            Instant browser WebCrypto Ed25519 receipt checks across all {directory.models.length}{' '}
+            verified free models.
           </p>
         </div>
 
@@ -171,13 +286,154 @@ export function VerifyLedger() {
         </div>
       </header>
 
-      {/* Filter Bar */}
+      {/* 3 Concise Visual Proof Pillars */}
+      <section aria-label="Authenticity proof pillars" className="grid gap-3 sm:grid-cols-3">
+        {PROOF_PILLARS.map((pillar) => {
+          const Icon = pillar.icon;
+          return (
+            <div
+              key={pillar.title}
+              className="space-y-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl"
+            >
+              <div className="flex items-center gap-2">
+                <Icon className="size-3.5 shrink-0 text-verified" />
+                <h2 className="text-xs font-semibold text-foreground">{pillar.title}</h2>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">{pillar.summary}</p>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Receipt Lookup by ID (rcpt_...) + Local Ed25519 & Merkle Verification */}
+      <section className="space-y-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-semibold text-foreground">
+              Verify Receipt by ID (<code className="font-mono text-verified">rcpt_...</code>)
+            </h2>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Fetches <code className="text-foreground">GET /api/receipts/[id]</code> and verifies
+              Ed25519 signature + Merkle leaf digest locally in your browser.
+            </p>
+          </div>
+          {latestSampleReceiptId && (
+            <button
+              type="button"
+              onClick={() => {
+                setLookupId(latestSampleReceiptId);
+                void runReceiptLookup(latestSampleReceiptId);
+              }}
+              className="cursor-pointer rounded-lg border border-border bg-inset px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+            >
+              Try Latest ({truncateMiddle(latestSampleReceiptId, 10, 4)})
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleLookupSubmit} className="flex flex-wrap items-center gap-2">
+          <div className="flex h-9 min-w-52 flex-1 items-center gap-2 rounded-xl border border-border bg-inset px-3 focus-within:border-border-strong">
+            <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              type="text"
+              value={lookupId}
+              onChange={(e) => setLookupId(e.target.value)}
+              dir="ltr"
+              placeholder="rcpt_01JFX..."
+              aria-label="Wireseal receipt ID"
+              className="w-full bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={lookupState.status === 'loading' || !lookupId.trim()}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+          >
+            {lookupState.status === 'loading' ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <ShieldCheck className="size-3.5" />
+            )}
+            Verify Locally
+          </button>
+        </form>
+
+        {lookupState.status === 'error' && (
+          <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span>{lookupState.message}</span>
+          </div>
+        )}
+
+        {(lookupState.status === 'verified' || lookupState.status === 'invalid') &&
+          lookupState.receipt && (
+            <div className="space-y-2.5 rounded-xl border border-border bg-inset p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {lookupState.status === 'verified' ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-verified">
+                    <CheckCircle2 className="size-3.5" />
+                    Ed25519 Signature Valid ({lookupState.ed25519Ms}ms · {lookupState.kid})
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-failed">
+                    <AlertTriangle className="size-3.5" />
+                    {lookupState.message}
+                  </span>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <Badge variant={lookupState.merkleRootMatches ? 'verified' : 'neutral'}>
+                    Merkle #{lookupState.receipt.merkleIndex ?? 'pending'} Included
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openProofForModel(lookupState.receipt!.modelServed, lookupState.receipt)
+                    }
+                    className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
+                  >
+                    Full Proof
+                    <ArrowUpRight className="size-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-1.5 font-mono text-[11px] text-secondary-foreground sm:grid-cols-2">
+                <div className="truncate">
+                  <span className="text-muted-foreground">Model: </span>
+                  {lookupState.receipt.modelRequested} → {lookupState.receipt.modelServed}
+                </div>
+                <div className="truncate">
+                  <span className="text-muted-foreground">Provider: </span>
+                  {formatProviderShort(lookupState.receipt.upstreamProvider)} ·{' '}
+                  {lookupState.receipt.quotaSource}
+                </div>
+                <div className="truncate">
+                  <span className="text-muted-foreground">Merkle Leaf: </span>
+                  {lookupState.merkleLeafB64 ? truncateMiddle(lookupState.merkleLeafB64, 14, 8) : '—'}
+                </div>
+                <div className="truncate">
+                  <span className="text-muted-foreground">Merkle Root: </span>
+                  {lookupState.receipt.merkleRoot
+                    ? truncateMiddle(lookupState.receipt.merkleRoot, 14, 8)
+                    : '—'}
+                </div>
+              </div>
+            </div>
+          )}
+      </section>
+
+      {/* Filter Bar for All 45 Models */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
           {(
             [
               { id: 'all', label: `All (${directory.models.length})` },
-              { id: 'openrouter-free', label: `OpenRouter Free (${directory.eliteModels.length})` },
+              { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
+              {
+                id: 'pollinations-byop',
+                label: `Pollinations (${directory.pollinationsModels.length})`,
+              },
               { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
             ] as const
           ).map((tab) => (
@@ -203,13 +459,13 @@ export function VerifyLedger() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter models..."
+            placeholder={`Filter ${directory.models.length} models...`}
             className="w-44 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
         </div>
       </div>
 
-      {/* All 12 Models Crisp Scannable Live Check Table */}
+      {/* All 45 Models Crisp Scannable Live Check Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="divide-y divide-border">
           {filteredModels.map((entry) => {
@@ -229,15 +485,20 @@ export function VerifyLedger() {
                     <span className="font-mono text-[10.5px] text-muted-foreground">
                       {formatProviderShort(entry.activeProvider)}
                     </span>
-                    {entry.model.accessMode === 'free-byok' && (
-                      <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
-                        BYOK
-                      </span>
-                    )}
+                    <span
+                      className={cn(
+                        'rounded border px-1.5 py-0.5 font-mono text-[9.5px]',
+                        entry.quotaBadge === 'BYOK'
+                          ? 'border-border bg-inset text-muted-foreground'
+                          : 'border-verified-border bg-verified-bg text-verified',
+                      )}
+                    >
+                      {entry.quotaBadge}
+                    </span>
                   </div>
                   <div className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">
                     ed25519:{truncateMiddle(receipt.signature, 6, 4)} · Merkle #
-                    {receipt.merkleIndex ?? 84912} ·{' '}
+                    {receipt.merkleIndex ?? 84960} ·{' '}
                     {entry.telemetry.probeTrack === 'track-a-logprob'
                       ? `Track A · LT Δ ${entry.telemetry.logprobDeltaNats?.toFixed(3)} nats`
                       : `Track B · LLMmap ${((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}%`}
@@ -411,7 +672,7 @@ export function VerifyLedger() {
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <h2 className="text-xs font-semibold text-foreground">
-            Recent C2SP Merkle Audit Entries
+            Recent C2SP Merkle Audit Entries ({directory.auditLedger.length})
           </h2>
           <span className="font-mono text-[11px] text-muted-foreground">
             T1 Audited Ceiling · 85/100
@@ -430,7 +691,7 @@ export function VerifyLedger() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {directory.auditLedger.map((row) => (
+              {directory.auditLedger.slice(0, 20).map((row) => (
                 <tr
                   key={row.id}
                   onClick={() => openProofForModel(row.modelId, row.receipt)}

@@ -10,7 +10,7 @@ import {
   type UpstreamRoute,
   type WiresealModel,
 } from '@wireseal/shared';
-import type { GatewayBindings } from '../env.js';
+import type { GatewayBindings, ProviderCredentialResolver } from '../env.js';
 import { resolveUserProviderCredential, type AuthenticatedPrincipal } from './auth.js';
 import {
   dispatchToUpstream,
@@ -20,6 +20,7 @@ import {
 } from './upstreams/index.js';
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
+const RETRYABLE_UPSTREAM_STATUSES = new Set([429, 502, 503]);
 
 export class RouteResolutionError extends Error {
   readonly status: 401 | 403 | 404 | 429 | 503;
@@ -112,6 +113,35 @@ function isRouteQuarantined(
   return snapshot.quarantinedProviders.includes(provider);
 }
 
+/**
+ * Infers the target provider for a stateless `X-Provider-Key` when `X-Wireseal-Provider`
+ * was omitted, matching only unambiguous vendor prefixes against routes available on the model.
+ */
+function inferStatelessProviderFromKey(
+  apiKey: string | undefined,
+  routes: readonly UpstreamRoute[],
+): UpstreamProviderId | undefined {
+  if (!apiKey) return undefined;
+  const trimmed = apiKey.trim();
+  const hasProvider = (provider: UpstreamProviderId) =>
+    routes.some((route) => route.provider === provider);
+
+  if (trimmed.startsWith('sk-or-') && hasProvider('openrouter')) return 'openrouter';
+  if (trimmed.startsWith('nvapi-') && hasProvider('nvidia-nim')) return 'nvidia-nim';
+  if (trimmed.startsWith('AIza') && hasProvider('google-ai-studio')) return 'google-ai-studio';
+  if (trimmed.startsWith('gsk_') && hasProvider('groq')) return 'groq';
+  if (
+    (trimmed.startsWith('kilo_pat_') || trimmed.startsWith('kilo_bot_')) &&
+    hasProvider('kilo-gateway')
+  ) {
+    return 'kilo-gateway';
+  }
+  if ((trimmed.startsWith('sk_') || trimmed.startsWith('pk_')) && hasProvider('pollinations-byop')) {
+    return 'pollinations-byop';
+  }
+  return undefined;
+}
+
 async function resolveRouteCandidatesForModel(options: {
   readonly model: WiresealModel;
   readonly snapshot: ModelStatusSnapshot | undefined;
@@ -120,6 +150,7 @@ async function resolveRouteCandidatesForModel(options: {
   readonly zdrOnly: boolean;
   readonly isFallbackModel: boolean;
   readonly defaultStatelessProvider: UpstreamProviderId | undefined;
+  readonly runtimeResolver?: ProviderCredentialResolver;
 }): Promise<{
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
@@ -134,6 +165,7 @@ async function resolveRouteCandidatesForModel(options: {
     zdrOnly,
     isFallbackModel,
     defaultStatelessProvider,
+    runtimeResolver,
   } = options;
   const candidates: RouteCandidate[] = [];
   let skippedQuarantined = false;
@@ -170,6 +202,7 @@ async function resolveRouteCandidatesForModel(options: {
       provider: route.provider,
       env,
       defaultStatelessProvider,
+      runtimeResolver,
     });
 
     if (userCred) {
@@ -199,25 +232,28 @@ export interface RoutePlan {
 /**
  * Resolves model or semantic alias, filters quarantined and non-ZDR routes,
  * enforces 100% Zero-Operator-AI-Spend (user OAuth PKCE or BYOK credentials only),
- * and enforces strict Zero-Silent-Fallback unless `allowFallback === true`.
+ * enables same-model cross-provider failover across all user-connected routes,
+ * and enforces strict Zero-Silent-Fallback to different models unless `allowFallback === true`.
  */
 export async function planRouteExecution(options: {
   readonly requestedModel: string;
   readonly allowFallback: boolean;
   readonly principal: AuthenticatedPrincipal;
   readonly env: GatewayBindings;
+  readonly resolveProviderCredential?: ProviderCredentialResolver;
 }): Promise<RoutePlan> {
   const resolved = resolveModelOrAlias(options.requestedModel);
   if (!resolved) {
     throw new RouteResolutionError({
       status: 404,
       code: 'model_not_found',
-      message: `Unknown model "${options.requestedModel}". Query GET /v1/models for available Top-12 curated models and semantic aliases.`,
+      message: `Unknown model "${options.requestedModel}". Query GET /v1/models?include_byok=true for available curated models and semantic aliases.`,
     });
   }
 
   const zdrOnly = options.principal.zdrOnly;
-  if (zdrOnly && resolved.model.privacyPolicy !== 'zdr' && !options.allowFallback) {
+  const hasAnyZdrRoute = resolved.model.routes.some((r) => r.privacyPolicy === 'zdr');
+  if (zdrOnly && !hasAnyZdrRoute && !options.allowFallback) {
     throw new RouteResolutionError({
       status: 403,
       code: 'zdr_policy_violation',
@@ -227,9 +263,11 @@ export async function planRouteExecution(options: {
 
   const statusMap = await loadModelStatusMap(options.env);
   const primarySnapshot = statusMap.get(resolved.model.id);
+  const sortedPrimaryRoutes = [...resolved.model.routes].sort((a, b) => a.priority - b.priority);
   const defaultStatelessProvider =
     options.principal.preferredProvider ??
-    [...resolved.model.routes].sort((a, b) => a.priority - b.priority)[0]?.provider;
+    inferStatelessProviderFromKey(options.principal.statelessProviderKey, sortedPrimaryRoutes) ??
+    sortedPrimaryRoutes[0]?.provider;
 
   const primary = await resolveRouteCandidatesForModel({
     model: resolved.model,
@@ -239,6 +277,7 @@ export async function planRouteExecution(options: {
     zdrOnly,
     isFallbackModel: false,
     defaultStatelessProvider,
+    runtimeResolver: options.resolveProviderCredential,
   });
 
   const allCandidates: RouteCandidate[] = [...primary.candidates];
@@ -263,7 +302,7 @@ export async function planRouteExecution(options: {
     for (const fallbackId of fallbackModelIds) {
       const fallbackModel = getModelById(fallbackId);
       if (!fallbackModel) continue;
-      if (zdrOnly && fallbackModel.privacyPolicy !== 'zdr') continue;
+      if (zdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
       const fb = await resolveRouteCandidatesForModel({
         model: fallbackModel,
         snapshot: statusMap.get(fallbackModel.id),
@@ -272,6 +311,7 @@ export async function planRouteExecution(options: {
         zdrOnly,
         isFallbackModel: true,
         defaultStatelessProvider,
+        runtimeResolver: options.resolveProviderCredential,
       });
       allCandidates.push(...fb.candidates);
     }
@@ -296,7 +336,7 @@ export async function planRouteExecution(options: {
     throw new RouteResolutionError({
       status: 401,
       code: 'user_credential_required',
-      message: `Model "${resolved.model.id}" requires your own free provider credential (connect 1-Click OpenRouter OAuth PKCE or pass X-Provider-Key). Wireseal never uses operator API keys.`,
+      message: `Model "${resolved.model.id}" requires your own free provider credential (connect 1-Click OpenRouter / Pollinations BYOP OAuth or pass X-Provider-Key). Wireseal never uses operator API keys.`,
     });
   }
 
@@ -309,9 +349,12 @@ export async function planRouteExecution(options: {
 }
 
 /**
- * Executes an inference request against the planned route candidates while enforcing
- * strict Zero-Silent-Fallback: on upstream 429/503, returns honest 429/503 with Retry-After
- * unless the caller explicitly opted in via `X-Wireseal-Allow-Fallback: true`.
+ * Executes an inference request against the planned route candidates:
+ * - On upstream `429` / `502` / `503`, automatically fails over to the next user-connected
+ *   provider serving the **EXACT SAME canonical model** (never silently downgrades models!).
+ * - Switching to a different model ONLY occurs when the caller explicitly passed
+ *   `X-Wireseal-Allow-Fallback: true`.
+ * - If all connected routes are busy, surfaces an honest `429`/`503` with `retry_after`.
  */
 export async function executeRoutedInference(options: {
   readonly plan: RoutePlan;
@@ -322,9 +365,21 @@ export async function executeRoutedInference(options: {
 }): Promise<RoutedExecutionResult> {
   const { plan, request, env, fetchImpl, nowMs } = options;
   let lastError: UpstreamHttpError | null = null;
+  const attemptedErrors: Array<{
+    readonly provider: UpstreamProviderId;
+    readonly modelId: string;
+    readonly status: number;
+    readonly retryAfterSeconds: number | null;
+    readonly message: string;
+  }> = [];
 
   for (let i = 0; i < plan.candidates.length; i++) {
     const candidate = plan.candidates[i]!;
+    // Defense-in-depth Zero-Silent-Fallback: never execute a different model without explicit opt-in
+    if (!plan.allowFallback && (candidate.isFallbackModel || candidate.model.id !== plan.targetModel.id)) {
+      break;
+    }
+
     try {
       const upstream = await dispatchToUpstream({
         route: candidate.route,
@@ -350,16 +405,58 @@ export async function executeRoutedInference(options: {
         throw err;
       }
       lastError = err;
+      attemptedErrors.push({
+        provider: candidate.route.provider,
+        modelId: candidate.model.id,
+        status: err.status,
+        retryAfterSeconds: err.retryAfterSeconds,
+        message: err.message,
+      });
 
-      // Strict Zero-Silent-Fallback: do NOT silently retry on another upstream/model unless opted in!
-      if (!plan.allowFallback) {
-        throw err;
-      }
-      // On 4xx client errors (other than 429), do not mask caller errors with fallback
+      // On 4xx client errors (other than 429), do not mask caller/key errors with failover/fallback
       if (err.status >= 400 && err.status < 500 && err.status !== 429) {
         throw err;
       }
+
+      const nextCandidate = plan.candidates[i + 1];
+      if (!nextCandidate) {
+        break;
+      }
+
+      const isSameModelCrossProviderFailover =
+        RETRYABLE_UPSTREAM_STATUSES.has(err.status) &&
+        !nextCandidate.isFallbackModel &&
+        nextCandidate.model.id === plan.targetModel.id;
+
+      if (isSameModelCrossProviderFailover) {
+        continue;
+      }
+
+      // Strict Zero-Silent-Fallback: never silently retry on a different model unless opted in
+      if (!plan.allowFallback) {
+        break;
+      }
     }
+  }
+
+  if (attemptedErrors.length > 1) {
+    const anyRateLimited = attemptedErrors.some((entry) => entry.status === 429);
+    const retryAfterCandidates = attemptedErrors
+      .map((entry) => entry.retryAfterSeconds)
+      .filter((sec): sec is number => sec !== null && Number.isFinite(sec) && sec > 0);
+    const retryAfterSeconds =
+      retryAfterCandidates.length > 0 ? Math.min(...retryAfterCandidates) : 30;
+    const providersSummary = attemptedErrors
+      .map((entry) => `${entry.provider} (${entry.status})`)
+      .join(', ');
+
+    throw new UpstreamHttpError({
+      status: anyRateLimited ? 429 : (lastError?.status ?? 503),
+      code: anyRateLimited ? 'all_provider_routes_rate_limited' : 'all_provider_routes_unavailable',
+      provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
+      retryAfterSeconds,
+      message: `All connected provider routes for "${plan.targetModel.id}" are currently busy (${providersSummary}). Retry after ${retryAfterSeconds}s.`,
+    });
   }
 
   throw (

@@ -8,9 +8,9 @@ import {
 import { KeysConsole } from '@/components/keys-console';
 
 export const metadata: Metadata = {
-  title: 'API Keys',
+  title: 'API Keys & Provider Hub',
   description:
-    'Mint wsl_live_ API keys with Zero-KYC GitHub OAuth or Resend Email Magic Link, plus optional 1-click OpenRouter PKCE and AES-256-GCM BYOK.',
+    'Mint wsl_live_ API keys with Zero-KYC GitHub OAuth or Email Magic Link, connect 1-Click OpenRouter & Pollinations OAuth 2.1 PKCE, and test & encrypt free BYOK keys across 9 zero-card providers.',
 };
 
 export default function KeysPage() {

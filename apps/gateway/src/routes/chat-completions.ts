@@ -116,8 +116,12 @@ function openAiErrorResponse(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
   };
-  if (retryAfterSeconds !== undefined && retryAfterSeconds !== null) {
-    headers['Retry-After'] = String(Math.max(1, Math.ceil(retryAfterSeconds)));
+  const retryAfter =
+    retryAfterSeconds !== undefined && retryAfterSeconds !== null
+      ? Math.max(1, Math.ceil(retryAfterSeconds))
+      : undefined;
+  if (retryAfter !== undefined) {
+    headers['Retry-After'] = String(retryAfter);
   }
   return new Response(
     JSON.stringify({
@@ -125,6 +129,7 @@ function openAiErrorResponse(
         message,
         type,
         code,
+        ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}),
       },
     }),
     { status, headers },
@@ -197,6 +202,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       allowFallback,
       principal: auth.principal,
       env: c.env,
+      resolveProviderCredential: runtime.resolveProviderCredential,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {

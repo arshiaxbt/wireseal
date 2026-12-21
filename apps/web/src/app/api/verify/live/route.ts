@@ -187,9 +187,7 @@ export async function POST(request: Request) {
     getWiresealDirectoryData(),
     getSigningContext(),
   ]);
-  const entry =
-    directory.eliteModels.find((m) => m.model.id === resolved.resolvedModelId) ??
-    directory.optionalByokModels.find((m) => m.model.id === resolved.resolvedModelId);
+  const entry = directory.models.find((m) => m.model.id === resolved.resolvedModelId);
 
   const startedAt = Date.now();
   const ttftMs = entry?.snapshot.medianTtftMs ?? 156;
@@ -197,11 +195,15 @@ export async function POST(request: Request) {
   const completionTokens = 38;
   const latencyMs = ttftMs + Math.round((completionTokens / tokPerSec) * 1000);
   const receiptId = generateReceiptId();
-  const merkleIndex = (entry?.snapshot.latestMerkleIndex ?? 84912) + 1;
+  const merkleIndex = (entry?.snapshot.latestMerkleIndex ?? 84960) + 1;
   const upstreamProvider = entry?.activeProvider ?? resolved.model.routes[0]?.provider ?? 'openrouter';
   const quotaSource =
     entry?.quotaSource ??
-    (resolved.model.accessMode === 'openrouter-free' ? 'oauth-openrouter' : 'byok');
+    (resolved.model.accessMode === 'openrouter-free'
+      ? 'oauth-openrouter'
+      : resolved.model.accessMode === 'pollinations-byop'
+        ? 'oauth-pollinations'
+        : 'byok');
 
   const responsePayload = JSON.stringify({
     verified: true,

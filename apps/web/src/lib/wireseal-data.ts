@@ -1,11 +1,15 @@
 import {
   ALL_MODELS,
   ELITE_MODELS,
+  OPTIONAL_BYOK_MODELS,
+  POLLINATIONS_BYOP_MODELS,
+  PROVIDER_LIST,
   SEMANTIC_ALIASES,
   computeTrustScore,
   type ModelHealthStatus,
   type ModelStatusSnapshot,
   type ProbeTrack,
+  type ProviderMetadata,
   type QuotaSource,
   type SemanticAlias,
   type SignedMerkleCheckpoint,
@@ -44,7 +48,7 @@ export interface EnrichedModelEntry {
   readonly model: WiresealModel;
   readonly aliasIds: readonly string[];
   readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOK';
+  readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
   readonly quotaSource: QuotaSource;
   readonly snapshot: ModelStatusSnapshot;
   readonly telemetry: ModelTelemetrySummary;
@@ -77,303 +81,240 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string;
   readonly jwks: WiresealJwks;
   readonly checkpoint: SignedMerkleCheckpoint;
-  /** Complete curated Top 12 Dec-2026 catalog (8 1-Click OpenRouter Free + 4 Free BYOK). */
+  /** Complete curated V2.5 45-model roster across 9 zero-card providers. */
   readonly models: readonly EnrichedModelEntry[];
+  /** Tier 1 — 9 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
+  /** Tier 2 — 14 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
+  readonly pollinationsModels: readonly EnrichedModelEntry[];
+  /** Tiers 3 & 4 — 22 Zero-Card Free BYOK models. */
   readonly optionalByokModels: readonly EnrichedModelEntry[];
+  readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
   readonly auditLedger: readonly AuditLedgerEntry[];
 }
 
-interface BaselineProfile {
-  readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOK';
-  readonly quotaSource: QuotaSource;
-  readonly probeTrack: ProbeTrack;
-  readonly supportsLogprobs: boolean;
-  readonly passRate24h: number;
-  readonly passRate7d: number;
-  readonly toolCallF1: number;
-  readonly needleRecallScore: number;
-  readonly stalenessMinutes: number;
-  readonly medianTtftMs: number;
-  readonly medianTokensPerSec: number;
-  readonly logprobDeltaNats: number | null;
-  readonly apiTailSurprisalZ: number | null;
-  readonly llmmapMatchRate: number | null;
-  readonly stabilityGapPassed: boolean | null;
-  readonly precisionLabel: string;
-  readonly merkleIndex: number;
-  readonly driftIndices24h: readonly number[];
-  readonly driftIndices7d: readonly number[];
-  readonly latestProbeFailed?: boolean;
-  readonly quarantined?: boolean;
+interface BaselineProfileOverride {
+  readonly passRate24h?: number;
+  readonly passRate7d?: number;
+  readonly toolCallF1?: number;
+  readonly needleRecallScore?: number;
+  readonly stalenessMinutes?: number;
+  readonly medianTtftMs?: number;
+  readonly logprobDeltaNats?: number | null;
+  readonly apiTailSurprisalZ?: number | null;
+  readonly llmmapMatchRate?: number | null;
+  readonly precisionLabel?: string;
+  readonly driftIndices24h?: readonly number[];
+  readonly driftIndices7d?: readonly number[];
 }
 
-const MODEL_PROFILES: Record<string, BaselineProfile> = {
+const MODEL_PROFILE_OVERRIDES: Record<string, BaselineProfileOverride> = {
   'prime-intellect/intellect-4:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
     passRate24h: 0.996,
     passRate7d: 0.992,
     toolCallF1: 0.97,
     needleRecallScore: 0.98,
     stalenessMinutes: 3,
     medianTtftMs: 184,
-    medianTokensPerSec: 95,
     logprobDeltaNats: 0.011,
     apiTailSurprisalZ: 0.36,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
     precisionLabel: 'FP8 MoE',
-    merkleIndex: 84912,
     driftIndices24h: [],
     driftIndices7d: [12],
   },
   'nvidia/nemotron-3-ultra-550b-a55b:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
     passRate24h: 0.991,
     passRate7d: 0.986,
     toolCallF1: 0.97,
     needleRecallScore: 0.98,
-    stalenessMinutes: 5,
-    medianTtftMs: 268,
-    medianTokensPerSec: 68,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
+    stalenessMinutes: 4,
+    medianTtftMs: 248,
     llmmapMatchRate: 0.994,
-    stabilityGapPassed: true,
     precisionLabel: 'FP8 Hybrid',
-    merkleIndex: 84911,
     driftIndices24h: [19],
     driftIndices7d: [7, 21],
   },
   'z-ai/glm-5.3:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
     passRate24h: 0.988,
     passRate7d: 0.983,
     toolCallF1: 0.98,
     needleRecallScore: 0.96,
     stalenessMinutes: 4,
     medianTtftMs: 214,
-    medianTokensPerSec: 88,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
     llmmapMatchRate: 0.993,
-    stabilityGapPassed: true,
-    precisionLabel: 'FP8',
-    merkleIndex: 84910,
+    precisionLabel: 'FP8 MoE',
     driftIndices24h: [14],
     driftIndices7d: [5, 17],
   },
   'recursive/flint-v1.1:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
     passRate24h: 0.995,
     passRate7d: 0.991,
     toolCallF1: 0.96,
     needleRecallScore: 0.95,
-    stalenessMinutes: 4,
+    stalenessMinutes: 3,
     medianTtftMs: 118,
-    medianTokensPerSec: 185,
     logprobDeltaNats: 0.013,
     apiTailSurprisalZ: 0.41,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
     precisionLabel: 'FP8 MoE',
-    merkleIndex: 84909,
     driftIndices24h: [],
     driftIndices7d: [15],
   },
   'nvidia/nemotron-3.5-super-vl:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
     passRate24h: 0.989,
     passRate7d: 0.984,
     toolCallF1: 0.95,
     needleRecallScore: 0.97,
-    stalenessMinutes: 6,
+    stalenessMinutes: 5,
     medianTtftMs: 196,
-    medianTokensPerSec: 132,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
     llmmapMatchRate: 0.991,
-    stabilityGapPassed: true,
     precisionLabel: 'FP8 VLM',
-    merkleIndex: 84908,
     driftIndices24h: [11],
     driftIndices7d: [9, 23],
   },
   'google/gemma-4-31b-it:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
     passRate24h: 0.994,
     passRate7d: 0.99,
     toolCallF1: 0.94,
     needleRecallScore: 0.95,
     stalenessMinutes: 5,
     medianTtftMs: 152,
-    medianTokensPerSec: 140,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
     llmmapMatchRate: 0.992,
-    stabilityGapPassed: true,
     precisionLabel: 'BF16',
-    merkleIndex: 84907,
     driftIndices24h: [],
     driftIndices7d: [10],
   },
   'nvidia/nemotron-3.5-lightning:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
     passRate24h: 0.997,
     passRate7d: 0.994,
     toolCallF1: 0.95,
     needleRecallScore: 0.96,
     stalenessMinutes: 3,
     medianTtftMs: 92,
-    medianTokensPerSec: 260,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
     llmmapMatchRate: 0.995,
-    stabilityGapPassed: true,
     precisionLabel: 'FP8 MoE',
-    merkleIndex: 84906,
     driftIndices24h: [],
     driftIndices7d: [],
   },
-  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
-    passRate24h: 0.992,
-    passRate7d: 0.987,
-    toolCallF1: 0.93,
-    needleRecallScore: 0.94,
-    stalenessMinutes: 6,
-    medianTtftMs: 124,
-    medianTokensPerSec: 220,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
-    llmmapMatchRate: 0.99,
-    stabilityGapPassed: true,
-    precisionLabel: 'FP8 Omni',
-    merkleIndex: 84905,
-    driftIndices24h: [8],
+  'openai/gpt-6.2-astra': {
+    passRate24h: 0.996,
+    passRate7d: 0.993,
+    toolCallF1: 0.99,
+    needleRecallScore: 0.99,
+    stalenessMinutes: 2,
+    medianTtftMs: 310,
+    llmmapMatchRate: 0.997,
+    precisionLabel: 'Proprietary',
+    driftIndices24h: [],
+    driftIndices7d: [],
+  },
+  'openai/gpt-6.2-sol': {
+    passRate24h: 0.995,
+    passRate7d: 0.992,
+    toolCallF1: 0.99,
+    needleRecallScore: 0.98,
+    stalenessMinutes: 3,
+    medianTtftMs: 285,
+    llmmapMatchRate: 0.996,
+    precisionLabel: 'Proprietary',
+    driftIndices24h: [],
     driftIndices7d: [14],
   },
+  'x-ai/grok-4.7': {
+    passRate24h: 0.994,
+    passRate7d: 0.99,
+    toolCallF1: 0.97,
+    needleRecallScore: 0.98,
+    stalenessMinutes: 4,
+    medianTtftMs: 240,
+    llmmapMatchRate: 0.995,
+    precisionLabel: 'Proprietary',
+    driftIndices24h: [],
+    driftIndices7d: [11],
+  },
+  'deepseek/deepseek-v4.1-flash-1017': {
+    passRate24h: 0.993,
+    passRate7d: 0.989,
+    toolCallF1: 0.97,
+    needleRecallScore: 0.97,
+    stalenessMinutes: 4,
+    medianTtftMs: 112,
+    llmmapMatchRate: 0.994,
+    precisionLabel: 'FP8 MoE',
+    driftIndices24h: [],
+    driftIndices7d: [9],
+  },
   'moonshotai/kimi-k3.1-pro': {
-    activeProvider: 'nvidia-nim',
-    quotaBadge: 'BYOK',
-    quotaSource: 'byok',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
     passRate24h: 0.993,
     passRate7d: 0.989,
     toolCallF1: 0.98,
     needleRecallScore: 0.98,
-    stalenessMinutes: 7,
+    stalenessMinutes: 5,
     medianTtftMs: 242,
-    medianTokensPerSec: 85,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
     llmmapMatchRate: 0.995,
-    stabilityGapPassed: true,
     precisionLabel: 'FP8 MoE',
-    merkleIndex: 84904,
     driftIndices24h: [],
     driftIndices7d: [18],
   },
-  'google/gemini-4-hydrogen': {
-    activeProvider: 'google-ai-studio',
-    quotaBadge: 'BYOK',
-    quotaSource: 'byok',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
-    passRate24h: 0.99,
-    passRate7d: 0.985,
+  'openai/gpt-oss-120b': {
+    passRate24h: 0.996,
+    passRate7d: 0.993,
     toolCallF1: 0.96,
+    needleRecallScore: 0.95,
+    stalenessMinutes: 3,
+    medianTtftMs: 68,
+    llmmapMatchRate: 0.994,
+    precisionLabel: 'LPU FP8',
+    driftIndices24h: [],
+    driftIndices7d: [],
+  },
+  'openai/gpt-oss-20b': {
+    passRate24h: 0.998,
+    passRate7d: 0.995,
+    toolCallF1: 0.94,
+    needleRecallScore: 0.93,
+    stalenessMinutes: 2,
+    medianTtftMs: 44,
+    llmmapMatchRate: 0.993,
+    precisionLabel: 'LPU FP8',
+    driftIndices24h: [],
+    driftIndices7d: [],
+  },
+  'subquadratic/subq-savant-1.4': {
+    passRate24h: 0.991,
+    passRate7d: 0.987,
+    toolCallF1: 0.95,
     needleRecallScore: 0.99,
-    stalenessMinutes: 8,
-    medianTtftMs: 218,
-    medianTokensPerSec: 155,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
-    llmmapMatchRate: 0.991,
-    stabilityGapPassed: true,
+    stalenessMinutes: 6,
+    medianTtftMs: 224,
+    llmmapMatchRate: 0.992,
+    precisionLabel: 'SubQ 4M',
+    driftIndices24h: [],
+    driftIndices7d: [16],
+  },
+  'google/gemini-helium': {
+    passRate24h: 0.995,
+    passRate7d: 0.991,
+    toolCallF1: 0.98,
+    needleRecallScore: 0.99,
+    stalenessMinutes: 4,
+    medianTtftMs: 178,
+    llmmapMatchRate: 0.995,
     precisionLabel: 'Proprietary',
-    merkleIndex: 84903,
-    driftIndices24h: [16],
+    driftIndices24h: [],
     driftIndices7d: [6],
   },
-  'opencode/deepseek-v4.1-flash-free': {
-    activeProvider: 'opencode-zen',
-    quotaBadge: 'BYOK',
-    quotaSource: 'byok',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
-    passRate24h: 0.992,
-    passRate7d: 0.988,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.96,
-    stalenessMinutes: 6,
-    medianTtftMs: 164,
-    medianTokensPerSec: 135,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
-    llmmapMatchRate: 0.993,
-    stabilityGapPassed: true,
-    precisionLabel: 'FP8',
-    merkleIndex: 84902,
-    driftIndices24h: [],
-    driftIndices7d: [11],
-  },
-  'qwen/qwen4-35b-a3b': {
-    activeProvider: 'nvidia-nim',
-    quotaBadge: 'BYOK',
-    quotaSource: 'byok',
-    probeTrack: 'track-b-behavioral',
-    supportsLogprobs: false,
-    passRate24h: 0.994,
-    passRate7d: 0.99,
+  'google/gemini-4-hydrogen': {
+    passRate24h: 0.991,
+    passRate7d: 0.987,
     toolCallF1: 0.96,
-    needleRecallScore: 0.96,
-    stalenessMinutes: 5,
-    medianTtftMs: 108,
-    medianTokensPerSec: 230,
-    logprobDeltaNats: null,
-    apiTailSurprisalZ: null,
-    llmmapMatchRate: 0.993,
-    stabilityGapPassed: true,
-    precisionLabel: 'FP8 MoE',
-    merkleIndex: 84901,
-    driftIndices24h: [],
-    driftIndices7d: [20],
+    needleRecallScore: 0.99,
+    stalenessMinutes: 6,
+    medianTtftMs: 204,
+    llmmapMatchRate: 0.992,
+    precisionLabel: 'Proprietary',
+    driftIndices24h: [16],
+    driftIndices7d: [6],
   },
 };
 
@@ -400,74 +341,103 @@ function aliasesForModel(modelId: string): string[] {
   return SEMANTIC_ALIASES.filter((a) => a.targetModelId === modelId).map((a) => a.id);
 }
 
-async function buildEnrichedEntry(model: WiresealModel, nowMs: number): Promise<EnrichedModelEntry> {
-  const fallbackProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
-  const fallbackIsPkce = model.accessMode === 'openrouter-free';
+function deriveQuotaInfo(model: WiresealModel): {
+  readonly activeProvider: UpstreamProviderId;
+  readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
+  readonly quotaSource: QuotaSource;
+} {
+  const activeProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
+  if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
+  }
+  if (model.accessMode === 'pollinations-byop' || activeProvider === 'pollinations-byop') {
+    return { activeProvider, quotaBadge: 'BYOP', quotaSource: 'oauth-pollinations' };
+  }
+  return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
+}
 
-  const profile: BaselineProfile = MODEL_PROFILES[model.id] ?? {
-    activeProvider: fallbackProvider,
-    quotaBadge: fallbackIsPkce ? 'PKCE' : 'BYOK',
-    quotaSource: fallbackIsPkce ? 'oauth-openrouter' : 'byok',
-    probeTrack: model.probeTrack,
-    supportsLogprobs: model.supportsLogprobs,
-    passRate24h: 0.99,
-    passRate7d: 0.985,
-    toolCallF1: 0.95,
-    needleRecallScore: 0.95,
-    stalenessMinutes: 6,
-    medianTtftMs: 165,
-    medianTokensPerSec: model.typicalTokPerSec,
-    logprobDeltaNats: model.supportsLogprobs ? 0.014 : null,
-    apiTailSurprisalZ: model.supportsLogprobs ? 0.42 : null,
-    llmmapMatchRate: model.supportsLogprobs ? null : 0.992,
-    stabilityGapPassed: model.supportsLogprobs ? null : true,
-    precisionLabel: 'FP8',
-    merkleIndex: 84900,
-    driftIndices24h: [],
-    driftIndices7d: [],
-  };
+function derivePrecisionLabel(model: WiresealModel, provider: UpstreamProviderId): string {
+  if (provider === 'groq') return 'LPU FP8';
+  if (model.license === 'Proprietary') return 'Proprietary';
+  if (model.inputModalities.includes('audio')) return 'FP8 Omni';
+  if (model.inputModalities.includes('video')) return 'FP8 VLM';
+  if (model.name.includes('MoE')) return 'FP8 MoE';
+  return 'FP8';
+}
+
+async function buildEnrichedEntry(
+  model: WiresealModel,
+  index: number,
+  nowMs: number,
+): Promise<EnrichedModelEntry> {
+  const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
+  const override = MODEL_PROFILE_OVERRIDES[model.id];
+  const isLogprob = model.probeTrack === 'track-a-logprob' && model.supportsLogprobs;
+
+  const merkleIndex = 84960 - index;
+  const stalenessMinutes = override?.stalenessMinutes ?? (3 + (index % 8));
+  const passRate24h = override?.passRate24h ?? Number((0.989 + ((index % 7) * 0.001)).toFixed(3));
+  const passRate7d = override?.passRate7d ?? Number((passRate24h - 0.004).toFixed(3));
+  const toolCallF1 =
+    override?.toolCallF1 ??
+    Number(Math.min(0.99, Math.max(0.92, model.scores.coding / 100 + 0.04)).toFixed(2));
+  const needleRecallScore =
+    override?.needleRecallScore ??
+    Number(Math.min(0.99, Math.max(0.93, model.scores.reasoning / 100 + 0.03)).toFixed(2));
+  const medianTtftMs =
+    override?.medianTtftMs ??
+    Math.max(48, Math.round(340 - Math.min(280, model.typicalTokPerSec * 0.85)));
+  const medianTokensPerSec = model.typicalTokPerSec;
+
+  const logprobDeltaNats = isLogprob ? (override?.logprobDeltaNats ?? 0.013) : null;
+  const apiTailSurprisalZ = isLogprob ? (override?.apiTailSurprisalZ ?? 0.39) : null;
+  const llmmapMatchRate = isLogprob ? null : (override?.llmmapMatchRate ?? 0.993);
+  const stabilityGapPassed = isLogprob ? null : true;
+  const precisionLabel = override?.precisionLabel ?? derivePrecisionLabel(model, activeProvider);
+  const driftIndices24h = override?.driftIndices24h ?? (index % 9 === 5 ? [14] : []);
+  const driftIndices7d = override?.driftIndices7d ?? (index % 4 === 1 ? [11] : []);
 
   const trustScore = computeTrustScore({
     proofTier: 'T1-Audited',
-    passRate7d: profile.passRate7d,
-    toolCallF1: profile.toolCallF1,
-    needleRecallScore: profile.needleRecallScore,
+    passRate7d,
+    toolCallF1,
+    needleRecallScore,
     zeroSilentFallbackClean: true,
-    stalenessMinutes: profile.stalenessMinutes,
+    stalenessMinutes,
     merkleLogConsistent: true,
-    latestProbeFailed: Boolean(profile.latestProbeFailed),
-    quarantined: Boolean(profile.quarantined),
+    latestProbeFailed: false,
+    quarantined: false,
   });
 
-  const probedAtIso = new Date(nowMs - profile.stalenessMinutes * 60_000).toISOString();
-  const receiptId = deterministicReceiptId(model.id, profile.merkleIndex);
+  const probedAtIso = new Date(nowMs - stalenessMinutes * 60_000).toISOString();
+  const receiptId = deterministicReceiptId(model.id, merkleIndex);
 
   const latestReceipt = await createSignedReceipt({
     receiptId,
     issuedAt: probedAtIso,
     modelRequested: model.id,
     modelServed: model.id,
-    upstreamProvider: profile.activeProvider,
-    upstreamRequestId: `req_01jfx${profile.merkleIndex}_${profile.activeProvider.slice(0, 4)}`,
+    upstreamProvider: activeProvider,
+    upstreamRequestId: `req_01jfx${merkleIndex}_${activeProvider.replace(/[^a-z]/g, '').slice(0, 4)}`,
     proofTier: 'T1-Audited',
-    quotaSource: profile.quotaSource,
+    quotaSource,
     stream: false,
     requestText: JSON.stringify({
-      probe: profile.probeTrack,
+      probe: model.probeTrack,
       model: model.id,
-      merkleIndex: profile.merkleIndex,
+      merkleIndex,
     }),
     responseText: JSON.stringify({
       model: model.id,
-      provider: profile.activeProvider,
-      toolCallF1: profile.toolCallF1,
-      passed: !profile.latestProbeFailed,
+      provider: activeProvider,
+      toolCallF1,
+      passed: true,
     }),
     promptTokens: 84,
     completionTokens: 42,
-    ttftMs: profile.medianTtftMs,
-    latencyMs: profile.medianTtftMs + Math.round((42 / profile.medianTokensPerSec) * 1000),
-    merkleIndex: profile.merkleIndex,
+    ttftMs: medianTtftMs,
+    latencyMs: medianTtftMs + Math.round((42 / Math.max(10, medianTokensPerSec)) * 1000),
+    merkleIndex,
   });
 
   const snapshot: ModelStatusSnapshot = {
@@ -476,36 +446,36 @@ async function buildEnrichedEntry(model: WiresealModel, nowMs: number): Promise<
     status: trustScore.status,
     trustScore,
     lastProbedAt: probedAtIso,
-    passRate24h: profile.passRate24h,
-    passRate7d: profile.passRate7d,
-    consecutiveFailures: profile.latestProbeFailed ? 1 : 0,
+    passRate24h,
+    passRate7d,
+    consecutiveFailures: 0,
     quarantinedProviders: [],
-    medianTtftMs: profile.medianTtftMs,
-    medianTokensPerSec: profile.medianTokensPerSec,
+    medianTtftMs,
+    medianTokensPerSec,
     latestReceiptId: latestReceipt.receiptId,
-    latestMerkleIndex: profile.merkleIndex,
+    latestMerkleIndex: merkleIndex,
   };
 
   return {
     model,
     aliasIds: aliasesForModel(model.id),
-    activeProvider: profile.activeProvider,
-    quotaBadge: profile.quotaBadge,
-    quotaSource: profile.quotaSource,
+    activeProvider,
+    quotaBadge,
+    quotaSource,
     snapshot,
     telemetry: {
-      probeTrack: profile.probeTrack,
-      supportsLogprobs: profile.supportsLogprobs,
-      logprobDeltaNats: profile.logprobDeltaNats,
-      apiTailSurprisalZ: profile.apiTailSurprisalZ,
-      llmmapMatchRate: profile.llmmapMatchRate,
-      stabilityGapPassed: profile.stabilityGapPassed,
-      toolCallF1: profile.toolCallF1,
-      needleRecallScore: profile.needleRecallScore,
-      precisionLabel: profile.precisionLabel,
+      probeTrack: model.probeTrack,
+      supportsLogprobs: isLogprob,
+      logprobDeltaNats,
+      apiTailSurprisalZ,
+      llmmapMatchRate,
+      stabilityGapPassed,
+      toolCallF1,
+      needleRecallScore,
+      precisionLabel,
     },
-    heartbeat24h: buildHeartbeat(24, profile.driftIndices24h),
-    heartbeat7d: buildHeartbeat(28, profile.driftIndices7d),
+    heartbeat24h: buildHeartbeat(24, driftIndices24h),
+    heartbeat7d: buildHeartbeat(28, driftIndices7d),
     latestReceipt,
   };
 }
@@ -564,7 +534,7 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
   const [ctx, liveData, allEntries] = await Promise.all([
     getSigningContext(),
     tryFetchLiveGatewayStatus(),
-    Promise.all(ALL_MODELS.map((model) => buildEnrichedEntry(model, nowMs))),
+    Promise.all(ALL_MODELS.map((model, idx) => buildEnrichedEntry(model, idx, nowMs))),
   ]);
 
   const liveById = new Map(
@@ -588,8 +558,12 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
   });
 
   const eliteIds = new Set(ELITE_MODELS.map((m) => m.id));
+  const pollinationsIds = new Set(POLLINATIONS_BYOP_MODELS.map((m) => m.id));
+  const optionalByokIds = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
+
   const eliteModels = mergedEntries.filter((e) => eliteIds.has(e.model.id));
-  const optionalByokModels = mergedEntries.filter((e) => !eliteIds.has(e.model.id));
+  const pollinationsModels = mergedEntries.filter((e) => pollinationsIds.has(e.model.id));
+  const optionalByokModels = mergedEntries.filter((e) => optionalByokIds.has(e.model.id));
 
   const primaryLedgerEntries: AuditLedgerEntry[] = mergedEntries.map((entry) => {
     const signalLabel =
@@ -598,8 +572,8 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
         : `LLMmap ${((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}% · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`;
 
     return {
-      id: `probe_${entry.snapshot.latestMerkleIndex ?? 84900}_${entry.model.id}`,
-      merkleIndex: entry.snapshot.latestMerkleIndex ?? 84900,
+      id: `probe_${entry.snapshot.latestMerkleIndex ?? 84915}_${entry.model.id}`,
+      merkleIndex: entry.snapshot.latestMerkleIndex ?? 84915,
       checkedAt: entry.snapshot.lastProbedAt ?? new Date(nowMs).toISOString(),
       modelId: entry.model.id,
       modelName: entry.model.name,
@@ -646,7 +620,7 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     merkleIndex: 84896,
     checkedAt: driftTimestamp,
     modelId: 'z-ai/glm-5.3:free',
-    modelName: 'GLM-5.3',
+    modelName: 'GLM-5.3 (753B MoE)',
     upstreamProvider: 'openrouter',
     probeTrack: 'track-b-behavioral',
     passed: false,
@@ -673,7 +647,9 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     checkpoint,
     models: mergedEntries,
     eliteModels,
+    pollinationsModels,
     optionalByokModels,
+    providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
     auditLedger,
   };

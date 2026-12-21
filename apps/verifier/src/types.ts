@@ -1,12 +1,13 @@
 import type { D1DatabaseLike, R2BucketLike } from '@wireseal/db';
-import type {
-  Ed25519PublicJwk,
-  ModelStatusSnapshot,
-  ProbeResult,
-  ProbeTrack,
-  ProofTier,
-  UpstreamProviderId,
-  WiresealReceipt,
+import {
+  UPSTREAM_PROVIDER_IDS,
+  type Ed25519PublicJwk,
+  type ModelStatusSnapshot,
+  type ProbeResult,
+  type ProbeTrack,
+  type ProofTier,
+  type UpstreamProviderId,
+  type WiresealReceipt,
 } from '@wireseal/shared';
 import { z } from 'zod';
 
@@ -257,9 +258,7 @@ export const LiveProofRequestSchema = z
       .min(8, 'nonce must be at least 8 characters')
       .max(128, 'nonce must be at most 128 characters')
       .regex(/^[A-Za-z0-9._:-]+$/, 'nonce may only contain URL-safe characters'),
-    upstreamOverride: z
-      .enum(['openrouter', 'nvidia-nim', 'opencode-zen', 'google-ai-studio', 'groq'])
-      .optional(),
+    upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
     /** Optional caller-owned RAM-only provider key (never stored or logged). */
     providerApiKey: z.string().trim().min(1).max(512).optional(),
   })

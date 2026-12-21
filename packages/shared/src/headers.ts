@@ -36,7 +36,12 @@ export const HEADER_PROVIDER_KEY = WIRESEAL_HEADERS.PROVIDER_KEY;
 export const ProofTierSchema = z.enum(['T1-Audited', 'T2-Proven', 'T3-Attested']);
 export type ProofTier = z.infer<typeof ProofTierSchema>;
 
-export const QuotaSourceSchema = z.enum(['sandbox', 'byok', 'oauth-openrouter']);
+export const QuotaSourceSchema = z.enum([
+  'sandbox',
+  'byok',
+  'oauth-openrouter',
+  'oauth-pollinations',
+]);
 export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
 
 export const PrivacyPolicySchema = z.enum(['zdr', 'upstream-trains']);

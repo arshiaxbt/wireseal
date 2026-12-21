@@ -58,7 +58,22 @@ export async function dispatchToUpstream(
         servedModelId,
         request,
         apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.OPENROUTER_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'pollinations-byop': {
+      return invokeOpenAiCompat({
+        provider: 'pollinations-byop',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.POLLINATIONS_BASE_URL,
         fetchImpl,
         nowMs,
       });
@@ -71,20 +86,8 @@ export async function dispatchToUpstream(
         servedModelId,
         request,
         apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.NVIDIA_NIM_BASE_URL,
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'opencode-zen': {
-      return invokeOpenAiCompat({
-        provider: 'opencode-zen',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        baseUrlOverride: env.OPENCODE_ZEN_BASE_URL,
         fetchImpl,
         nowMs,
       });
@@ -97,7 +100,64 @@ export async function dispatchToUpstream(
         servedModelId,
         request,
         apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.GROQ_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'kilo-gateway': {
+      return invokeOpenAiCompat({
+        provider: 'kilo-gateway',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.KILO_GATEWAY_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'cohere': {
+      return invokeOpenAiCompat({
+        provider: 'cohere',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.COHERE_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'z-ai': {
+      return invokeOpenAiCompat({
+        provider: 'z-ai',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.Z_AI_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'sambanova': {
+      return invokeOpenAiCompat({
+        provider: 'sambanova',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.SAMBANOVA_BASE_URL,
         fetchImpl,
         nowMs,
       });

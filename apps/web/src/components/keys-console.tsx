@@ -8,6 +8,7 @@ import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  FlaskConical,
   Github,
   KeyRound,
   Loader2,
@@ -19,7 +20,12 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { UpstreamProviderId, WiresealReceipt } from '@wireseal/shared';
+import {
+  PROVIDER_LIST,
+  type ProviderMetadata,
+  type UpstreamProviderId,
+  type WiresealReceipt,
+} from '@wireseal/shared';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
@@ -44,11 +50,16 @@ interface ApiKeyItem {
 interface StoredCredentialItem {
   readonly id: string;
   readonly provider: string;
-  readonly credentialType: 'oauth-openrouter' | 'byok';
+  readonly credentialType: 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
   readonly keyHint: string;
   readonly complianceGate: string | null;
   readonly complianceAttestedAt: string | null;
   readonly updatedAt: string;
+}
+
+interface ProviderTestFeedback {
+  readonly status: 'testing' | 'valid' | 'warning' | 'error';
+  readonly message: string;
 }
 
 export interface KeysConsoleProps {
@@ -57,47 +68,40 @@ export interface KeysConsoleProps {
   readonly isMagicLinkEmailConfigured: boolean;
 }
 
-const BYOK_PROVIDERS: readonly {
-  readonly id: UpstreamProviderId;
-  readonly label: string;
-  readonly modelsHint: string;
-}[] = [
-  { id: 'openrouter', label: 'OpenRouter (Manual Key)', modelsHint: 'All 8 :free models' },
-  {
-    id: 'nvidia-nim',
-    label: 'NVIDIA NIM Free',
-    modelsHint: 'Kimi K3.1 Pro · Qwen4 35B · Nemotron',
+const COMPLIANCE_COPY: Partial<
+  Record<
+    UpstreamProviderId,
+    { readonly title: string; readonly body: string; readonly checkbox: string }
+  >
+> = {
+  'google-ai-studio': {
+    title: 'Google AI Studio Free Tier Notice',
+    body: 'Forwarded via header-only x-goog-api-key (never in URL). Subject to regional eligibility and Google free-tier prompt training terms.',
+    checkbox: 'I confirm regional eligibility and Google AI Studio free-tier terms.',
   },
-  {
-    id: 'opencode-zen',
-    label: 'OpenCode Zen Free',
-    modelsHint: 'DeepSeek V4.1 Flash · Flint 1.1',
+  'nvidia-nim': {
+    title: 'NVIDIA NIM Non-Commercial Attestation',
+    body: 'NVIDIA API Trial credits are licensed for non-commercial development, research, and prototyping only (de-identified logs may improve NIM).',
+    checkbox: 'I attest this NVIDIA NIM key is used strictly for non-commercial development.',
   },
-  {
-    id: 'google-ai-studio',
-    label: 'Google AI Studio Free',
-    modelsHint: 'Gemini 4 Hydrogen · Gemma 4 31B',
+  cohere: {
+    title: 'Cohere Trial Non-Commercial Attestation',
+    body: 'Cohere Trial keys (20 RPM / 1,000 calls/month) are licensed strictly for non-commercial evaluation and prototyping.',
+    checkbox: 'I attest this Cohere Trial key is used under non-commercial evaluation terms.',
   },
-  { id: 'groq', label: 'Groq Free Personal Key', modelsHint: 'Fast inference BYOK' },
-];
+};
 
-async function generatePkcePair(): Promise<{ verifier: string; challenge: string }> {
-  const bytes = new Uint8Array(32);
-  globalThis.crypto.getRandomValues(bytes);
-  const toBase64Url = (arr: Uint8Array) =>
-    btoa(String.fromCharCode(...arr))
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/g, '');
-
-  const verifier = toBase64Url(bytes);
-  const digest = await globalThis.crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(verifier),
-  );
-  const challenge = toBase64Url(new Uint8Array(digest));
-  return { verifier, challenge };
-}
+const OAUTH_ERROR_LABELS: Record<string, string> = {
+  auth_required: 'Sign in to Wireseal first before connecting an OAuth provider.',
+  state_mismatch: 'OAuth security state check failed or expired. Please try connecting again.',
+  vault_unavailable:
+    'Encrypted vault unavailable: WIRESEAL_BYOK_MASTER_KEY must be configured on the server.',
+  missing_code: 'Provider did not return an authorization code. Please retry.',
+  exchange_failed: 'Could not complete server-side OAuth token exchange. Please try again.',
+  invalid_token: 'Provider returned an empty credential. Please retry.',
+  invalid_token_type:
+    'Pollinations returned a non-secret token (sk_... required; pk_... keys are rejected).',
+};
 
 export function KeysConsole({
   isDatabaseConfigured,
@@ -105,7 +109,7 @@ export function KeysConsole({
   isMagicLinkEmailConfigured,
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
-  const { openProofForModel } = useWireseal();
+  const { directory, openProofForModel } = useWireseal();
   const { data: session, isPending: sessionPending } = useSession();
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(false);
@@ -130,18 +134,36 @@ export function KeysConsole({
     receipt?: WiresealReceipt;
   }>({ connected: false });
 
-  // BYOK Vault & Stateless Mode
+  // Provider Vault & Stateless Mode
   const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
-  const [byokProvider, setByokProvider] = React.useState<UpstreamProviderId>('nvidia-nim');
-  const [byokKeyInput, setByokKeyInput] = React.useState('');
-  const [complianceChecked, setComplianceChecked] = React.useState(false);
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
-  const [credStatus, setCredStatus] = React.useState<string | null>(null);
-  const [credError, setCredError] = React.useState<string | null>(null);
-  const [savingCred, setSavingCred] = React.useState(false);
+  const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
+  const [providerAttested, setProviderAttested] = React.useState<Record<string, boolean>>({});
+  const [providerSaving, setProviderSaving] = React.useState<Record<string, boolean>>({});
+  const [providerFeedback, setProviderFeedback] = React.useState<
+    Record<string, ProviderTestFeedback>
+  >({});
+
+  const connectedParam = searchParams.get('connected')?.trim() ?? null;
+  const cancelledParam = searchParams.get('oauth_cancelled')?.trim() ?? null;
+  const oauthErrorParam = searchParams.get('oauth_error')?.trim() ?? null;
+  const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
 
   const isAuthenticated = Boolean(session?.user) || demoSignedIn;
   const apiBase = getPublicApiBaseUrl();
+
+  // Model counts per provider dynamically calculated from all 45 verified models
+  const modelCountsByProvider = React.useMemo(() => {
+    const counts = new Map<UpstreamProviderId, number>();
+    for (const p of PROVIDER_LIST) {
+      counts.set(
+        p.id,
+        directory.models.filter((entry) => entry.model.routes.some((r) => r.provider === p.id))
+          .length,
+      );
+    }
+    return counts;
+  }, [directory.models]);
 
   const authHeaders = React.useCallback((): HeadersInit => {
     return demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : {};
@@ -175,39 +197,12 @@ export function KeysConsole({
     void loadConsoleData();
   }, [loadConsoleData]);
 
-  // Handle OpenRouter OAuth PKCE callback (?code=...)
+  // Auto-enter local preview session if returning from localhost OAuth callback in dev mode
   React.useEffect(() => {
-    const code = searchParams.get('code');
-    if (!code || !isAuthenticated) return;
-    const verifier = sessionStorage.getItem('wireseal_openrouter_pkce_verifier');
-    if (!verifier) return;
-
-    sessionStorage.removeItem('wireseal_openrouter_pkce_verifier');
-    setSavingCred(true);
-    setCredError(null);
-
-    void fetch('/api/credentials', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({
-        provider: 'openrouter',
-        credentialType: 'oauth-openrouter',
-        oauthCode: code,
-        codeVerifier: verifier,
-      }),
-    })
-      .then(async (res) => {
-        const json = (await res.json()) as { error?: string };
-        if (!res.ok) {
-          setCredError(json.error ?? 'OpenRouter PKCE callback failed.');
-          return;
-        }
-        setCredStatus('OpenRouter Free PKCE connected and encrypted with AES-256-GCM.');
-        await loadConsoleData();
-      })
-      .catch(() => setCredError('Failed to finalize OpenRouter PKCE exchange.'))
-      .finally(() => setSavingCred(false));
-  }, [authHeaders, isAuthenticated, loadConsoleData, searchParams]);
+    if (!isDatabaseConfigured && !session?.user && connectedParam) {
+      setDemoSignedIn(true);
+    }
+  }, [connectedParam, isDatabaseConfigured, session?.user]);
 
   async function handleGithubSignIn() {
     setAuthError(null);
@@ -338,44 +333,100 @@ export function KeysConsole({
     }
   }
 
-  async function handleConnectOpenRouterPkce() {
-    setCredError(null);
-    const { verifier, challenge } = await generatePkcePair();
-    sessionStorage.setItem('wireseal_openrouter_pkce_verifier', verifier);
-    const callbackUrl = `${window.location.origin}/keys`;
-    const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
-    window.location.href = authUrl;
+  async function handleTestProviderKey(provider: UpstreamProviderId) {
+    const rawKey = (providerInputs[provider] ?? '').trim();
+    if (!rawKey) return;
+
+    setProviderFeedback((prev) => ({
+      ...prev,
+      [provider]: { status: 'testing', message: 'Testing against auth-enforcing endpoint...' },
+    }));
+
+    try {
+      const res = await fetch('/api/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ provider, apiKey: rawKey }),
+      });
+      const json = (await res.json()) as {
+        valid?: boolean;
+        warning?: 'rate_limited';
+        detail?: string;
+        error?: string;
+      };
+      if (json.valid) {
+        setProviderFeedback((prev) => ({
+          ...prev,
+          [provider]: {
+            status: json.warning === 'rate_limited' ? 'warning' : 'valid',
+            message: json.detail ?? 'Key authenticated live.',
+          },
+        }));
+      } else {
+        setProviderFeedback((prev) => ({
+          ...prev,
+          [provider]: {
+            status: 'error',
+            message: json.error ?? `Validation failed (HTTP ${res.status}).`,
+          },
+        }));
+      }
+    } catch {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: {
+          status: 'error',
+          message: 'Network error while testing credential.',
+        },
+      }));
+    }
   }
 
-  async function handleSaveByokVault(event: React.FormEvent) {
-    event.preventDefault();
-    setCredError(null);
-    setCredStatus(null);
-    setSavingCred(true);
+  async function handleSaveProviderKey(provider: UpstreamProviderId) {
+    const rawKey = (providerInputs[provider] ?? '').trim();
+    if (!rawKey) return;
+
+    setProviderSaving((prev) => ({ ...prev, [provider]: true }));
     try {
       const res = await fetch('/api/credentials', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
-          provider: byokProvider,
+          provider,
           credentialType: 'byok',
-          apiKey: byokKeyInput.trim(),
-          complianceAttested: complianceChecked,
+          apiKey: rawKey,
+          complianceAttested: Boolean(providerAttested[provider]),
         }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setCredError(data.error ?? 'Failed to save encrypted credential.');
+        setProviderFeedback((prev) => ({
+          ...prev,
+          [provider]: {
+            status: 'error',
+            message: data.error ?? 'Failed to encrypt & save credential.',
+          },
+        }));
         return;
       }
-      setByokKeyInput('');
-      setComplianceChecked(false);
-      setCredStatus(`Encrypted ${formatProviderName(byokProvider)} key stored (AES-256-GCM).`);
+
+      setProviderInputs((prev) => ({ ...prev, [provider]: '' }));
+      setProviderAttested((prev) => ({ ...prev, [provider]: false }));
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: {
+          status: 'valid',
+          message: `Encrypted with AES-256-GCM and stored in your vault.`,
+        },
+      }));
       await loadConsoleData();
     } catch {
-      setCredError('Network error while encrypting credential.');
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: { status: 'error', message: 'Network error while encrypting credential.' },
+      }));
     } finally {
-      setSavingCred(false);
+      setProviderSaving((prev) => ({ ...prev, [provider]: false }));
     }
   }
 
@@ -385,23 +436,33 @@ export function KeysConsole({
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ provider }),
     });
+    setProviderFeedback((prev) => {
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
     await loadConsoleData();
   }
 
-  const needsComplianceCheckbox =
-    byokProvider === 'google-ai-studio' || byokProvider === 'nvidia-nim';
-  const hasOpenRouterConnected = credentials.some((c) => c.provider === 'openrouter');
+  const credByProvider = React.useMemo(
+    () => new Map(credentials.map((c) => [c.provider, c])),
+    [credentials],
+  );
+
+  const hasOpenRouterConnected = credByProvider.has('openrouter');
+  const hasPollinationsConnected = credByProvider.has('pollinations-byop');
 
   return (
-    <div className="panel-enter mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+    <div className="panel-enter mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            API Keys
+            API Keys &amp; Provider Hub
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            One key works across every verified free model · zero credit card, zero KYC.
+            One key routes across all {directory.models.length} verified free models · 9 zero-card
+            providers · 0% operator spend.
           </p>
         </div>
 
@@ -427,6 +488,37 @@ export function KeysConsole({
           )}
         </div>
       </header>
+
+      {/* Server-Side OAuth 2.1 PKCE Callback Feedback Banners */}
+      {connectedParam && (
+        <div className="flex items-center gap-2 rounded-xl border border-verified-border bg-verified-bg px-4 py-3 text-xs text-verified">
+          <CheckCircle2 className="size-4 shrink-0" />
+          <span>
+            <strong>{formatProviderName(connectedParam)}</strong> connected via server-side OAuth
+            2.1 PKCE and encrypted with AES-256-GCM.
+          </span>
+        </div>
+      )}
+
+      {cancelledParam && (
+        <div className="flex items-center gap-2 rounded-xl border border-degraded-border bg-degraded-bg px-4 py-3 text-xs text-degraded">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>
+            {formatProviderName(cancelledParam)} authorization was cancelled. No credential was
+            stored.
+          </span>
+        </div>
+      )}
+
+      {oauthErrorParam && (
+        <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-4 py-3 text-xs text-failed">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>
+            {OAUTH_ERROR_LABELS[oauthErrorParam] ??
+              `OAuth flow could not complete (${oauthErrorParam}).`}
+          </span>
+        </div>
+      )}
 
       {/* Sign-In Gate */}
       {!sessionPending && !isAuthenticated && (
@@ -494,7 +586,7 @@ export function KeysConsole({
             <div className="space-y-2 border-t border-border pt-4">
               <p className="text-[11px] text-muted-foreground">
                 Local preview mode active (<code className="text-foreground">DATABASE_URL</code>{' '}
-                unset). Test key minting and AES-256-GCM BYOK encryption immediately.
+                unset). Test key minting, OAuth PKCE, and live key validation immediately.
               </p>
               <button
                 type="button"
@@ -511,8 +603,8 @@ export function KeysConsole({
 
       {/* Authenticated Console */}
       {isAuthenticated && (
-        <div className="space-y-5">
-          {/* 1. Mint & Connection Status */}
+        <div className="space-y-6">
+          {/* 1. Mint & Gateway Status */}
           <div className="grid gap-4 lg:grid-cols-5">
             <form
               onSubmit={handleMintKey}
@@ -636,7 +728,7 @@ export function KeysConsole({
             </div>
           </div>
 
-          {/* 2. Active Keys Table */}
+          {/* 2. Active Wireseal Keys Table */}
           <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
               <h2 className="text-xs font-semibold text-foreground">
@@ -705,44 +797,123 @@ export function KeysConsole({
             </div>
           </section>
 
-          {/* 3. 1-Click OpenRouter Free PKCE + AES-256-GCM Free BYOK Vault (All 5 V2 Providers) */}
+          {/* 3. 1-Click Server-Side OAuth 2.1 PKCE (OpenRouter + Pollinations BYOP) */}
           <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-            {/* 1-Click OpenRouter Free PKCE */}
-            <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-inset p-4 sm:flex-row sm:items-center">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    1-Click OpenRouter Free (PKCE)
-                  </span>
-                  <Badge variant="verified">
-                    {hasOpenRouterConnected ? 'Connected ✓' : 'Zero Card'}
-                  </Badge>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Unlocks all 8 core <code className="text-foreground">:free</code> models
-                  (INTELLECT-4, Nemotron 3 Ultra, GLM-5.3, Flint 1.1, Gemma 4) on your personal
-                  quota with zero key pooling.
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-foreground">
+                  1-Click OAuth 2.1 PKCE (Zero Card · Server-Side Encrypted State)
+                </h2>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Connect in one click — unlocks 23+ flagship free models on your personal quota
+                  with zero browser token exposure.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleConnectOpenRouterPkce()}
-                className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-              >
-                {hasOpenRouterConnected ? 'Reconnect OpenRouter' : 'Connect OpenRouter'}
-                <ExternalLink className="size-3.5" />
-              </button>
+              <Badge variant="verified">HttpOnly AES-GCM PKCE</Badge>
             </div>
 
-            {/* Free BYOK Vault Header + Mode Switch */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="grid gap-3 md:grid-cols-2">
+              {/* OpenRouter Free OAuth Card */}
+              <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-inset p-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      OpenRouter Free
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="neutral" className="font-mono">
+                        {modelCountsByProvider.get('openrouter') ?? 9} models
+                      </Badge>
+                      <Badge variant="verified">
+                        {hasOpenRouterConnected ? 'Connected ✓' : 'Zero Card'}
+                      </Badge>
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Unlocks INTELLECT-4, Nemotron 3 Ultra (550B), GLM-5.3, Flint 1.1, Gemma 4 &amp;
+                    Omni models · 20 RPM / 50–1,000 RPD · ZDR.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <a
+                    href="/api/oauth/openrouter/start"
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  >
+                    {hasOpenRouterConnected ? 'Reconnect OpenRouter' : 'Connect OpenRouter Free'}
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  {hasOpenRouterConnected && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveCredential('openrouter')}
+                      className="inline-flex h-9 cursor-pointer items-center rounded-xl border border-border px-3 text-[11px] text-muted-foreground hover:border-failed-border hover:text-failed"
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Pollinations BYOP OAuth Card */}
+              <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-inset p-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Pollinations BYOP
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="neutral" className="font-mono">
+                        {modelCountsByProvider.get('pollinations-byop') ?? 19} models
+                      </Badge>
+                      <Badge variant="verified">
+                        {hasPollinationsConnected ? 'Connected ✓' : 'Zero Card'}
+                      </Badge>
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Unlocks GPT-6.2 Astra/Sol/Terra/Luna, Grok 4.7, Mistral Large 4, Muse Spark
+                    Open, DeepSeek V4.1 Flash &amp; Kimi K3.1 Pro via starter/Quest Pollen · ZDR.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <a
+                    href="/api/oauth/pollinations/start"
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  >
+                    {hasPollinationsConnected
+                      ? 'Reconnect Pollinations'
+                      : 'Connect Pollinations BYOP'}
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  {hasPollinationsConnected && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveCredential('pollinations-byop')}
+                      className="inline-flex h-9 cursor-pointer items-center rounded-xl border border-border px-3 text-[11px] text-muted-foreground hover:border-failed-border hover:text-failed"
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 4. All 9 Zero-Card Free BYOK Provider Cards */}
+          <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-xs font-semibold text-foreground">Free BYOK Vault</h2>
-                <p className="text-[11px] text-muted-foreground">
-                  Optional user-owned keys for Kimi K3.1 Pro, Gemini 4 Hydrogen, DeepSeek V4.1
-                  Flash &amp; Qwen4.
+                <h2 className="text-xs font-semibold text-foreground">
+                  Zero-Card Free Provider Hub ({PROVIDER_LIST.length} Approved Providers)
+                </h2>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Test live against auth-enforcing upstream endpoints, then save with per-record
+                  AES-256-GCM encryption (96-bit IV + user/provider AAD).
                 </p>
               </div>
+
               <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
                 <button
                   type="button"
@@ -774,7 +945,7 @@ export function KeysConsole({
             {byokMode === 'stateless' ? (
               <div className="space-y-2.5 rounded-xl border border-border bg-inset p-4">
                 <p className="text-xs text-muted-foreground">
-                  Zero persistence: pass your upstream key in{' '}
+                  Zero persistence: pass any of the 9 upstream provider keys in{' '}
                   <code className="text-foreground">X-Provider-Key</code> per request (held in
                   Worker RAM only, never written to storage).
                 </p>
@@ -783,163 +954,222 @@ export function KeysConsole({
                   className="overflow-x-auto rounded-lg border border-border bg-surface-solid p-3 font-mono text-[11px] text-foreground"
                 >{`curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\
-  -H "X-Provider-Key: $UPSTREAM_PROVIDER_KEY" \\
+  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\
   -d '{"model":"moonshotai/kimi-k3.1-pro","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
               </div>
             ) : (
-              <form
-                onSubmit={handleSaveByokVault}
-                className="space-y-3.5 rounded-xl border border-border bg-inset p-4"
-              >
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-muted-foreground">Provider</span>
-                    <select
-                      value={byokProvider}
-                      onChange={(e) => {
-                        setByokProvider(e.target.value as UpstreamProviderId);
-                        setComplianceChecked(false);
-                      }}
-                      className="h-9 rounded-xl border border-border bg-surface-solid px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
-                    >
-                      {BYOK_PROVIDERS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="flex flex-col gap-1 sm:col-span-2">
-                    <span className="text-[11px] text-muted-foreground">
-                      Upstream Free Key (AES-256-GCM envelope encrypted)
-                    </span>
-                    <input
-                      type="password"
-                      required
-                      value={byokKeyInput}
-                      onChange={(e) => setByokKeyInput(e.target.value)}
-                      placeholder={
-                        BYOK_PROVIDERS.find((p) => p.id === byokProvider)?.modelsHint ??
-                        'Paste provider secret...'
-                      }
-                      className="h-9 rounded-xl border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                {/* Mandatory Google AI Studio Notice */}
-                {byokProvider === 'google-ai-studio' && (
-                  <div className="space-y-2 rounded-xl border border-degraded-border bg-degraded-bg p-3 text-xs text-degraded">
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                      <span>
-                        <strong>Google AI Studio Notice:</strong> Forwarded via header-only{' '}
-                        <code className="font-mono">x-goog-api-key</code> with no geo-bypass. Free
-                        tier is subject to regional availability and Google prompt training terms.
-                      </span>
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={complianceChecked}
-                        onChange={(e) => setComplianceChecked(e.target.checked)}
-                        className="size-3.5 accent-current"
-                      />
-                      <span className="text-[11px]">
-                        I confirm regional eligibility and Google AI Studio free-tier terms.
-                      </span>
-                    </label>
-                  </div>
-                )}
-
-                {/* Mandatory NVIDIA NIM Non-Commercial Attestation */}
-                {byokProvider === 'nvidia-nim' && (
-                  <div className="space-y-2 rounded-xl border border-degraded-border bg-degraded-bg p-3 text-xs text-degraded">
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                      <span>
-                        <strong>NVIDIA NIM Attestation:</strong> Free NIM credits are licensed for
-                        non-commercial development, research, and prototyping only.
-                      </span>
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={complianceChecked}
-                        onChange={(e) => setComplianceChecked(e.target.checked)}
-                        className="size-3.5 accent-current"
-                      />
-                      <span className="text-[11px]">
-                        I attest this NVIDIA NIM key is used strictly for non-commercial
-                        development.
-                      </span>
-                    </label>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <Lock className="size-3" />
-                    Per-record 96-bit IV + user/provider AAD binding
-                  </span>
-                  <button
-                    type="submit"
-                    disabled={
-                      savingCred ||
-                      !byokKeyInput.trim() ||
-                      (needsComplianceCheckbox && !complianceChecked)
+              <div className="grid gap-3 md:grid-cols-2">
+                {PROVIDER_LIST.map((providerMeta) => (
+                  <ProviderVaultCard
+                    key={providerMeta.id}
+                    providerMeta={providerMeta}
+                    modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                    stored={credByProvider.get(providerMeta.id)}
+                    highlighted={focusedProviderParam === providerMeta.id}
+                    inputValue={providerInputs[providerMeta.id] ?? ''}
+                    attested={Boolean(providerAttested[providerMeta.id])}
+                    saving={Boolean(providerSaving[providerMeta.id])}
+                    feedback={providerFeedback[providerMeta.id]}
+                    onInputChange={(val) =>
+                      setProviderInputs((prev) => ({ ...prev, [providerMeta.id]: val }))
                     }
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
-                  >
-                    {savingCred && <Loader2 className="size-3.5 animate-spin" />}
-                    Save to Vault
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {credError && (
-              <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
-                {credError}
-              </div>
-            )}
-            {credStatus && (
-              <div className="rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
-                {credStatus}
-              </div>
-            )}
-
-            {credentials.length > 0 && (
-              <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
-                {credentials.map((cred) => (
-                  <div
-                    key={cred.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Badge variant="verified">AES-256-GCM</Badge>
-                      <span className="font-medium text-foreground">
-                        {formatProviderName(cred.provider)}
-                      </span>
-                      <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                        {cred.keyHint}
-                      </code>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveCredential(cred.provider)}
-                      className="cursor-pointer text-[11px] text-muted-foreground hover:text-failed"
-                    >
-                      Remove
-                    </button>
-                  </div>
+                    onAttestChange={(checked) =>
+                      setProviderAttested((prev) => ({ ...prev, [providerMeta.id]: checked }))
+                    }
+                    onTest={() => void handleTestProviderKey(providerMeta.id)}
+                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                    onRemove={() => void handleRemoveCredential(providerMeta.id)}
+                  />
                 ))}
               </div>
             )}
+
+            <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+              <Lock className="size-3 shrink-0" />
+              <span>
+                Zero-Operator-AI-Spend invariant: all inference runs exclusively on your encrypted
+                OAuth PKCE or personal free BYOK keys.
+              </span>
+            </div>
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+interface ProviderVaultCardProps {
+  readonly providerMeta: ProviderMetadata;
+  readonly modelCount: number;
+  readonly stored: StoredCredentialItem | undefined;
+  readonly highlighted: boolean;
+  readonly inputValue: string;
+  readonly attested: boolean;
+  readonly saving: boolean;
+  readonly feedback: ProviderTestFeedback | undefined;
+  readonly onInputChange: (val: string) => void;
+  readonly onAttestChange: (checked: boolean) => void;
+  readonly onTest: () => void;
+  readonly onSave: () => void;
+  readonly onRemove: () => void;
+}
+
+function ProviderVaultCard({
+  providerMeta,
+  modelCount,
+  stored,
+  highlighted,
+  inputValue,
+  attested,
+  saving,
+  feedback,
+  onInputChange,
+  onAttestChange,
+  onTest,
+  onSave,
+  onRemove,
+}: ProviderVaultCardProps) {
+  const compliance = COMPLIANCE_COPY[providerMeta.id];
+  const needsCompliance = Boolean(compliance);
+  const testing = feedback?.status === 'testing';
+  const hasInput = inputValue.trim().length > 0;
+
+  return (
+    <div
+      className={cn(
+        'flex flex-col justify-between gap-3 rounded-xl border bg-inset p-4 transition-colors',
+        highlighted ? 'border-verified-border' : 'border-border',
+      )}
+    >
+      <div className="space-y-2">
+        {/* Card Header */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-xs font-semibold text-foreground">{providerMeta.name}</h3>
+              <Badge variant="neutral" className="font-mono text-[10px]">
+                {modelCount} {modelCount === 1 ? 'model' : 'models'}
+              </Badge>
+              <Badge
+                variant={providerMeta.privacyPolicy === 'zdr' ? 'verified' : 'outline'}
+                className="text-[10px]"
+              >
+                {providerMeta.privacyPolicy === 'zdr' ? 'ZDR' : 'Trains'}
+              </Badge>
+            </div>
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+              {providerMeta.freeLimits}
+            </p>
+          </div>
+
+          <a
+            href={providerMeta.signupUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[10.5px] font-medium text-foreground hover:border-border-strong instrument-press"
+          >
+            Get Free Key ↗
+          </a>
+        </div>
+
+        {/* Connected Vault Pill */}
+        {stored && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="font-medium text-verified">
+                {stored.credentialType === 'byok' ? 'Vault Key' : 'OAuth PKCE'}
+              </span>
+              <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
+                {stored.keyHint}
+              </code>
+            </div>
+            <button
+              type="button"
+              onClick={onRemove}
+              className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
+            >
+              Remove
+            </button>
+          </div>
+        )}
+
+        {/* Key Input */}
+        <input
+          type="password"
+          value={inputValue}
+          onChange={(e) => onInputChange(e.target.value)}
+          placeholder={
+            stored ? `Replace key (${providerMeta.keyPrefixHint})` : providerMeta.keyPrefixHint
+          }
+          aria-label={`${providerMeta.name} API key`}
+          className="h-9 w-full rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+        />
+
+        {/* Mandatory Compliance Checkbox when Required */}
+        {compliance && (
+          <div className="space-y-1.5 rounded-lg border border-degraded-border bg-degraded-bg p-2.5 text-[11px] text-degraded">
+            <div className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+              <span className="leading-snug">
+                <strong>{compliance.title}:</strong> {compliance.body}
+              </span>
+            </div>
+            <label className="flex cursor-pointer items-start gap-2 text-foreground">
+              <input
+                type="checkbox"
+                checked={attested}
+                onChange={(e) => onAttestChange(e.target.checked)}
+                className="mt-0.5 size-3.5 shrink-0 accent-current"
+              />
+              <span className="leading-snug">{compliance.checkbox}</span>
+            </label>
+          </div>
+        )}
+
+        {/* Live Auth-Enforcing Validation Feedback */}
+        {feedback && (
+          <div
+            className={cn(
+              'rounded-lg border px-2.5 py-1.5 text-[11px]',
+              feedback.status === 'valid'
+                ? 'border-verified-border bg-verified-bg text-verified'
+                : feedback.status === 'warning'
+                  ? 'border-degraded-border bg-degraded-bg text-degraded'
+                  : feedback.status === 'error'
+                    ? 'border-failed-border bg-failed-bg text-failed'
+                    : 'border-border bg-surface text-muted-foreground',
+            )}
+          >
+            {feedback.message}
+          </div>
+        )}
+      </div>
+
+      {/* Actions: Test Key + Save Encrypted */}
+      <div className="flex items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          onClick={onTest}
+          disabled={!hasInput || testing || saving}
+          className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+        >
+          {testing ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <FlaskConical className="size-3" />
+          )}
+          Test Key
+        </button>
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={!hasInput || saving || testing || (needsCompliance && !attested)}
+          className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+        >
+          {saving ? <Loader2 className="size-3 animate-spin" /> : <Lock className="size-3" />}
+          Save Encrypted
+        </button>
+      </div>
     </div>
   );
 }

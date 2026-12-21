@@ -621,11 +621,9 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
     }
   });
 
-  it('supports --provider nvidia-nim and --provider opencode-zen with canonical model ID mapping', async () => {
-    const NIM_KEY = 'nvapi-local-test-nim-key';
-    const ZEN_KEY = 'oc-local-test-zen-key';
+  it('supports all 9 canonical --provider options with verified endpoints, model ID mapping, and logprobs suppression', async () => {
     const gw = await createMockGatewayServer();
-    const officialCalls: Array<{ url: string; model: string }> = [];
+    const officialCalls: Array<{ url: string; model: string; hasLogprobs: boolean }> = [];
 
     const mockFetch: FetchLike = async (input, init) => {
       const url = String(input);
@@ -647,10 +645,14 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
 
       if (
         url === 'https://integrate.api.nvidia.com/v1/chat/completions' ||
-        url === 'https://opencode.ai/zen/v1/chat/completions'
+        url === 'https://gen.pollinations.ai/v1/chat/completions' ||
+        url === 'https://ai-gateway.kilo.ai/api/v1/chat/completions' ||
+        url === 'https://api.cohere.com/compatibility/v1/chat/completions' ||
+        url === 'https://api.z.ai/api/paas/v4/chat/completions' ||
+        url === 'https://api.sambanova.ai/v1/chat/completions'
       ) {
-        const parsed = JSON.parse(body) as { model: string };
-        officialCalls.push({ url, model: parsed.model });
+        const parsed = JSON.parse(body) as { model: string; logprobs?: unknown };
+        officialCalls.push({ url, model: parsed.model, hasLogprobs: parsed.logprobs !== undefined });
         return new Response(
           JSON.stringify({
             choices: [
@@ -670,53 +672,85 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       return new Response(`Unexpected URL: ${url}`, { status: 404 });
     };
 
-    const nimCap = captureCli();
-    const nimCode = await runCli(
-      [
-        'diff',
-        'moonshotai/kimi-k3.1-pro',
-        '--byok',
-        NIM_KEY,
-        '--provider',
-        'nvidia-nim',
-        '--api',
-        'https://api.wireseal.dev',
-        '--prompts',
-        '1',
-        '--json',
-      ],
-      { ...nimCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
-    );
-    expect(nimCode).toBe(0);
+    const cases: Array<[string, string, string]> = [
+      ['moonshotai/kimi-k3.1-pro', 'nvidia-nim', 'nvapi-local-test-nim-key'],
+      ['openai/gpt-6.2-astra', 'pollinations-byop', 'sk_local_pollinations_key'],
+      ['subquadratic/subq-savant-1.4', 'kilo-gateway', 'kilo_pat_local_key'],
+      ['cohere/command-a-plus-05-2026', 'cohere', 'cohere-local-trial-key'],
+      ['z-ai/glm-4.7-flash', 'z-ai', 'zai-local-key'],
+      ['z-ai/glm-5.3:free', 'sambanova', 'samba-local-key'],
+    ];
 
-    const zenCap = captureCli();
-    const zenCode = await runCli(
-      [
-        'diff',
-        'opencode/deepseek-v4.1-flash-free',
-        '--byok',
-        ZEN_KEY,
-        '--provider',
-        'opencode-zen',
-        '--api',
-        'https://api.wireseal.dev',
-        '--prompts',
-        '1',
-        '--json',
-      ],
-      { ...zenCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
-    );
-    expect(zenCode).toBe(0);
+    for (const [model, provider, key] of cases) {
+      const cap = captureCli();
+      const code = await runCli(
+        [
+          'diff',
+          model,
+          '--byok',
+          key,
+          '--provider',
+          provider,
+          '--api',
+          'https://api.wireseal.dev',
+          '--prompts',
+          '1',
+          '--json',
+        ],
+        { ...cap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+      );
+      expect(code).toBe(0);
+    }
 
     expect(officialCalls).toEqual([
       {
         url: 'https://integrate.api.nvidia.com/v1/chat/completions',
         model: 'moonshotai/kimi-k3.1-pro',
+        hasLogprobs: false,
       },
       {
-        url: 'https://opencode.ai/zen/v1/chat/completions',
-        model: 'deepseek-v4.1-flash-free',
+        url: 'https://gen.pollinations.ai/v1/chat/completions',
+        model: 'openai/gpt-6.2-astra',
+        hasLogprobs: false,
+      },
+      {
+        url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+        model: 'subquadratic/subq-savant-1.4',
+        hasLogprobs: false,
+      },
+      {
+        url: 'https://api.cohere.com/compatibility/v1/chat/completions',
+        model: 'command-a-plus-05-2026',
+        hasLogprobs: false,
+      },
+      {
+        url: 'https://api.z.ai/api/paas/v4/chat/completions',
+        model: 'glm-4.7-flash',
+        hasLogprobs: false,
+      },
+      {
+        url: 'https://api.sambanova.ai/v1/chat/completions',
+        model: 'GLM-5.3',
+        hasLogprobs: false,
       },
     ]);
+
+    // Reject removed opencode-zen provider cleanly
+    const badCap = captureCli();
+    const badCode = await runCli(
+      [
+        'diff',
+        'z-ai/glm-5.3:free',
+        '--byok',
+        'oc_key',
+        '--provider',
+        'opencode-zen',
+        '--api',
+        'https://api.wireseal.dev',
+      ],
+      { ...badCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+    expect(badCode).toBe(1);
+    expect(badCap.err.join('\n')).toMatch(/invalid or missing --provider/i);
   });
 });

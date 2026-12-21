@@ -357,4 +357,193 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       'nvidia/nemotron-3-ultra-550b-a55b:free',
     );
   });
+
+  it('performs same-model cross-provider 429/502/503 failover without ever silently swapping models (both /v1/chat/completions and /v1/messages)', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_same_model_failover_5';
+    await seedApiKeyInKv(kv, rawKey);
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const attempted: Array<{ url: string; model: string }> = [];
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      attempted.push({ url, model: body.model });
+
+      // OpenRouter returns 429
+      if (url.includes('openrouter.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'OR pool busy' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '45' },
+        });
+      }
+      // Pollinations BYOP returns 502
+      if (url.includes('gen.pollinations.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'Pollinations bad gateway' } }), {
+          status: 502,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      // SambaNova serves exact same canonical model GLM-5.3!
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl_sambanova_glm53',
+          object: 'chat.completion',
+          created: 1766275200,
+          model: 'GLM-5.3',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'same canonical GLM-5.3 via SambaNova' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 8, completion_tokens: 6, total_tokens: 14 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const app = createGatewayApp({
+      fetchImpl: mockFetch,
+      resolveProviderCredential: async ({ provider }) => {
+        if (provider === 'openrouter') {
+          return { apiKey: 'sk-or-v1-user-or', quotaSource: 'oauth-openrouter' };
+        }
+        if (provider === 'pollinations-byop') {
+          return { apiKey: 'sk_user_pollinations', quotaSource: 'oauth-pollinations' };
+        }
+        if (provider === 'sambanova') {
+          return { apiKey: 'samba-user-key', quotaSource: 'byok' };
+        }
+        return null;
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // Note: X-Wireseal-Allow-Fallback is NOT set — same-model failover MUST succeed without swapping models!
+    const res = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'z-ai/glm-5.3:free',
+          messages: [{ role: 'user', content: 'hello failover' }],
+        }),
+      },
+      env,
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
+    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(attempted).toEqual([
+      { url: 'https://openrouter.ai/api/v1/chat/completions', model: 'z-ai/glm-5.3:free' },
+      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
+      { url: 'https://api.sambanova.ai/v1/chat/completions', model: 'GLM-5.3' },
+    ]);
+
+    // Same-model failover also works on Anthropic /v1/messages!
+    attempted.length = 0;
+    const msgRes = await app.request(
+      'http://api.wireseal.dev/v1/messages',
+      {
+        method: 'POST',
+        headers: {
+          'x-api-key': rawKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'z-ai/glm-5.3:free',
+          max_tokens: 128,
+          messages: [{ role: 'user', content: 'hello messages failover' }],
+        }),
+      },
+      env,
+    );
+    expect(msgRes.status).toBe(200);
+    expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
+    expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
+    expect(attempted).toHaveLength(3);
+  });
+
+  it('surfaces honest 429 with retry_after and NEVER silently downgrades models when all connected routes for a canonical model are rate-limited', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_all_routes_429_6';
+    await seedApiKeyInKv(kv, rawKey);
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const attemptedModels: string[] = [];
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      attemptedModels.push(`${url}::${body.model}`);
+
+      if (url.includes('api.groq.com')) {
+        return new Response(JSON.stringify({ error: { message: 'Groq 429' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '40' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: 'SambaNova 429' } }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '18' },
+      });
+    };
+
+    const app = createGatewayApp({
+      fetchImpl: mockFetch,
+      resolveProviderCredential: async ({ provider }) => {
+        if (provider === 'groq') return { apiKey: 'gsk_user', quotaSource: 'byok' };
+        if (provider === 'sambanova') return { apiKey: 'samba_user', quotaSource: 'byok' };
+        if (provider === 'openrouter') return { apiKey: 'sk-or-v1-unused', quotaSource: 'oauth-openrouter' };
+        return null;
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    const res = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages: [{ role: 'user', content: 'fast reasoning' }],
+        }),
+      },
+      env,
+    );
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('18');
+    const body = (await res.json()) as {
+      error: { code: string; message: string; retry_after?: number };
+    };
+    expect(body.error.code).toBe('all_provider_routes_rate_limited');
+    expect(body.error.retry_after).toBe(18);
+    expect(body.error.message).toContain('groq (429)');
+    expect(body.error.message).toContain('sambanova (429)');
+    // Strictly ZERO silent model swap — only Groq and SambaNova routes for openai/gpt-oss-120b were tried!
+    expect(attemptedModels).toEqual([
+      'https://api.groq.com/openai/v1/chat/completions::openai/gpt-oss-120b',
+      'https://api.sambanova.ai/v1/chat/completions::gpt-oss-120b',
+    ]);
+  });
 });

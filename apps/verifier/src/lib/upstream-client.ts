@@ -15,12 +15,21 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-const OPENAI_COMPAT_ENDPOINTS: Partial<Record<UpstreamProviderId, string>> = {
+const OPENAI_COMPAT_ENDPOINTS: Record<
+  Exclude<UpstreamProviderId, 'google-ai-studio'>,
+  string
+> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  'pollinations-byop': 'https://gen.pollinations.ai/v1/chat/completions',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
-  'opencode-zen': 'https://opencode.ai/zen/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
+  'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+  cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
+  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
+  sambanova: 'https://api.sambanova.ai/v1/chat/completions',
 };
+
+const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter']);
 
 const GOOGLE_AI_STUDIO_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -253,7 +262,10 @@ async function invokeOpenAiCompatible(
   request: UpstreamCompletionRequest,
   fetchFn: FetchLike,
 ): Promise<UpstreamCompletionResponse> {
-  const endpoint = OPENAI_COMPAT_ENDPOINTS[request.provider];
+  const endpoint =
+    request.provider === 'google-ai-studio'
+      ? undefined
+      : OPENAI_COMPAT_ENDPOINTS[request.provider];
   if (!endpoint) {
     throw new Error(`Unsupported OpenAI-compatible provider: ${request.provider}`);
   }
@@ -262,6 +274,12 @@ async function invokeOpenAiCompatible(
   if (!apiKey) {
     throw new Error(
       `Caller-owned credential required for provider "${request.provider}" (Wireseal never uses operator AI keys)`,
+    );
+  }
+
+  if (request.provider === 'pollinations-byop' && apiKey.startsWith('pk_')) {
+    throw new Error(
+      'Pollinations BYOP requires a secret user token (sk_...) via Authorization: Bearer; publishable pk_ keys are rejected',
     );
   }
 
@@ -282,9 +300,8 @@ async function invokeOpenAiCompatible(
     bodyObj.temperature = request.temperature;
   }
 
-  // Groq & OpenCode Zen reject or omit logprobs; strictly strip them.
-  const providerAllowsLogprobs =
-    request.provider !== 'groq' && request.provider !== 'opencode-zen';
+  // Only forward logprobs on verified logprob-capable providers (prevents HTTP 400 on Cohere/Groq/Z.ai/SambaNova/etc.)
+  const providerAllowsLogprobs = LOGPROB_CAPABLE_PROVIDERS.has(request.provider);
   if (request.logprobs && providerAllowsLogprobs) {
     bodyObj.logprobs = true;
     if (request.topLogprobs !== undefined) {

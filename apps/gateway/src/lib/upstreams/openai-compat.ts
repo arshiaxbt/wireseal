@@ -2,6 +2,7 @@ import type { UpstreamProviderId } from '@wireseal/shared';
 import {
   extractUpstreamRequestId,
   parseRetryAfterSeconds,
+  SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
   type OpenAiChatCompletion,
@@ -12,9 +13,13 @@ export type OpenAiCompatProviderId = Exclude<UpstreamProviderId, 'google-ai-stud
 
 const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  'pollinations-byop': 'https://gen.pollinations.ai/v1/chat/completions',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
-  'opencode-zen': 'https://opencode.ai/zen/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
+  'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+  cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
+  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
+  sambanova: 'https://api.sambanova.ai/v1/chat/completions',
 };
 
 export interface InvokeOpenAiCompatOptions {
@@ -23,6 +28,8 @@ export interface InvokeOpenAiCompatOptions {
   readonly servedModelId: string;
   readonly request: NormalizedChatRequest;
   readonly apiKey?: string;
+  /** Strictly controls whether `logprobs`/`top_logprobs` may be forwarded upstream. */
+  readonly supportsLogprobs?: boolean;
   readonly baseUrlOverride?: string;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
@@ -43,7 +50,7 @@ export function resolveOpenAiCompatEndpoint(
 function buildPayload(
   request: NormalizedChatRequest,
   upstreamModelId: string,
-  provider: OpenAiCompatProviderId,
+  supportsLogprobs: boolean,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     model: upstreamModelId,
@@ -63,13 +70,18 @@ function buildPayload(
   if (request.reasoning_effort !== undefined) {
     payload.reasoning_effort = request.reasoning_effort;
   }
-  const providerAllowsLogprobs = provider !== 'groq' && provider !== 'opencode-zen';
-  if (request.logprobs !== undefined && providerAllowsLogprobs) {
+
+  // CRITICAL Parameter Guardrail:
+  // ONLY forward `logprobs` / `top_logprobs` when `route.supportsLogprobs === true`.
+  // Forwarding logprobs to Cohere, Groq, Z.ai, SambaNova, Pollinations, etc. causes upstream HTTP 400.
+  const routeAllowsLogprobs = supportsLogprobs === true;
+  if (request.logprobs !== undefined && routeAllowsLogprobs) {
     payload.logprobs = request.logprobs;
   }
-  if (request.top_logprobs !== undefined && providerAllowsLogprobs) {
+  if (request.top_logprobs !== undefined && routeAllowsLogprobs) {
     payload.top_logprobs = request.top_logprobs;
   }
+
   if (request.seed !== undefined) payload.seed = request.seed;
   if (request.response_format !== undefined) payload.response_format = request.response_format;
   if (request.user !== undefined) payload.user = request.user;
@@ -92,6 +104,24 @@ export async function invokeOpenAiCompat(
     });
   }
 
+  if (options.provider === 'pollinations-byop') {
+    if (trimmedKey.startsWith('pk_')) {
+      throw new UpstreamHttpError({
+        status: 401,
+        message:
+          'Pollinations BYOP requires a secret user token (sk_...) sent via Authorization: Bearer; publishable pk_ keys are rejected.',
+        provider: 'pollinations-byop',
+        code: 'invalid_pollinations_key_type',
+      });
+    }
+    if (/[?&]key=/i.test(endpoint)) {
+      throw new SecurityPolicyError(
+        'Pollinations BYOP keys must never be passed via URL query parameters; use Authorization: Bearer sk_... exclusively',
+        'POLLINATIONS_KEY_IN_URL_FORBIDDEN',
+      );
+    }
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: options.request.stream ? 'text/event-stream' : 'application/json',
@@ -108,7 +138,9 @@ export async function invokeOpenAiCompat(
     response = await options.fetchImpl(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify(buildPayload(options.request, options.upstreamModelId, options.provider)),
+      body: JSON.stringify(
+        buildPayload(options.request, options.upstreamModelId, options.supportsLogprobs === true),
+      ),
     });
   } catch (err) {
     throw new UpstreamHttpError({
@@ -147,7 +179,14 @@ export async function invokeOpenAiCompat(
     }
 
     throw new UpstreamHttpError({
-      status: response.status === 429 ? 429 : response.status >= 500 ? 503 : response.status,
+      status:
+        response.status === 429
+          ? 429
+          : response.status === 502
+            ? 502
+            : response.status >= 500
+              ? 503
+              : response.status,
       message: errorDetail,
       provider: options.provider,
       retryAfterSeconds: retryAfter ?? (response.status === 429 ? 30 : 15),

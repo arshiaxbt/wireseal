@@ -38,8 +38,12 @@ function anthropicErrorResponse(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
   };
-  if (retryAfterSeconds !== undefined && retryAfterSeconds !== null) {
-    headers['Retry-After'] = String(Math.max(1, Math.ceil(retryAfterSeconds)));
+  const retryAfter =
+    retryAfterSeconds !== undefined && retryAfterSeconds !== null
+      ? Math.max(1, Math.ceil(retryAfterSeconds))
+      : undefined;
+  if (retryAfter !== undefined) {
+    headers['Retry-After'] = String(retryAfter);
   }
   return new Response(
     JSON.stringify({
@@ -47,6 +51,7 @@ function anthropicErrorResponse(
       error: {
         type: errorType,
         message,
+        ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}),
       },
     }),
     { status, headers },
@@ -98,6 +103,7 @@ export const messagesRoute = new Hono<AppEnv>().post('/v1/messages', async (c) =
       allowFallback,
       principal: auth.principal,
       env: c.env,
+      resolveProviderCredential: runtime.resolveProviderCredential,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {

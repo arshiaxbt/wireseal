@@ -2,14 +2,14 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { ArrowRight, KeyRound, Loader2, Plus, X } from 'lucide-react';
+import { ArrowRight, KeyRound, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { CopyButton } from './copy-button';
 import {
   formatContextLength,
-  formatProviderName,
+  formatModelUnlockHint,
   getPublicApiBaseUrl,
 } from '@/lib/utils';
 
@@ -67,9 +67,10 @@ export function GetKeyModal() {
 
   if (!keyModalModel) return null;
 
-  const { model, snapshot, activeProvider } = keyModalModel;
+  const { model, snapshot } = keyModalModel;
   const ctxLabel = formatContextLength(model.contextLength);
   const latencyDisplay = `${snapshot.trustScore.total}/100`;
+  const unlockHint = formatModelUnlockHint(model);
 
   async function handleInstantMint() {
     setCreating(true);
@@ -175,7 +176,7 @@ export function GetKeyModal() {
                     value={mintedKey}
                     label="Copy"
                     copiedLabel="Copied"
-                    className="shrink-0 bg-primary text-primary-foreground border-transparent hover:opacity-90"
+                    className="shrink-0 border-transparent bg-primary text-primary-foreground hover:opacity-90"
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground">
@@ -209,8 +210,8 @@ export function GetKeyModal() {
               <div className="mt-2 flex flex-col gap-2.5">
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   Sign in with Email Magic Link or GitHub to mint your{' '}
-                  <code className="text-foreground">wsl_live_</code> key and connect 1-Click
-                  OpenRouter Free.
+                  <code className="text-foreground">wsl_live_</code> key and unlock zero-card free
+                  providers.
                 </p>
                 <Link
                   href="/keys"
@@ -224,9 +225,7 @@ export function GetKeyModal() {
               </div>
             )}
 
-            {error && (
-              <p className="mt-2 text-[11px] text-failed">{error}</p>
-            )}
+            {error && <p className="mt-2 text-[11px] text-failed">{error}</p>}
           </div>
 
           {/* Model ID */}
@@ -255,26 +254,28 @@ export function GetKeyModal() {
             <CopyButton value={baseUrl} label="Copy" copiedLabel="Copied" className="shrink-0" />
           </div>
 
-          {model.accessMode === 'free-byok' && (
-            <div className="rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
-              Free BYOK model: add your own{' '}
-              <span className="font-medium text-foreground">
-                {formatProviderName(activeProvider)}
-              </span>{' '}
-              free key in{' '}
-              <Link
-                href="/keys"
-                onClick={closeKeyModal}
-                className="text-foreground underline underline-offset-4"
-              >
-                API Keys
-              </Link>{' '}
-              or pass <code className="text-foreground">X-Provider-Key</code>.
+          {/* Clear 1-Click Provider Unlock Hint linking directly to /keys */}
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                <Sparkles className="size-3 shrink-0 text-verified" />
+                <span className="truncate">{unlockHint.headline}</span>
+              </div>
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                {unlockHint.detail}
+              </p>
             </div>
-          )}
+            <Link
+              href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
+              onClick={closeKeyModal}
+              className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+            >
+              Connect →
+            </Link>
+          </div>
         </div>
 
-        {/* Footer */}
+        {/* Single-Line Crisp Footer */}
         <div className="flex items-center justify-between gap-3 pt-1 text-xs">
           <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-verified">
             Ed25519 Sealed · 0% Swap

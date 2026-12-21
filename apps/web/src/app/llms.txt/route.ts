@@ -1,4 +1,11 @@
-import { ALL_MODELS, ELITE_MODELS, OPTIONAL_BYOK_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared';
+import {
+  ALL_MODELS,
+  ELITE_MODELS,
+  OPTIONAL_BYOK_MODELS,
+  POLLINATIONS_BYOP_MODELS,
+  PROVIDER_LIST,
+  SEMANTIC_ALIASES,
+} from '@wireseal/shared';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
 export async function GET() {
@@ -6,13 +13,15 @@ export async function GET() {
   const appUrl = getPublicAppUrl();
 
   const lines = [
-    '# Wireseal V2 — Verified Curated Free AI API Gateway',
+    '# Wireseal V2.5 — 45 Live-Verified Free Frontier AI Models Across 9 Zero-Card Providers',
     '',
     '> Dual-protocol (OpenAI `/v1/chat/completions` + Anthropic `/v1/messages`) Zero-KYC, Zero-Operator-AI-Spend gateway with continuous `T1 Audited` verification, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
     '',
     '## Base Endpoints',
     `- Portal: ${appUrl}`,
-    `- Connect Guide: ${appUrl}/connect`,
+    `- API Keys & Provider Hub: ${appUrl}/keys`,
+    `- Connect Guide (8 Clients + cURL): ${appUrl}/connect`,
+    `- Live Authenticity Proof & Receipt Lookup: ${appUrl}/verify`,
     `- OpenAI-compatible Base URL: ${apiBase}/v1`,
     `- Chat Completions (OpenAI): POST ${apiBase}/v1/chat/completions`,
     `- Messages API (Anthropic / Claude Code): POST ${apiBase}/v1/messages`,
@@ -25,7 +34,7 @@ export async function GET() {
     '## Authentication & Headers',
     '- OpenAI SDKs: `Authorization: Bearer wsl_live_...`',
     '- Anthropic SDKs / Claude Code: `x-api-key: wsl_live_...` + `anthropic-version: 2023-06-01`',
-    '- Zero-Operator-AI-Spend: Every request runs on your own 1-Click OpenRouter Free PKCE token or optional Free BYOK key (`nvidia-nim`, `opencode-zen`, `google-ai-studio`, `groq`).',
+    `- Zero-Operator-AI-Spend: Every request runs on your own 1-Click OAuth 2.1 PKCE token (OpenRouter Free / Pollinations BYOP) or zero-card Free BYOK key (${PROVIDER_LIST.map((p) => `\`${p.id}\``).join(', ')}).`,
     '- Optional Request Headers:',
     '  - `X-Wireseal-Allow-Fallback: true` (default is strict Zero-Silent-Fallback returning honest 429/503)',
     '  - `X-Wireseal-Persist-Receipt: true` (persist signed Ed25519 receipt for GET /v1/receipts/:id)',
@@ -34,27 +43,39 @@ export async function GET() {
     '  - `X-Wireseal-Receipt-Id`, `X-Wireseal-Model-Requested`, `X-Wireseal-Model-Served`',
     '  - `X-Wireseal-Upstream-Provider`, `X-Wireseal-Upstream-Request-Id`',
     '  - `X-Wireseal-Proof-Tier` (`T1-Audited` | `T2-Proven` | `T3-Attested`)',
-    '  - `X-Wireseal-Quota-Source` (`oauth-openrouter` | `byok`)',
+    '  - `X-Wireseal-Quota-Source` (`oauth-openrouter` | `oauth-pollinations` | `byok`)',
     '  - `X-Wireseal-Signature` (emitted in HTTP header only on `stream: false`)',
+    '',
+    `## Approved Zero-Card Providers (${PROVIDER_LIST.length})`,
+    ...PROVIDER_LIST.map(
+      (p) =>
+        `- \`${p.id}\` (${p.name}) | mode=${p.accessMode} | privacy=${p.privacyPolicy} | limits=${p.freeLimits}`,
+    ),
     '',
     '## Semantic Aliases',
     ...SEMANTIC_ALIASES.map(
       (a) => `- \`${a.id}\` -> \`${a.targetModelId}\` (${a.description})`,
     ),
     '',
-    `## Core 1-Click OpenRouter Free Models (${ELITE_MODELS.length})`,
+    `## Tier 1 — 1-Click OpenRouter Free PKCE (${ELITE_MODELS.length})`,
     ...ELITE_MODELS.map(
       (m) =>
-        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | category=${m.category} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
+        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | category=${m.category} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | track=${m.probeTrack}`,
     ),
     '',
-    `## Optional Free BYOK Superchargers (${OPTIONAL_BYOK_MODELS.length})`,
+    `## Tier 2 — 1-Click Pollinations BYOP OAuth 2.1 PKCE (${POLLINATIONS_BYOP_MODELS.length})`,
+    ...POLLINATIONS_BYOP_MODELS.map(
+      (m) =>
+        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | category=${m.category} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | provider=pollinations-byop | privacy=${m.privacyPolicy}`,
+    ),
+    '',
+    `## Tiers 3 & 4 — Zero-Card Free BYOK Superchargers & Enterprise RAG (${OPTIONAL_BYOK_MODELS.length})`,
     ...OPTIONAL_BYOK_MODELS.map(
       (m) =>
-        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | provider=${m.routes[0]?.provider ?? 'byok'} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | privacy=${m.privacyPolicy}`,
+        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | category=${m.category} | providers=${m.routes.map((r) => r.provider).join(',')} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | privacy=${m.privacyPolicy}`,
     ),
     '',
-    `## Total Curated Models: ${ALL_MODELS.length}`,
+    `## Total Live-Verified Models: ${ALL_MODELS.length}`,
     '',
     '## Independent Verification CLI',
     '- Verify a receipt offline: `npx wireseal-verify receipt <receipt_id>`',

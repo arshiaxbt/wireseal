@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { VerifyLedger } from '@/components/verify-ledger';
 
 export const metadata: Metadata = {
-  title: 'Verify & Audit Ledger',
+  title: 'Authenticity Center',
   description:
-    'Public 24h/7d authenticity heartbeats, searchable C2SP Merkle transparency log, transparent 0-100 Trust Score formula, and public Ed25519 JWKS.',
+    'Instant local browser WebCrypto Ed25519 checks across 45 verified free models, receipt lookup by ID, C2SP Merkle transparency log, and public Ed25519 JWKS.',
 };
 
 export default function VerifyPage() {

@@ -469,7 +469,14 @@ export async function invokeGoogleGemini(
     }
 
     throw new UpstreamHttpError({
-      status: response.status === 429 ? 429 : response.status >= 500 ? 503 : response.status,
+      status:
+        response.status === 429
+          ? 429
+          : response.status === 502
+            ? 502
+            : response.status >= 500
+              ? 503
+              : response.status,
       message,
       provider: 'google-ai-studio',
       retryAfterSeconds: retryAfter ?? (response.status === 429 ? 30 : 15),

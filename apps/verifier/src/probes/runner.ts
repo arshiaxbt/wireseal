@@ -370,7 +370,12 @@ export async function runModelProbe(
       upstreamProvider: route.provider,
       upstreamRequestId: representativeResponse?.upstreamRequestId ?? null,
       proofTier: 'T1-Audited',
-      quotaSource: route.provider === 'openrouter' ? 'oauth-openrouter' : 'byok',
+      quotaSource:
+        route.provider === 'openrouter'
+          ? 'oauth-openrouter'
+          : route.provider === 'pollinations-byop'
+            ? 'oauth-pollinations'
+            : 'byok',
       stream: false,
       requestSha256,
       responseSha256,

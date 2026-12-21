@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { ALL_MODELS, SEMANTIC_ALIASES, WIRESEAL_HEADERS } from '@wireseal/shared';
+import {
+  ALL_MODELS,
+  PROVIDER_LIST,
+  SEMANTIC_ALIASES,
+  WIRESEAL_HEADERS,
+} from '@wireseal/shared';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
 export async function GET() {
@@ -9,10 +14,9 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V2 Verified AI API Gateway',
-      version: '2.0.0',
-      description:
-        'Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI & Anthropic Messages) curated free AI API gateway with continuous T1 Audited verification, Ed25519 signed receipts, and C2SP Merkle transparency logs.',
+      title: 'Wireseal V2.5 Verified AI API Gateway',
+      version: '2.5.0',
+      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI & Anthropic Messages) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with continuous T1 Audited verification, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
       contact: { url: appUrl },
     },
     servers: [{ url: apiBase, description: 'Wireseal Global Edge Gateway' }],
@@ -44,13 +48,20 @@ export async function GET() {
           description: 'Exact canonical model served by the upstream.',
           schema: { type: 'string' },
         },
+        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: {
+          description: 'Upstream zero-card provider fulfilling the request.',
+          schema: { type: 'string', enum: PROVIDER_LIST.map((p) => p.id) },
+        },
         [WIRESEAL_HEADERS.PROOF_TIER]: {
           description: 'Authenticity proof tier.',
           schema: { type: 'string', enum: ['T1-Audited', 'T2-Proven', 'T3-Attested'] },
         },
         [WIRESEAL_HEADERS.QUOTA_SOURCE]: {
           description: 'User-owned credential pool that fulfilled the request.',
-          schema: { type: 'string', enum: ['oauth-openrouter', 'byok'] },
+          schema: {
+            type: 'string',
+            enum: ['oauth-openrouter', 'oauth-pollinations', 'byok'],
+          },
         },
         [WIRESEAL_HEADERS.SIGNATURE]: {
           description:
@@ -62,8 +73,7 @@ export async function GET() {
     paths: {
       '/v1/models': {
         get: {
-          summary:
-            'List all 12 curated Dec-2026 models and semantic aliases with live verification metadata',
+          summary: `List all ${ALL_MODELS.length} live-verified free frontier models across ${PROVIDER_LIST.length} zero-card providers and ${SEMANTIC_ALIASES.length} semantic aliases`,
           responses: {
             '200': {
               description:

@@ -1,7 +1,7 @@
 import { WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import type { AppEnv, GatewayRuntimeDeps } from './env.js';
+import type { AppEnv, GatewayRuntimeDeps, ProviderCredentialResolver } from './env.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { healthRoute } from './routes/health.js';
@@ -14,6 +14,7 @@ import { transparencyRoute } from './routes/transparency.js';
 export interface CreateGatewayAppOptions {
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
+  readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly now?: () => number;
 }
 
@@ -42,6 +43,9 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   const runtimeDeps: GatewayRuntimeDeps = {
     fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
     ...(options.receiptStore ? { receiptStore: options.receiptStore } : {}),
+    ...(options.resolveProviderCredential
+      ? { resolveProviderCredential: options.resolveProviderCredential }
+      : {}),
     now: options.now ?? (() => Date.now()),
   };
 

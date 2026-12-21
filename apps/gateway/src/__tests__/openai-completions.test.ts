@@ -14,9 +14,14 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import {
+  extractLiveKiloGatewayFreeIds,
+  extractLiveNvidiaNimIds,
   extractLiveOpenRouterFreeIds,
+  extractLivePollinationsByopIds,
+  fetchLiveMultiProviderCatalogSync,
   fetchLiveOpenRouterFreeIds,
   KV_OPENROUTER_FREE_SYNC_KEY,
+  resetCatalogSyncCacheForTests,
   resetOpenRouterSyncCacheForTests,
 } from '../lib/openrouter-sync.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
@@ -138,10 +143,17 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     const payload = (await modelsRes.json()) as {
       object: string;
       openrouter_sync: { source: string; live_free_count: number };
+      catalog_sync: {
+        synced_at: string | null;
+        providers: Record<string, { source: string; live_count: number }>;
+      };
+      providers: Record<string, { id: string; inferenceBaseUrl: string }>;
       data: Array<{
         id: string;
         is_alias: boolean;
+        is_flagship: boolean;
         liveAvailable: boolean;
+        live_available: boolean;
         best_for: string;
         access_mode: string;
         scores: { reasoning: number; coding: number; speed: number };
@@ -153,10 +165,14 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(payload.object).toBe('list');
     expect(payload.openrouter_sync.source).toBe('live-fetch');
     expect(payload.openrouter_sync.live_free_count).toBe(2);
+    expect(payload.catalog_sync.providers['openrouter']?.live_count).toBe(2);
+    expect(Object.keys(payload.providers)).toHaveLength(9);
     expect(payload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
 
     const intellect4 = payload.data.find((m) => m.id === 'prime-intellect/intellect-4:free');
     expect(intellect4?.liveAvailable).toBe(true);
+    expect(intellect4?.live_available).toBe(true);
+    expect(intellect4?.is_flagship).toBe(true);
     expect(intellect4?.best_for).toBe('Deep Reasoning');
     expect(intellect4?.access_mode).toBe('openrouter-free');
     expect(intellect4?.x_verification.trust_score).toBe(trustScore.total);
@@ -166,8 +182,9 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     // Model absent from the mocked live OpenRouter response reports liveAvailable=false
     const flint = payload.data.find((m) => m.id === 'recursive/flint-v1.1:free');
     expect(flint?.liveAvailable).toBe(false);
+    expect(flint?.live_available).toBe(false);
 
-    // Free BYOK model (NVIDIA NIM) stays liveAvailable=true
+    // Free BYOK model (Pollinations BYOP / NVIDIA NIM) stays liveAvailable=true under graceful fallback
     const kimi = payload.data.find((m) => m.id === 'moonshotai/kimi-k3.1-pro');
     expect(kimi?.liveAvailable).toBe(true);
     expect(kimi?.access_mode).toBe('free-byok');
@@ -189,12 +206,13 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(apiPayload.data.length).toBe(ELITE_MODELS.length + SEMANTIC_ALIASES.length);
   });
 
-  it('excludes song-billed Lyria models in extractLiveOpenRouterFreeIds and gracefully falls back on network error', async () => {
+  it('excludes song-billed Lyria & pricing.request>0 on OpenRouter/Kilo, filters Pollinations community=false && paid_only=false, and syncs all 4 live catalogs', async () => {
     const extracted = extractLiveOpenRouterFreeIds({
       data: [
-        { id: 'prime-intellect/intellect-4:free', pricing: { prompt: '0', completion: '0' } },
-        { id: 'google/lyria-4', pricing: { prompt: '0', completion: '0' } },
+        { id: 'prime-intellect/intellect-4:free', pricing: { prompt: '0', completion: '0', request: '0' } },
+        { id: 'google/lyria-4', pricing: { prompt: '0', completion: '0', request: '0.10' } },
         { id: 'google/lyria-3-pro-preview', pricing: { prompt: '0', completion: '0' } },
+        { id: 'acme/per-call-billed', pricing: { prompt: '0', completion: '0', request: '0.02' } },
         {
           id: 'acme/audio-only:free',
           pricing: { prompt: '0', completion: '0' },
@@ -205,7 +223,118 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     });
     expect(extracted).toEqual(['prime-intellect/intellect-4:free']);
 
+    // Pollinations BYOP MUST filter strictly to community === false && paid_only === false text models
+    const pollIds = extractLivePollinationsByopIds({
+      data: [
+        {
+          id: 'openai/gpt-6.2-astra',
+          community: false,
+          paid_only: false,
+          category: 'text',
+          output_modalities: ['text'],
+        },
+        {
+          id: 'deepseek/deepseek-v4.1-flash-1017',
+          community: false,
+          paid_only: false,
+          output_modalities: ['text'],
+        },
+        // Community proxy MUST be rejected!
+        {
+          id: 'community/spoofed-gpt',
+          community: true,
+          paid_only: false,
+          category: 'text',
+        },
+        // Paid-only model MUST be rejected!
+        {
+          id: 'anthropic/claude-opus-5.5',
+          community: false,
+          paid_only: true,
+          category: 'text',
+        },
+        // Non-text image generator MUST be rejected!
+        {
+          id: 'flux/schnell',
+          community: false,
+          paid_only: false,
+          category: 'image',
+        },
+      ],
+    });
+    expect(pollIds).toEqual(['openai/gpt-6.2-astra', 'deepseek/deepseek-v4.1-flash-1017']);
+
+    expect(
+      extractLiveNvidiaNimIds({
+        data: [{ id: 'moonshotai/kimi-k3.1-pro' }, { id: 'stepfun-ai/step-5-preview' }],
+      }),
+    ).toEqual(['moonshotai/kimi-k3.1-pro', 'stepfun-ai/step-5-preview']);
+
+    expect(
+      extractLiveKiloGatewayFreeIds({
+        data: [
+          { id: 'subquadratic/subq-savant-1.4', isFree: false, pricing: { prompt: '0', completion: '0' } },
+          { id: 'upstage/solar-mini-4-5-free', isFree: true, pricing: { prompt: '0', completion: '0', request: '0' } },
+          { id: 'google/lyria-4', pricing: { prompt: '0', completion: '0', request: '0.1' } },
+          { id: 'paid/claude', pricing: { prompt: '0.005', completion: '0.015' } },
+        ],
+      }),
+    ).toEqual(['subquadratic/subq-savant-1.4', 'upstage/solar-mini-4-5-free']);
+
+    // Multi-provider live catalog sync caches all 4 providers and surfaces summary cleanly
+    resetCatalogSyncCacheForTests();
+    const multiKv = new MockKVNamespace();
+    const multiSync = await fetchLiveMultiProviderCatalogSync({
+      env: createBaseTestEnv({ GATEWAY_KV: multiKv }),
+      nowMs: 1_766_275_200_000,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('openrouter.ai')) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: 'prime-intellect/intellect-4:free', pricing: { prompt: '0', completion: '0' } }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('gen.pollinations.ai')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: 'openai/gpt-6.2-astra', community: false, paid_only: false, category: 'text' },
+                { id: 'anthropic/claude-opus-5.5', community: false, paid_only: true, category: 'text' },
+                { id: 'community/fake-model', community: true, paid_only: false, category: 'text' },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('integrate.api.nvidia.com')) {
+          return new Response(
+            JSON.stringify({ data: [{ id: 'stepfun-ai/step-5-preview' }] }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('ai-gateway.kilo.ai')) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: 'subquadratic/subq-savant-1.4', pricing: { prompt: '0', completion: '0' } }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      },
+    });
+    expect(multiSync.summary.providers['openrouter'].live_count).toBe(1);
+    expect(multiSync.summary.providers['pollinations-byop'].live_count).toBe(1);
+    expect(multiSync.summary.providers['nvidia-nim'].live_count).toBe(1);
+    expect(multiSync.summary.providers['kilo-gateway'].live_count).toBe(1);
+    expect(multiSync.providers['pollinations-byop'].ids.has('openai/gpt-6.2-astra')).toBe(true);
+    expect(multiSync.providers['pollinations-byop'].ids.has('community/fake-model')).toBe(false);
+
     // Network failure MUST NOT throw and MUST fall back gracefully to catalog metadata
+    resetCatalogSyncCacheForTests();
     const kv = new MockKVNamespace();
     const fallback = await fetchLiveOpenRouterFreeIds({
       env: createBaseTestEnv({ GATEWAY_KV: kv }),
@@ -388,19 +517,31 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(ae.points.length).toBe(1);
   });
 
-  it('routes NVIDIA NIM Free BYOK (kimi-k3.1-pro) and OpenCode Zen Free BYOK (deepseek-v4.1-flash-free) using user credentials only', async () => {
+  it('routes all 8 OpenAI-compat providers cleanly, rejects Pollinations pk_ keys, and forwards logprobs ONLY when route.supportsLogprobs === true', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_byok_adapters_1';
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    const seenCalls: Array<{ url: string; auth: string; model: string }> = [];
+    const seenCalls: Array<{
+      url: string;
+      auth: string;
+      model: string;
+      logprobs: unknown;
+      topLogprobs: unknown;
+    }> = [];
     const mockFetch: typeof globalThis.fetch = async (input, init) => {
-      const body = JSON.parse(String(init?.body)) as { model: string };
+      const body = JSON.parse(String(init?.body)) as {
+        model: string;
+        logprobs?: unknown;
+        top_logprobs?: unknown;
+      };
       seenCalls.push({
         url: String(input),
         auth: new Headers(init?.headers).get('authorization') ?? '',
         model: body.model,
+        logprobs: body.logprobs,
+        topLogprobs: body.top_logprobs,
       });
       return new Response(
         JSON.stringify({
@@ -424,7 +565,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. NVIDIA NIM Free BYOK -> moonshotai/kimi-k3.1-pro
+    // 1. NVIDIA NIM Free BYOK -> moonshotai/kimi-k3.1-pro (auto-inferred from nvapi- prefix!)
     const nimRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -436,6 +577,8 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
         },
         body: JSON.stringify({
           model: 'moonshotai/kimi-k3.1-pro',
+          logprobs: true,
+          top_logprobs: 5,
           messages: [{ role: 'user', content: 'hi kimi' }],
         }),
       },
@@ -448,35 +591,207 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       url: 'https://integrate.api.nvidia.com/v1/chat/completions',
       auth: 'Bearer nvapi-user-free-nim-key',
       model: 'moonshotai/kimi-k3.1-pro',
+      logprobs: undefined,
+      topLogprobs: undefined,
     });
 
-    // 2. OpenCode Zen Free BYOK -> opencode/deepseek-v4.1-flash-free
-    const zenRes = await app.request(
+    // 2. Pollinations BYOP OAuth (sk_... Bearer) -> openai/gpt-6.2-astra
+    const pollRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'oc_user_free_zen_key',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk_user_pollinations_secret_token',
+          'X-Wireseal-Provider-Auth': 'oauth-pollinations',
         },
         body: JSON.stringify({
-          model: 'opencode/deepseek-v4.1-flash-free',
-          messages: [{ role: 'user', content: 'hi deepseek' }],
+          model: 'openai/gpt-6.2-astra',
+          logprobs: true,
+          messages: [{ role: 'user', content: 'hi astra' }],
         }),
       },
       env,
     );
-    expect(zenRes.status).toBe(200);
-    expect(zenRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('opencode-zen');
-    expect(zenRes.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(pollRes.status).toBe(200);
+    expect(pollRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
+    expect(pollRes.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('oauth-pollinations');
     expect(seenCalls[1]).toEqual({
-      url: 'https://opencode.ai/zen/v1/chat/completions',
-      auth: 'Bearer oc_user_free_zen_key',
-      model: 'deepseek-v4.1-flash-free',
+      url: 'https://gen.pollinations.ai/v1/chat/completions',
+      auth: 'Bearer sk_user_pollinations_secret_token',
+      model: 'openai/gpt-6.2-astra',
+      logprobs: undefined,
+      topLogprobs: undefined,
     });
 
-    // 3. Groq user-BYOK adapter dispatches cleanly with user key and strips logprobs
+    // 3. Pollinations BYOP MUST reject publishable pk_... keys BEFORE touching upstream network!
+    const callCountBeforePk = seenCalls.length;
+    const badPollRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'pk_publishable_client_key_invalid',
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-6.2-astra',
+          messages: [{ role: 'user', content: 'reject pk_' }],
+        }),
+      },
+      env,
+    );
+    expect(badPollRes.status).toBe(401);
+    const badPollBody = (await badPollRes.json()) as { error: { code: string } };
+    expect(badPollBody.error.code).toBe('invalid_pollinations_key_type');
+    expect(seenCalls.length).toBe(callCountBeforePk);
+
+    // 4. Kilo Gateway -> subquadratic/subq-savant-1.4 (4M ctx)
+    const kiloRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'kilo_pat_user_token_123',
+        },
+        body: JSON.stringify({
+          model: 'subquadratic/subq-savant-1.4',
+          logprobs: true,
+          top_logprobs: 5,
+          messages: [{ role: 'user', content: 'hi 4M' }],
+        }),
+      },
+      env,
+    );
+    expect(kiloRes.status).toBe(200);
+    expect(kiloRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('kilo-gateway');
+    expect(seenCalls[2]).toEqual({
+      url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+      auth: 'Bearer kilo_pat_user_token_123',
+      model: 'subquadratic/subq-savant-1.4',
+      logprobs: undefined,
+      topLogprobs: undefined,
+    });
+
+    // 5. Cohere -> cohere/command-a-plus-05-2026 (strictly strips logprobs!)
+    const cohereRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'cohere_trial_user_key',
+        },
+        body: JSON.stringify({
+          model: 'cohere/command-a-plus-05-2026',
+          logprobs: true,
+          top_logprobs: 10,
+          messages: [{ role: 'user', content: 'hi cohere' }],
+        }),
+      },
+      env,
+    );
+    expect(cohereRes.status).toBe(200);
+    expect(cohereRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cohere');
+    expect(seenCalls[3]).toEqual({
+      url: 'https://api.cohere.com/compatibility/v1/chat/completions',
+      auth: 'Bearer cohere_trial_user_key',
+      model: 'command-a-plus-05-2026',
+      logprobs: undefined,
+      topLogprobs: undefined,
+    });
+
+    // 6. Z.ai -> z-ai/glm-4.7-flash (strictly strips logprobs!)
+    const zaiRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'zai_user_free_key',
+        },
+        body: JSON.stringify({
+          model: 'z-ai/glm-4.7-flash',
+          logprobs: true,
+          messages: [{ role: 'user', content: 'hi z.ai' }],
+        }),
+      },
+      env,
+    );
+    expect(zaiRes.status).toBe(200);
+    expect(zaiRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('z-ai');
+    expect(seenCalls[4]).toEqual({
+      url: 'https://api.z.ai/api/paas/v4/chat/completions',
+      auth: 'Bearer zai_user_free_key',
+      model: 'glm-4.7-flash',
+      logprobs: undefined,
+      topLogprobs: undefined,
+    });
+
+    // 7. SambaNova -> minimaxai/minimax-m3.1-flash (strictly strips logprobs!)
+    const sambaRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sambanova_user_key',
+        },
+        body: JSON.stringify({
+          model: 'minimaxai/minimax-m3.1-flash',
+          logprobs: true,
+          messages: [{ role: 'user', content: 'hi sambanova' }],
+        }),
+      },
+      env,
+    );
+    expect(sambaRes.status).toBe(200);
+    expect(sambaRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
+    expect(seenCalls[5]).toEqual({
+      url: 'https://api.sambanova.ai/v1/chat/completions',
+      auth: 'Bearer sambanova_user_key',
+      model: 'MiniMax-M3.1-Flash',
+      logprobs: undefined,
+      topLogprobs: undefined,
+    });
+
+    // 8. OpenRouter logprob-capable route (intellect-4:free, supportsLogprobs: true) DOES forward logprobs!
+    const orLogprobRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-logprob-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+        },
+        body: JSON.stringify({
+          model: 'prime-intellect/intellect-4:free',
+          logprobs: true,
+          top_logprobs: 5,
+          messages: [{ role: 'user', content: 'check logprobs' }],
+        }),
+      },
+      env,
+    );
+    expect(orLogprobRes.status).toBe(200);
+    expect(seenCalls[6]).toEqual({
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      auth: 'Bearer sk-or-v1-logprob-user-key',
+      model: 'prime-intellect/intellect-4:free',
+      logprobs: true,
+      topLogprobs: 5,
+    });
+
+    // 9. Groq user-BYOK adapter dispatches cleanly with user key and strips logprobs
     let groqPayload: Record<string, unknown> | null = null;
     const groqResult = await dispatchToUpstream({
       route: {
@@ -495,6 +810,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
         messages: [{ role: 'user', content: 'ping groq' }],
         stream: false,
         logprobs: true,
+        top_logprobs: 5,
       },
       env,
       apiKey: 'gsk_user_byok_key',
@@ -519,6 +835,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     });
     expect(groqResult.stream).toBe(false);
     expect(groqPayload!['logprobs']).toBeUndefined();
+    expect(groqPayload!['top_logprobs']).toBeUndefined();
   });
 
   it('omits X-Wireseal-Signature upfront on stream: true and persists verifiable Ed25519 receipt inside ctx.waitUntil()', async () => {

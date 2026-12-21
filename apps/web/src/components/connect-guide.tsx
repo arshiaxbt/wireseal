@@ -3,29 +3,65 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { KeyRound } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  KeyRound,
+  Loader2,
+  Play,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { WIRESEAL_HEADERS, type WiresealReceipt } from '@wireseal/shared';
+import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
+import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
-import { cn, formatProviderName, getPublicApiBaseUrl } from '@/lib/utils';
+import {
+  cn,
+  formatContextLength,
+  formatModelMaker,
+  formatModelUnlockHint,
+  formatProviderShort,
+  getPublicApiBaseUrl,
+  truncateMiddle,
+} from '@/lib/utils';
 
-type ConnectLang = 'python' | 'javascript' | 'cursor' | 'claude' | 'curl';
+type ConnectTarget =
+  | 'python'
+  | 'javascript'
+  | 'cursor'
+  | 'claude'
+  | 'cline'
+  | 'kilo'
+  | 'openwebui'
+  | 'n8n'
+  | 'curl';
 
-const LANG_TABS: readonly { readonly id: ConnectLang; readonly label: string }[] = [
+const TARGET_TABS: readonly { readonly id: ConnectTarget; readonly label: string }[] = [
   { id: 'python', label: 'Python' },
   { id: 'javascript', label: 'JavaScript' },
-  { id: 'cursor', label: 'Cursor / IDE' },
+  { id: 'cursor', label: 'Cursor' },
   { id: 'claude', label: 'Claude Code' },
+  { id: 'cline', label: 'Cline' },
+  { id: 'kilo', label: 'Kilo Code' },
+  { id: 'openwebui', label: 'OpenWebUI' },
+  { id: 'n8n', label: 'n8n' },
   { id: 'curl', label: 'cURL' },
 ];
 
 function buildCodeSnippet(
-  lang: ConnectLang,
+  target: ConnectTarget,
   modelId: string,
   apiBase: string,
   isByok: boolean,
 ): string {
   const key = 'wsl_live_YOUR_API_KEY';
-  switch (lang) {
+  switch (target) {
     case 'python':
       return `from openai import OpenAI
 
@@ -63,14 +99,13 @@ const response = await client.chat.completions.create({
 console.log(response.choices[0]?.message.content);`;
 
     case 'cursor':
-      return `# Cursor / Cline / Roo Code (OpenAI-Compatible Provider)
+      return `# Cursor Settings → Models → OpenAI API Key
 Override OpenAI Base URL:  ${apiBase}/v1
-API Key:                   ${key}
-Model ID:                  ${modelId}${
-        isByok
-          ? `\n\n# Note: Store your free BYOK key once in Wireseal /keys vault (AES-256-GCM)`
-          : ''
-      }`;
+OpenAI API Key:            ${key}
+Custom Model Name:         ${modelId}
+
+# Tip: Connect OpenRouter / Pollinations or save your free BYOK key
+# once in Wireseal /keys so Cursor requires zero extra headers.`;
 
     case 'claude':
       return `# Claude Code & Anthropic Messages API (/v1/messages)
@@ -78,9 +113,54 @@ export ANTHROPIC_BASE_URL="${apiBase}"
 export ANTHROPIC_AUTH_TOKEN="${key}"
 claude --model "${modelId}"`;
 
+    case 'cline':
+      return `# Cline (VS Code) → API Configuration
+API Provider:   OpenAI Compatible
+Base URL:       ${apiBase}/v1
+API Key:        ${key}
+Model ID:       ${modelId}${
+        isByok
+          ? `\n\n# Optional Stateless Header (or store encrypted once in /keys):
+# Custom Headers: { "X-Provider-Key": "$UPSTREAM_FREE_KEY" }`
+          : ''
+      }`;
+
+    case 'kilo':
+      return `# Kilo Code → Settings → Providers
+API Provider:   OpenAI Compatible
+Base URL:       ${apiBase}/v1
+API Key:        ${key}
+Model ID:       ${modelId}
+
+# Every completion returns X-Wireseal-Receipt-Id & X-Wireseal-Model-Served
+# with strict Zero-Silent-Fallback protection.`;
+
+    case 'openwebui':
+      return `# OpenWebUI → Admin Panel → Settings → Connections → OpenAI API
+URL:            ${apiBase}/v1
+API Key:        ${key}
+Model IDs:      ${modelId}
+
+# Or via Docker environment variables:
+OPENAI_API_BASE_URL=${apiBase}/v1
+OPENAI_API_KEY=${key}`;
+
+    case 'n8n':
+      return `# n8n → Credentials → OpenAI API (or AI Agent / OpenAI Chat Model node)
+API Key:        ${key}
+Base URL:       ${apiBase}/v1
+Model:          ${modelId}
+
+# HTTP Request Node (JSON Body):
+# POST ${apiBase}/v1/chat/completions
+# Header Authorization: Bearer ${key}${
+        isByok ? `\n# Header X-Provider-Key: {{$env.UPSTREAM_FREE_KEY}}` : ''
+      }`;
+
     case 'curl':
-      return `curl ${apiBase}/v1/chat/completions \\
-  -H "Authorization: Bearer ${key}" \\${
+      return `curl -i ${apiBase}/v1/chat/completions \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "X-Wireseal-Persist-Receipt: true" \\${
     isByok ? `\n  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\` : ''
   }
   -H "Content-Type: application/json" \\
@@ -91,9 +171,33 @@ claude --model "${modelId}"`;
   }
 }
 
+interface DirectTestResult {
+  readonly ok: boolean;
+  readonly httpStatus: number;
+  readonly durationMs: number;
+  readonly replyText?: string;
+  readonly errorText?: string;
+  readonly headers: {
+    readonly receiptId: string | null;
+    readonly signature: string | null;
+    readonly modelRequested: string | null;
+    readonly modelServed: string | null;
+    readonly upstreamProvider: string | null;
+    readonly proofTier: string | null;
+    readonly quotaSource: string | null;
+  };
+  readonly verifiedReceipt?: {
+    readonly receipt: WiresealReceipt;
+    readonly webCryptoOk: boolean;
+    readonly webCryptoMs?: number;
+    readonly kid?: string;
+    readonly reason?: string;
+  };
+}
+
 export function ConnectGuide() {
   const searchParams = useSearchParams();
-  const { directory, openKeyModal } = useWireseal();
+  const { directory, openKeyModal, openProofForModel } = useWireseal();
 
   const initialModelParam = searchParams.get('model')?.trim();
   const defaultModelId = React.useMemo(() => {
@@ -107,13 +211,46 @@ export function ConnectGuide() {
   }, [directory.aliases, directory.models, initialModelParam]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
-  const [lang, setLang] = React.useState<ConnectLang>('python');
+  const [target, setTarget] = React.useState<ConnectTarget>('python');
+
+  // Searchable 45-Model Picker Popover
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [pickerQuery, setPickerQuery] = React.useState('');
+  const pickerRef = React.useRef<HTMLDivElement | null>(null);
+  const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
+  const [testerOpen, setTesterOpen] = React.useState(false);
+  const [userApiKey, setUserApiKey] = React.useState('');
+  const [statelessProviderKey, setStatelessProviderKey] = React.useState('');
+  const [testPrompt, setTestPrompt] = React.useState('Reply with "OK" and your model name.');
+  const [testingCall, setTestingCall] = React.useState(false);
+  const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
 
   React.useEffect(() => {
     if (initialModelParam) {
       setSelectedModelId(defaultModelId);
     }
   }, [defaultModelId, initialModelParam]);
+
+  React.useEffect(() => {
+    if (!pickerOpen) return;
+    requestAnimationFrame(() => pickerInputRef.current?.focus());
+    function handleClickOutside(e: MouseEvent) {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setPickerOpen(false);
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [pickerOpen]);
 
   // Measured spring-sliding tab pill
   const tabWrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -125,10 +262,10 @@ export function ConnectGuide() {
   });
 
   const measureTab = React.useCallback(() => {
-    const btn = tabRefs.current[lang];
+    const btn = tabRefs.current[target];
     if (!btn) return;
     setPill({ left: btn.offsetLeft, width: btn.offsetWidth, ready: true });
-  }, [lang]);
+  }, [target]);
 
   React.useLayoutEffect(() => {
     measureTab();
@@ -142,23 +279,199 @@ export function ConnectGuide() {
     return () => ro.disconnect();
   }, [measureTab]);
 
+  const pickerFiltered = React.useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    const matchEntry = (entry: (typeof directory.models)[number]) => {
+      if (!q) return true;
+      const maker = formatModelMaker(entry.model).toLowerCase();
+      return (
+        entry.model.name.toLowerCase().includes(q) ||
+        entry.model.id.toLowerCase().includes(q) ||
+        entry.model.bestFor.toLowerCase().includes(q) ||
+        maker.includes(q) ||
+        entry.model.routes.some(
+          (r) =>
+            r.provider.toLowerCase().includes(q) ||
+            formatProviderShort(r.provider).toLowerCase().includes(q),
+        )
+      );
+    };
+
+    const elite = directory.eliteModels.filter(matchEntry);
+    const pollinations = directory.pollinationsModels.filter(matchEntry);
+    const byok = directory.optionalByokModels.filter(matchEntry);
+    const aliases = directory.aliases.filter(
+      (a) =>
+        !q ||
+        a.id.toLowerCase().includes(q) ||
+        a.targetModelId.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q),
+    );
+    return {
+      elite,
+      pollinations,
+      byok,
+      aliases,
+      total: elite.length + pollinations.length + byok.length + aliases.length,
+    };
+  }, [
+    directory.aliases,
+    directory.eliteModels,
+    directory.optionalByokModels,
+    directory.pollinationsModels,
+    pickerQuery,
+  ]);
+
   const selectedEntry = directory.models.find((m) => m.model.id === selectedModelId);
+  const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
   const apiBase = getPublicApiBaseUrl();
   const isByok = selectedEntry?.model.accessMode === 'free-byok';
-  const snippet = buildCodeSnippet(lang, selectedModelId, apiBase, Boolean(isByok));
+  const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
+  const snippet = buildCodeSnippet(target, selectedModelId, apiBase, Boolean(isByok));
+
+  async function handleRunDirectGatewayTest(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmedKey = userApiKey.trim();
+    if (!trimmedKey || testingCall) return;
+
+    setTestingCall(true);
+    setTestResult(null);
+    const started = performance.now();
+
+    try {
+      const reqHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${trimmedKey}`,
+        [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
+      };
+      if (statelessProviderKey.trim()) {
+        reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = statelessProviderKey.trim();
+      }
+
+      const res = await fetch(`${apiBase}/v1/chat/completions`, {
+        method: 'POST',
+        headers: reqHeaders,
+        body: JSON.stringify({
+          model: selectedModelId,
+          messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
+          max_tokens: 64,
+          stream: false,
+        }),
+      });
+
+      const durationMs = Math.round(performance.now() - started);
+      const wireHeaders = {
+        receiptId: res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID),
+        signature: res.headers.get(WIRESEAL_HEADERS.SIGNATURE),
+        modelRequested: res.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED),
+        modelServed: res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED),
+        upstreamProvider: res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER),
+        proofTier: res.headers.get(WIRESEAL_HEADERS.PROOF_TIER),
+        quotaSource: res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE),
+      };
+
+      const rawJson = (await res.json().catch(() => ({}))) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        error?: { message?: string } | string;
+      };
+
+      if (!res.ok) {
+        const errMsg =
+          typeof rawJson.error === 'string'
+            ? rawJson.error
+            : rawJson.error?.message ?? `Gateway returned HTTP ${res.status}.`;
+        setTestResult({
+          ok: false,
+          httpStatus: res.status,
+          durationMs,
+          errorText: errMsg,
+          headers: wireHeaders,
+        });
+        return;
+      }
+
+      const replyText = rawJson.choices?.[0]?.message?.content ?? '(empty response)';
+
+      // Fetch persisted receipt and run real local browser WebCrypto Ed25519 verification
+      let verifiedReceipt: DirectTestResult['verifiedReceipt'];
+      if (wireHeaders.receiptId) {
+        try {
+          let receiptJson: WiresealReceipt | null = null;
+          const gwReceiptRes = await fetch(
+            `${apiBase}/v1/receipts/${encodeURIComponent(wireHeaders.receiptId)}`,
+          ).catch(() => null);
+          if (gwReceiptRes?.ok) {
+            receiptJson = (await gwReceiptRes.json()) as WiresealReceipt;
+          } else {
+            const localRes = await fetch(
+              `/api/receipts/${encodeURIComponent(wireHeaders.receiptId)}`,
+            ).catch(() => null);
+            if (localRes?.ok) {
+              receiptJson = (await localRes.json()) as WiresealReceipt;
+            }
+          }
+
+          if (receiptJson) {
+            const check = await verifyReceiptInBrowser(receiptJson, directory.jwks);
+            verifiedReceipt = check.ok
+              ? {
+                  receipt: receiptJson,
+                  webCryptoOk: true,
+                  webCryptoMs: check.durationMs,
+                  kid: check.kid,
+                }
+              : {
+                  receipt: receiptJson,
+                  webCryptoOk: false,
+                  reason: check.reason,
+                };
+          }
+        } catch {
+          // Receipt fetch is optional enrichment if gateway has no receipt persistence
+        }
+      }
+
+      setTestResult({
+        ok: true,
+        httpStatus: res.status,
+        durationMs,
+        replyText,
+        headers: wireHeaders,
+        verifiedReceipt,
+      });
+    } catch {
+      setTestResult({
+        ok: false,
+        httpStatus: 0,
+        durationMs: Math.round(performance.now() - started),
+        errorText: `Unable to reach ${apiBase}/v1/chat/completions from browser (check network or CORS).`,
+        headers: {
+          receiptId: null,
+          signature: null,
+          modelRequested: null,
+          modelServed: null,
+          upstreamProvider: null,
+          proofTier: null,
+          quotaSource: null,
+        },
+      });
+    } finally {
+      setTestingCall(false);
+    }
+  }
 
   return (
-    <div className="panel-enter mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+    <div className="panel-enter mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Connect Guide
+            Connect Hub
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Drop-in OpenAI &amp; Anthropic setup for{' '}
+            Drop-in OpenAI &amp; Anthropic setup across 8 clients + cURL for{' '}
             <span className="font-medium text-foreground">
-              {selectedEntry?.model.name ?? selectedModelId}
+              {selectedEntry?.model.name ?? selectedAlias?.id ?? selectedModelId}
             </span>
             .
           </p>
@@ -174,40 +487,132 @@ export function ConnectGuide() {
         </button>
       </header>
 
-      {/* Model Selector + Base URL Copy */}
+      {/* Searchable 45-Model Picker + Base URL Copy */}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
+        <div
+          ref={pickerRef}
+          className={cn(
+            'relative z-30 flex flex-col gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl',
+            pickerOpen && 'z-40',
+          )}
+        >
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            Target Model or Alias
+            Target Model ({directory.models.length} Verified) or Alias
           </span>
-          <select
-            value={selectedModelId}
-            onChange={(e) => setSelectedModelId(e.target.value)}
-            className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
+
+          <button
+            type="button"
+            onClick={() => setPickerOpen((prev) => !prev)}
+            aria-expanded={pickerOpen}
+            aria-haspopup="listbox"
+            className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 text-start text-xs text-foreground hover:border-border-strong focus:border-border-strong focus:outline-none"
           >
-            <optgroup label="1-Click OpenRouter Free (8)">
-              {directory.eliteModels.map((entry) => (
-                <option key={entry.model.id} value={entry.model.id}>
-                  {entry.model.name} — {entry.model.id}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Free BYOK Superchargers (4)">
-              {directory.optionalByokModels.map((entry) => (
-                <option key={entry.model.id} value={entry.model.id}>
-                  {entry.model.name} — {entry.model.id}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Semantic Aliases">
-              {directory.aliases.map((alias) => (
-                <option key={alias.id} value={alias.id}>
-                  {alias.id} → {alias.targetModelId}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </label>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
+              <span className="truncate font-medium">
+                {selectedEntry?.model.name ?? selectedAlias?.id ?? selectedModelId}
+              </span>
+              <span className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline">
+                {selectedEntry ? formatContextLength(selectedEntry.model.contextLength) : 'Alias'}
+              </span>
+            </span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+
+          {pickerOpen && (
+            <div className="absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl">
+              <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                <input
+                  ref={pickerInputRef}
+                  type="text"
+                  value={pickerQuery}
+                  onChange={(e) => setPickerQuery(e.target.value)}
+                  placeholder={`Search all ${directory.models.length} models or providers...`}
+                  className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+                {pickerQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setPickerQuery('')}
+                    aria-label="Clear model search"
+                    className="cursor-pointer text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div role="listbox" className="max-h-72 overflow-y-auto py-1.5 text-xs">
+                {pickerFiltered.total === 0 ? (
+                  <div className="px-3 py-6 text-center text-muted-foreground">
+                    No matching models.
+                  </div>
+                ) : (
+                  <>
+                    <PickerGroup
+                      title={`1-Click OpenRouter Free (${pickerFiltered.elite.length})`}
+                      entries={pickerFiltered.elite}
+                      selectedId={selectedModelId}
+                      onSelect={(id) => {
+                        setSelectedModelId(id);
+                        setPickerOpen(false);
+                        setPickerQuery('');
+                      }}
+                    />
+                    <PickerGroup
+                      title={`1-Click Pollinations BYOP (${pickerFiltered.pollinations.length})`}
+                      entries={pickerFiltered.pollinations}
+                      selectedId={selectedModelId}
+                      onSelect={(id) => {
+                        setSelectedModelId(id);
+                        setPickerOpen(false);
+                        setPickerQuery('');
+                      }}
+                    />
+                    <PickerGroup
+                      title={`Zero-Card Free BYOK (${pickerFiltered.byok.length})`}
+                      entries={pickerFiltered.byok}
+                      selectedId={selectedModelId}
+                      onSelect={(id) => {
+                        setSelectedModelId(id);
+                        setPickerOpen(false);
+                        setPickerQuery('');
+                      }}
+                    />
+                    {pickerFiltered.aliases.length > 0 && (
+                      <div className="mt-1">
+                        <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                          Semantic Aliases ({pickerFiltered.aliases.length})
+                        </div>
+                        {pickerFiltered.aliases.map((alias) => (
+                          <button
+                            key={alias.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedModelId(alias.id);
+                              setPickerOpen(false);
+                              setPickerQuery('');
+                            }}
+                            className={cn(
+                              'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                              selectedModelId === alias.id && 'bg-surface-hover text-foreground',
+                            )}
+                          >
+                            <span className="truncate font-mono text-[11px]">{alias.id}</span>
+                            <span className="truncate font-mono text-[10px] text-muted-foreground">
+                              → {alias.targetModelId}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -222,14 +627,14 @@ export function ConnectGuide() {
         </div>
       </div>
 
-      {/* Language / Client Switcher + Code Card */}
+      {/* 8 Real Drop-in Targets + cURL Switcher & Code Card */}
       <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             ref={tabWrapRef}
             role="tablist"
             aria-label="Client language or IDE"
-            className="relative inline-flex flex-wrap items-center rounded-xl border border-border bg-inset p-1"
+            className="relative inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border border-border bg-inset p-1"
           >
             <div
               aria-hidden="true"
@@ -242,8 +647,8 @@ export function ConnectGuide() {
                 transform: `translateX(${pill.left}px)`,
               }}
             />
-            {LANG_TABS.map((tab) => {
-              const active = lang === tab.id;
+            {TARGET_TABS.map((tab) => {
+              const active = target === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -253,9 +658,9 @@ export function ConnectGuide() {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setLang(tab.id)}
+                  onClick={() => setTarget(tab.id)}
                   className={cn(
-                    'relative z-10 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150',
+                    'relative z-10 shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150',
                     active
                       ? 'font-semibold text-primary-foreground'
                       : 'text-muted-foreground hover:text-foreground',
@@ -271,7 +676,7 @@ export function ConnectGuide() {
             value={snippet}
             label="Copy Code"
             copiedLabel="Copied"
-            className="bg-primary text-primary-foreground border-transparent hover:opacity-90"
+            className="border-transparent bg-primary text-primary-foreground hover:opacity-90"
           />
         </div>
 
@@ -283,17 +688,20 @@ export function ConnectGuide() {
         </pre>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          {isByok && selectedEntry ? (
+          {unlockHint ? (
             <span>
-              Free BYOK model: store your{' '}
-              <span className="font-medium text-foreground">
-                {formatProviderName(selectedEntry.activeProvider)}
-              </span>{' '}
-              key once in{' '}
-              <Link href="/keys" className="text-foreground underline underline-offset-4">
-                API Keys
+              <strong className="font-medium text-foreground">{unlockHint.headline}:</strong>{' '}
+              <Link
+                href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
+                className="text-foreground underline underline-offset-4"
+              >
+                Connect in /keys
               </Link>{' '}
-              or pass <code className="text-foreground">X-Provider-Key</code>.
+              {isByok && (
+                <>
+                  or pass <code className="text-foreground">X-Provider-Key</code>.
+                </>
+              )}
             </span>
           ) : (
             <span>
@@ -304,6 +712,249 @@ export function ConnectGuide() {
           <span className="font-mono text-verified">Zero Silent Swaps</span>
         </div>
       </section>
+
+      {/* Collapsible "Test Your Own Key" — Direct Browser Call to Gateway (100% User Quota, Zero Operator Spend) */}
+      <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+        <button
+          type="button"
+          onClick={() => setTesterOpen((prev) => !prev)}
+          aria-expanded={testerOpen}
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-start transition-colors hover:bg-surface-hover"
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-foreground">Test Your Own Key</span>
+              <Badge variant="verified">100% Your Quota · $0 Operator Spend</Badge>
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Send a direct browser call to <code className="text-foreground">{apiBase}/v1</code>{' '}
+              with your own <code className="text-foreground">wsl_live_</code> key and inspect the
+              live Ed25519 receipt.
+            </p>
+          </div>
+          {testerOpen ? (
+            <ChevronUp className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+          )}
+        </button>
+
+        {testerOpen && (
+          <form
+            onSubmit={handleRunDirectGatewayTest}
+            className="space-y-4 border-t border-border p-5"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">
+                  Your Wireseal Key (RAM-only, never stored)
+                </span>
+                <input
+                  type="password"
+                  required
+                  value={userApiKey}
+                  onChange={(e) => setUserApiKey(e.target.value)}
+                  placeholder="wsl_live_..."
+                  className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">
+                  Optional Stateless X-Provider-Key (skip if saved in /keys)
+                </span>
+                <input
+                  type="password"
+                  value={statelessProviderKey}
+                  onChange={(e) => setStatelessProviderKey(e.target.value)}
+                  placeholder="sk-or-v1-... / sk_... / nvapi-... (optional)"
+                  className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={testPrompt}
+                onChange={(e) => setTestPrompt(e.target.value)}
+                aria-label="Test prompt"
+                placeholder="Short verification prompt..."
+                className="h-9 min-w-52 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={testingCall || !userApiKey.trim()}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+              >
+                {testingCall ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Play className="size-3.5" />
+                )}
+                {testingCall ? 'Calling Gateway...' : 'Run Direct Call'}
+              </button>
+            </div>
+
+            {testResult && (
+              <div className="space-y-3 rounded-xl border border-border bg-inset p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {testResult.ok ? (
+                      <Badge variant="verified">HTTP {testResult.httpStatus} OK</Badge>
+                    ) : (
+                      <Badge variant="failed">
+                        {testResult.httpStatus ? `HTTP ${testResult.httpStatus}` : 'Network Error'}
+                      </Badge>
+                    )}
+                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {testResult.durationMs}ms
+                    </span>
+                  </div>
+
+                  {testResult.verifiedReceipt && (
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 font-mono text-[11px]',
+                        testResult.verifiedReceipt.webCryptoOk ? 'text-verified' : 'text-failed',
+                      )}
+                    >
+                      {testResult.verifiedReceipt.webCryptoOk ? (
+                        <>
+                          <CheckCircle2 className="size-3.5" />
+                          Ed25519 Verified Locally ({testResult.verifiedReceipt.webCryptoMs}ms)
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="size-3.5" />
+                          {testResult.verifiedReceipt.reason}
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                {testResult.replyText && (
+                  <div className="rounded-lg border border-border bg-surface-solid p-3 font-mono text-xs text-foreground">
+                    {testResult.replyText}
+                  </div>
+                )}
+
+                {testResult.errorText && (
+                  <div className="rounded-lg border border-failed-border bg-failed-bg p-3 text-xs text-failed">
+                    {testResult.errorText}
+                  </div>
+                )}
+
+                {/* Exposed X-Wireseal-* Receipt Headers */}
+                <div className="divide-y divide-border rounded-lg border border-border bg-surface-solid font-mono text-[11px]">
+                  <HeaderLine
+                    name="X-Wireseal-Receipt-Id"
+                    value={testResult.headers.receiptId ?? '—'}
+                  />
+                  <HeaderLine
+                    name="X-Wireseal-Model-Served"
+                    value={testResult.headers.modelServed ?? '—'}
+                  />
+                  <HeaderLine
+                    name="X-Wireseal-Upstream-Provider"
+                    value={testResult.headers.upstreamProvider ?? '—'}
+                  />
+                  <HeaderLine
+                    name="X-Wireseal-Quota-Source"
+                    value={testResult.headers.quotaSource ?? '—'}
+                  />
+                  <HeaderLine
+                    name="X-Wireseal-Signature"
+                    value={
+                      testResult.headers.signature
+                        ? truncateMiddle(testResult.headers.signature, 16, 10)
+                        : '—'
+                    }
+                  />
+                </div>
+
+                {testResult.verifiedReceipt?.receipt && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openProofForModel(
+                        testResult.verifiedReceipt!.receipt.modelServed,
+                        testResult.verifiedReceipt!.receipt,
+                      )
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+                  >
+                    <ShieldCheck className="size-3.5" />
+                    Inspect Signed Receipt in Proof Drawer
+                  </button>
+                )}
+              </div>
+            )}
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function PickerGroup({
+  title,
+  entries,
+  selectedId,
+  onSelect,
+}: {
+  readonly title: string;
+  readonly entries: readonly ReturnType<typeof useWireseal>['directory']['models'][number][];
+  readonly selectedId: string;
+  readonly onSelect: (id: string) => void;
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="mb-1">
+      <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        {title}
+      </div>
+      {entries.map((entry) => {
+        const selected = entry.model.id === selectedId;
+        return (
+          <button
+            key={entry.model.id}
+            type="button"
+            role="option"
+            aria-selected={selected}
+            onClick={() => onSelect(entry.model.id)}
+            className={cn(
+              'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+              selected && 'bg-surface-hover text-foreground',
+            )}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                {selected && <Check className="size-3 shrink-0 text-verified" />}
+                <span className="truncate font-medium text-foreground">{entry.model.name}</span>
+              </div>
+              <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
+                {entry.model.id}
+              </div>
+            </div>
+            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+              {formatContextLength(entry.model.contextLength)} · {entry.model.typicalTokPerSec} t/s
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function HeaderLine({ name, value }: { readonly name: string; readonly value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-3 py-1.5">
+      <span className="shrink-0 text-muted-foreground">{name}</span>
+      <span dir="ltr" className="truncate text-foreground">
+        {value}
+      </span>
     </div>
   );
 }

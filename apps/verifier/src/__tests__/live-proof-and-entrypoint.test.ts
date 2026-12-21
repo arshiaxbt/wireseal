@@ -150,17 +150,17 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(kv.totalPuts()).toBe(0);
   });
 
-  it('respects upstreamOverride="opencode-zen" on Flint 1.1 by switching dynamically to Track B without sending logprobs', async () => {
+  it('respects upstreamOverride="kilo-gateway" on Flint 1.1 by switching dynamically to Track B without sending logprobs', async () => {
     const { d1, store } = createTestD1ReceiptStore();
-    const keyFixture = await createTestEd25519Fixture('wireseal-zen-live');
+    const keyFixture = await createTestEd25519Fixture('wireseal-kilo-live');
     let observedReq: UpstreamCompletionRequest | null = null;
 
     const invoker: UpstreamInvoker = {
       async invoke(req) {
         observedReq = req;
         return makeMockResponse({
-          text: 'OpenCode Zen behavioral reply',
-          modelServed: 'flint-v1.1-free',
+          text: 'Kilo Gateway behavioral reply',
+          modelServed: 'recursive/flint-v1.1:free',
           logprobs: null,
         });
       },
@@ -180,17 +180,107 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     const res = await entrypoint.runLiveProof({
       modelId: 'recursive/flint-v1.1:free',
       prompt: 'Explain Ed25519 signatures in one sentence.',
-      nonce: 'zen-nonce-12345678',
-      upstreamOverride: 'opencode-zen',
+      nonce: 'kilo-nonce-12345678',
+      upstreamOverride: 'kilo-gateway',
     });
 
-    expect(observedReq!.provider).toBe('opencode-zen');
+    expect(observedReq!.provider).toBe('kilo-gateway');
     expect(observedReq!.logprobs).toBe(false);
-    expect(res.telemetry.upstreamProvider).toBe('opencode-zen');
+    expect(res.telemetry.upstreamProvider).toBe('kilo-gateway');
     expect(res.telemetry.probeTrack).toBe('track-b-behavioral');
     expect(res.telemetry.logprobsAvailable).toBe(false);
     expect(res.telemetry.logprobDrift).toBeNull();
     expect(res.telemetry.behavioralScore).toBe(1);
+  });
+
+  it('supports all 9 providers in upstream-client, rejects Pollinations pk_ keys, and strips logprobs on non-logprob providers', async () => {
+    const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mockFetch = async (input: string | URL, init?: RequestInit) => {
+      seen.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      });
+      return new Response(
+        JSON.stringify({
+          id: 'cmpl_ok',
+          model: 'test-model',
+          choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    // Reject Pollinations pk_ publishable keys
+    const pkInvoker = createUpstreamInvoker({}, mockFetch, {
+      'pollinations-byop': 'pk_publishable_bad_key',
+    });
+    await expect(
+      pkInvoker.invoke({
+        provider: 'pollinations-byop',
+        upstreamModelId: 'openai/gpt-6.2-astra',
+        messages: [{ role: 'user', content: 'hi' }],
+        maxTokens: 16,
+      }),
+    ).rejects.toThrow(/publishable pk_ keys are rejected/i);
+
+    const invoker = createUpstreamInvoker({}, mockFetch, {
+      openrouter: 'sk-or-v1-test',
+      'pollinations-byop': 'sk_pollinations_test',
+      'nvidia-nim': 'nvapi-test',
+      groq: 'gsk_test',
+      'kilo-gateway': 'kilo_pat_test',
+      cohere: 'cohere_test',
+      'z-ai': 'zai_test',
+      sambanova: 'samba_test',
+    });
+
+    await invoker.invoke({
+      provider: 'pollinations-byop',
+      upstreamModelId: 'openai/gpt-6.2-astra',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+      logprobs: true,
+    });
+    await invoker.invoke({
+      provider: 'kilo-gateway',
+      upstreamModelId: 'subquadratic/subq-savant-1.4',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+      logprobs: true,
+    });
+    await invoker.invoke({
+      provider: 'cohere',
+      upstreamModelId: 'command-a-plus-05-2026',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+      logprobs: true,
+    });
+    await invoker.invoke({
+      provider: 'z-ai',
+      upstreamModelId: 'glm-4.7-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+      logprobs: true,
+    });
+    await invoker.invoke({
+      provider: 'sambanova',
+      upstreamModelId: 'GLM-5.3',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+      logprobs: true,
+    });
+
+    expect(seen.map((s) => s.url)).toEqual([
+      'https://gen.pollinations.ai/v1/chat/completions',
+      'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+      'https://api.cohere.com/compatibility/v1/chat/completions',
+      'https://api.z.ai/api/paas/v4/chat/completions',
+      'https://api.sambanova.ai/v1/chat/completions',
+    ]);
+    for (const call of seen) {
+      expect(call.body['logprobs']).toBeUndefined();
+      expect(call.body['top_logprobs']).toBeUndefined();
+    }
   });
 
   it('protects POST /internal/live-proof with timing-safe INTERNAL_VERIFIER_SECRET (503 unconfigured, 401 invalid, 200 valid)', async () => {

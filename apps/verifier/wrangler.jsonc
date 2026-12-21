@@ -45,9 +45,8 @@
     "staging": {
       "name": "wireseal-verifier-staging",
       "triggers": {
-        "crons": [
-          "*/15 * * * *"
-        ]
+        // Staging Cloudflare Free account is at 5/5 cron triggers; compaction runs via POST /internal/compact & RPC (enable "*/15 * * * *" once 1 account cron slot is free).
+        "crons": []
       },
       "vars": {
         "ENVIRONMENT": "staging",

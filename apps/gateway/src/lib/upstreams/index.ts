@@ -121,20 +121,6 @@ export async function dispatchToUpstream(
       });
     }
 
-    case 'cohere': {
-      return invokeOpenAiCompat({
-        provider: 'cohere',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.COHERE_BASE_URL,
-        fetchImpl,
-        nowMs,
-      });
-    }
-
     case 'z-ai': {
       return invokeOpenAiCompat({
         provider: 'z-ai',

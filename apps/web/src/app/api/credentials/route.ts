@@ -96,17 +96,6 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-  } else if (provider === 'cohere') {
-    complianceGate = 'cohere-non-commercial';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'Cohere Trial BYOK requires attesting to non-commercial evaluation use under Cohere Trial terms.',
-        },
-        { status: 400 },
-      );
-    }
   } else if (provider === 'pollinations-byop') {
     complianceGate = 'pollinations-quest-balance';
   }

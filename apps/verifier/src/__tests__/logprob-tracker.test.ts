@@ -146,7 +146,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
   });
 
   it('tolerates honest mild provider effective-temperature scaling via API-TAIL alignment', async () => {
-    const baseline = getLogprobBaseline('flint-1');
+    const baseline = getLogprobBaseline('intellect-4');
     let idx = 0;
 
     const invoker: UpstreamInvoker = {
@@ -156,7 +156,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
         const scaled = scaleLogprobs(prompt.referenceTopLogprobs, 0.85, [0.01, -0.01, 0.01, -0.01]);
         return makeMockResponse({
           text: scaled[0]!.token,
-          modelServed: 'recursive/flint-v1.1:free',
+          modelServed: 'prime-intellect/intellect-4:free',
           logprobs: [
             {
               token: scaled[0]!.token,
@@ -170,8 +170,8 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
     const outcome = await runLogprobTracker({
       provider: 'openrouter',
-      upstreamModelId: 'recursive/flint-v1.1:free',
-      modelFamily: 'flint-1',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
+      modelFamily: 'intellect-4',
       invoker,
     });
 

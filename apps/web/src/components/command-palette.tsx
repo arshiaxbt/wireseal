@@ -65,17 +65,17 @@ export function CommandPalette() {
         group: 'Navigate',
         label: `Models Compare (${directory.models.length} Verified Free Models)`,
         hint: '/',
-        keywords: 'home directory models compare beam split free 45 frontier flagship',
+        keywords: 'home directory models compare beam split free 36 frontier flagship',
         icon: ArrowRight,
         run: () => router.push('/'),
       },
       {
         id: 'nav-keys',
         group: 'Navigate',
-        label: 'API Keys, 1-Click OAuth & 9 Zero-Card Providers',
+        label: `API Keys, 1-Click OAuth & ${directory.providers.length} Zero-Card Providers`,
         hint: '/keys',
         keywords:
-          'api keys wsl_live auth github magic link byok openrouter pollinations nim google groq kilo cohere z-ai sambanova',
+          'api keys wsl_live auth github magic link byok openrouter pollinations nim google groq kilo z-ai sambanova',
         icon: KeyRound,
         run: () => router.push('/keys'),
       },
@@ -213,7 +213,7 @@ export function CommandPalette() {
     }
   }
 
-  // Zero open/close animation by design (0ms instant keyboard response across all 45 models)
+  // Zero open/close animation by design (0ms instant keyboard response across all 36 models)
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[14vh] backdrop-blur-xs"

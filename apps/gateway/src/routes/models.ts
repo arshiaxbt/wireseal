@@ -83,6 +83,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const runtime = c.get('runtime');
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
+  const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
   const zdrOnly =
     c.req.query('zdr_only')?.toLowerCase() === 'true' ||
     c.req.query('no_training')?.toLowerCase() === 'true';
@@ -113,7 +114,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         ? POLLINATIONS_BYOP_MODELS
         : accessMode === 'openrouter-free'
           ? ELITE_MODELS
-          : includeByok || flagshipOnly || providerFilter
+          : includeByok || flagshipOnly || featuredOnly || providerFilter
             ? ALL_MODELS
             : ELITE_MODELS;
 
@@ -122,6 +123,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       if (zdrOnly && model.privacyPolicy !== 'zdr') return false;
       if (category && model.category !== category) return false;
       if (flagshipOnly && !model.isFlagship) return false;
+      if (featuredOnly && !model.isFeaturedTop) return false;
       if (providerFilter && !model.routes.some((r) => r.provider === providerFilter)) return false;
       return true;
     })
@@ -142,6 +144,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         max_output_tokens: model.maxOutputTokens,
         input_modalities: model.inputModalities,
         license: model.license,
+        popularity_rank: model.popularityRank,
+        is_featured_top: model.isFeaturedTop,
         is_elite: model.isElite,
         is_flagship: Boolean(model.isFlagship),
         is_alias: false,
@@ -174,6 +178,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (category && target.category !== category) return null;
     if (accessMode && target.accessMode !== accessMode) return null;
     if (flagshipOnly && !target.isFlagship) return null;
+    if (featuredOnly && !target.isFeaturedTop) return null;
     if (providerFilter && !target.routes.some((r) => r.provider === providerFilter)) return null;
 
     const liveAvailable = isModelLiveAvailable(target, catalogSync);
@@ -192,6 +197,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       max_output_tokens: target.maxOutputTokens,
       input_modalities: target.inputModalities,
       license: target.license,
+      popularity_rank: target.popularityRank,
+      is_featured_top: target.isFeaturedTop,
       is_elite: true,
       is_flagship: Boolean(target.isFlagship),
       is_alias: true,

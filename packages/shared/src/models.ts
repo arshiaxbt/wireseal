@@ -15,7 +15,6 @@ export const UPSTREAM_PROVIDER_IDS = [
   'google-ai-studio',
   'groq',
   'kilo-gateway',
-  'cohere',
   'z-ai',
   'sambanova',
 ] as const;
@@ -25,7 +24,6 @@ export type UpstreamProviderId = (typeof UPSTREAM_PROVIDER_IDS)[number];
 export type ComplianceGate =
   | 'google-geo'
   | 'nim-non-commercial'
-  | 'cohere-non-commercial'
   | 'pollinations-quest-balance';
 
 export type ModelCategory = 'reasoning' | 'coding' | 'vision' | 'fast';
@@ -59,7 +57,7 @@ export interface ProviderMetadata {
 }
 
 /**
- * Single source of truth for all 9 live-verified single-credential zero-card providers.
+ * Single source of truth for all 8 live-verified single-credential zero-card providers.
  * Consumed by both `apps/gateway` and `apps/web`.
  */
 export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMetadata>> = {
@@ -148,20 +146,6 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     privacyPolicy: 'upstream-trains',
     badgeLabel: 'Free BYOK',
   },
-  cohere: {
-    id: 'cohere',
-    name: 'Cohere Trial',
-    shortName: 'Cohere',
-    accessMode: 'free-byok',
-    oauthSupported: false,
-    inferenceBaseUrl: 'https://api.cohere.com/compatibility/v1',
-    signupUrl: 'https://dashboard.cohere.com/api-keys',
-    keyPrefixHint: 'cohere-key',
-    freeLimits: 'Trial Key: 20 RPM / 1,000 calls/month across all Chat models (zero card, zero phone)',
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'cohere-non-commercial',
-    badgeLabel: 'Free BYOK',
-  },
   'z-ai': {
     id: 'z-ai',
     name: 'Z.ai Free',
@@ -240,6 +224,10 @@ export interface WiresealModel {
   readonly contextLength: number;
   readonly maxOutputTokens: number;
   readonly license: string;
+  /** Strictly unique ascending popularity/utility rank (1..36 across the curated roster). */
+  readonly popularityRank: number;
+  /** True for the Top 15 flagship/most-used models (popularityRank 1..15); false for specialist/extra (16..36). */
+  readonly isFeaturedTop: boolean;
   /** True for Tier-1 1-Click OpenRouter :free roster models. */
   readonly isElite: boolean;
   /** True for frontier/flagship standouts across all 4 tiers (powers crisp UI Flagship filter). */
@@ -267,23 +255,26 @@ export interface SemanticAlias {
 }
 
 /**
- * Tier 1 — 9 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
+ * Tier 1 — 8 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
  * Every route strictly enforces `requiresUserCredential: true` (Zero-Operator-AI-Spend).
  */
-export const ELITE_MODELS: readonly WiresealModel[] = [
-  {
-    id: 'prime-intellect/intellect-4:free',
-    name: 'INTELLECT-4 (284B MoE)',
-    family: 'intellect-4',
-    bestFor: 'Deep Reasoning',
-    category: 'reasoning',
-    scores: { reasoning: 94, coding: 92, speed: 78 },
-    typicalTokPerSec: 95,
-    accessMode: 'openrouter-free',
-    contextLength: 1_048_576,
-    maxOutputTokens: 131_072,
-    license: 'MIT',
-    isElite: true,
+export const ELITE_MODELS: readonly WiresealModel[] = (
+  [
+    {
+      id: 'prime-intellect/intellect-4:free',
+      name: 'INTELLECT-4 (284B MoE)',
+      family: 'intellect-4',
+      bestFor: 'Deep Reasoning',
+      category: 'reasoning',
+      scores: { reasoning: 94, coding: 92, speed: 78 },
+      typicalTokPerSec: 95,
+      accessMode: 'openrouter-free',
+      contextLength: 1_048_576,
+      maxOutputTokens: 131_072,
+      license: 'MIT',
+      popularityRank: 16,
+      isFeaturedTop: false,
+      isElite: true,
     isFlagship: true,
     supportsLogprobs: true,
     supportsTools: true,
@@ -328,6 +319,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 65_536,
     license: 'OpenMDW-1.1',
+    popularityRank: 12,
+    isFeaturedTop: true,
     isElite: true,
     isFlagship: true,
     supportsLogprobs: false,
@@ -395,6 +388,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 943_718,
     license: 'MIT',
+    popularityRank: 8,
+    isFeaturedTop: true,
     isElite: true,
     isFlagship: true,
     supportsLogprobs: false,
@@ -440,50 +435,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     ],
   },
   {
-    id: 'recursive/flint-v1.1:free',
-    name: 'Flint 1.1 (40B MoE)',
-    family: 'flint-1',
-    bestFor: 'Fast Coding Agent',
-    category: 'coding',
-    scores: { reasoning: 84, coding: 91, speed: 92 },
-    typicalTokPerSec: 185,
-    accessMode: 'openrouter-free',
-    contextLength: 262_144,
-    maxOutputTokens: 235_929,
-    license: 'Apache-2.0',
-    isElite: true,
-    supportsLogprobs: true,
-    supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'zdr',
-    probeTrack: 'track-a-logprob',
-    description:
-      'Ultra-fast 40B MoE (2.5B active) repo coding agent with 256K context, tool calling, and native Track A logprob verification on OpenRouter.',
-    routes: [
-      {
-        provider: 'openrouter',
-        upstreamModelId: 'recursive/flint-v1.1:free',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: true,
-        probeTrack: 'track-a-logprob',
-        privacyPolicy: 'zdr',
-        priority: 1,
-      },
-      {
-        provider: 'kilo-gateway',
-        upstreamModelId: 'recursive/flint-v1.1:free',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        priority: 2,
-      },
-    ],
-  },
-  {
     id: 'nvidia/nemotron-3.5-super-vl:free',
     name: 'Nemotron 3.5 Super VL',
     family: 'nemotron-3.5',
@@ -495,6 +446,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'OpenMDW-1.1',
+    popularityRank: 28,
+    isFeaturedTop: false,
     isElite: true,
     supportsLogprobs: false,
     supportsTools: true,
@@ -550,6 +503,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 262_144,
     maxOutputTokens: 32_768,
     license: 'Apache-2.0',
+    popularityRank: 15,
+    isFeaturedTop: true,
     isElite: true,
     supportsLogprobs: false,
     supportsTools: true,
@@ -605,6 +560,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 262_144,
     maxOutputTokens: 32_768,
     license: 'Apache-2.0',
+    popularityRank: 34,
+    isFeaturedTop: false,
     isElite: true,
     supportsLogprobs: false,
     supportsTools: true,
@@ -650,6 +607,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 65_536,
     license: 'OpenMDW-1.1',
+    popularityRank: 32,
+    isFeaturedTop: false,
     isElite: true,
     supportsLogprobs: false,
     supportsTools: true,
@@ -716,6 +675,8 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
     contextLength: 256_000,
     maxOutputTokens: 65_536,
     license: 'OpenMDW-1.1',
+    popularityRank: 36,
+    isFeaturedTop: false,
     isElite: true,
     supportsLogprobs: false,
     supportsTools: true,
@@ -759,26 +720,30 @@ export const ELITE_MODELS: readonly WiresealModel[] = [
       },
     ],
   },
-] as const;
+  ] satisfies readonly WiresealModel[]
+).slice().sort((a, b) => a.popularityRank - b.popularityRank);
 
 /**
- * Tier 2 — 14 Official Pollinations BYOP OAuth 2.1 PKCE Flagships
+ * Tier 2 — 12 Official Pollinations BYOP OAuth 2.1 PKCE Flagships
  * (`community === false && paid_only === false`, zero card, spends user's free Quest Pollen).
  */
-export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
-  {
-    id: 'openai/gpt-6.2-astra',
-    name: 'OpenAI GPT-6.2 Astra',
-    family: 'gpt-6',
-    bestFor: 'Apex Reasoning',
-    category: 'reasoning',
-    scores: { reasoning: 99, coding: 98, speed: 58 },
-    typicalTokPerSec: 45,
-    accessMode: 'pollinations-byop',
-    contextLength: 1_048_576,
-    maxOutputTokens: 131_072,
-    license: 'Proprietary',
-    isElite: false,
+export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
+  [
+    {
+      id: 'openai/gpt-6.2-astra',
+      name: 'OpenAI GPT-6.2 Astra',
+      family: 'gpt-6',
+      bestFor: 'Apex Reasoning',
+      category: 'reasoning',
+      scores: { reasoning: 99, coding: 98, speed: 58 },
+      typicalTokPerSec: 45,
+      accessMode: 'pollinations-byop',
+      contextLength: 1_048_576,
+      maxOutputTokens: 131_072,
+      license: 'Proprietary',
+      popularityRank: 1,
+      isFeaturedTop: true,
+      isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
     supportsTools: true,
@@ -815,6 +780,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 2,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -852,6 +819,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 18,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -888,6 +857,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 25,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -924,6 +895,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 400_000,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 7,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -950,42 +923,6 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     ],
   },
   {
-    id: 'openai/gpt-5.4-nano',
-    name: 'OpenAI GPT-5.4 Nano',
-    family: 'gpt-5',
-    bestFor: 'Micro-Cost Chat',
-    category: 'fast',
-    scores: { reasoning: 78, coding: 79, speed: 90 },
-    typicalTokPerSec: 67,
-    accessMode: 'pollinations-byop',
-    contextLength: 400_000,
-    maxOutputTokens: 65_536,
-    license: 'Proprietary',
-    isElite: false,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: true,
-    inputModalities: ['text', 'image'],
-    privacyPolicy: 'zdr',
-    complianceGate: 'pollinations-quest-balance',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Ultra-efficient OpenAI Nano model stretching free Quest Pollen across thousands of everyday chat and extraction turns.',
-    routes: [
-      {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'openai/gpt-5.4-nano',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-    ],
-  },
-  {
     id: 'x-ai/grok-4.7',
     name: 'xAI Grok 4.7',
     family: 'grok-4',
@@ -997,6 +934,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 500_000,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 6,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1034,6 +973,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 262_144,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
+    popularityRank: 24,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1070,6 +1011,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 524_288,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 10,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1107,6 +1050,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'Llama-4-Community',
+    popularityRank: 11,
+    isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1143,6 +1088,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 65_536,
     license: 'Llama-4-Community',
+    popularityRank: 29,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1179,6 +1126,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
+    popularityRank: 5,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1216,6 +1165,8 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
     contextLength: 524_288,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
+    popularityRank: 21,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1240,50 +1191,16 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = [
       },
     ],
   },
-  {
-    id: 'tencent/hy4-flash',
-    name: 'Tencent Hy4 Flash',
-    family: 'hy4',
-    bestFor: 'Backend & Code',
-    category: 'fast',
-    scores: { reasoning: 85, coding: 88, speed: 90 },
-    typicalTokPerSec: 124,
-    accessMode: 'pollinations-byop',
-    contextLength: 524_288,
-    maxOutputTokens: 65_536,
-    license: 'Tencent-Open',
-    isElite: false,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: true,
-    inputModalities: ['text', 'image'],
-    privacyPolicy: 'zdr',
-    complianceGate: 'pollinations-quest-balance',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Fast 512K-context multimodal coding and backend assistant from Tencent unlocked via 1-Click Pollinations BYOP.',
-    routes: [
-      {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'tencent/hy4-flash',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-    ],
-  },
-] as const;
+  ] satisfies readonly WiresealModel[]
+).slice().sort((a, b) => a.popularityRank - b.popularityRank);
 
 /**
- * Tier 3 (15 Open/Speed/4M BYOK) + Tier 4 (7 Direct Proprietary BYOK) = 22 Zero-Card Free BYOK models.
+ * Tier 3 (12 Open/Speed/4M BYOK) + Tier 4 (4 Direct Proprietary Gemini BYOK) = 16 Zero-Card Free BYOK models.
  * User-supplied credentials only, never pooled, never operator-owned, with explicit privacyPolicy & complianceGate.
  */
-export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
-  // --- Tier 3: Open-Weights, 4M-Context & LPU Superchargers (15 Models) ---
+export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
+  [
+  // --- Tier 3: Open-Weights, 4M-Context & LPU Superchargers (12 Models) ---
   {
     id: 'moonshotai/kimi-k3.1-pro',
     name: 'Kimi K3.1 Pro (2.8T MoE)',
@@ -1296,6 +1213,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
+    popularityRank: 4,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1344,6 +1263,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'Apache-2.0',
+    popularityRank: 17,
+    isFeaturedTop: false,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1370,43 +1291,6 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     ],
   },
   {
-    id: 'thinkingmachines/inkling-2-small',
-    name: 'Inkling 2 Small (594B MoE)',
-    family: 'inkling-2',
-    bestFor: 'Frontier MoE',
-    category: 'reasoning',
-    scores: { reasoning: 93, coding: 91, speed: 78 },
-    typicalTokPerSec: 98,
-    accessMode: 'free-byok',
-    contextLength: 1_000_000,
-    maxOutputTokens: 131_072,
-    license: 'Apache-2.0',
-    isElite: false,
-    isFlagship: true,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: true,
-    inputModalities: ['text', 'image'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'nim-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Thinking Machines 594B MoE frontier reasoning and multimodal model with 1M context via NVIDIA NIM Free BYOK.',
-    routes: [
-      {
-        provider: 'nvidia-nim',
-        upstreamModelId: 'thinkingmachines/inkling-2-small',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'nim-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-  {
     id: 'minimaxai/minimax-m3.1-flash',
     name: 'MiniMax M3.1 Flash (428B)',
     family: 'minimax-m3',
@@ -1418,6 +1302,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 131_072,
     license: 'Modified-MIT',
+    popularityRank: 19,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1463,6 +1349,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
+    popularityRank: 14,
+    isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1499,6 +1387,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_000_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
+    popularityRank: 22,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1535,78 +1425,6 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     ],
   },
   {
-    id: 'poolside/laguna-xs-2.1',
-    name: 'Poolside Laguna XS 2.1',
-    family: 'laguna-2',
-    bestFor: 'Code Agents',
-    category: 'coding',
-    scores: { reasoning: 84, coding: 92, speed: 94 },
-    typicalTokPerSec: 210,
-    accessMode: 'free-byok',
-    contextLength: 262_144,
-    maxOutputTokens: 65_536,
-    license: 'Proprietary',
-    isElite: false,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'nim-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Poolside RL-trained software engineering MoE engineered for fast autonomous repository editing via NVIDIA NIM Free BYOK.',
-    routes: [
-      {
-        provider: 'nvidia-nim',
-        upstreamModelId: 'poolside/laguna-xs-2.1',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'nim-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-  {
-    id: 'thinkingmachines/inkling-2-mini',
-    name: 'Inkling 2 Mini',
-    family: 'inkling-2',
-    bestFor: 'Quick Reasoning',
-    category: 'fast',
-    scores: { reasoning: 85, coding: 84, speed: 93 },
-    typicalTokPerSec: 195,
-    accessMode: 'free-byok',
-    contextLength: 262_144,
-    maxOutputTokens: 65_536,
-    license: 'Apache-2.0',
-    isElite: false,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'nim-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Compact Thinking Machines Inkling 2 reasoning MoE delivering low-latency 256K thinking chains via NVIDIA NIM Free BYOK.',
-    routes: [
-      {
-        provider: 'nvidia-nim',
-        upstreamModelId: 'thinkingmachines/inkling-2-mini',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'nim-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-  {
     id: 'openai/gpt-oss-120b',
     name: 'OpenAI GPT-OSS 120B',
     family: 'gpt-oss',
@@ -1618,6 +1436,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 131_072,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
+    popularityRank: 13,
+    isFeaturedTop: true,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1662,6 +1482,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 131_072,
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
+    popularityRank: 35,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1696,6 +1518,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 131_072,
     maxOutputTokens: 16_384,
     license: 'Apache-2.0',
+    popularityRank: 26,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1730,6 +1554,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 200_000,
     maxOutputTokens: 131_072,
     license: 'MIT',
+    popularityRank: 27,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1764,6 +1590,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 131_072,
     maxOutputTokens: 32_768,
     license: 'MIT',
+    popularityRank: 33,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1798,6 +1626,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 4_194_304,
     maxOutputTokens: 4_194_304,
     license: 'Proprietary',
+    popularityRank: 23,
+    isFeaturedTop: false,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1833,6 +1663,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 524_288,
     maxOutputTokens: 131_072,
     license: 'Proprietary',
+    popularityRank: 31,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1856,7 +1688,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     ],
   },
 
-  // --- Tier 4: Direct Proprietary Multimodal & Enterprise RAG (7 Models) ---
+  // --- Tier 4: Direct Proprietary Multimodal Gemini BYOK (4 Models) ---
   {
     id: 'google/gemini-helium',
     name: 'Gemini Helium',
@@ -1869,6 +1701,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
+    popularityRank: 3,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1906,6 +1740,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
+    popularityRank: 9,
+    isFeaturedTop: true,
     isElite: false,
     isFlagship: true,
     supportsLogprobs: false,
@@ -1943,6 +1779,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
+    popularityRank: 20,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -1979,6 +1817,8 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     license: 'Proprietary',
+    popularityRank: 30,
+    isFeaturedTop: false,
     isElite: false,
     supportsLogprobs: false,
     supportsTools: true,
@@ -2003,126 +1843,28 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
       },
     ],
   },
-  {
-    id: 'cohere/command-a-plus-05-2026',
-    name: 'Cohere Command A+ (MoE)',
-    family: 'command-a',
-    bestFor: 'Enterprise RAG+VL',
-    category: 'vision',
-    scores: { reasoning: 89, coding: 86, speed: 84 },
-    typicalTokPerSec: 120,
-    accessMode: 'free-byok',
-    contextLength: 131_072,
-    maxOutputTokens: 65_536,
-    license: 'CC-BY-NC-4.0',
-    isElite: false,
-    isFlagship: true,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: true,
-    inputModalities: ['text', 'image'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'cohere-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Cohere flagship MoE combining enterprise grounded RAG, visual document analysis, and tool use via Cohere Free Trial BYOK.',
-    routes: [
-      {
-        provider: 'cohere',
-        upstreamModelId: 'command-a-plus-05-2026',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'cohere-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-  {
-    id: 'cohere/command-a-03-2025',
-    name: 'Cohere Command A',
-    family: 'command-a',
-    bestFor: '256K RAG & Tools',
-    category: 'reasoning',
-    scores: { reasoning: 85, coding: 83, speed: 85 },
-    typicalTokPerSec: 130,
-    accessMode: 'free-byok',
-    contextLength: 262_144,
-    maxOutputTokens: 8_192,
-    license: 'CC-BY-NC-4.0',
-    isElite: false,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'cohere-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Cohere 256K-context enterprise RAG, citation, and multi-step tool-use specialist via Cohere Free Trial BYOK.',
-    routes: [
-      {
-        provider: 'cohere',
-        upstreamModelId: 'command-a-03-2025',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'cohere-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-  {
-    id: 'cohere/north-mini-code-1.0',
-    name: 'Cohere North Mini Code',
-    family: 'north-code',
-    bestFor: 'Enterprise Coder',
-    category: 'coding',
-    scores: { reasoning: 83, coding: 89, speed: 93 },
-    typicalTokPerSec: 195,
-    accessMode: 'free-byok',
-    contextLength: 262_144,
-    maxOutputTokens: 65_536,
-    license: 'CC-BY-NC-4.0',
-    isElite: false,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'cohere-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Cohere fast 256K-context enterprise coding MoE available on zero-card Cohere Free Trial BYOK.',
-    routes: [
-      {
-        provider: 'cohere',
-        upstreamModelId: 'north-mini-code-1.0',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'cohere-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-] as const;
+  ] satisfies readonly WiresealModel[]
+).slice().sort((a, b) => a.popularityRank - b.popularityRank);
 
-/** Complete Curated 45-model roster across all 4 tiers & 9 zero-card single-credential providers. */
+/** Complete Curated 36-model roster across all 4 tiers & 8 zero-card single-credential providers, ranked by popularityRank ascending. */
 export const ALL_MODELS: readonly WiresealModel[] = [
   ...ELITE_MODELS,
   ...POLLINATIONS_BYOP_MODELS,
   ...OPTIONAL_BYOK_MODELS,
-];
+].sort((a, b) => a.popularityRank - b.popularityRank);
 
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
 export const CURATED_MODELS: readonly CuratedModel[] = ALL_MODELS;
+
+/** Top 15 flagship & most-used models (`popularityRank` 1..15). */
+export const FEATURED_TOP_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
+  (m) => m.isFeaturedTop,
+);
+
+/** Remaining 21 specialist & extra models (`popularityRank` 16..36). */
+export const SPECIALIST_EXTRA_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
+  (m) => !m.isFeaturedTop,
+);
 
 /**
  * Curated semantic aliases targeting live-verified 1-Click OpenRouter Free PKCE models.
@@ -2155,7 +1897,10 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
   {
     id: 'wireseal/coding',
     targetModelId: 'z-ai/glm-5.3:free',
-    fallbackModelIds: ['recursive/flint-v1.1:free', 'prime-intellect/intellect-4:free'],
+    fallbackModelIds: [
+      'prime-intellect/intellect-4:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ],
     description: 'Software engineering & tool-calling alias resolving to GLM-5.3 (753B MoE).',
   },
   {
@@ -2171,7 +1916,6 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
     id: 'wireseal/fast',
     targetModelId: 'nvidia/nemotron-3.5-lightning:free',
     fallbackModelIds: [
-      'recursive/flint-v1.1:free',
       'google/gemma-4-26b-a4b-it:free',
       'google/gemma-4-31b-it:free',
     ],
@@ -2229,6 +1973,7 @@ export interface ListPublicModelsOptions {
   readonly category?: ModelCategory;
   readonly accessMode?: ModelAccessMode;
   readonly flagshipOnly?: boolean;
+  readonly featuredOnly?: boolean;
   readonly provider?: UpstreamProviderId;
 }
 
@@ -2244,7 +1989,7 @@ export function listPublicModels(options: ListPublicModelsOptions = {}): Wiresea
             ? ALL_MODELS
             : options.includeOptionalByok === false
               ? ELITE_MODELS
-              : options.provider || options.flagshipOnly
+              : options.provider || options.flagshipOnly || options.featuredOnly
                 ? ALL_MODELS
                 : ELITE_MODELS;
 
@@ -2259,6 +2004,9 @@ export function listPublicModels(options: ListPublicModelsOptions = {}): Wiresea
       return false;
     }
     if (options.flagshipOnly && !model.isFlagship) {
+      return false;
+    }
+    if (options.featuredOnly && !model.isFeaturedTop) {
       return false;
     }
     if (options.provider && !model.routes.some((r) => r.provider === options.provider)) {

@@ -49,7 +49,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           choices: [
             {
               index: 0,
-              message: { role: 'assistant', content: 'from flint fallback' },
+              message: { role: 'assistant', content: 'from intellect-4 fallback' },
               finish_reason: 'stop',
             },
           ],
@@ -94,7 +94,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(calledModels).toEqual(['z-ai/glm-5.3:free']);
     await ctx1.flushWaitUntil();
 
-    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to Flint 1.1 cleanly
+    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to INTELLECT-4 cleanly
     const ctx2 = createMockExecutionContext();
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -117,7 +117,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     );
     expect(res2.status).toBe(200);
     expect(res2.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
-    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('recursive/flint-v1.1:free');
+    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('prime-intellect/intellect-4:free');
     await ctx2.flushWaitUntil();
   });
 

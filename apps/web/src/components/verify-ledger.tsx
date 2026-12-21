@@ -66,7 +66,7 @@ const PROOF_PILLARS = [
     icon: Activity,
     title: 'Continuous Drift Probes',
     summary:
-      'Track A logprob KL-divergence and Track B behavioral + K2VV tool-F1 probes audit all 45 models and log results to C2SP Merkle trees.',
+      'Track A logprob KL-divergence and Track B behavioral + K2VV tool-F1 probes audit all 36 models and log results to C2SP Merkle trees.',
   },
   {
     icon: Lock,
@@ -423,7 +423,7 @@ export function VerifyLedger() {
           )}
       </section>
 
-      {/* Filter Bar for All 45 Models */}
+      {/* Filter Bar for All 36 Models */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
           {(
@@ -465,7 +465,7 @@ export function VerifyLedger() {
         </div>
       </div>
 
-      {/* All 45 Models Crisp Scannable Live Check Table */}
+      {/* All 36 Models Crisp Scannable Live Check Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="divide-y divide-border">
           {filteredModels.map((entry) => {

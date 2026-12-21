@@ -223,30 +223,6 @@ async function probeProviderCredential(
       return { valid: false, error: `Kilo Gateway check failed (HTTP ${res.status}).` };
     }
 
-    case 'cohere': {
-      const res = await fetch('https://api.cohere.com/v1/models?page_size=1', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Cohere Trial key verified (0 monthly Chat calls used).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Cohere key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Cohere Trial API key (HTTP 401).' };
-      }
-      return { valid: false, error: `Cohere check failed (HTTP ${res.status}).` };
-    }
-
     case 'z-ai': {
       const res = await fetch('https://api.z.ai/api/paas/v4/models', {
         method: 'GET',

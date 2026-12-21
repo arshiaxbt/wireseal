@@ -647,7 +647,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         url === 'https://integrate.api.nvidia.com/v1/chat/completions' ||
         url === 'https://gen.pollinations.ai/v1/chat/completions' ||
         url === 'https://ai-gateway.kilo.ai/api/v1/chat/completions' ||
-        url === 'https://api.cohere.com/compatibility/v1/chat/completions' ||
         url === 'https://api.z.ai/api/paas/v4/chat/completions' ||
         url === 'https://api.sambanova.ai/v1/chat/completions'
       ) {
@@ -676,7 +675,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       ['moonshotai/kimi-k3.1-pro', 'nvidia-nim', 'nvapi-local-test-nim-key'],
       ['openai/gpt-6.2-astra', 'pollinations-byop', 'sk_local_pollinations_key'],
       ['subquadratic/subq-savant-1.4', 'kilo-gateway', 'kilo_pat_local_key'],
-      ['cohere/command-a-plus-05-2026', 'cohere', 'cohere-local-trial-key'],
       ['z-ai/glm-4.7-flash', 'z-ai', 'zai-local-key'],
       ['z-ai/glm-5.3:free', 'sambanova', 'samba-local-key'],
     ];
@@ -719,11 +717,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         hasLogprobs: false,
       },
       {
-        url: 'https://api.cohere.com/compatibility/v1/chat/completions',
-        model: 'command-a-plus-05-2026',
-        hasLogprobs: false,
-      },
-      {
         url: 'https://api.z.ai/api/paas/v4/chat/completions',
         model: 'glm-4.7-flash',
         hasLogprobs: false,
@@ -735,22 +728,24 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       },
     ]);
 
-    // Reject removed opencode-zen provider cleanly
-    const badCap = captureCli();
-    const badCode = await runCli(
-      [
-        'diff',
-        'z-ai/glm-5.3:free',
-        '--byok',
-        'oc_key',
-        '--provider',
-        'opencode-zen',
-        '--api',
-        'https://api.wireseal.dev',
-      ],
-      { ...badCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
-    );
-    expect(badCode).toBe(1);
-    expect(badCap.err.join('\n')).toMatch(/invalid or missing --provider/i);
+    // Reject removed opencode-zen and cohere providers cleanly
+    for (const removedProvider of ['opencode-zen', 'cohere']) {
+      const badCap = captureCli();
+      const badCode = await runCli(
+        [
+          'diff',
+          'z-ai/glm-5.3:free',
+          '--byok',
+          'test_key',
+          '--provider',
+          removedProvider,
+          '--api',
+          'https://api.wireseal.dev',
+        ],
+        { ...badCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+      );
+      expect(badCode).toBe(1);
+      expect(badCap.err.join('\n')).toMatch(/invalid or missing --provider/i);
+    }
   });
 });

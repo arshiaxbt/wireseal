@@ -24,7 +24,6 @@ const OPENAI_COMPAT_ENDPOINTS: Record<
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-  cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
   'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
   sambanova: 'https://api.sambanova.ai/v1/chat/completions',
 };
@@ -300,7 +299,7 @@ async function invokeOpenAiCompatible(
     bodyObj.temperature = request.temperature;
   }
 
-  // Only forward logprobs on verified logprob-capable providers (prevents HTTP 400 on Cohere/Groq/Z.ai/SambaNova/etc.)
+  // Only forward logprobs on verified logprob-capable providers (prevents HTTP 400 on Groq/Z.ai/SambaNova/etc.)
   const providerAllowsLogprobs = LOGPROB_CAPABLE_PROVIDERS.has(request.provider);
   if (request.logprobs && providerAllowsLogprobs) {
     bodyObj.logprobs = true;

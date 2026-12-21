@@ -207,13 +207,13 @@ export function ConnectGuide() {
       const matchedAlias = directory.aliases.find((a) => a.id === initialModelParam);
       if (matchedAlias) return matchedAlias.id;
     }
-    return directory.models[0]?.model.id ?? 'prime-intellect/intellect-4:free';
+    return directory.models[0]?.model.id ?? 'openai/gpt-6.2-astra';
   }, [directory.aliases, directory.models, initialModelParam]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
   const [target, setTarget] = React.useState<ConnectTarget>('python');
 
-  // Searchable 45-Model Picker Popover
+  // Searchable 36-Model Picker Popover
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
   const pickerRef = React.useRef<HTMLDivElement | null>(null);
@@ -487,7 +487,7 @@ export function ConnectGuide() {
         </button>
       </header>
 
-      {/* Searchable 45-Model Picker + Base URL Copy */}
+      {/* Searchable 36-Model Picker + Base URL Copy */}
       <div className="grid gap-3 sm:grid-cols-2">
         <div
           ref={pickerRef}

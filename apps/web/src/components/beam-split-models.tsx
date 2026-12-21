@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { ArrowUpDown, Check, Columns3, Plus, Search, X } from 'lucide-react';
+import { ArrowUpDown, Check, ChevronDown, Columns3, Plus, Search, X } from 'lucide-react';
 import type { ModelCategory } from '@wireseal/shared';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
@@ -62,6 +62,7 @@ export function BeamSplitModels() {
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
   const [sortMode, setSortMode] = React.useState<SortMode>('top');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [showAllModels, setShowAllModels] = React.useState(false);
   const [pinnedIds, setPinnedIds] = React.useState<string[]>([]);
   const [compareOpen, setCompareOpen] = React.useState(false);
   const [verifiedResults, setVerifiedResults] = React.useState<Record<string, LiveSealResult>>({});
@@ -77,6 +78,11 @@ export function BeamSplitModels() {
   });
 
   const allModels = directory.models;
+  const isDefaultUnfilteredView =
+    category === 'all' &&
+    accessFilter === 'all' &&
+    searchQuery.trim() === '' &&
+    sortMode === 'top';
 
   const filteredModels = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -102,11 +108,13 @@ export function BeamSplitModels() {
 
       if (q) {
         const maker = formatModelMaker(entry.model).toLowerCase();
+        const ctxLabel = formatContextLength(entry.model.contextLength).toLowerCase();
         const hit =
           entry.model.name.toLowerCase().includes(q) ||
           entry.model.id.toLowerCase().includes(q) ||
           entry.model.bestFor.toLowerCase().includes(q) ||
           maker.includes(q) ||
+          ctxLabel.includes(q) ||
           entry.model.routes.some(
             (r) =>
               r.provider.toLowerCase().includes(q) ||
@@ -119,20 +127,43 @@ export function BeamSplitModels() {
     });
 
     if (sortMode === 'speed') {
-      return [...list].sort((a, b) => b.model.typicalTokPerSec - a.model.typicalTokPerSec);
+      return [...list].sort(
+        (a, b) =>
+          b.model.typicalTokPerSec - a.model.typicalTokPerSec ||
+          a.model.popularityRank - b.model.popularityRank,
+      );
     }
     if (sortMode === 'context') {
-      return [...list].sort((a, b) => b.model.contextLength - a.model.contextLength);
+      return [...list].sort(
+        (a, b) =>
+          b.model.contextLength - a.model.contextLength ||
+          a.model.popularityRank - b.model.popularityRank,
+      );
     }
-    return list;
+    return [...list].sort((a, b) => a.model.popularityRank - b.model.popularityRank);
   }, [allModels, category, accessFilter, searchQuery, sortMode]);
 
-  const activeIndex = React.useMemo(() => {
-    const idx = filteredModels.findIndex((e) => e.model.id === activeModelId);
-    return idx >= 0 ? idx : 0;
-  }, [filteredModels, activeModelId]);
+  const featuredModels = React.useMemo(
+    () => filteredModels.filter((entry) => entry.model.isFeaturedTop),
+    [filteredModels],
+  );
 
-  const selectedEntry = filteredModels[activeIndex] ?? filteredModels[0] ?? allModels[0];
+  const extraModels = React.useMemo(
+    () => filteredModels.filter((entry) => !entry.model.isFeaturedTop),
+    [filteredModels],
+  );
+
+  const visibleModels = React.useMemo(() => {
+    if (!isDefaultUnfilteredView) return filteredModels;
+    return showAllModels ? [...featuredModels, ...extraModels] : featuredModels;
+  }, [isDefaultUnfilteredView, filteredModels, showAllModels, featuredModels, extraModels]);
+
+  const activeIndex = React.useMemo(() => {
+    const idx = visibleModels.findIndex((e) => e.model.id === activeModelId);
+    return idx >= 0 ? idx : 0;
+  }, [visibleModels, activeModelId]);
+
+  const selectedEntry = visibleModels[activeIndex] ?? visibleModels[0] ?? allModels[0];
 
   const pinnedEntries = React.useMemo(
     () =>
@@ -193,17 +224,17 @@ export function BeamSplitModels() {
         return;
       }
 
-      if (filteredModels.length === 0) return;
+      if (visibleModels.length === 0) return;
 
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        const nextIdx = (activeIndex + 1) % filteredModels.length;
-        const next = filteredModels[nextIdx];
+        const nextIdx = (activeIndex + 1) % visibleModels.length;
+        const next = visibleModels[nextIdx];
         if (next) setActiveModelId(next.model.id);
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        const prevIdx = (activeIndex - 1 + filteredModels.length) % filteredModels.length;
-        const prev = filteredModels[prevIdx];
+        const prevIdx = (activeIndex - 1 + visibleModels.length) % visibleModels.length;
+        const prev = visibleModels[prevIdx];
         if (prev) setActiveModelId(prev.model.id);
       } else if (
         event.key === 'Enter' &&
@@ -223,13 +254,13 @@ export function BeamSplitModels() {
   }, [
     activeIndex,
     compareOpen,
-    filteredModels,
     keyModalModel,
     openKeyModal,
     paletteOpen,
     proofTarget,
     selectedEntry,
     setActiveModelId,
+    visibleModels,
   ]);
 
   const handleRowPointerMove = React.useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -274,10 +305,165 @@ export function BeamSplitModels() {
   const selectedAccessBadge = formatModelPrimaryAccessBadge(selectedEntry.model);
   const selectedHasOAuth = isModelOAuthAccessible(selectedEntry.model);
 
+  const renderModelRow = (entry: (typeof allModels)[number], isExtraRow = false) => {
+    const isSelected = entry.model.id === selectedEntry.model.id;
+    const isPinned = pinnedIds.includes(entry.model.id);
+    const pinLimitReached = pinnedIds.length >= MAX_PINNED && !isPinned;
+    const capabilityPct = Math.round(
+      (entry.model.scores.reasoning + entry.model.scores.coding) / 2,
+    );
+    const ctxLabel = formatContextLength(entry.model.contextLength);
+    const speedTps = entry.model.typicalTokPerSec;
+    const rowTag = formatModelRowTag(entry.model);
+
+    return (
+      <div
+        key={entry.model.id}
+        role="option"
+        tabIndex={0}
+        aria-selected={isSelected}
+        onPointerMove={handleRowPointerMove}
+        onClick={() => setActiveModelId(entry.model.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            setActiveModelId(entry.model.id);
+            openKeyModal(entry.model.id);
+          } else if (e.key === ' ') {
+            e.preventDefault();
+            setActiveModelId(entry.model.id);
+          }
+        }}
+        className={cn(
+          'spot-row flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 transition-opacity',
+          isSelected
+            ? dark
+              ? 'border-white bg-white text-[#08090C] shadow-[0_8px_28px_rgba(255,255,255,0.08)]'
+              : 'border-[#111216] bg-[#111216] text-white shadow-md'
+            : 'border-border bg-surface text-foreground backdrop-blur-xl hover:border-border-strong',
+          isExtraRow && !isSelected && 'opacity-90 hover:opacity-100',
+        )}
+      >
+        {/* Left: Emerald dot + Name + subtle access micro-tag + bestFor */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold">{entry.model.name}</span>
+              <span
+                className={cn(
+                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium leading-none tracking-wide',
+                  isSelected
+                    ? dark
+                      ? 'bg-black/10 text-black/75'
+                      : 'bg-white/15 text-white/85'
+                    : rowTag.isOAuth
+                      ? 'border border-verified-border bg-verified-bg text-verified'
+                      : 'border border-border bg-inset text-muted-foreground',
+                )}
+              >
+                {rowTag.label}
+              </span>
+            </div>
+            <div className="truncate text-[11px] opacity-60">
+              {entry.model.bestFor}
+              {entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Inline Visual Capability Spark-Bar (xl+) */}
+        <div className="hidden shrink-0 items-center gap-2 xl:flex" aria-hidden="true">
+          <div
+            className={cn(
+              'h-1 w-12 overflow-hidden rounded-full',
+              isSelected
+                ? dark
+                  ? 'bg-black/15'
+                  : 'bg-white/20'
+                : dark
+                  ? 'bg-white/[0.09]'
+                  : 'bg-black/[0.09]',
+            )}
+          >
+            <div
+              className={cn(
+                'h-full rounded-full',
+                isSelected ? 'bg-emerald-500' : dark ? 'bg-white/60' : 'bg-black/60',
+              )}
+              style={{ width: `${capabilityPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Right: Context, Speed, Pin (+/✓), Get Key */}
+        <div className="flex shrink-0 items-center gap-2.5 font-mono text-xs tabular-nums sm:gap-3">
+          <span className="w-9 text-right opacity-70">{ctxLabel}</span>
+          <span className="hidden w-14 text-right opacity-70 sm:inline">{speedTps} t/s</span>
+          <button
+            type="button"
+            disabled={pinLimitReached}
+            aria-pressed={isPinned}
+            aria-label={
+              isPinned
+                ? `Remove ${entry.model.name} from compare`
+                : pinLimitReached
+                  ? `Compare full (3/3 pinned)`
+                  : `Pin ${entry.model.name} to compare`
+            }
+            title={
+              isPinned
+                ? 'Pinned to compare'
+                : pinLimitReached
+                  ? 'Max 3 models pinned'
+                  : 'Pin to compare'
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePin(entry.model.id);
+            }}
+            className={cn(
+              'inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border instrument-press disabled:cursor-not-allowed disabled:opacity-35',
+              isPinned
+                ? 'border-verified-border bg-verified-bg text-verified'
+                : isSelected
+                  ? dark
+                    ? 'border-black/15 bg-black/5 text-black/75 hover:bg-black/15'
+                    : 'border-white/20 bg-white/10 text-white/85 hover:bg-white/20'
+                  : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
+            )}
+          >
+            {isPinned ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveModelId(entry.model.id);
+              openKeyModal(entry.model.id);
+            }}
+            className={cn(
+              'cursor-pointer rounded-lg px-2.5 py-1.5 font-sans text-[11px] font-semibold instrument-press',
+              isSelected
+                ? dark
+                  ? 'bg-black/10 text-black hover:bg-black/20'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+                : dark
+                  ? 'bg-white/[0.07] text-foreground hover:bg-white/[0.14]'
+                  : 'bg-black/[0.06] text-foreground hover:bg-black/[0.12]',
+            )}
+          >
+            Get Key
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="grid min-h-full grid-cols-1 lg:grid-cols-12">
-        {/* LEFT SPLIT (~58%): Ultra-Clean Scannable 45-Model Comparison */}
+        {/* LEFT SPLIT (~58%): Ultra-Clean Scannable Top-15 + Expandable 36-Model Comparison */}
         <section className="flex flex-col justify-between gap-5 border-b border-border p-5 sm:p-7 lg:col-span-7 lg:border-b-0 lg:border-r">
           <div className="space-y-4">
             {/* Header + Spring-Sliding Category Pill */}
@@ -287,7 +473,8 @@ export function BeamSplitModels() {
                   Curated Free Models
                 </h1>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {allModels.length} verified free models · 9 zero-card providers · 0% silent swaps.
+                  {allModels.length} verified free models · {directory.providers.length} zero-card
+                  providers · 0% silent swaps.
                 </p>
               </div>
 
@@ -385,7 +572,7 @@ export function BeamSplitModels() {
                     );
                   })}
                   <span className="ms-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                    {filteredModels.length}/{allModels.length}
+                    {visibleModels.length}/{allModels.length}
                   </span>
                 </div>
 
@@ -427,174 +614,70 @@ export function BeamSplitModels() {
               </div>
             </div>
 
-            {/* Scannable Magnetic Cursor-Spotlight Model Rows (All 45 Models) */}
-            <div role="listbox" aria-label="Verified free models" className="space-y-1.5">
-              {filteredModels.map((entry) => {
-                const isSelected = entry.model.id === selectedEntry.model.id;
-                const isPinned = pinnedIds.includes(entry.model.id);
-                const pinLimitReached = pinnedIds.length >= MAX_PINNED && !isPinned;
-                const capabilityPct = Math.round(
-                  (entry.model.scores.reasoning + entry.model.scores.coding) / 2,
-                );
-                const ctxLabel = formatContextLength(entry.model.contextLength);
-                const speedTps = entry.model.typicalTokPerSec;
-                const rowTag = formatModelRowTag(entry.model);
+            {/* Scannable Magnetic Cursor-Spotlight Model Rows (Top 15 Default + Expandable +21) */}
+            <div className="space-y-2">
+              <div role="listbox" aria-label="Verified free models" className="space-y-1.5">
+                {isDefaultUnfilteredView ? (
+                  <>
+                    {featuredModels.map((entry) => renderModelRow(entry, false))}
 
-                return (
-                  <div
-                    key={entry.model.id}
-                    role="option"
-                    tabIndex={0}
-                    aria-selected={isSelected}
-                    onPointerMove={handleRowPointerMove}
-                    onClick={() => setActiveModelId(entry.model.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        setActiveModelId(entry.model.id);
-                        openKeyModal(entry.model.id);
-                      } else if (e.key === ' ') {
-                        e.preventDefault();
-                        setActiveModelId(entry.model.id);
-                      }
-                    }}
-                    className={cn(
-                      'spot-row flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5',
-                      isSelected
-                        ? dark
-                          ? 'border-white bg-white text-[#08090C] shadow-[0_8px_28px_rgba(255,255,255,0.08)]'
-                          : 'border-[#111216] bg-[#111216] text-white shadow-md'
-                        : 'border-border bg-surface text-foreground backdrop-blur-xl hover:border-border-strong',
-                    )}
-                  >
-                    {/* Left: Emerald dot + Name + subtle access micro-tag + bestFor */}
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <span
-                        className="size-1.5 shrink-0 rounded-full bg-verified"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold">{entry.model.name}</span>
-                          <span
-                            className={cn(
-                              'shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium leading-none tracking-wide',
-                              isSelected
-                                ? dark
-                                  ? 'bg-black/10 text-black/75'
-                                  : 'bg-white/15 text-white/85'
-                                : rowTag.isOAuth
-                                  ? 'border border-verified-border bg-verified-bg text-verified'
-                                  : 'border border-border bg-inset text-muted-foreground',
-                            )}
-                          >
-                            {rowTag.label}
-                          </span>
-                        </div>
-                        <div className="truncate text-[11px] opacity-60">
-                          {entry.model.bestFor}
-                          {entry.model.routes.length > 1
-                            ? ` · ${entry.model.routes.length} routes`
-                            : ''}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Inline Visual Capability Spark-Bar (xl+) */}
-                    <div className="hidden shrink-0 items-center gap-2 xl:flex" aria-hidden="true">
-                      <div
-                        className={cn(
-                          'h-1 w-12 overflow-hidden rounded-full',
-                          isSelected
-                            ? dark
-                              ? 'bg-black/15'
-                              : 'bg-white/20'
-                            : dark
-                              ? 'bg-white/[0.09]'
-                              : 'bg-black/[0.09]',
-                        )}
-                      >
+                    {showAllModels && extraModels.length > 0 && (
+                      <>
                         <div
-                          className={cn(
-                            'h-full rounded-full',
-                            isSelected
-                              ? 'bg-emerald-500'
-                              : dark
-                                ? 'bg-white/60'
-                                : 'bg-black/60',
-                          )}
-                          style={{ width: `${capabilityPct}%` }}
-                        />
-                      </div>
-                    </div>
+                          role="presentation"
+                          className="flex items-center gap-3 py-2 text-[10.5px] font-medium tracking-wide text-muted-foreground"
+                        >
+                          <span className="h-px flex-1 bg-border" aria-hidden="true" />
+                          <span className="shrink-0 font-mono">
+                            Specialist &amp; Extra Variants ({extraModels.length})
+                          </span>
+                          <span className="h-px flex-1 bg-border" aria-hidden="true" />
+                        </div>
+                        {extraModels.map((entry) => renderModelRow(entry, true))}
+                      </>
+                    )}
+                  </>
+                ) : (
+                  filteredModels.map((entry) => renderModelRow(entry, false))
+                )}
+              </div>
 
-                    {/* Right: Context, Speed, Pin (+/✓), Get Key */}
-                    <div className="flex shrink-0 items-center gap-2.5 font-mono text-xs tabular-nums sm:gap-3">
-                      <span className="w-9 text-right opacity-70">{ctxLabel}</span>
-                      <span className="hidden w-14 text-right opacity-70 sm:inline">
-                        {speedTps} t/s
+              {/* Restrained Design B Collapsible Specialist & Fast Models Bar */}
+              {isDefaultUnfilteredView && extraModels.length > 0 && (
+                <div>
+                  {!showAllModels ? (
+                    <button
+                      type="button"
+                      aria-expanded={false}
+                      onClick={() => setShowAllModels(true)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-surface/60 px-3.5 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface instrument-press"
+                    >
+                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="text-xs font-medium text-foreground">
+                          Show {extraModels.length} more specialist &amp; fast models
+                        </span>
+                        <span className="font-mono text-[10.5px] text-muted-foreground">
+                          (4M Context · Audio/Video · 1000 t/s)
+                        </span>
                       </span>
+                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200" />
+                    </button>
+                  ) : (
+                    <div className="pt-1 text-center">
                       <button
                         type="button"
-                        disabled={pinLimitReached}
-                        aria-pressed={isPinned}
-                        aria-label={
-                          isPinned
-                            ? `Remove ${entry.model.name} from compare`
-                            : pinLimitReached
-                              ? `Compare full (3/3 pinned)`
-                              : `Pin ${entry.model.name} to compare`
-                        }
-                        title={
-                          isPinned
-                            ? 'Pinned to compare'
-                            : pinLimitReached
-                              ? 'Max 3 models pinned'
-                              : 'Pin to compare'
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          togglePin(entry.model.id);
-                        }}
-                        className={cn(
-                          'inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border instrument-press disabled:cursor-not-allowed disabled:opacity-35',
-                          isPinned
-                            ? 'border-verified-border bg-verified-bg text-verified'
-                            : isSelected
-                              ? dark
-                                ? 'border-black/15 bg-black/5 text-black/75 hover:bg-black/15'
-                                : 'border-white/20 bg-white/10 text-white/85 hover:bg-white/20'
-                              : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
-                        )}
+                        aria-expanded={true}
+                        onClick={() => setShowAllModels(false)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground instrument-press"
                       >
-                        {isPinned ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveModelId(entry.model.id);
-                          openKeyModal(entry.model.id);
-                        }}
-                        className={cn(
-                          'cursor-pointer rounded-lg px-2.5 py-1.5 font-sans text-[11px] font-semibold instrument-press',
-                          isSelected
-                            ? dark
-                              ? 'bg-black/10 text-black hover:bg-black/20'
-                              : 'bg-white/15 text-white hover:bg-white/25'
-                            : dark
-                              ? 'bg-white/[0.07] text-foreground hover:bg-white/[0.14]'
-                              : 'bg-black/[0.06] text-foreground hover:bg-black/[0.12]',
-                        )}
-                      >
-                        Get Key
+                        Show fewer models ↑
                       </button>
                     </div>
-                  </div>
-                );
-              })}
+                  )}
+                </div>
+              )}
 
-              {filteredModels.length === 0 && (
+              {visibleModels.length === 0 && (
                 <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-10 text-center">
                   <p className="text-xs font-medium text-foreground">
                     No verified models match your filters.

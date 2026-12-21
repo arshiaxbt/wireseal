@@ -477,7 +477,7 @@ export function isRouteLiveAvailable(
  * Evaluates whether a canonical model is currently live-available across its routes:
  * - If any live-synced route is confirmed present -> `true`.
  * - If all synced providers for the model fell back to catalog metadata -> `true` (graceful fallback).
- * - If a BYOK model has a non-synced provider route (Google, Groq, Cohere, Z.ai, SambaNova) -> `true`.
+ * - If a BYOK model has a non-synced provider route (Google, Groq, Z.ai, SambaNova) -> `true`.
  * - If the model's primary synced provider responded live and omitted it (and no other live-synced route has it) -> `false`.
  */
 export function isModelLiveAvailable(

@@ -31,7 +31,6 @@ export const SUPPORTED_DIFF_PROVIDERS = [
   'google',
   'groq',
   'kilo-gateway',
-  'cohere',
   'z-ai',
   'sambanova',
   'openai',
@@ -126,9 +125,6 @@ function resolveOfficialModelId(provider: DiffProvider, model: string): string {
   if ((provider === 'google' || provider === 'google-ai-studio') && model.startsWith('google/')) {
     return model.slice('google/'.length);
   }
-  if (provider === 'cohere' && model.startsWith('cohere/')) {
-    return model.slice('cohere/'.length);
-  }
   if (provider === 'z-ai' && model.startsWith('z-ai/')) {
     return model.slice('z-ai/'.length);
   }
@@ -147,8 +143,6 @@ function getOfficialEndpoint(provider: DiffProvider, model: string): string {
       return 'https://integrate.api.nvidia.com/v1/chat/completions';
     case 'kilo-gateway':
       return 'https://ai-gateway.kilo.ai/api/v1/chat/completions';
-    case 'cohere':
-      return 'https://api.cohere.com/compatibility/v1/chat/completions';
     case 'z-ai':
       return 'https://api.z.ai/api/paas/v4/chat/completions';
     case 'sambanova':
@@ -285,7 +279,7 @@ async function callOfficialUpstream(
     };
   }
 
-  // OpenAI-compatible upstream (all 8 non-Google providers + openai/deepseek)
+  // OpenAI-compatible upstream (all 7 non-Google providers + openai/deepseek)
   const payload: Record<string, unknown> = {
     model: officialModel,
     messages: promptCase.messages,
@@ -297,7 +291,7 @@ async function callOfficialUpstream(
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
   }
-  // Only request logprobs on providers that support them (avoid 400 on Cohere, Groq, Z.ai, SambaNova, etc.)
+  // Only request logprobs on providers that support them (avoid 400 on Groq, Z.ai, SambaNova, etc.)
   if (promptCase.requestLogprobs && LOGPROB_SUPPORTED_DIFF_PROVIDERS.has(provider)) {
     payload['logprobs'] = true;
     payload['top_logprobs'] = 5;

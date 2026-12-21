@@ -152,6 +152,8 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
         id: string;
         is_alias: boolean;
         is_flagship: boolean;
+        popularity_rank: number;
+        is_featured_top: boolean;
         liveAvailable: boolean;
         live_available: boolean;
         best_for: string;
@@ -166,8 +168,11 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(payload.openrouter_sync.source).toBe('live-fetch');
     expect(payload.openrouter_sync.live_free_count).toBe(2);
     expect(payload.catalog_sync.providers['openrouter']?.live_count).toBe(2);
-    expect(Object.keys(payload.providers)).toHaveLength(9);
+    expect(Object.keys(payload.providers)).toHaveLength(8);
     expect(payload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
+    expect(payload.data[0]?.id).toBe('openai/gpt-6.2-astra');
+    expect(payload.data[0]?.popularity_rank).toBe(1);
+    expect(payload.data[0]?.is_featured_top).toBe(true);
 
     const intellect4 = payload.data.find((m) => m.id === 'prime-intellect/intellect-4:free');
     expect(intellect4?.liveAvailable).toBe(true);
@@ -180,9 +185,9 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(intellect4?.x_privacy).toEqual({ policy: 'zdr', zdr: true, compliance_gate: null });
 
     // Model absent from the mocked live OpenRouter response reports liveAvailable=false
-    const flint = payload.data.find((m) => m.id === 'recursive/flint-v1.1:free');
-    expect(flint?.liveAvailable).toBe(false);
-    expect(flint?.live_available).toBe(false);
+    const lightning = payload.data.find((m) => m.id === 'nvidia/nemotron-3.5-lightning:free');
+    expect(lightning?.liveAvailable).toBe(false);
+    expect(lightning?.live_available).toBe(false);
 
     // Free BYOK model (Pollinations BYOP / NVIDIA NIM) stays liveAvailable=true under graceful fallback
     const kimi = payload.data.find((m) => m.id === 'moonshotai/kimi-k3.1-pro');
@@ -195,7 +200,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(flagshipAlias?.x_verification.trust_score).toBe(trustScore.total);
 
     // Second call to /api/models hits the 10-min cache (zero extra upstream fetches!)
-    // Default returns all 45 curated models + 6 aliases so OpenAI clients (Cursor/OpenWebUI/Cline) see every flagship.
+    // Default returns all 36 curated models + 6 aliases so OpenAI clients (Cursor/OpenWebUI/Cline) see every flagship.
     const apiModelsRes = await app.request('http://api.wireseal.dev/api/models', {}, env);
     expect(apiModelsRes.status).toBe(200);
     expect(openRouterSyncFetches).toBe(1);
@@ -688,36 +693,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       topLogprobs: undefined,
     });
 
-    // 5. Cohere -> cohere/command-a-plus-05-2026 (strictly strips logprobs!)
-    const cohereRes = await app.request(
-      'http://api.wireseal.dev/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${rawKey}`,
-          'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'cohere_trial_user_key',
-        },
-        body: JSON.stringify({
-          model: 'cohere/command-a-plus-05-2026',
-          logprobs: true,
-          top_logprobs: 10,
-          messages: [{ role: 'user', content: 'hi cohere' }],
-        }),
-      },
-      env,
-    );
-    expect(cohereRes.status).toBe(200);
-    expect(cohereRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cohere');
-    expect(seenCalls[3]).toEqual({
-      url: 'https://api.cohere.com/compatibility/v1/chat/completions',
-      auth: 'Bearer cohere_trial_user_key',
-      model: 'command-a-plus-05-2026',
-      logprobs: undefined,
-      topLogprobs: undefined,
-    });
-
-    // 6. Z.ai -> z-ai/glm-4.7-flash (strictly strips logprobs!)
+    // 5. Z.ai -> z-ai/glm-4.7-flash (strictly strips logprobs!)
     const zaiRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -737,7 +713,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     );
     expect(zaiRes.status).toBe(200);
     expect(zaiRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('z-ai');
-    expect(seenCalls[4]).toEqual({
+    expect(seenCalls[3]).toEqual({
       url: 'https://api.z.ai/api/paas/v4/chat/completions',
       auth: 'Bearer zai_user_free_key',
       model: 'glm-4.7-flash',
@@ -745,7 +721,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       topLogprobs: undefined,
     });
 
-    // 7. SambaNova -> minimaxai/minimax-m3.1-flash (strictly strips logprobs!)
+    // 6. SambaNova -> minimaxai/minimax-m3.1-flash (strictly strips logprobs!)
     const sambaRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -765,7 +741,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     );
     expect(sambaRes.status).toBe(200);
     expect(sambaRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
-    expect(seenCalls[5]).toEqual({
+    expect(seenCalls[4]).toEqual({
       url: 'https://api.sambanova.ai/v1/chat/completions',
       auth: 'Bearer sambanova_user_key',
       model: 'MiniMax-M3.1-Flash',
@@ -773,7 +749,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       topLogprobs: undefined,
     });
 
-    // 8. OpenRouter logprob-capable route (intellect-4:free, supportsLogprobs: true) DOES forward logprobs!
+    // 7. OpenRouter logprob-capable route (intellect-4:free, supportsLogprobs: true) DOES forward logprobs!
     const orLogprobRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -794,7 +770,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       env,
     );
     expect(orLogprobRes.status).toBe(200);
-    expect(seenCalls[6]).toEqual({
+    expect(seenCalls[5]).toEqual({
       url: 'https://openrouter.ai/api/v1/chat/completions',
       auth: 'Bearer sk-or-v1-logprob-user-key',
       model: 'prime-intellect/intellect-4:free',

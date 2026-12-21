@@ -142,12 +142,6 @@ const FAMILY_THRESHOLDS: Record<
     minTopKOverlap: 0.75,
     maxApiTailScore: 3.6,
   },
-  'flint-1': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
   'nemotron-3': {
     maxMeanLogprobDrift: 0.36,
     maxBatchZScore: 3.5,
@@ -250,25 +244,7 @@ const FAMILY_THRESHOLDS: Record<
     minTopKOverlap: 0.72,
     maxApiTailScore: 3.8,
   },
-  hy4: {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
   'step-5': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'inkling-2': {
-    maxMeanLogprobDrift: 0.36,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
-  },
-  'laguna-2': {
     maxMeanLogprobDrift: 0.36,
     maxBatchZScore: 3.5,
     minTopKOverlap: 0.72,
@@ -305,18 +281,6 @@ const FAMILY_THRESHOLDS: Record<
     maxApiTailScore: 3.8,
   },
   'gemini-3.5': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'command-a': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'north-code': {
     maxMeanLogprobDrift: 0.38,
     maxBatchZScore: 3.5,
     minTopKOverlap: 0.7,

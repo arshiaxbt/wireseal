@@ -85,8 +85,6 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'NVIDIA';
     case 'z-ai':
       return 'Z.ai';
-    case 'recursive':
-      return 'Recursive';
     case 'google':
       return 'Google';
     case 'openai':
@@ -102,24 +100,16 @@ export function formatModelMaker(model: WiresealModel): string {
     case 'minimax':
     case 'minimaxai':
       return 'MiniMax';
-    case 'tencent':
-      return 'Tencent';
     case 'moonshotai':
       return 'Moonshot AI';
     case 'stepfun-ai':
       return 'StepFun';
-    case 'thinkingmachines':
-      return 'Thinking Machines';
     case 'qwen':
       return 'Qwen';
-    case 'poolside':
-      return 'Poolside';
     case 'subquadratic':
       return 'SubQuadratic';
     case 'upstage':
       return 'Upstage';
-    case 'cohere':
-      return 'Cohere';
     default:
       return prefix ? prefix.charAt(0).toUpperCase() + prefix.slice(1) : 'Open Weights';
   }
@@ -176,7 +166,7 @@ export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
 }
 
 /**
- * Concise micro-tag for rows in the 45-model list (`PKCE`, `BYOP`, `BYOK`).
+ * Concise micro-tag for rows in the 36-model list (`PKCE`, `BYOP`, `BYOK`).
  */
 export function formatModelRowTag(model: WiresealModel): {
   readonly label: string;

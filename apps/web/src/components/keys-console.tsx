@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   PROVIDER_LIST,
+  PROVIDER_METADATA,
   type ProviderMetadata,
   type UpstreamProviderId,
   type WiresealReceipt,
@@ -68,6 +69,28 @@ export interface KeysConsoleProps {
   readonly isMagicLinkEmailConfigured: boolean;
 }
 
+const CORE_PROVIDER_IDS: readonly UpstreamProviderId[] = [
+  'openrouter',
+  'pollinations-byop',
+  'google-ai-studio',
+  'nvidia-nim',
+  'groq',
+];
+
+const SPECIALIST_PROVIDER_IDS: readonly UpstreamProviderId[] = [
+  'kilo-gateway',
+  'z-ai',
+  'sambanova',
+];
+
+const CORE_PROVIDERS: readonly ProviderMetadata[] = CORE_PROVIDER_IDS.map(
+  (id) => PROVIDER_METADATA[id],
+);
+
+const SPECIALIST_PROVIDERS: readonly ProviderMetadata[] = SPECIALIST_PROVIDER_IDS.map(
+  (id) => PROVIDER_METADATA[id],
+);
+
 const COMPLIANCE_COPY: Partial<
   Record<
     UpstreamProviderId,
@@ -83,11 +106,6 @@ const COMPLIANCE_COPY: Partial<
     title: 'NVIDIA NIM Non-Commercial Attestation',
     body: 'NVIDIA API Trial credits are licensed for non-commercial development, research, and prototyping only (de-identified logs may improve NIM).',
     checkbox: 'I attest this NVIDIA NIM key is used strictly for non-commercial development.',
-  },
-  cohere: {
-    title: 'Cohere Trial Non-Commercial Attestation',
-    body: 'Cohere Trial keys (20 RPM / 1,000 calls/month) are licensed strictly for non-commercial evaluation and prototyping.',
-    checkbox: 'I attest this Cohere Trial key is used under non-commercial evaluation terms.',
   },
 };
 
@@ -152,7 +170,7 @@ export function KeysConsole({
   const isAuthenticated = Boolean(session?.user) || demoSignedIn;
   const apiBase = getPublicApiBaseUrl();
 
-  // Model counts per provider dynamically calculated from all 45 verified models
+  // Model counts per provider dynamically calculated from all 36 verified models
   const modelCountsByProvider = React.useMemo(() => {
     const counts = new Map<UpstreamProviderId, number>();
     for (const p of PROVIDER_LIST) {
@@ -461,8 +479,8 @@ export function KeysConsole({
             API Keys &amp; Provider Hub
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            One key routes across all {directory.models.length} verified free models · 9 zero-card
-            providers · 0% operator spend.
+            One key routes across all {directory.models.length} verified free models ·{' '}
+            {PROVIDER_LIST.length} zero-card providers · 0% operator spend.
           </p>
         </div>
 
@@ -805,7 +823,7 @@ export function KeysConsole({
                   1-Click OAuth 2.1 PKCE (Zero Card · Server-Side Encrypted State)
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Connect in one click — unlocks 23+ flagship free models on your personal quota
+                  Connect in one click — unlocks 20+ flagship free models on your personal quota
                   with zero browser token exposure.
                 </p>
               </div>
@@ -822,7 +840,7 @@ export function KeysConsole({
                     </span>
                     <div className="flex items-center gap-1.5">
                       <Badge variant="neutral" className="font-mono">
-                        {modelCountsByProvider.get('openrouter') ?? 9} models
+                        {modelCountsByProvider.get('openrouter') ?? 8} models
                       </Badge>
                       <Badge variant="verified">
                         {hasOpenRouterConnected ? 'Connected ✓' : 'Zero Card'}
@@ -830,8 +848,8 @@ export function KeysConsole({
                     </div>
                   </div>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Unlocks INTELLECT-4, Nemotron 3 Ultra (550B), GLM-5.3, Flint 1.1, Gemma 4 &amp;
-                    Omni models · 20 RPM / 50–1,000 RPD · ZDR.
+                    Unlocks GLM-5.3, Nemotron 3 Ultra (550B), Gemma 4, INTELLECT-4 &amp; Omni
+                    models · 20 RPM / 50–1,000 RPD · ZDR.
                   </p>
                 </div>
 
@@ -864,7 +882,7 @@ export function KeysConsole({
                     </span>
                     <div className="flex items-center gap-1.5">
                       <Badge variant="neutral" className="font-mono">
-                        {modelCountsByProvider.get('pollinations-byop') ?? 19} models
+                        {modelCountsByProvider.get('pollinations-byop') ?? 17} models
                       </Badge>
                       <Badge variant="verified">
                         {hasPollinationsConnected ? 'Connected ✓' : 'Zero Card'}
@@ -901,7 +919,7 @@ export function KeysConsole({
             </div>
           </section>
 
-          {/* 4. All 9 Zero-Card Free BYOK Provider Cards */}
+          {/* 4. All 8 Zero-Card Free BYOK Provider Cards (5 Core + 3 Specialist) */}
           <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -945,7 +963,7 @@ export function KeysConsole({
             {byokMode === 'stateless' ? (
               <div className="space-y-2.5 rounded-xl border border-border bg-inset p-4">
                 <p className="text-xs text-muted-foreground">
-                  Zero persistence: pass any of the 9 upstream provider keys in{' '}
+                  Zero persistence: pass any of the {PROVIDER_LIST.length} upstream provider keys in{' '}
                   <code className="text-foreground">X-Provider-Key</code> per request (held in
                   Worker RAM only, never written to storage).
                 </p>
@@ -958,29 +976,72 @@ export function KeysConsole({
   -d '{"model":"moonshotai/kimi-k3.1-pro","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
               </div>
             ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {PROVIDER_LIST.map((providerMeta) => (
-                  <ProviderVaultCard
-                    key={providerMeta.id}
-                    providerMeta={providerMeta}
-                    modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
-                    stored={credByProvider.get(providerMeta.id)}
-                    highlighted={focusedProviderParam === providerMeta.id}
-                    inputValue={providerInputs[providerMeta.id] ?? ''}
-                    attested={Boolean(providerAttested[providerMeta.id])}
-                    saving={Boolean(providerSaving[providerMeta.id])}
-                    feedback={providerFeedback[providerMeta.id]}
-                    onInputChange={(val) =>
-                      setProviderInputs((prev) => ({ ...prev, [providerMeta.id]: val }))
-                    }
-                    onAttestChange={(checked) =>
-                      setProviderAttested((prev) => ({ ...prev, [providerMeta.id]: checked }))
-                    }
-                    onTest={() => void handleTestProviderKey(providerMeta.id)}
-                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                    onRemove={() => void handleRemoveCredential(providerMeta.id)}
-                  />
-                ))}
+              <div className="space-y-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <span>Core Providers ({CORE_PROVIDERS.length})</span>
+                    <span className="font-mono normal-case tracking-normal">
+                      OpenRouter · Pollinations · Google AI · NVIDIA NIM · Groq
+                    </span>
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {CORE_PROVIDERS.map((providerMeta) => (
+                      <ProviderVaultCard
+                        key={providerMeta.id}
+                        providerMeta={providerMeta}
+                        modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                        stored={credByProvider.get(providerMeta.id)}
+                        highlighted={focusedProviderParam === providerMeta.id}
+                        inputValue={providerInputs[providerMeta.id] ?? ''}
+                        attested={Boolean(providerAttested[providerMeta.id])}
+                        saving={Boolean(providerSaving[providerMeta.id])}
+                        feedback={providerFeedback[providerMeta.id]}
+                        onInputChange={(val) =>
+                          setProviderInputs((prev) => ({ ...prev, [providerMeta.id]: val }))
+                        }
+                        onAttestChange={(checked) =>
+                          setProviderAttested((prev) => ({ ...prev, [providerMeta.id]: checked }))
+                        }
+                        onTest={() => void handleTestProviderKey(providerMeta.id)}
+                        onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                        onRemove={() => void handleRemoveCredential(providerMeta.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 border-t border-border pt-4">
+                  <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <span>Specialist Providers ({SPECIALIST_PROVIDERS.length})</span>
+                    <span className="font-mono normal-case tracking-normal">
+                      Kilo · Z.ai · SambaNova
+                    </span>
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {SPECIALIST_PROVIDERS.map((providerMeta) => (
+                      <ProviderVaultCard
+                        key={providerMeta.id}
+                        providerMeta={providerMeta}
+                        modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                        stored={credByProvider.get(providerMeta.id)}
+                        highlighted={focusedProviderParam === providerMeta.id}
+                        inputValue={providerInputs[providerMeta.id] ?? ''}
+                        attested={Boolean(providerAttested[providerMeta.id])}
+                        saving={Boolean(providerSaving[providerMeta.id])}
+                        feedback={providerFeedback[providerMeta.id]}
+                        onInputChange={(val) =>
+                          setProviderInputs((prev) => ({ ...prev, [providerMeta.id]: val }))
+                        }
+                        onAttestChange={(checked) =>
+                          setProviderAttested((prev) => ({ ...prev, [providerMeta.id]: checked }))
+                        }
+                        onTest={() => void handleTestProviderKey(providerMeta.id)}
+                        onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                        onRemove={() => void handleRemoveCredential(providerMeta.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

@@ -90,7 +90,7 @@ export function selectProbeRoute(
 /**
  * Dynamically selects Track A (Logprob Tracking + API-TAIL) vs Track B (LLMmap +
  * Stability Gap + Needle Recall) from @wireseal/shared route capability metadata.
- * In Dec-2026 roster: `prime-intellect/intellect-4:free` & `recursive/flint-v1.1:free` run Track A;
+ * In Dec-2026 roster: `prime-intellect/intellect-4:free` runs Track A;
  * all other routes run Track B behavioral + stability probes.
  */
 export function resolveAdaptiveProbeTrack(

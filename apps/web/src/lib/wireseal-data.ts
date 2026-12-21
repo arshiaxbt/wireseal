@@ -81,13 +81,13 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string;
   readonly jwks: WiresealJwks;
   readonly checkpoint: SignedMerkleCheckpoint;
-  /** Complete curated V2.5 45-model roster across 9 zero-card providers. */
+  /** Complete curated V2.5 36-model roster across 8 zero-card providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
-  /** Tier 1 — 9 1-Click OpenRouter Free PKCE models. */
+  /** Tier 1 — 8 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
-  /** Tier 2 — 14 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
+  /** Tier 2 — 12 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
   readonly pollinationsModels: readonly EnrichedModelEntry[];
-  /** Tiers 3 & 4 — 22 Zero-Card Free BYOK models. */
+  /** Tiers 3 & 4 — 16 Zero-Card Free BYOK models. */
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
@@ -146,19 +146,6 @@ const MODEL_PROFILE_OVERRIDES: Record<string, BaselineProfileOverride> = {
     precisionLabel: 'FP8 MoE',
     driftIndices24h: [14],
     driftIndices7d: [5, 17],
-  },
-  'recursive/flint-v1.1:free': {
-    passRate24h: 0.995,
-    passRate7d: 0.991,
-    toolCallF1: 0.96,
-    needleRecallScore: 0.95,
-    stalenessMinutes: 3,
-    medianTtftMs: 118,
-    logprobDeltaNats: 0.013,
-    apiTailSurprisalZ: 0.41,
-    precisionLabel: 'FP8 MoE',
-    driftIndices24h: [],
-    driftIndices7d: [15],
   },
   'nvidia/nemotron-3.5-super-vl:free': {
     passRate24h: 0.989,
@@ -541,21 +528,23 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     (liveData?.models?.data ?? []).map((item) => [item.id, item.x_verification]),
   );
 
-  const mergedEntries = allEntries.map((entry) => {
-    const liveVer = liveById.get(entry.model.id);
-    if (!liveVer) return entry;
-    return {
-      ...entry,
-      snapshot: {
-        ...entry.snapshot,
-        status: liveVer.status ?? entry.snapshot.status,
-        lastProbedAt: liveVer.last_probed_at ?? entry.snapshot.lastProbedAt,
-        passRate24h: liveVer.pass_rate_24h ?? entry.snapshot.passRate24h,
-        medianTtftMs: liveVer.median_ttft_ms ?? entry.snapshot.medianTtftMs,
-        medianTokensPerSec: liveVer.median_tokens_per_sec ?? entry.snapshot.medianTokensPerSec,
-      },
-    };
-  });
+  const mergedEntries = allEntries
+    .map((entry) => {
+      const liveVer = liveById.get(entry.model.id);
+      if (!liveVer) return entry;
+      return {
+        ...entry,
+        snapshot: {
+          ...entry.snapshot,
+          status: liveVer.status ?? entry.snapshot.status,
+          lastProbedAt: liveVer.last_probed_at ?? entry.snapshot.lastProbedAt,
+          passRate24h: liveVer.pass_rate_24h ?? entry.snapshot.passRate24h,
+          medianTtftMs: liveVer.median_ttft_ms ?? entry.snapshot.medianTtftMs,
+          medianTokensPerSec: liveVer.median_tokens_per_sec ?? entry.snapshot.medianTokensPerSec,
+        },
+      };
+    })
+    .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
 
   const eliteIds = new Set(ELITE_MODELS.map((m) => m.id));
   const pollinationsIds = new Set(POLLINATIONS_BYOP_MODELS.map((m) => m.id));

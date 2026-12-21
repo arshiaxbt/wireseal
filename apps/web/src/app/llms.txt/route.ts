@@ -13,7 +13,7 @@ export async function GET() {
   const appUrl = getPublicAppUrl();
 
   const lines = [
-    '# Wireseal V2.5 — 45 Live-Verified Free Frontier AI Models Across 9 Zero-Card Providers',
+    `# Wireseal V2.5 — ${ALL_MODELS.length} Live-Verified Free Frontier AI Models Across ${PROVIDER_LIST.length} Zero-Card Providers`,
     '',
     '> Dual-protocol (OpenAI `/v1/chat/completions` + Anthropic `/v1/messages`) Zero-KYC, Zero-Operator-AI-Spend gateway with continuous `T1 Audited` verification, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
     '',

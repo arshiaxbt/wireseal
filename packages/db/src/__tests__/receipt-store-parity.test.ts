@@ -147,7 +147,7 @@ async function makeSignedReceipt(): Promise<{
       issuedAt: new Date().toISOString(),
       keyId: 'wireseal-ed25519-test',
       modelRequested: 'wireseal/fast',
-      modelServed: 'openai/gpt-oss-20b',
+      modelServed: 'openai/gpt-oss-120b',
       upstreamProvider: 'cloudflare-workers-ai',
       upstreamRequestId: 'cf-req-123',
       proofTier: 'T1-Audited',
@@ -241,7 +241,7 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     const second = await store.appendLogEntry({
       receiptId: 'rcpt_secondentry0000000000002',
       leafHashHex: 'b'.repeat(64),
-      payloadJson: '{"model":"gemma-4-26b-a4b-it"}',
+      payloadJson: '{"model":"gemma-4-31b-it"}',
     });
 
     expect(first.merkleIndex).toBe(0);

@@ -121,7 +121,7 @@ async function probeProviderCredential(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+          model: 'qwen/qwen4-35b-a3b',
           messages: [{ role: 'user', content: 'hi' }],
           max_tokens: 1,
         }),
@@ -201,7 +201,7 @@ async function probeProviderCredential(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'upstage/solar-mini-4-5-free',
+          model: 'subquadratic/subq-savant-1.4',
           messages: [{ role: 'user', content: 'hi' }],
           max_tokens: 1,
         }),
@@ -221,30 +221,6 @@ async function probeProviderCredential(
         return { valid: false, error: 'Invalid Kilo Gateway token (INVALID_TOKEN).' };
       }
       return { valid: false, error: `Kilo Gateway check failed (HTTP ${res.status}).` };
-    }
-
-    case 'z-ai': {
-      const res = await fetch('https://api.z.ai/api/paas/v4/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Z.ai Free API key verified (0 tokens used).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Z.ai key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Z.ai API key (HTTP 401).' };
-      }
-      return { valid: false, error: `Z.ai check failed (HTTP ${res.status}).` };
     }
 
     case 'sambanova': {

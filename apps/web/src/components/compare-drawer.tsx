@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowUpRight, KeyRound, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
@@ -8,6 +9,7 @@ import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
+import { EASE_OUT } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -36,6 +38,11 @@ export function CompareDrawer({
 }: CompareDrawerProps) {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
   const reduceMotion = useReducedMotion();
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
 
   React.useEffect(() => {
     if (!open) return;
@@ -66,10 +73,13 @@ export function CompareDrawer({
       .slice(0, 4);
   }, [directory.models, pinnedEntries]);
 
-  return (
+  if (!mounted) return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div
+          key="compare-drawer-dialog"
           className="fixed inset-0 z-50 flex justify-end"
           role="dialog"
           aria-modal="true"
@@ -77,21 +87,36 @@ export function CompareDrawer({
         >
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.16, ease: 'easeOut' }}
+            animate={{
+              opacity: 1,
+              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
+            }}
             onClick={onClose}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
 
           <motion.aside
             initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
-            animate={reduceMotion ? { opacity: 1 } : { transform: 'translateX(0%)' }}
-            exit={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
-            transition={{
-              duration: reduceMotion ? 0.05 : 0.22,
-              ease: [0.23, 1, 0.32, 1],
-            }}
+            animate={
+              reduceMotion
+                ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
+                : {
+                    transform: 'translateX(0%)',
+                    transition: { duration: 0.22, ease: EASE_OUT },
+                  }
+            }
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                : {
+                    transform: 'translateX(100%)',
+                    transition: { duration: 0.17, ease: EASE_OUT },
+                  }
+            }
             className="relative z-10 flex h-full w-full max-w-4xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
@@ -362,7 +387,8 @@ export function CompareDrawer({
           </motion.aside>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 

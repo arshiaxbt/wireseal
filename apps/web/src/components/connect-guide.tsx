@@ -3,12 +3,12 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   KeyRound,
   Loader2,
   Play,
@@ -21,6 +21,7 @@ import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -199,6 +200,7 @@ interface DirectTestResult {
 export function ConnectGuide() {
   const searchParams = useSearchParams();
   const { directory, openKeyModal, openProofForModel } = useWireseal();
+  const reduceMotion = useReducedMotion();
 
   const initialModelParam = searchParams.get('model')?.trim();
   const defaultModelId = React.useMemo(() => {
@@ -213,8 +215,20 @@ export function ConnectGuide() {
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
   const [target, setTarget] = React.useState<ConnectTarget>('python');
+  const [targetDirection, setTargetDirection] = React.useState<1 | -1>(1);
 
-  // Searchable 36-Model Picker Popover
+  const handleTargetChange = React.useCallback(
+    (next: ConnectTarget) => {
+      if (next === target) return;
+      const prevIdx = TARGET_TABS.findIndex((t) => t.id === target);
+      const nextIdx = TARGET_TABS.findIndex((t) => t.id === next);
+      setTargetDirection(nextIdx >= prevIdx ? 1 : -1);
+      setTarget(next);
+    },
+    [target],
+  );
+
+  // Searchable 26-Model Picker Popover
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
   const pickerRef = React.useRef<HTMLDivElement | null>(null);
@@ -252,33 +266,6 @@ export function ConnectGuide() {
       window.removeEventListener('keydown', handleEsc);
     };
   }, [pickerOpen]);
-
-  // Measured spring-sliding tab pill
-  const tabWrapRef = React.useRef<HTMLDivElement | null>(null);
-  const tabRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
-  const [pill, setPill] = React.useState<{ left: number; width: number; ready: boolean }>({
-    left: 4,
-    width: 60,
-    ready: false,
-  });
-
-  const measureTab = React.useCallback(() => {
-    const btn = tabRefs.current[target];
-    if (!btn) return;
-    setPill({ left: btn.offsetLeft, width: btn.offsetWidth, ready: true });
-  }, [target]);
-
-  React.useLayoutEffect(() => {
-    measureTab();
-  }, [measureTab]);
-
-  React.useEffect(() => {
-    const wrap = tabWrapRef.current;
-    if (!wrap || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measureTab());
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, [measureTab]);
 
   const pickerFiltered = React.useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
@@ -463,7 +450,7 @@ export function ConnectGuide() {
   }
 
   return (
-    <div className="panel-enter mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -489,7 +476,7 @@ export function ConnectGuide() {
         </button>
       </header>
 
-      {/* Searchable 36-Model Picker + Base URL Copy */}
+      {/* Searchable 26-Model Picker + Base URL Copy */}
       <div className="grid gap-3 sm:grid-cols-2">
         <div
           ref={pickerRef}
@@ -518,11 +505,42 @@ export function ConnectGuide() {
                 {selectedEntry ? formatContextLength(selectedEntry.model.contextLength) : 'Alias'}
               </span>
             </span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            <ChevronDown
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground"
+              style={{
+                transform: pickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+              }}
+            />
           </button>
 
-          {pickerOpen && (
-            <div className="absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl">
+          <AnimatePresence>
+            {pickerOpen && (
+              <motion.div
+                key="connect-model-picker-dropdown"
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, transform: 'scale(0.97) translateY(-4px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'scale(1) translateY(0px)',
+                  transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.08 } }
+                    : {
+                        opacity: 0,
+                        transform: 'scale(0.97) translateY(-4px)',
+                        transition: { duration: 0.13, ease: EASE_OUT },
+                      }
+                }
+                style={{ transformOrigin: 'top center' }}
+                className="absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
+              >
               <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
                 <Search className="size-3.5 shrink-0 text-muted-foreground" />
                 <input
@@ -612,8 +630,9 @@ export function ConnectGuide() {
                   </>
                 )}
               </div>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
@@ -632,47 +651,43 @@ export function ConnectGuide() {
       {/* 8 Real Drop-in Targets + cURL Switcher & Code Card */}
       <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            ref={tabWrapRef}
-            role="tablist"
-            aria-label="Client language or IDE"
-            className="relative inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border border-border bg-inset p-1"
-          >
-            <div
-              aria-hidden="true"
-              className={cn(
-                'slide-pill pointer-events-none absolute bottom-1 top-1 left-0 rounded-lg bg-primary',
-                !pill.ready && 'opacity-0',
-              )}
-              style={{
-                width: `${pill.width}px`,
-                transform: `translateX(${pill.left}px)`,
-              }}
-            />
-            {TARGET_TABS.map((tab) => {
-              const active = target === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    tabRefs.current[tab.id] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTarget(tab.id)}
-                  className={cn(
-                    'relative z-10 shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150',
-                    active
-                      ? 'font-semibold text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          <LayoutGroup id="connect-client-tabs">
+            <motion.div
+              layoutScroll
+              role="tablist"
+              aria-label="Client language or IDE"
+              className="relative inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border border-border bg-inset p-1"
+            >
+              {TARGET_TABS.map((tab) => {
+                const active = target === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleTargetChange(tab.id)}
+                    className={cn(
+                      'relative shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150',
+                      active
+                        ? 'font-semibold text-primary-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="connect-client-pill"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </motion.div>
+          </LayoutGroup>
 
           <CopyButton
             value={snippet}
@@ -682,12 +697,46 @@ export function ConnectGuide() {
           />
         </div>
 
-        <pre
-          dir="ltr"
-          className="overflow-x-auto rounded-xl border border-border bg-inset p-4 font-mono text-xs leading-relaxed text-foreground"
-        >
-          {snippet}
-        </pre>
+        <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
+          <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
+            <motion.pre
+              key={`${target}:${selectedModelId}`}
+              custom={targetDirection}
+              variants={{
+                initial: (dir: number) =>
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : {
+                        opacity: 0,
+                        transform: `translateX(${dir * 8}px)`,
+                        filter: 'blur(2px)',
+                      },
+                animate: {
+                  opacity: 1,
+                  transform: 'translateX(0px)',
+                  filter: 'blur(0px)',
+                  transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
+                },
+                exit: (dir: number) =>
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.08 } }
+                    : {
+                        opacity: 0,
+                        transform: `translateX(${dir * -8}px)`,
+                        filter: 'blur(2px)',
+                        transition: { duration: 0.12, ease: EASE_OUT },
+                      },
+              }}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              dir="ltr"
+              className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-foreground"
+            >
+              {snippet}
+            </motion.pre>
+          </AnimatePresence>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           {unlockHint ? (
@@ -743,18 +792,37 @@ export function ConnectGuide() {
               live Ed25519 receipt.
             </p>
           </div>
-          {testerOpen ? (
-            <ChevronUp className="size-4 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-          )}
+          <ChevronDown
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+            style={{
+              transform: testerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+              transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+            }}
+          />
         </button>
 
-        {testerOpen && (
-          <form
-            onSubmit={handleRunDirectGatewayTest}
-            className="space-y-4 border-t border-border p-5"
-          >
+        <AnimatePresence initial={false}>
+          {testerOpen && (
+            <motion.div
+              key="connect-tester-accordion"
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.1 } }
+                  : { height: 'auto', opacity: 1, transition: { duration: 0.24, ease: EASE_OUT } }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.08 } }
+                  : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+              }
+              className="overflow-hidden"
+            >
+              <form
+                onSubmit={handleRunDirectGatewayTest}
+                className="space-y-4 border-t border-border p-5"
+              >
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-muted-foreground">
@@ -807,8 +875,24 @@ export function ConnectGuide() {
               </button>
             </div>
 
-            {testResult && (
-              <div className="space-y-3 rounded-xl border border-border bg-inset p-4 text-xs">
+            <AnimatePresence initial={false}>
+              {testResult && (
+                <motion.div
+                  key="connect-test-result"
+                  initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1, transition: { duration: 0.1 } }
+                      : { height: 'auto', opacity: 1, transition: { duration: 0.22, ease: EASE_OUT } }
+                  }
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.08 } }
+                      : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                  }
+                  className="overflow-hidden"
+                >
+                  <div className="space-y-3 rounded-xl border border-border bg-inset p-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {testResult.ok ? (
@@ -900,10 +984,14 @@ export function ConnectGuide() {
                     Inspect Signed Receipt in Proof Drawer
                   </button>
                 )}
-              </div>
-            )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </form>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </section>
     </div>
   );

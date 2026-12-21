@@ -647,7 +647,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         url === 'https://integrate.api.nvidia.com/v1/chat/completions' ||
         url === 'https://gen.pollinations.ai/v1/chat/completions' ||
         url === 'https://ai-gateway.kilo.ai/api/v1/chat/completions' ||
-        url === 'https://api.z.ai/api/paas/v4/chat/completions' ||
         url === 'https://api.sambanova.ai/v1/chat/completions'
       ) {
         const parsed = JSON.parse(body) as { model: string; logprobs?: unknown };
@@ -675,7 +674,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       ['moonshotai/kimi-k3.1-pro', 'nvidia-nim', 'nvapi-local-test-nim-key'],
       ['openai/gpt-6.2-astra', 'pollinations-byop', 'sk_local_pollinations_key'],
       ['subquadratic/subq-savant-1.4', 'kilo-gateway', 'kilo_pat_local_key'],
-      ['z-ai/glm-4.7-flash', 'z-ai', 'zai-local-key'],
       ['z-ai/glm-5.3:free', 'sambanova', 'samba-local-key'],
     ];
 
@@ -717,19 +715,14 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         hasLogprobs: false,
       },
       {
-        url: 'https://api.z.ai/api/paas/v4/chat/completions',
-        model: 'glm-4.7-flash',
-        hasLogprobs: false,
-      },
-      {
         url: 'https://api.sambanova.ai/v1/chat/completions',
         model: 'GLM-5.3',
         hasLogprobs: false,
       },
     ]);
 
-    // Reject removed opencode-zen and cohere providers cleanly
-    for (const removedProvider of ['opencode-zen', 'cohere']) {
+    // Reject removed opencode-zen, cohere, and z-ai upstream providers cleanly
+    for (const removedProvider of ['opencode-zen', 'cohere', 'z-ai']) {
       const badCap = captureCli();
       const badCode = await runCli(
         [

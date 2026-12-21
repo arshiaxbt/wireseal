@@ -2,12 +2,15 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, KeyRound, Loader2, Plus, Sparkles, X, Zap } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
+import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
+import { EASE_OUT } from '@/lib/motion';
 import {
   formatContextLength,
   formatModelUnlockHint,
@@ -24,6 +27,31 @@ interface ModalKeySummary {
 
 export function GetKeyModal() {
   const { keyModalModel, closeKeyModal } = useWireseal();
+  const reduceMotion = useReducedMotion();
+
+  return (
+    <AnimatePresence>
+      {keyModalModel && (
+        <GetKeyModalDialog
+          key="get-key-modal"
+          entry={keyModalModel}
+          onClose={closeKeyModal}
+          reduceMotion={reduceMotion}
+        />
+      )}
+    </AnimatePresence>
+  );
+}
+
+function GetKeyModalDialog({
+  entry,
+  onClose,
+  reduceMotion,
+}: {
+  readonly entry: EnrichedModelEntry;
+  readonly onClose: () => void;
+  readonly reduceMotion: boolean | null;
+}) {
   const { data: session } = useSession();
 
   const [existingKeys, setExistingKeys] = React.useState<ModalKeySummary[]>([]);
@@ -36,11 +64,8 @@ export function GetKeyModal() {
   const baseUrl = `${getPublicApiBaseUrl()}/v1`;
 
   React.useEffect(() => {
-    if (!keyModalModel) {
-      setMintedKey(null);
-      setError(null);
-      return;
-    }
+    setMintedKey(null);
+    setError(null);
     if (!isSignedIn) {
       setExistingKeys([]);
       return;
@@ -66,11 +91,9 @@ export function GetKeyModal() {
     return () => {
       cancelled = true;
     };
-  }, [keyModalModel, isSignedIn]);
+  }, [entry.model.id, isSignedIn]);
 
-  if (!keyModalModel) return null;
-
-  const { model, snapshot } = keyModalModel;
+  const { model, snapshot } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
   const latencyDisplay = `${snapshot.trustScore.total}/100`;
   const unlockHint = formatModelUnlockHint(model);
@@ -115,15 +138,47 @@ export function GetKeyModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="get-key-modal-title"
-      onClick={closeKeyModal}
     >
-      <div
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{
+          opacity: 1,
+          transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+        }}
+        exit={{
+          opacity: 0,
+          transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
+        }}
+        onClick={onClose}
+        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+      />
+
+      <motion.div
+        initial={
+          reduceMotion
+            ? { opacity: 0 }
+            : { opacity: 0, transform: 'scale(0.96) translateY(8px)' }
+        }
+        animate={{
+          opacity: 1,
+          transform: 'scale(1) translateY(0px)',
+          transition: { duration: reduceMotion ? 0.1 : 0.21, ease: EASE_OUT },
+        }}
+        exit={
+          reduceMotion
+            ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+            : {
+                opacity: 0,
+                transform: 'scale(0.96) translateY(8px)',
+                transition: { duration: 0.15, ease: EASE_OUT },
+              }
+        }
         onClick={(e) => e.stopPropagation()}
-        className="modal-enter w-full max-w-md space-y-4 rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
+        className="relative z-10 w-full max-w-md space-y-4 rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
@@ -147,7 +202,7 @@ export function GetKeyModal() {
           </div>
           <button
             type="button"
-            onClick={closeKeyModal}
+            onClick={onClose}
             aria-label="Close modal"
             className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
           >
@@ -217,7 +272,7 @@ export function GetKeyModal() {
                 </div>
                 <Link
                   href="/keys"
-                  onClick={closeKeyModal}
+                  onClick={onClose}
                   className="shrink-0 text-[11px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
                 >
                   Manage Vault
@@ -240,7 +295,7 @@ export function GetKeyModal() {
                   Already have an account?{' '}
                   <Link
                     href="/keys"
-                    onClick={closeKeyModal}
+                    onClick={onClose}
                     className="font-medium text-foreground underline underline-offset-4 hover:opacity-85"
                   >
                     Sign in with Email
@@ -259,7 +314,7 @@ export function GetKeyModal() {
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   <Link
                     href={providerSetupHref}
-                    onClick={closeKeyModal}
+                    onClick={onClose}
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                   >
                     <KeyRound className="size-3.5 shrink-0" />
@@ -276,7 +331,7 @@ export function GetKeyModal() {
                   Already have an account?{' '}
                   <Link
                     href="/keys"
-                    onClick={closeKeyModal}
+                    onClick={onClose}
                     className="font-medium text-foreground underline underline-offset-4 hover:opacity-85"
                   >
                     Sign in with Email
@@ -336,7 +391,7 @@ export function GetKeyModal() {
             ) : (
               <Link
                 href={providerSetupHref}
-                onClick={closeKeyModal}
+                onClick={onClose}
                 className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
               >
                 Setup →
@@ -352,13 +407,13 @@ export function GetKeyModal() {
           </span>
           <Link
             href={`/connect?model=${encodeURIComponent(model.id)}`}
-            onClick={closeKeyModal}
+            onClick={onClose}
             className="shrink-0 whitespace-nowrap text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
             {'Python · Cursor · Claude Guide\u00A0→'}
           </Link>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

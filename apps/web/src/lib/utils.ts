@@ -166,7 +166,7 @@ export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
 }
 
 /**
- * Concise micro-tag for rows in the 36-model list (`PKCE`, `BYOP`, `BYOK`).
+ * Concise micro-tag for rows in the 26-model list (`PKCE`, `BYOP`, `BYOK`).
  */
 export function formatModelRowTag(model: WiresealModel): {
   readonly label: string;

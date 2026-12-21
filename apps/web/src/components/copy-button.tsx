@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Check, Copy } from 'lucide-react';
+import { EASE_OUT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 export interface CopyButtonProps {
@@ -68,25 +69,67 @@ export function CopyButton({
       )}
     >
       <span className="relative inline-flex size-3.5 items-center justify-center">
-        <AnimatePresence mode="wait" initial={false}>
+        <AnimatePresence mode="popLayout" initial={false}>
           {copied ? (
             <motion.span
               key="check"
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
-              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-              className="inline-flex items-center justify-center"
+              initial={
+                reduceMotion
+                  ? { opacity: 0 }
+                  : {
+                      opacity: 0,
+                      transform: 'rotate(-20deg) scale(0.8)',
+                      filter: 'blur(1.5px)',
+                    }
+              }
+              animate={{
+                opacity: 1,
+                transform: 'rotate(0deg) scale(1)',
+                filter: 'blur(0px)',
+                transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+              }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.06 } }
+                  : {
+                      opacity: 0,
+                      transform: 'rotate(16deg) scale(0.82)',
+                      filter: 'blur(1.5px)',
+                      transition: { duration: 0.12, ease: EASE_OUT },
+                    }
+              }
+              className="inline-flex items-center justify-center text-verified"
             >
               <Check className="size-3.5" />
             </motion.span>
           ) : (
             <motion.span
               key="copy"
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
-              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+              initial={
+                reduceMotion
+                  ? { opacity: 0 }
+                  : {
+                      opacity: 0,
+                      transform: 'scale(0.84)',
+                      filter: 'blur(1.5px)',
+                    }
+              }
+              animate={{
+                opacity: 1,
+                transform: 'scale(1)',
+                filter: 'blur(0px)',
+                transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+              }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.06 } }
+                  : {
+                      opacity: 0,
+                      transform: 'scale(0.84)',
+                      filter: 'blur(1.5px)',
+                      transition: { duration: 0.12, ease: EASE_OUT },
+                    }
+              }
               className="inline-flex items-center justify-center"
             >
               <Copy className="size-3.5" />
@@ -94,7 +137,38 @@ export function CopyButton({
           )}
         </AnimatePresence>
       </span>
-      {!iconOnly && <span>{copied ? copiedLabel : label}</span>}
+      {!iconOnly && (
+        <span className="relative inline-flex items-center">
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={copied ? 'copied' : 'copy'}
+              initial={
+                reduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, transform: 'translateY(2px)', filter: 'blur(1.5px)' }
+              }
+              animate={{
+                opacity: 1,
+                transform: 'translateY(0px)',
+                filter: 'blur(0px)',
+                transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+              }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.06 } }
+                  : {
+                      opacity: 0,
+                      transform: 'translateY(-2px)',
+                      filter: 'blur(1.5px)',
+                      transition: { duration: 0.11, ease: EASE_OUT },
+                    }
+              }
+            >
+              {copied ? copiedLabel : label}
+            </motion.span>
+          </AnimatePresence>
+        </span>
+      )}
     </button>
   );
 }

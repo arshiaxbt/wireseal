@@ -168,7 +168,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(payload.openrouter_sync.source).toBe('live-fetch');
     expect(payload.openrouter_sync.live_free_count).toBe(2);
     expect(payload.catalog_sync.providers['openrouter']?.live_count).toBe(2);
-    expect(Object.keys(payload.providers)).toHaveLength(8);
+    expect(Object.keys(payload.providers)).toHaveLength(7);
     expect(payload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
     expect(payload.data[0]?.id).toBe('openai/gpt-6.2-astra');
     expect(payload.data[0]?.popularity_rank).toBe(1);
@@ -185,9 +185,9 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(intellect4?.x_privacy).toEqual({ policy: 'zdr', zdr: true, compliance_gate: null });
 
     // Model absent from the mocked live OpenRouter response reports liveAvailable=false
-    const lightning = payload.data.find((m) => m.id === 'nvidia/nemotron-3.5-lightning:free');
-    expect(lightning?.liveAvailable).toBe(false);
-    expect(lightning?.live_available).toBe(false);
+    const gemma = payload.data.find((m) => m.id === 'google/gemma-4-31b-it:free');
+    expect(gemma?.liveAvailable).toBe(false);
+    expect(gemma?.live_available).toBe(false);
 
     // Free BYOK model (Pollinations BYOP / NVIDIA NIM) stays liveAvailable=true under graceful fallback
     const kimi = payload.data.find((m) => m.id === 'moonshotai/kimi-k3.1-pro');
@@ -200,7 +200,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(flagshipAlias?.x_verification.trust_score).toBe(trustScore.total);
 
     // Second call to /api/models hits the 10-min cache (zero extra upstream fetches!)
-    // Default returns all 36 curated models + 6 aliases so OpenAI clients (Cursor/OpenWebUI/Cline) see every flagship.
+    // Default returns all 26 curated models + 6 aliases so OpenAI clients (Cursor/OpenWebUI/Cline) see every flagship.
     const apiModelsRes = await app.request('http://api.wireseal.dev/api/models', {}, env);
     expect(apiModelsRes.status).toBe(200);
     expect(openRouterSyncFetches).toBe(1);
@@ -290,12 +290,12 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       extractLiveKiloGatewayFreeIds({
         data: [
           { id: 'subquadratic/subq-savant-1.4', isFree: false, pricing: { prompt: '0', completion: '0' } },
-          { id: 'upstage/solar-mini-4-5-free', isFree: true, pricing: { prompt: '0', completion: '0', request: '0' } },
+          { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', isFree: true, pricing: { prompt: '0', completion: '0', request: '0' } },
           { id: 'google/lyria-4', pricing: { prompt: '0', completion: '0', request: '0.1' } },
           { id: 'paid/claude', pricing: { prompt: '0.005', completion: '0.015' } },
         ],
       }),
-    ).toEqual(['subquadratic/subq-savant-1.4', 'upstage/solar-mini-4-5-free']);
+    ).toEqual(['subquadratic/subq-savant-1.4', 'nvidia/nemotron-3-ultra-550b-a55b:free']);
 
     // Multi-provider live catalog sync caches all 4 providers and surfaces summary cleanly
     resetCatalogSyncCacheForTests();
@@ -693,35 +693,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       topLogprobs: undefined,
     });
 
-    // 5. Z.ai -> z-ai/glm-4.7-flash (strictly strips logprobs!)
-    const zaiRes = await app.request(
-      'http://api.wireseal.dev/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${rawKey}`,
-          'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'zai_user_free_key',
-        },
-        body: JSON.stringify({
-          model: 'z-ai/glm-4.7-flash',
-          logprobs: true,
-          messages: [{ role: 'user', content: 'hi z.ai' }],
-        }),
-      },
-      env,
-    );
-    expect(zaiRes.status).toBe(200);
-    expect(zaiRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('z-ai');
-    expect(seenCalls[3]).toEqual({
-      url: 'https://api.z.ai/api/paas/v4/chat/completions',
-      auth: 'Bearer zai_user_free_key',
-      model: 'glm-4.7-flash',
-      logprobs: undefined,
-      topLogprobs: undefined,
-    });
-
-    // 6. SambaNova -> minimaxai/minimax-m3.1-flash (strictly strips logprobs!)
+    // 5. SambaNova -> minimaxai/minimax-m3.1-flash (strictly strips logprobs!)
     const sambaRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -741,7 +713,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     );
     expect(sambaRes.status).toBe(200);
     expect(sambaRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
-    expect(seenCalls[4]).toEqual({
+    expect(seenCalls[3]).toEqual({
       url: 'https://api.sambanova.ai/v1/chat/completions',
       auth: 'Bearer sambanova_user_key',
       model: 'MiniMax-M3.1-Flash',
@@ -749,7 +721,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       topLogprobs: undefined,
     });
 
-    // 7. OpenRouter logprob-capable route (intellect-4:free, supportsLogprobs: true) DOES forward logprobs!
+    // 6. OpenRouter logprob-capable route (intellect-4:free, supportsLogprobs: true) DOES forward logprobs!
     const orLogprobRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -770,7 +742,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       env,
     );
     expect(orLogprobRes.status).toBe(200);
-    expect(seenCalls[5]).toEqual({
+    expect(seenCalls[4]).toEqual({
       url: 'https://openrouter.ai/api/v1/chat/completions',
       auth: 'Bearer sk-or-v1-logprob-user-key',
       model: 'prime-intellect/intellect-4:free',
@@ -938,7 +910,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
           id: 'chatcmpl_fast_1',
           object: 'chat.completion',
           created: 1766275200,
-          model: 'nvidia/nemotron-3.5-lightning:free',
+          model: 'google/gemma-4-31b-it:free',
           choices: [
             { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
           ],
@@ -967,7 +939,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
         },
         body: JSON.stringify({
-          model: 'nvidia/nemotron-3.5-lightning:free',
+          model: 'google/gemma-4-31b-it:free',
           messages: [{ role: 'user', content: 'hi' }],
         }),
       },
@@ -994,7 +966,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'nvidia/nemotron-3.5-lightning:free',
+          model: 'google/gemma-4-31b-it:free',
           messages: [{ role: 'user', content: 'playground hi' }],
         }),
       },
@@ -1009,7 +981,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(lookup2.status).toBe(200);
   });
 
-  it('streams OpenRouter SSE chunks cleanly into Anthropic SSE on /v1/messages for wireseal/fast', async () => {
+  it('streams Groq SSE chunks cleanly into Anthropic SSE on /v1/messages for wireseal/fast', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_or_sse_to_anth';
     await seedApiKeyInKv(kv, rawKey);
@@ -1039,8 +1011,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
         headers: {
           'x-api-key': rawKey,
           'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-fast-key',
-          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'gsk_user_fast_key',
         },
         body: JSON.stringify({
           model: 'wireseal/fast',
@@ -1055,7 +1026,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(res.status).toBe(200);
     expect(res.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeNull();
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
-      'nvidia/nemotron-3.5-lightning:free',
+      'openai/gpt-oss-120b',
     );
 
     const text = await res.text();

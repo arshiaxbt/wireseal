@@ -1,0 +1,38 @@
+/**
+ * Shared Motion Craft Tokens — Emil Kowalski / Design B
+ *
+ * Rules enforced across Wireseal:
+ * - motion@12.12.0 (<14.2): ALWAYS use hardware-accelerated CSS `transform` strings
+ *   (e.g. `transform: 'translateY(0px)'`) + `opacity` (+ light `filter: 'blur(2px)'` max),
+ *   except sanctioned `height: 0 -> 'auto'` strictly on accordions.
+ * - Never `scale(0)`, never `ease-in`, never `transition: all`.
+ * - Crisp UI timing (150ms–260ms, exit faster than enter).
+ */
+
+export const EASE_OUT = [0.23, 1, 0.32, 1] as const;
+
+export const SPRING_CONTROL = {
+  type: 'spring' as const,
+  stiffness: 460,
+  damping: 34,
+  mass: 0.85,
+};
+
+export const SPRING_CATEGORY = {
+  type: 'spring' as const,
+  stiffness: 480,
+  damping: 34,
+  mass: 0.85,
+};
+
+/**
+ * Non-uniform shrinking entrance wave delays (in seconds) for the first 6 visible
+ * groups/rows on filter/tab change. Gaps shrink organically: 25ms, 20ms, 17ms, 14ms, 12ms.
+ * Capped at index 5 (88ms) so long lists never queue.
+ */
+export const WAVE_DELAYS = [0, 0.025, 0.045, 0.062, 0.076, 0.088] as const;
+
+export function getWaveDelay(index: number, reduced: boolean | null): number {
+  if (reduced) return 0;
+  return WAVE_DELAYS[Math.min(index, WAVE_DELAYS.length - 1)] ?? 0.088;
+}

@@ -20,25 +20,25 @@ import {
   WIRESEAL_HEADERS,
 } from '../index.js';
 
-describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases', () => {
-  it('curates exact 36 models across 4 tiers (8 OpenRouter :free + 12 Pollinations BYOP + 16 Free BYOK) and ranks Top 15 + 21 Specialist cleanly', () => {
-    expect(ELITE_MODELS).toHaveLength(8);
-    expect(POLLINATIONS_BYOP_MODELS).toHaveLength(12);
-    expect(OPTIONAL_BYOK_MODELS).toHaveLength(16);
-    expect(ALL_MODELS).toHaveLength(36);
+describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases', () => {
+  it('curates exact 26 models across 4 tiers (5 OpenRouter :free + 10 Pollinations BYOP + 11 Free BYOK) and ranks 22 Famous Brands + 4 Specialist AI Labs cleanly', () => {
+    expect(ELITE_MODELS).toHaveLength(5);
+    expect(POLLINATIONS_BYOP_MODELS).toHaveLength(10);
+    expect(OPTIONAL_BYOK_MODELS).toHaveLength(11);
+    expect(ALL_MODELS).toHaveLength(26);
     expect(CURATED_MODELS).toBe(ALL_MODELS);
-    expect(FEATURED_TOP_MODELS).toHaveLength(15);
-    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(21);
+    expect(FEATURED_TOP_MODELS).toHaveLength(22);
+    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(4);
 
-    // Every canonical ID must be unique and popularityRank strictly 1..36 ascending
-    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(36);
+    // Every canonical ID must be unique and popularityRank strictly 1..26 ascending
+    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(26);
     expect(ALL_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 36 }, (_, idx) => idx + 1),
+      Array.from({ length: 26 }, (_, idx) => idx + 1),
     );
     expect(ALL_MODELS[0]?.id).toBe('openai/gpt-6.2-astra');
     expect(ALL_MODELS[0]?.name).toBe('OpenAI GPT-6.2 Astra');
 
-    const expectedTop15 = [
+    const expectedFeatured22 = [
       'openai/gpt-6.2-astra',
       'openai/gpt-6.2-sol',
       'google/gemini-helium',
@@ -54,43 +54,43 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
       'openai/gpt-oss-120b',
       'qwen/qwen4-35b-a3b',
       'google/gemma-4-31b-it:free',
+      'openai/gpt-6.1-terra',
+      'google/gemini-3.8-flash',
+      'z-ai/glm-5.3-flash',
+      'openai/gpt-6-luna',
+      'x-ai/grok-4.20',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'qwen/qwen3.8-27b',
     ];
-    const expectedSpecialist21 = [
+    const expectedSpecialist4 = [
       'prime-intellect/intellect-4:free',
       'stepfun-ai/step-5-preview',
-      'openai/gpt-6.1-terra',
       'minimaxai/minimax-m3.1-flash',
-      'google/gemini-3.8-flash',
-      'minimax/minimax-m3',
-      'z-ai/glm-5.3-flash',
       'subquadratic/subq-savant-1.4',
-      'x-ai/grok-4.20',
-      'openai/gpt-6-luna',
-      'qwen/qwen3.8-27b',
-      'z-ai/glm-4.7-flash',
-      'nvidia/nemotron-3.5-super-vl:free',
-      'meta/llama-4-maverick',
-      'google/gemini-3.5-flash-lite',
-      'upstage/solar-mini-4-5-free',
-      'nvidia/nemotron-3.5-lightning:free',
-      'z-ai/glm-4.6v-flash',
-      'google/gemma-4-26b-a4b-it:free',
-      'openai/gpt-oss-20b',
-      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     ];
 
-    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedTop15);
-    expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 15)).toBe(
+    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured22);
+    expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 22)).toBe(
       true,
     );
-    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist21);
+    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist4);
     expect(
-      SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 16),
+      SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 23),
     ).toBe(true);
-    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedTop15, ...expectedSpecialist21]);
+    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured22, ...expectedSpecialist4]);
 
-    // Verify all 9 removed models are absent
+    // Verify all 10 newly removed models (plus previously retired models) are absent
     for (const removedId of [
+      'meta/llama-4-maverick',
+      'z-ai/glm-4.6v-flash',
+      'z-ai/glm-4.7-flash',
+      'openai/gpt-oss-20b',
+      'google/gemini-3.5-flash-lite',
+      'google/gemma-4-26b-a4b-it:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'minimax/minimax-m3',
+      'upstage/solar-mini-4-5-free',
       'cohere/command-a-plus-05-2026',
       'cohere/command-a-03-2025',
       'cohere/north-mini-code-1.0',
@@ -109,11 +109,8 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
       'z-ai/glm-5.3:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
       'google/gemma-4-31b-it:free',
-      'prime-intellect/intellect-4:free',
       'nvidia/nemotron-3.5-super-vl:free',
-      'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
-      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'prime-intellect/intellect-4:free',
     ]);
 
     expect(POLLINATIONS_BYOP_MODELS.map((m) => m.id)).toEqual([
@@ -125,14 +122,12 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
       'mistralai/mistral-large-4',
       'meta/muse-spark-open',
       'openai/gpt-6.1-terra',
-      'minimax/minimax-m3',
-      'x-ai/grok-4.20',
       'openai/gpt-6-luna',
-      'meta/llama-4-maverick',
+      'x-ai/grok-4.20',
     ]);
   });
 
-  it('exports PROVIDER_METADATA and getProviderMetadata for all 8 approved single-credential zero-card providers', () => {
+  it('exports PROVIDER_METADATA and getProviderMetadata for all 7 approved single-credential zero-card providers', () => {
     expect(UPSTREAM_PROVIDER_IDS).toEqual([
       'openrouter',
       'pollinations-byop',
@@ -140,11 +135,10 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
       'google-ai-studio',
       'groq',
       'kilo-gateway',
-      'z-ai',
       'sambanova',
     ]);
-    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(8);
-    expect(PROVIDER_LIST).toHaveLength(8);
+    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(7);
+    expect(PROVIDER_LIST).toHaveLength(7);
 
     for (const id of UPSTREAM_PROVIDER_IDS) {
       const meta = getProviderMetadata(id);
@@ -170,8 +164,8 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
     expect(PROVIDER_METADATA['kilo-gateway'].inferenceBaseUrl).toBe(
       'https://ai-gateway.kilo.ai/api/v1',
     );
-    expect(PROVIDER_METADATA['z-ai'].inferenceBaseUrl).toBe('https://api.z.ai/api/paas/v4');
     expect(PROVIDER_METADATA['sambanova'].inferenceBaseUrl).toBe('https://api.sambanova.ai/v1');
+    expect(getProviderMetadata('z-ai')).toBeUndefined();
     expect(getProviderMetadata('cohere')).toBeUndefined();
     expect(getProviderMetadata('opencode-zen')).toBeUndefined();
     expect(getProviderMetadata('cloudflare-workers-ai')).toBeUndefined();
@@ -179,6 +173,7 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
 
   it('structurally enforces 100% Zero-Operator-AI-Spend, verified slugs, and NVIDIA NIM upstream-trains policy', () => {
     const excludedProviders = new Set([
+      'z-ai',
       'cohere',
       'opencode-zen',
       'cloudflare-workers-ai',
@@ -236,8 +231,8 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
       }
     }
 
-    // All 8 providers must actually be wired into the 36-model roster
-    expect(usedProviders.size).toBe(8);
+    // All 7 active providers must actually be wired into the 26-model roster
+    expect(usedProviders.size).toBe(7);
   });
 
   it('assigns Track A logprob probing exclusively to intellect-4 and verifies spec ground-truth fixes', () => {
@@ -251,8 +246,6 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
     // Verified spec context/output/slug corrections
     expect(resolveModelOrAlias('google/gemini-4-hydrogen')?.model.contextLength).toBe(1_048_576);
     expect(resolveModelOrAlias('google/gemini-helium')?.model.contextLength).toBe(1_048_576);
-    expect(resolveModelOrAlias('upstage/solar-mini-4-5-free')?.model.contextLength).toBe(524_288);
-    expect(resolveModelOrAlias('upstage/solar-mini-4-5-free')?.model.maxOutputTokens).toBe(131_072);
     expect(resolveModelOrAlias('subquadratic/subq-savant-1.4')?.model.contextLength).toBe(4_194_304);
 
     // Multi-provider route counts for failover standouts
@@ -288,7 +281,7 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
       'nvidia/nemotron-3.5-super-vl:free',
     );
     expect(resolveModelOrAlias('wireseal/fast')?.resolvedModelId).toBe(
-      'nvidia/nemotron-3.5-lightning:free',
+      'openai/gpt-oss-120b',
     );
     expect(resolveModelOrAlias('nonexistent/model')).toBeNull();
 
@@ -297,12 +290,12 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
   });
 
   it('filters listPublicModels by zdrOnly, includeOptionalByok, accessMode, category, flagshipOnly, featuredOnly, and provider', () => {
-    expect(listPublicModels()).toHaveLength(8);
-    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(36);
-    expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(8);
-    expect(listPublicModels({ accessMode: 'pollinations-byop' })).toHaveLength(12);
-    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(16);
-    expect(listPublicModels({ featuredOnly: true })).toHaveLength(15);
+    expect(listPublicModels()).toHaveLength(5);
+    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(26);
+    expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(5);
+    expect(listPublicModels({ accessMode: 'pollinations-byop' })).toHaveLength(10);
+    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(11);
+    expect(listPublicModels({ featuredOnly: true })).toHaveLength(22);
 
     const flagships = listPublicModels({ flagshipOnly: true });
     expect(flagships.length).toBeGreaterThanOrEqual(14);
@@ -329,18 +322,19 @@ describe('Live-Verified 36-Model / 8-Provider Ranked Catalog, Metadata & Aliases
     expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual([
       'openai/gpt-oss-120b',
       'qwen/qwen3.8-27b',
-      'openai/gpt-oss-20b',
     ]);
-    expect(listPublicModels({ provider: 'z-ai' })).toHaveLength(2);
+    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'sambanova' })).toHaveLength(4);
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).some(
         (m) => m.id === 'google/gemini-4-hydrogen' || m.id === 'stepfun-ai/step-5-preview',
       ),
     ).toBe(false);
-    expect(listPublicModels({ category: 'fast' }).map((m) => m.id)).toEqual([
-      'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
+    expect(listPublicModels({ includeOptionalByok: true, category: 'fast' }).map((m) => m.id)).toEqual([
+      'qwen/qwen4-35b-a3b',
+      'z-ai/glm-5.3-flash',
+      'openai/gpt-6-luna',
+      'x-ai/grok-4.20',
     ]);
   });
 

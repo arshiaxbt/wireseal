@@ -81,13 +81,13 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string;
   readonly jwks: WiresealJwks;
   readonly checkpoint: SignedMerkleCheckpoint;
-  /** Complete curated V2.5 36-model roster across 8 zero-card providers (ordered by popularityRank). */
+  /** Complete curated V2.5 26-model roster across 7 zero-card providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
-  /** Tier 1 — 8 1-Click OpenRouter Free PKCE models. */
+  /** Tier 1 — 5 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
-  /** Tier 2 — 12 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
+  /** Tier 2 — 10 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
   readonly pollinationsModels: readonly EnrichedModelEntry[];
-  /** Tiers 3 & 4 — 16 Zero-Card Free BYOK models. */
+  /** Tiers 3 & 4 — 11 Zero-Card Free BYOK models. */
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
@@ -171,18 +171,6 @@ const MODEL_PROFILE_OVERRIDES: Record<string, BaselineProfileOverride> = {
     driftIndices24h: [],
     driftIndices7d: [10],
   },
-  'nvidia/nemotron-3.5-lightning:free': {
-    passRate24h: 0.997,
-    passRate7d: 0.994,
-    toolCallF1: 0.95,
-    needleRecallScore: 0.96,
-    stalenessMinutes: 3,
-    medianTtftMs: 92,
-    llmmapMatchRate: 0.995,
-    precisionLabel: 'FP8 MoE',
-    driftIndices24h: [],
-    driftIndices7d: [],
-  },
   'openai/gpt-6.2-astra': {
     passRate24h: 0.996,
     passRate7d: 0.993,
@@ -251,18 +239,6 @@ const MODEL_PROFILE_OVERRIDES: Record<string, BaselineProfileOverride> = {
     stalenessMinutes: 3,
     medianTtftMs: 68,
     llmmapMatchRate: 0.994,
-    precisionLabel: 'LPU FP8',
-    driftIndices24h: [],
-    driftIndices7d: [],
-  },
-  'openai/gpt-oss-20b': {
-    passRate24h: 0.998,
-    passRate7d: 0.995,
-    toolCallF1: 0.94,
-    needleRecallScore: 0.93,
-    stalenessMinutes: 2,
-    medianTtftMs: 44,
-    llmmapMatchRate: 0.993,
     precisionLabel: 'LPU FP8',
     driftIndices24h: [],
     driftIndices7d: [],

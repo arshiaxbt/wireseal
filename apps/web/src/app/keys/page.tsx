@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'API Keys & Provider Hub',
   description:
-    'Get a live wsl_live_ API key in 1 click via Pollinations or OpenRouter OAuth 2.1 PKCE (zero card), or sign in with Email Magic Link or GitHub across 8 zero-card free providers.',
+    'Get a live wsl_live_ API key in 1 click via Pollinations or OpenRouter OAuth 2.1 PKCE (zero card), or sign in with Email Magic Link or GitHub across 7 zero-card free providers.',
 };
 
 export default async function KeysPage() {

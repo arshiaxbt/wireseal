@@ -121,20 +121,6 @@ export async function dispatchToUpstream(
       });
     }
 
-    case 'z-ai': {
-      return invokeOpenAiCompat({
-        provider: 'z-ai',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.Z_AI_BASE_URL,
-        fetchImpl,
-        nowMs,
-      });
-    }
-
     case 'sambanova': {
       return invokeOpenAiCompat({
         provider: 'sambanova',

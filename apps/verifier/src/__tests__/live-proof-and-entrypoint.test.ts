@@ -193,7 +193,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(res.telemetry.behavioralScore).toBe(1);
   });
 
-  it('supports all 8 providers in upstream-client, rejects Pollinations pk_ keys, and strips logprobs on non-logprob providers', async () => {
+  it('supports all 7 providers in upstream-client, rejects Pollinations pk_ keys, and strips logprobs on non-logprob providers', async () => {
     const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
     const mockFetch = async (input: string | URL, init?: RequestInit) => {
       seen.push({
@@ -229,7 +229,6 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
       'nvidia-nim': 'nvapi-test',
       groq: 'gsk_test',
       'kilo-gateway': 'kilo_pat_test',
-      'z-ai': 'zai_test',
       sambanova: 'samba_test',
     });
 
@@ -248,13 +247,6 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
       logprobs: true,
     });
     await invoker.invoke({
-      provider: 'z-ai',
-      upstreamModelId: 'glm-4.7-flash',
-      messages: [{ role: 'user', content: 'hi' }],
-      maxTokens: 16,
-      logprobs: true,
-    });
-    await invoker.invoke({
       provider: 'sambanova',
       upstreamModelId: 'GLM-5.3',
       messages: [{ role: 'user', content: 'hi' }],
@@ -265,7 +257,6 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(seen.map((s) => s.url)).toEqual([
       'https://gen.pollinations.ai/v1/chat/completions',
       'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-      'https://api.z.ai/api/paas/v4/chat/completions',
       'https://api.sambanova.ai/v1/chat/completions',
     ]);
     for (const call of seen) {
@@ -300,7 +291,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          modelId: 'nvidia/nemotron-3.5-lightning:free',
+          modelId: 'google/gemma-4-31b-it:free',
           prompt: 'Hello',
           nonce: 'nonce-12345678',
         }),
@@ -327,7 +318,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
           authorization: 'Bearer wrong-token',
         },
         body: JSON.stringify({
-          modelId: 'nvidia/nemotron-3.5-lightning:free',
+          modelId: 'google/gemma-4-31b-it:free',
           prompt: 'Hello',
           nonce: 'nonce-12345678',
         }),
@@ -343,7 +334,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
           authorization: 'Bearer super-secret-internal-token-xyz',
         },
         body: JSON.stringify({
-          modelId: 'nvidia/nemotron-3.5-lightning:free',
+          modelId: 'google/gemma-4-31b-it:free',
           prompt: 'Verify live via Vercel Hobby fallback',
           nonce: 'vercel-hobby-nonce-01',
         }),
@@ -579,7 +570,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     });
 
     const proof = await entrypoint.runLiveProof({
-      modelId: 'nvidia/nemotron-3.5-lightning:free',
+      modelId: 'google/gemma-4-31b-it:free',
       prompt: 'Check PEM signing',
       nonce: 'pem-nonce-12345678',
     });

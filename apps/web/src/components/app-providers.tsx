@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { MotionConfig } from 'motion/react';
 import type { WiresealReceipt } from '@wireseal/shared';
 import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
 
@@ -217,7 +218,11 @@ export function AppProviders({
     ],
   );
 
-  return <WiresealContext.Provider value={value}>{children}</WiresealContext.Provider>;
+  return (
+    <WiresealContext.Provider value={value}>
+      <MotionConfig reducedMotion="user">{children}</MotionConfig>
+    </WiresealContext.Provider>
+  );
 }
 
 export function useWireseal(): WiresealContextValue {

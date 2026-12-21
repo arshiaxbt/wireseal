@@ -321,14 +321,16 @@
   animation: panelEnter 200ms var(--ease-out) both;
 }
 
-/* Magnetic Cursor Row Spotlight (pointer-fine hover-gated) */
+/* Magnetic Cursor Row Spotlight & Precision Micro-Lift (pointer-fine hover-gated) */
 .spot-row {
   position: relative;
   overflow: hidden;
   transition:
+    transform 160ms var(--ease-out),
     background-color 150ms ease,
     border-color 150ms ease,
-    color 150ms ease;
+    color 150ms ease,
+    opacity 150ms ease;
 }
 
 .spot-row::after {
@@ -345,9 +347,29 @@
   transition: opacity 160ms ease;
 }
 
+.hover-lift {
+  transition:
+    transform 160ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .spot-row:hover::after {
     opacity: 1;
+  }
+
+  .spot-row:not([aria-selected="true"]):hover {
+    transform: translateY(-1px);
+  }
+
+  .hover-lift:hover {
+    transform: translateY(-1.5px);
+  }
+
+  .hover-lift.instrument-press:active:not(:disabled) {
+    transform: scale(0.97);
   }
 }
 
@@ -428,6 +450,18 @@
   .ring-progress,
   .rail-tip {
     transition-duration: 0.01ms !important;
+  }
+
+  .spot-row:not([aria-selected="true"]):hover,
+  .hover-lift:hover,
+  .instrument-press:active:not(:disabled) {
+    transform: none !important;
+  }
+
+  .spot-row,
+  .hover-lift,
+  .instrument-press {
+    transition-property: background-color, border-color, color, opacity;
   }
 }
 

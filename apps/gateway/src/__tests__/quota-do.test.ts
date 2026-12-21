@@ -103,7 +103,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
 
     const s1 = await coordinator.acquire({
       userId: 'user_1',
-      modelId: 'openai/gpt-oss-20b',
+      modelId: 'openai/gpt-oss-120b',
       estimatedTokens: 300,
       quotaSource: 'sandbox',
       nowMs: t0,
@@ -113,7 +113,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     // Second sandbox user hits global token cap (300 reserved + 300 > 500)
     const s2 = await coordinator.acquire({
       userId: 'user_2',
-      modelId: 'openai/gpt-oss-20b',
+      modelId: 'openai/gpt-oss-120b',
       estimatedTokens: 300,
       quotaSource: 'sandbox',
       nowMs: t0 + 100,
@@ -147,7 +147,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: 'http_user',
-          modelId: 'openai/gpt-oss-20b',
+          modelId: 'openai/gpt-oss-120b',
           estimatedTokens: 100,
           nowMs: t0,
         }),
@@ -163,7 +163,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: 'http_user',
-          modelId: 'openai/gpt-oss-20b',
+          modelId: 'openai/gpt-oss-120b',
           estimatedTokens: 100,
           nowMs: t0 + 1000,
         }),
@@ -187,14 +187,14 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     // Fallback limiter parity check
     const fb1 = fallback.acquire(env, {
       userId: 'fb_user',
-      modelId: 'openai/gpt-oss-20b',
+      modelId: 'openai/gpt-oss-120b',
       estimatedTokens: 100,
       nowMs: t0,
     });
     expect(fb1.allowed).toBe(true);
     const fb2 = fallback.acquire(env, {
       userId: 'fb_user',
-      modelId: 'openai/gpt-oss-20b',
+      modelId: 'openai/gpt-oss-120b',
       estimatedTokens: 100,
       nowMs: t0 + 500,
     });
@@ -234,7 +234,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
           id: 'chatcmpl_do_test',
           object: 'chat.completion',
           created: 1766275200,
-          model: 'nvidia/nemotron-3.5-lightning:free',
+          model: 'google/gemma-4-31b-it:free',
           choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
         }),
@@ -258,7 +258,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'nvidia/nemotron-3.5-lightning:free',
+          model: 'google/gemma-4-31b-it:free',
           messages: [{ role: 'user', content: 'first call' }],
         }),
       },
@@ -280,7 +280,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'nvidia/nemotron-3.5-lightning:free',
+          model: 'google/gemma-4-31b-it:free',
           messages: [{ role: 'user', content: 'second call' }],
         }),
       },

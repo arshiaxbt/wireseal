@@ -199,7 +199,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       license: target.license,
       popularity_rank: target.popularityRank,
       is_featured_top: target.isFeaturedTop,
-      is_elite: true,
+      is_elite: target.isElite,
       is_flagship: Boolean(target.isFlagship),
       is_alias: true,
       liveAvailable,

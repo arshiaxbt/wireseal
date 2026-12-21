@@ -74,7 +74,6 @@ export interface GatewayBindings {
   GROQ_BASE_URL?: string;
   KILO_GATEWAY_BASE_URL?: string;
   KILO_GATEWAY_MODELS_URL?: string;
-  Z_AI_BASE_URL?: string;
   SAMBANOVA_BASE_URL?: string;
   GLOBAL_DAILY_REQUEST_BUDGET?: string;
   GLOBAL_DAILY_TOKEN_BUDGET?: string;

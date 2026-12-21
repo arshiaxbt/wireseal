@@ -122,7 +122,7 @@ describe('Ed25519 receipt cryptography (WebCrypto)', () => {
     const payload = await makeSamplePayload();
     const receipt = await signReceipt(payload, keyPairA.privateKey);
 
-    expect(await verifyReceipt({ ...receipt, modelServed: 'openai/gpt-oss-20b' }, keyPairA.publicKey)).toBe(false);
+    expect(await verifyReceipt({ ...receipt, modelServed: 'qwen/qwen3.8-27b' }, keyPairA.publicKey)).toBe(false);
     expect(await verifyReceipt({ ...receipt, proofTier: 'T3-Attested' }, keyPairA.publicKey)).toBe(false);
     expect(await verifyReceipt({ ...receipt, responseSha256: '0'.repeat(64) }, keyPairA.publicKey)).toBe(false);
     expect(await verifyReceipt({ ...receipt, upstreamProvider: 'groq' }, keyPairA.publicKey)).toBe(false);

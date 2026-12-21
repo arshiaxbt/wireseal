@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +29,7 @@ import {
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import {
   cn,
   formatModelMaker,
@@ -66,7 +68,7 @@ const PROOF_PILLARS = [
     icon: Activity,
     title: 'Continuous Drift Probes',
     summary:
-      'Track A logprob KL-divergence and Track B behavioral + K2VV tool-F1 probes audit all 36 models and log results to C2SP Merkle trees.',
+      'Track A logprob KL-divergence and Track B behavioral + K2VV tool-F1 probes audit all 26 models and log results to C2SP Merkle trees.',
   },
   {
     icon: Lock,
@@ -93,6 +95,7 @@ const CLI_COMMANDS = [
 
 export function VerifyLedger() {
   const { directory, openProofForModel } = useWireseal();
+  const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [rowStates, setRowStates] = React.useState<Record<string, RowCheckState>>({});
@@ -266,7 +269,7 @@ export function VerifyLedger() {
   const latestSampleReceiptId = directory.auditLedger[0]?.receiptId ?? '';
 
   return (
-    <div className="panel-enter mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -358,100 +361,176 @@ export function VerifyLedger() {
           </button>
         </form>
 
-        {lookupState.status === 'error' && (
-          <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span>{lookupState.message}</span>
-          </div>
-        )}
-
-        {(lookupState.status === 'verified' || lookupState.status === 'invalid') &&
-          lookupState.receipt && (
-            <div className="space-y-2.5 rounded-xl border border-border bg-inset p-3.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {lookupState.status === 'verified' ? (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-verified">
-                    <CheckCircle2 className="size-3.5" />
-                    Ed25519 Signature Valid ({lookupState.ed25519Ms}ms · {lookupState.kid})
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-failed">
-                    <AlertTriangle className="size-3.5" />
-                    {lookupState.message}
-                  </span>
-                )}
-
-                <div className="flex items-center gap-2">
-                  <Badge variant={lookupState.merkleRootMatches ? 'verified' : 'neutral'}>
-                    Merkle #{lookupState.receipt.merkleIndex ?? 'pending'} Included
-                  </Badge>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openProofForModel(lookupState.receipt!.modelServed, lookupState.receipt)
-                    }
-                    className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
-                  >
-                    Full Proof
-                    <ArrowUpRight className="size-3" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid gap-1.5 font-mono text-[11px] text-secondary-foreground sm:grid-cols-2">
-                <div className="truncate">
-                  <span className="text-muted-foreground">Model: </span>
-                  {lookupState.receipt.modelRequested} → {lookupState.receipt.modelServed}
-                </div>
-                <div className="truncate">
-                  <span className="text-muted-foreground">Provider: </span>
-                  {formatProviderShort(lookupState.receipt.upstreamProvider)} ·{' '}
-                  {lookupState.receipt.quotaSource}
-                </div>
-                <div className="truncate">
-                  <span className="text-muted-foreground">Merkle Leaf: </span>
-                  {lookupState.merkleLeafB64 ? truncateMiddle(lookupState.merkleLeafB64, 14, 8) : '—'}
-                </div>
-                <div className="truncate">
-                  <span className="text-muted-foreground">Merkle Root: </span>
-                  {lookupState.receipt.merkleRoot
-                    ? truncateMiddle(lookupState.receipt.merkleRoot, 14, 8)
-                    : '—'}
-                </div>
-              </div>
-            </div>
+        <AnimatePresence initial={false} mode="wait">
+          {lookupState.status === 'error' && (
+            <motion.div
+              key={`lookup-error-${lookupState.message}`}
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.1 } }
+                  : { height: 'auto', opacity: 1, transition: { duration: 0.22, ease: EASE_OUT } }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.08 } }
+                  : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+              }
+              className="overflow-hidden"
+            >
+              <motion.div
+                initial={reduceMotion ? false : { transform: 'translateY(-4px)' }}
+                animate={{
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0 : 0.22, ease: EASE_OUT },
+                }}
+                className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed"
+              >
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span>{lookupState.message}</span>
+              </motion.div>
+            </motion.div>
           )}
+
+          {(lookupState.status === 'verified' || lookupState.status === 'invalid') &&
+            lookupState.receipt && (
+              <motion.div
+                key={`lookup-${lookupState.status}-${lookupState.receipt.receiptId}`}
+                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                animate={
+                  reduceMotion
+                    ? { opacity: 1, transition: { duration: 0.12 } }
+                    : { height: 'auto', opacity: 1, transition: { duration: 0.24, ease: EASE_OUT } }
+                }
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.08 } }
+                    : { height: 0, opacity: 0, transition: { duration: 0.17, ease: EASE_OUT } }
+                }
+                className="overflow-hidden"
+              >
+                <motion.div
+                  initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
+                  animate={{
+                    transform: 'translateY(0px)',
+                    transition: { duration: reduceMotion ? 0 : 0.24, ease: EASE_OUT },
+                  }}
+                  className="space-y-2.5 rounded-xl border border-border bg-inset p-3.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {lookupState.status === 'verified' ? (
+                      <motion.span
+                        initial={
+                          reduceMotion
+                            ? { opacity: 0 }
+                            : { opacity: 0, transform: 'scale(0.95)', filter: 'blur(1.5px)' }
+                        }
+                        animate={{
+                          opacity: 1,
+                          transform: 'scale(1)',
+                          filter: 'blur(0px)',
+                          transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                        }}
+                        className="inline-flex items-center gap-1.5 font-medium text-verified"
+                      >
+                        <CheckCircle2 className="size-3.5" />
+                        Ed25519 Signature Valid ({lookupState.ed25519Ms}ms · {lookupState.kid})
+                      </motion.span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-failed">
+                        <AlertTriangle className="size-3.5" />
+                        {lookupState.message}
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <Badge variant={lookupState.merkleRootMatches ? 'verified' : 'neutral'}>
+                        Merkle #{lookupState.receipt.merkleIndex ?? 'pending'} Included
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openProofForModel(lookupState.receipt!.modelServed, lookupState.receipt)
+                        }
+                        className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
+                      >
+                        Full Proof
+                        <ArrowUpRight className="size-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-1.5 font-mono text-[11px] text-secondary-foreground sm:grid-cols-2">
+                    <div className="truncate">
+                      <span className="text-muted-foreground">Model: </span>
+                      {lookupState.receipt.modelRequested} → {lookupState.receipt.modelServed}
+                    </div>
+                    <div className="truncate">
+                      <span className="text-muted-foreground">Provider: </span>
+                      {formatProviderShort(lookupState.receipt.upstreamProvider)} ·{' '}
+                      {lookupState.receipt.quotaSource}
+                    </div>
+                    <div className="truncate">
+                      <span className="text-muted-foreground">Merkle Leaf: </span>
+                      {lookupState.merkleLeafB64
+                        ? truncateMiddle(lookupState.merkleLeafB64, 14, 8)
+                        : '—'}
+                    </div>
+                    <div className="truncate">
+                      <span className="text-muted-foreground">Merkle Root: </span>
+                      {lookupState.receipt.merkleRoot
+                        ? truncateMiddle(lookupState.receipt.merkleRoot, 14, 8)
+                        : '—'}
+                    </div>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+        </AnimatePresence>
       </section>
 
-      {/* Filter Bar for All 36 Models */}
+      {/* Filter Bar for All 26 Models */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
-          {(
-            [
-              { id: 'all', label: `All (${directory.models.length})` },
-              { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
-              {
-                id: 'pollinations-byop',
-                label: `Pollinations (${directory.pollinationsModels.length})`,
-              },
-              { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setAccessFilter(tab.id)}
-              className={cn(
-                'cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
-                accessFilter === tab.id
-                  ? 'bg-primary font-semibold text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <LayoutGroup id="verify-access-tabs">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
+            {(
+              [
+                { id: 'all', label: `All (${directory.models.length})` },
+                { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
+                {
+                  id: 'pollinations-byop',
+                  label: `Pollinations (${directory.pollinationsModels.length})`,
+                },
+                { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
+              ] as const
+            ).map((tab) => {
+              const active = accessFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAccessFilter(tab.id)}
+                  className={cn(
+                    'relative cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+                    active
+                      ? 'font-semibold text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="verify-access-pill"
+                      aria-hidden="true"
+                      transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
 
         <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl">
           <Search className="size-3.5 text-muted-foreground" />
@@ -465,7 +544,7 @@ export function VerifyLedger() {
         </div>
       </div>
 
-      {/* All 36 Models Crisp Scannable Live Check Table */}
+      {/* All 26 Models Crisp Scannable Live Check Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="divide-y divide-border">
           {filteredModels.map((entry) => {
@@ -503,9 +582,35 @@ export function VerifyLedger() {
                       ? `Track A · LT Δ ${entry.telemetry.logprobDeltaNats?.toFixed(3)} nats`
                       : `Track B · LLMmap ${((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}%`}
                   </div>
-                  {check?.status === 'error' && check.message && (
-                    <div className="text-[11px] text-failed">{check.message}</div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {check?.status === 'error' && check.message && (
+                      <motion.div
+                        key={`row-err-${entry.model.id}`}
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.1 } }
+                            : {
+                                height: 'auto',
+                                opacity: 1,
+                                transition: { duration: 0.18, ease: EASE_OUT },
+                              }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.08 } }
+                            : {
+                                height: 0,
+                                opacity: 0,
+                                transition: { duration: 0.14, ease: EASE_OUT },
+                              }
+                        }
+                        className="overflow-hidden text-[11px] text-failed"
+                      >
+                        {check.message}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Compact 24h Heartbeat Strip */}
@@ -539,25 +644,101 @@ export function VerifyLedger() {
                     disabled={check?.status === 'checking'}
                     onClick={() => void handleRunRowCheck(entry.model.id)}
                     className={cn(
-                      'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 font-mono text-[11px] font-medium instrument-press',
+                      'relative inline-flex h-8 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border px-3 font-mono text-[11px] font-medium instrument-press',
                       check?.status === 'verified'
                         ? 'border-verified-border bg-verified-bg text-verified'
                         : 'border-border-strong bg-inset text-foreground hover:bg-surface-hover',
                     )}
                   >
-                    {check?.status === 'checking' ? (
-                      <>
-                        <Loader2 className="size-3 animate-spin" />
-                        Checking...
-                      </>
-                    ) : check?.status === 'verified' ? (
-                      <>
-                        <CheckCircle2 className="size-3" />
-                        Verified {check.durationMs}ms ✓
-                      </>
-                    ) : (
-                      'Run Check'
-                    )}
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      {check?.status === 'checking' ? (
+                        <motion.span
+                          key="checking"
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'scale(0.92)', filter: 'blur(1.5px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'scale(1)',
+                            filter: 'blur(0px)',
+                            transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.06 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'scale(0.92)',
+                                  filter: 'blur(1.5px)',
+                                  transition: { duration: 0.11, ease: EASE_OUT },
+                                }
+                          }
+                          className="inline-flex items-center gap-1.5"
+                        >
+                          <Loader2 className="size-3 animate-spin" />
+                          Checking...
+                        </motion.span>
+                      ) : check?.status === 'verified' ? (
+                        <motion.span
+                          key="verified"
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'scale(0.92)', filter: 'blur(1.5px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'scale(1)',
+                            filter: 'blur(0px)',
+                            transition: { duration: reduceMotion ? 0.08 : 0.18, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.06 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'scale(0.92)',
+                                  filter: 'blur(1.5px)',
+                                  transition: { duration: 0.11, ease: EASE_OUT },
+                                }
+                          }
+                          className="inline-flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 className="size-3" />
+                          Verified {check.durationMs}ms ✓
+                        </motion.span>
+                      ) : (
+                        <motion.span
+                          key="idle"
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'scale(0.92)', filter: 'blur(1.5px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'scale(1)',
+                            filter: 'blur(0px)',
+                            transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.06 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'scale(0.92)',
+                                  filter: 'blur(1.5px)',
+                                  transition: { duration: 0.11, ease: EASE_OUT },
+                                }
+                          }
+                          className="inline-flex items-center gap-1.5"
+                        >
+                          Run Check
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                   </button>
 
                   <button
@@ -619,32 +800,41 @@ export function VerifyLedger() {
         {/* Public JWKS & Signed C2SP Checkpoint */}
         <section className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setCryptoTab('jwks')}
-                className={cn(
-                  'cursor-pointer rounded-lg px-2.5 py-1 font-medium',
-                  cryptoTab === 'jwks'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Ed25519 JWKS
-              </button>
-              <button
-                type="button"
-                onClick={() => setCryptoTab('checkpoint')}
-                className={cn(
-                  'cursor-pointer rounded-lg px-2.5 py-1 font-medium',
-                  cryptoTab === 'checkpoint'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                C2SP Checkpoint
-              </button>
-            </div>
+            <LayoutGroup id="verify-crypto-tabs">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
+                {(
+                  [
+                    { id: 'jwks', label: 'Ed25519 JWKS' },
+                    { id: 'checkpoint', label: 'C2SP Checkpoint' },
+                  ] as const
+                ).map((tab) => {
+                  const active = cryptoTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setCryptoTab(tab.id)}
+                      className={cn(
+                        'relative cursor-pointer rounded-lg px-2.5 py-1 font-medium transition-colors duration-150',
+                        active
+                          ? 'text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="verify-crypto-pill"
+                          aria-hidden="true"
+                          transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                          className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                        />
+                      )}
+                      <span className="relative z-10">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
 
             <CopyButton
               value={
@@ -657,14 +847,40 @@ export function VerifyLedger() {
             />
           </div>
 
-          <pre
-            dir="ltr"
-            className="max-h-52 flex-1 overflow-auto rounded-xl border border-border bg-inset p-3 font-mono text-[11px] leading-relaxed text-secondary-foreground"
-          >
-            {cryptoTab === 'jwks'
-              ? JSON.stringify(directory.jwks, null, 2)
-              : directory.checkpoint.note}
-          </pre>
+          <div className="relative flex-1 overflow-hidden rounded-xl border border-border bg-inset">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.pre
+                key={cryptoTab}
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, transform: 'translateY(4px)', filter: 'blur(1.5px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  filter: 'blur(0px)',
+                  transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.08 } }
+                    : {
+                        opacity: 0,
+                        transform: 'translateY(-4px)',
+                        filter: 'blur(1.5px)',
+                        transition: { duration: 0.12, ease: EASE_OUT },
+                      }
+                }
+                dir="ltr"
+                className="max-h-52 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-secondary-foreground"
+              >
+                {cryptoTab === 'jwks'
+                  ? JSON.stringify(directory.jwks, null, 2)
+                  : directory.checkpoint.note}
+              </motion.pre>
+            </AnimatePresence>
+          </div>
         </section>
       </div>
 

@@ -3,10 +3,12 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   FlaskConical,
   Github,
@@ -33,6 +35,7 @@ import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import {
   cn,
   formatProviderName,
@@ -83,7 +86,6 @@ const CORE_PROVIDER_IDS: readonly UpstreamProviderId[] = [
 
 const SPECIALIST_PROVIDER_IDS: readonly UpstreamProviderId[] = [
   'kilo-gateway',
-  'z-ai',
   'sambanova',
 ];
 
@@ -138,6 +140,7 @@ export function KeysConsole({
   const searchParams = useSearchParams();
   const { directory, openProofForModel } = useWireseal();
   const { data: session, isPending: sessionPending } = useSession();
+  const reduceMotion = useReducedMotion();
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialDemoSignedIn);
   const [email, setEmail] = React.useState('');
@@ -166,6 +169,8 @@ export function KeysConsole({
 
   // Provider Vault & Stateless Mode
   const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
+  const [coreProvidersOpen, setCoreProvidersOpen] = React.useState(true);
+  const [specialistProvidersOpen, setSpecialistProvidersOpen] = React.useState(true);
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
   const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
   const [providerAttested, setProviderAttested] = React.useState<Record<string, boolean>>({});
@@ -189,7 +194,7 @@ export function KeysConsole({
       ? `/connect?model=${encodeURIComponent(autoMintedModel || modelParam || '')}`
       : '/connect';
 
-  // Model counts per provider dynamically calculated from all 36 verified models
+  // Model counts per provider dynamically calculated from all 26 verified models
   const modelCountsByProvider = React.useMemo(() => {
     const counts = new Map<UpstreamProviderId, number>();
     for (const p of PROVIDER_LIST) {
@@ -524,7 +529,7 @@ export function KeysConsole({
   const hasPollinationsConnected = credByProvider.has('pollinations-byop');
 
   return (
-    <div className="panel-enter mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -691,11 +696,29 @@ export function KeysConsole({
             </form>
           )}
 
-          {authError && (
-            <div className="rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-xs text-degraded">
-              {authError}
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {authError && (
+              <motion.div
+                key="keys-auth-error"
+                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                animate={
+                  reduceMotion
+                    ? { opacity: 1, transition: { duration: 0.1 } }
+                    : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+                }
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.08 } }
+                    : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+                }
+                className="overflow-hidden"
+              >
+                <div className="rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-xs text-degraded">
+                  {authError}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {localDemoAllowed && (
             <div className="space-y-2 border-t border-border pt-4">
@@ -720,55 +743,88 @@ export function KeysConsole({
       {isAuthenticated && (
         <div className="space-y-6">
           {/* Brand-New Auto-Minted Live API Key Banner (Single-Use Reveal) */}
-          {autoMintedBanner && revealedKey && (
-            <section className="space-y-3 rounded-2xl border border-verified-border bg-verified-bg p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-verified">
-                  <Sparkles className="size-4 shrink-0" />
-                  <span>Your live Wireseal API key is ready</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAutoMintedBanner(false);
-                    setRevealedKey(null);
+          <AnimatePresence initial={false}>
+            {autoMintedBanner && revealedKey && (
+              <motion.div
+                key="auto-minted-key-banner"
+                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                animate={
+                  reduceMotion
+                    ? { opacity: 1, transition: { duration: 0.12, ease: EASE_OUT } }
+                    : { height: 'auto', opacity: 1, transition: { duration: 0.24, ease: EASE_OUT } }
+                }
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.1, ease: EASE_OUT } }
+                    : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                }
+                className="overflow-hidden"
+              >
+                <motion.section
+                  initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
+                  animate={{
+                    transform: 'translateY(0px)',
+                    transition: { duration: reduceMotion ? 0 : 0.24, ease: EASE_OUT },
                   }}
-                  className="cursor-pointer text-[11px] text-verified underline underline-offset-4 opacity-80 hover:opacity-100"
+                  exit={
+                    reduceMotion
+                      ? undefined
+                      : {
+                          transform: 'translateY(-6px)',
+                          transition: { duration: 0.18, ease: EASE_OUT },
+                        }
+                  }
+                  className="space-y-3 rounded-2xl border border-verified-border bg-verified-bg p-5"
                 >
-                  Dismiss
-                </button>
-              </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-verified">
+                      <Sparkles className="size-4 shrink-0" />
+                      <span>Your live Wireseal API key is ready</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoMintedBanner(false);
+                        setRevealedKey(null);
+                      }}
+                      className="cursor-pointer text-[11px] text-verified underline underline-offset-4 opacity-80 hover:opacity-100"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-solid px-3 py-2.5">
-                <code
-                  dir="ltr"
-                  className="min-w-0 flex-1 truncate font-mono text-xs text-foreground select-all"
-                >
-                  {revealedKey}
-                </code>
-                <CopyButton
-                  value={revealedKey}
-                  label="Copy Key"
-                  copiedLabel="Copied"
-                  className="shrink-0 border-transparent bg-primary text-primary-foreground hover:opacity-90"
-                />
-              </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-solid px-3 py-2.5">
+                    <code
+                      dir="ltr"
+                      className="min-w-0 flex-1 truncate font-mono text-xs text-foreground select-all"
+                    >
+                      {revealedKey}
+                    </code>
+                    <CopyButton
+                      value={revealedKey}
+                      label="Copy Key"
+                      copiedLabel="Copied"
+                      className="shrink-0 border-transparent bg-primary text-primary-foreground hover:opacity-90"
+                    />
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="text-muted-foreground">
-                  Shown once. Stored as SHA-256 hash only. Base URL:{' '}
-                  <code className="text-foreground">{apiBase}/v1</code>
-                </span>
-                <Link
-                  href={connectGuideHref}
-                  className="inline-flex items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
-                >
-                  Open Python, Cursor &amp; Claude Guide
-                  <ArrowRight className="size-3" />
-                </Link>
-              </div>
-            </section>
-          )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground">
+                      Shown once. Stored as SHA-256 hash only. Base URL:{' '}
+                      <code className="text-foreground">{apiBase}/v1</code>
+                    </span>
+                    <Link
+                      href={connectGuideHref}
+                      className="inline-flex items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+                    >
+                      Open Python, Cursor &amp; Claude Guide
+                      <ArrowRight className="size-3" />
+                    </Link>
+                  </div>
+                </motion.section>
+              </motion.div>
+            )}
+          </AnimatePresence>
           {/* 1. Mint & Gateway Status */}
           <div className="grid gap-4 lg:grid-cols-5">
             <form
@@ -798,26 +854,66 @@ export function KeysConsole({
                 </button>
               </div>
 
-              {revealedKey && !autoMintedBanner && (
-                <div className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-verified">
-                    <span>Copy once · stored as SHA-256 hash only</span>
-                    <button
-                      type="button"
-                      onClick={() => setRevealedKey(null)}
-                      className="cursor-pointer underline opacity-80 hover:opacity-100"
+              <AnimatePresence initial={false}>
+                {revealedKey && !autoMintedBanner && (
+                  <motion.div
+                    key="inline-revealed-key"
+                    initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                    animate={
+                      reduceMotion
+                        ? { opacity: 1, transition: { duration: 0.12, ease: EASE_OUT } }
+                        : {
+                            height: 'auto',
+                            opacity: 1,
+                            transition: { duration: 0.24, ease: EASE_OUT },
+                          }
+                    }
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.1, ease: EASE_OUT } }
+                        : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                    }
+                    className="overflow-hidden"
+                  >
+                    <motion.div
+                      initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
+                      animate={{
+                        transform: 'translateY(0px)',
+                        transition: { duration: reduceMotion ? 0 : 0.24, ease: EASE_OUT },
+                      }}
+                      exit={
+                        reduceMotion
+                          ? undefined
+                          : {
+                              transform: 'translateY(-6px)',
+                              transition: { duration: 0.18, ease: EASE_OUT },
+                            }
+                      }
+                      className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3"
                     >
-                      Hide
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-solid px-2.5 py-2">
-                    <code dir="ltr" className="truncate font-mono text-xs text-foreground select-all">
-                      {revealedKey}
-                    </code>
-                    <CopyButton value={revealedKey} label="Copy" copiedLabel="Copied" />
-                  </div>
-                </div>
-              )}
+                      <div className="flex items-center justify-between text-[11px] font-medium text-verified">
+                        <span>Copy once · stored as SHA-256 hash only</span>
+                        <button
+                          type="button"
+                          onClick={() => setRevealedKey(null)}
+                          className="cursor-pointer underline opacity-80 hover:opacity-100"
+                        >
+                          Hide
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-solid px-2.5 py-2">
+                        <code
+                          dir="ltr"
+                          className="truncate font-mono text-xs text-foreground select-all"
+                        >
+                          {revealedKey}
+                        </code>
+                        <CopyButton value={revealedKey} label="Copy" copiedLabel="Copied" />
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
                 <span className="truncate">{apiBase}/v1</span>
@@ -1079,118 +1175,283 @@ export function KeysConsole({
                 </p>
               </div>
 
-              <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setByokMode('vault')}
-                  className={cn(
-                    'cursor-pointer rounded-lg px-2.5 py-1 font-medium',
-                    byokMode === 'vault'
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Encrypted Vault
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setByokMode('stateless')}
-                  className={cn(
-                    'cursor-pointer rounded-lg px-2.5 py-1 font-medium',
-                    byokMode === 'stateless'
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Stateless Header
-                </button>
-              </div>
+              <LayoutGroup id="keys-byok-mode">
+                <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
+                  {(
+                    [
+                      { id: 'vault', label: 'Encrypted Vault' },
+                      { id: 'stateless', label: 'Stateless Header' },
+                    ] as const
+                  ).map((mode) => {
+                    const active = byokMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setByokMode(mode.id)}
+                        className={cn(
+                          'relative cursor-pointer rounded-lg px-2.5 py-1 font-medium transition-colors duration-150',
+                          active
+                            ? 'text-primary-foreground'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="keys-byok-mode-pill"
+                            aria-hidden="true"
+                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                            className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                          />
+                        )}
+                        <span className="relative z-10">{mode.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
             </div>
 
-            {byokMode === 'stateless' ? (
-              <div className="space-y-2.5 rounded-xl border border-border bg-inset p-4">
-                <p className="text-xs text-muted-foreground">
-                  Zero persistence: pass any of the {PROVIDER_LIST.length} upstream provider keys in{' '}
-                  <code className="text-foreground">X-Provider-Key</code> per request (held in
-                  Worker RAM only, never written to storage).
-                </p>
-                <pre
-                  dir="ltr"
-                  className="overflow-x-auto rounded-lg border border-border bg-surface-solid p-3 font-mono text-[11px] text-foreground"
-                >{`curl ${apiBase}/v1/chat/completions \\
+            <div className="relative overflow-x-clip">
+              <AnimatePresence mode="popLayout" initial={false}>
+                {byokMode === 'stateless' ? (
+                  <motion.div
+                    key="byok-stateless"
+                    initial={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, transform: 'translateY(6px)', filter: 'blur(1.5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      filter: 'blur(0px)',
+                      transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.08 } }
+                        : {
+                            opacity: 0,
+                            transform: 'translateY(-4px)',
+                            filter: 'blur(1.5px)',
+                            transition: { duration: 0.13, ease: EASE_OUT },
+                          }
+                    }
+                    className="space-y-2.5 rounded-xl border border-border bg-inset p-4"
+                  >
+                    <p className="text-xs text-muted-foreground">
+                      Zero persistence: pass any of the {PROVIDER_LIST.length} upstream provider keys
+                      in <code className="text-foreground">X-Provider-Key</code> per request (held in
+                      Worker RAM only, never written to storage).
+                    </p>
+                    <pre
+                      dir="ltr"
+                      className="overflow-x-auto rounded-lg border border-border bg-surface-solid p-3 font-mono text-[11px] text-foreground"
+                    >{`curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\
   -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\
   -d '{"model":"moonshotai/kimi-k3.1-pro","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
-                    <span>Core Providers ({CORE_PROVIDERS.length})</span>
-                    <span className="font-mono normal-case tracking-normal">
-                      OpenRouter · Pollinations · Google AI · NVIDIA NIM · Groq
-                    </span>
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {CORE_PROVIDERS.map((providerMeta) => (
-                      <ProviderVaultCard
-                        key={providerMeta.id}
-                        providerMeta={providerMeta}
-                        modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
-                        stored={credByProvider.get(providerMeta.id)}
-                        highlighted={focusedProviderParam === providerMeta.id}
-                        inputValue={providerInputs[providerMeta.id] ?? ''}
-                        attested={Boolean(providerAttested[providerMeta.id])}
-                        saving={Boolean(providerSaving[providerMeta.id])}
-                        feedback={providerFeedback[providerMeta.id]}
-                        onInputChange={(val) =>
-                          setProviderInputs((prev) => ({ ...prev, [providerMeta.id]: val }))
-                        }
-                        onAttestChange={(checked) =>
-                          setProviderAttested((prev) => ({ ...prev, [providerMeta.id]: checked }))
-                        }
-                        onTest={() => void handleTestProviderKey(providerMeta.id)}
-                        onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                        onRemove={() => void handleRemoveCredential(providerMeta.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="byok-vault"
+                    initial={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, transform: 'translateY(6px)', filter: 'blur(1.5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      filter: 'blur(0px)',
+                      transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.08 } }
+                        : {
+                            opacity: 0,
+                            transform: 'translateY(-4px)',
+                            filter: 'blur(1.5px)',
+                            transition: { duration: 0.13, ease: EASE_OUT },
+                          }
+                    }
+                    className="space-y-4"
+                  >
+                    <div>
+                      <button
+                        type="button"
+                        aria-expanded={coreProvidersOpen}
+                        onClick={() => setCoreProvidersOpen((prev) => !prev)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <span>Core Providers ({CORE_PROVIDERS.length})</span>
+                        <span className="flex items-center gap-2">
+                          <span className="hidden font-mono normal-case tracking-normal sm:inline">
+                            OpenRouter · Pollinations · Google AI · NVIDIA NIM · Groq
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0"
+                            style={{
+                              transform: coreProvidersOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+                              transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+                            }}
+                          />
+                        </span>
+                      </button>
 
-                <div className="space-y-2.5 border-t border-border pt-4">
-                  <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
-                    <span>Specialist Providers ({SPECIALIST_PROVIDERS.length})</span>
-                    <span className="font-mono normal-case tracking-normal">
-                      Kilo · Z.ai · SambaNova
-                    </span>
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {SPECIALIST_PROVIDERS.map((providerMeta) => (
-                      <ProviderVaultCard
-                        key={providerMeta.id}
-                        providerMeta={providerMeta}
-                        modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
-                        stored={credByProvider.get(providerMeta.id)}
-                        highlighted={focusedProviderParam === providerMeta.id}
-                        inputValue={providerInputs[providerMeta.id] ?? ''}
-                        attested={Boolean(providerAttested[providerMeta.id])}
-                        saving={Boolean(providerSaving[providerMeta.id])}
-                        feedback={providerFeedback[providerMeta.id]}
-                        onInputChange={(val) =>
-                          setProviderInputs((prev) => ({ ...prev, [providerMeta.id]: val }))
-                        }
-                        onAttestChange={(checked) =>
-                          setProviderAttested((prev) => ({ ...prev, [providerMeta.id]: checked }))
-                        }
-                        onTest={() => void handleTestProviderKey(providerMeta.id)}
-                        onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                        onRemove={() => void handleRemoveCredential(providerMeta.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
+                      <AnimatePresence initial={false}>
+                        {coreProvidersOpen && (
+                          <motion.div
+                            key="core-providers-drawer"
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.1 } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.24, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.08 } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.18, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <div className="grid gap-3 pt-2.5 md:grid-cols-2">
+                              {CORE_PROVIDERS.map((providerMeta) => (
+                                <ProviderVaultCard
+                                  key={providerMeta.id}
+                                  providerMeta={providerMeta}
+                                  modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                                  stored={credByProvider.get(providerMeta.id)}
+                                  highlighted={focusedProviderParam === providerMeta.id}
+                                  inputValue={providerInputs[providerMeta.id] ?? ''}
+                                  attested={Boolean(providerAttested[providerMeta.id])}
+                                  saving={Boolean(providerSaving[providerMeta.id])}
+                                  feedback={providerFeedback[providerMeta.id]}
+                                  reduceMotion={reduceMotion}
+                                  onInputChange={(val) =>
+                                    setProviderInputs((prev) => ({
+                                      ...prev,
+                                      [providerMeta.id]: val,
+                                    }))
+                                  }
+                                  onAttestChange={(checked) =>
+                                    setProviderAttested((prev) => ({
+                                      ...prev,
+                                      [providerMeta.id]: checked,
+                                    }))
+                                  }
+                                  onTest={() => void handleTestProviderKey(providerMeta.id)}
+                                  onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                  onRemove={() => void handleRemoveCredential(providerMeta.id)}
+                                />
+                              ))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <div className="border-t border-border pt-4">
+                      <button
+                        type="button"
+                        aria-expanded={specialistProvidersOpen}
+                        onClick={() => setSpecialistProvidersOpen((prev) => !prev)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <span>Specialist Providers ({SPECIALIST_PROVIDERS.length})</span>
+                        <span className="flex items-center gap-2">
+                          <span className="font-mono normal-case tracking-normal">
+                            Kilo · SambaNova
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0"
+                            style={{
+                              transform: specialistProvidersOpen
+                                ? 'rotate(0deg)'
+                                : 'rotate(-90deg)',
+                              transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+                            }}
+                          />
+                        </span>
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {specialistProvidersOpen && (
+                          <motion.div
+                            key="specialist-providers-drawer"
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.1 } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.24, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.08 } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.18, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <div className="grid gap-3 pt-2.5 md:grid-cols-2">
+                              {SPECIALIST_PROVIDERS.map((providerMeta) => (
+                                <ProviderVaultCard
+                                  key={providerMeta.id}
+                                  providerMeta={providerMeta}
+                                  modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                                  stored={credByProvider.get(providerMeta.id)}
+                                  highlighted={focusedProviderParam === providerMeta.id}
+                                  inputValue={providerInputs[providerMeta.id] ?? ''}
+                                  attested={Boolean(providerAttested[providerMeta.id])}
+                                  saving={Boolean(providerSaving[providerMeta.id])}
+                                  feedback={providerFeedback[providerMeta.id]}
+                                  reduceMotion={reduceMotion}
+                                  onInputChange={(val) =>
+                                    setProviderInputs((prev) => ({
+                                      ...prev,
+                                      [providerMeta.id]: val,
+                                    }))
+                                  }
+                                  onAttestChange={(checked) =>
+                                    setProviderAttested((prev) => ({
+                                      ...prev,
+                                      [providerMeta.id]: checked,
+                                    }))
+                                  }
+                                  onTest={() => void handleTestProviderKey(providerMeta.id)}
+                                  onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                  onRemove={() => void handleRemoveCredential(providerMeta.id)}
+                                />
+                              ))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
             <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
               <Lock className="size-3 shrink-0" />
@@ -1215,6 +1476,7 @@ interface ProviderVaultCardProps {
   readonly attested: boolean;
   readonly saving: boolean;
   readonly feedback: ProviderTestFeedback | undefined;
+  readonly reduceMotion: boolean | null;
   readonly onInputChange: (val: string) => void;
   readonly onAttestChange: (checked: boolean) => void;
   readonly onTest: () => void;
@@ -1231,6 +1493,7 @@ function ProviderVaultCard({
   attested,
   saving,
   feedback,
+  reduceMotion,
   onInputChange,
   onAttestChange,
   onTest,
@@ -1281,25 +1544,43 @@ function ProviderVaultCard({
         </div>
 
         {/* Connected Vault Pill */}
-        {stored && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="font-medium text-verified">
-                {stored.credentialType === 'byok' ? 'Vault Key' : 'OAuth PKCE'}
-              </span>
-              <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
-                {stored.keyHint}
-              </code>
-            </div>
-            <button
-              type="button"
-              onClick={onRemove}
-              className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
+        <AnimatePresence initial={false}>
+          {stored && (
+            <motion.div
+              key={`${providerMeta.id}-stored`}
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.1 } }
+                  : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.08 } }
+                  : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+              }
+              className="overflow-hidden"
             >
-              Remove
-            </button>
-          </div>
-        )}
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="font-medium text-verified">
+                    {stored.credentialType === 'byok' ? 'Vault Key' : 'OAuth PKCE'}
+                  </span>
+                  <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
+                    {stored.keyHint}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={onRemove}
+                  className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
+                >
+                  Remove
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Key Input */}
         <input
@@ -1335,22 +1616,40 @@ function ProviderVaultCard({
         )}
 
         {/* Live Auth-Enforcing Validation Feedback */}
-        {feedback && (
-          <div
-            className={cn(
-              'rounded-lg border px-2.5 py-1.5 text-[11px]',
-              feedback.status === 'valid'
-                ? 'border-verified-border bg-verified-bg text-verified'
-                : feedback.status === 'warning'
-                  ? 'border-degraded-border bg-degraded-bg text-degraded'
-                  : feedback.status === 'error'
-                    ? 'border-failed-border bg-failed-bg text-failed'
-                    : 'border-border bg-surface text-muted-foreground',
-            )}
-          >
-            {feedback.message}
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {feedback && (
+            <motion.div
+              key={`${providerMeta.id}-${feedback.status}-${feedback.message}`}
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.1 } }
+                  : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.08 } }
+                  : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+              }
+              className="overflow-hidden"
+            >
+              <div
+                className={cn(
+                  'rounded-lg border px-2.5 py-1.5 text-[11px]',
+                  feedback.status === 'valid'
+                    ? 'border-verified-border bg-verified-bg text-verified'
+                    : feedback.status === 'warning'
+                      ? 'border-degraded-border bg-degraded-bg text-degraded'
+                      : feedback.status === 'error'
+                        ? 'border-failed-border bg-failed-bg text-failed'
+                        : 'border-border bg-surface text-muted-foreground',
+                )}
+              >
+                {feedback.message}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Actions: Test Key + Save Encrypted */}

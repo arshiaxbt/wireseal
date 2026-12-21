@@ -272,8 +272,8 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
           receiptId: generateReceiptId(),
           issuedAt: '2026-12-20T22:00:00.000Z',
           keyId: keyFixture.keyId,
-          modelRequested: 'nvidia/nemotron-3.5-lightning:free',
-          modelServed: 'nvidia/nemotron-3.5-lightning:free',
+          modelRequested: 'google/gemma-4-31b-it:free',
+          modelServed: 'google/gemma-4-31b-it:free',
           upstreamProvider: 'openrouter',
           upstreamRequestId: `req_${i}`,
           proofTier: 'T1-Audited',
@@ -525,8 +525,8 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
       )
       .bind(
         'rcpt_expired0000000000000001',
-        'nvidia/nemotron-3.5-lightning:free',
-        'nvidia/nemotron-3.5-lightning:free',
+        'google/gemma-4-31b-it:free',
+        'google/gemma-4-31b-it:free',
         'openrouter',
         'T1-Audited',
         '{}',

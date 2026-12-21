@@ -3,6 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   Code2,
   Command,
@@ -14,9 +15,10 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import { useWireseal } from './app-providers';
+import { useWireseal, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { SilkWireCanvas } from './silk-wire-canvas';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
@@ -29,9 +31,8 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const pathname = usePathname();
   const { themePreference, cycleTheme, setPaletteOpen, openKeyModal } = useWireseal();
+  const reduceMotion = useReducedMotion();
 
-  const ThemeIcon =
-    themePreference === 'system' ? Monitor : themePreference === 'dark' ? Moon : Sun;
   const themeLabel =
     themePreference === 'system' ? 'System' : themePreference === 'dark' ? 'Dark' : 'Light';
   const nextThemeLabel =
@@ -65,39 +66,50 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             <WiresealLogo size={32} />
           </Link>
 
-          <nav aria-label="Main routes" className="relative flex flex-col items-center gap-2">
-            {/* Spring-animated vertical active edge marker */}
-            <span
-              aria-hidden="true"
-              className="rail-marker-spring pointer-events-none absolute -left-[14px] top-0 h-6 w-1 rounded-r-full bg-foreground"
-              style={{ transform: `translateY(${activeNavIndex * 48 + 8}px)` }}
-            />
-
-            {NAV_ITEMS.map((item, idx) => {
-              const Icon = item.icon;
-              const isActive = idx === activeNavIndex;
-              return (
-                <div key={item.href} className="rail-item relative flex items-center">
-                  <Link
-                    href={item.href}
-                    aria-current={isActive ? 'page' : undefined}
-                    aria-label={item.label}
-                    className={cn(
-                      'flex size-10 items-center justify-center rounded-xl instrument-press',
-                      isActive
-                        ? 'bg-primary text-primary-foreground shadow-sm'
-                        : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+          <LayoutGroup id="app-shell-rail">
+            <nav aria-label="Main routes" className="relative flex flex-col items-center gap-2">
+              {NAV_ITEMS.map((item, idx) => {
+                const Icon = item.icon;
+                const isActive = idx === activeNavIndex;
+                return (
+                  <div key={item.href} className="rail-item relative flex items-center">
+                    {isActive && (
+                      <motion.span
+                        layoutId="rail-active-edge"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute -left-[14px] top-2 bottom-2 w-1 rounded-r-full bg-foreground"
+                      />
                     )}
-                  >
-                    <Icon className="size-4 shrink-0" />
-                  </Link>
-                  <span className="rail-tip absolute left-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-                    {item.label}
-                  </span>
-                </div>
-              );
-            })}
-          </nav>
+                    <Link
+                      href={item.href}
+                      aria-current={isActive ? 'page' : undefined}
+                      aria-label={item.label}
+                      className={cn(
+                        'relative flex size-10 items-center justify-center rounded-xl instrument-press',
+                        isActive
+                          ? 'text-primary-foreground'
+                          : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                      )}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="rail-active-pill"
+                          aria-hidden="true"
+                          transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                          className="pointer-events-none absolute inset-0 rounded-xl bg-primary shadow-sm"
+                        />
+                      )}
+                      <Icon className="relative z-10 size-4 shrink-0" />
+                    </Link>
+                    <span className="rail-tip absolute left-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                      {item.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </nav>
+          </LayoutGroup>
         </div>
 
         {/* Bottom Utility Stack */}
@@ -123,7 +135,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               aria-label={`Theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
               className="flex size-10 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
-              <ThemeIcon className="size-4" />
+              <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
             </button>
             <span className="rail-tip absolute left-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
               Theme: {themeLabel}
@@ -151,52 +163,139 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
         id="main-content"
         className="relative z-10 min-h-0 min-w-0 flex-1 overflow-y-auto pb-16 md:pb-0"
       >
-        {children}
+        <motion.div
+          key={pathname}
+          initial={
+            reduceMotion
+              ? { opacity: 0 }
+              : { opacity: 0, transform: 'translateY(5px)' }
+          }
+          animate={
+            reduceMotion
+              ? {
+                  opacity: 1,
+                  transition: { duration: 0.1, ease: EASE_OUT },
+                }
+              : {
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  transition: {
+                    duration: 0.19,
+                    ease: EASE_OUT,
+                  },
+                  transitionEnd: {
+                    transform: 'none',
+                  },
+                }
+          }
+          className="min-h-full"
+        >
+          {children}
+        </motion.div>
       </main>
 
       {/* Mobile Bottom Precision Bar (<md) */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-border bg-rail px-2 backdrop-blur-2xl md:hidden"
-      >
-        {NAV_ITEMS.map((item, idx) => {
-          const Icon = item.icon;
-          const isActive = idx === activeNavIndex;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={isActive ? 'page' : undefined}
-              className={cn(
-                'flex flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-medium instrument-press',
-                isActive ? 'text-foreground' : 'text-muted-foreground',
-              )}
-            >
-              <Icon className={cn('size-4', isActive && 'text-verified')} />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-
-        <button
-          type="button"
-          onClick={cycleTheme}
-          aria-label={`Theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
-          className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-medium text-muted-foreground instrument-press"
+      <LayoutGroup id="app-shell-mobile-nav">
+        <nav
+          aria-label="Mobile navigation"
+          className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-border bg-rail px-2 backdrop-blur-2xl md:hidden"
         >
-          <ThemeIcon className="size-4" />
-          <span>{themeLabel}</span>
-        </button>
+          {NAV_ITEMS.map((item, idx) => {
+            const Icon = item.icon;
+            const isActive = idx === activeNavIndex;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? 'page' : undefined}
+                className={cn(
+                  'relative flex h-full flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 text-[10px] font-medium instrument-press',
+                  isActive ? 'text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-nav-indicator"
+                    aria-hidden="true"
+                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                    className="pointer-events-none absolute inset-x-2 top-0 h-[2px] rounded-b-full bg-verified"
+                  />
+                )}
+                <Icon className={cn('size-4', isActive && 'text-verified')} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
 
-        <button
-          type="button"
-          onClick={() => openKeyModal()}
-          aria-label="Get Free API Key"
-          className="flex size-9 cursor-pointer items-center justify-center rounded-xl bg-primary text-primary-foreground instrument-press"
-        >
-          <Plus className="size-4" />
-        </button>
-      </nav>
+          <button
+            type="button"
+            onClick={cycleTheme}
+            aria-label={`Theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-medium text-muted-foreground instrument-press"
+          >
+            <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
+            <span>{themeLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openKeyModal()}
+            aria-label="Get Free API Key"
+            className="flex size-9 cursor-pointer items-center justify-center rounded-xl bg-primary text-primary-foreground instrument-press"
+          >
+            <Plus className="size-4" />
+          </button>
+        </nav>
+      </LayoutGroup>
     </div>
+  );
+}
+
+function ThemeMorphIcon({
+  themePreference,
+  reduceMotion,
+}: {
+  readonly themePreference: ThemePreference;
+  readonly reduceMotion: boolean | null;
+}) {
+  const Icon =
+    themePreference === 'system' ? Monitor : themePreference === 'dark' ? Moon : Sun;
+
+  return (
+    <span className="relative inline-flex size-4 items-center justify-center">
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={themePreference}
+          initial={
+            reduceMotion
+              ? { opacity: 0 }
+              : {
+                  opacity: 0,
+                  transform: 'rotate(-28deg) scale(0.8)',
+                  filter: 'blur(1.5px)',
+                }
+          }
+          animate={{
+            opacity: 1,
+            transform: 'rotate(0deg) scale(1)',
+            filter: 'blur(0px)',
+            transition: { duration: reduceMotion ? 0.08 : 0.18, ease: EASE_OUT },
+          }}
+          exit={
+            reduceMotion
+              ? { opacity: 0, transition: { duration: 0.06 } }
+              : {
+                  opacity: 0,
+                  transform: 'rotate(24deg) scale(0.82)',
+                  filter: 'blur(1.5px)',
+                  transition: { duration: 0.13, ease: EASE_OUT },
+                }
+          }
+          className="inline-flex items-center justify-center"
+        >
+          <Icon className="size-4" />
+        </motion.span>
+      </AnimatePresence>
+    </span>
   );
 }

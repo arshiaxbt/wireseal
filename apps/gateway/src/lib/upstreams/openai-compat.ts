@@ -17,7 +17,6 @@ const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
   sambanova: 'https://api.sambanova.ai/v1/chat/completions',
 };
 
@@ -72,7 +71,7 @@ function buildPayload(
 
   // CRITICAL Parameter Guardrail:
   // ONLY forward `logprobs` / `top_logprobs` when `route.supportsLogprobs === true`.
-  // Forwarding logprobs to Groq, Z.ai, SambaNova, Pollinations, etc. causes upstream HTTP 400.
+  // Forwarding logprobs to Groq, SambaNova, Pollinations, etc. causes upstream HTTP 400.
   const routeAllowsLogprobs = supportsLogprobs === true;
   if (request.logprobs !== undefined && routeAllowsLogprobs) {
     payload.logprobs = request.logprobs;

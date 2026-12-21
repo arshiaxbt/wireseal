@@ -28,24 +28,24 @@ const appUrl = getPublicAppUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
   title: {
-    default: 'Wireseal — 36 Verified Free Frontier AI Models · Zero Silent Swaps',
+    default: 'Wireseal — 26 Verified Free Frontier AI Models · Zero Silent Swaps',
     template: '%s · Wireseal',
   },
   description:
-    'Access 36 live-verified free frontier AI models across 8 zero-card providers via one OpenAI & Anthropic gateway — backed by Ed25519 receipts, C2SP Merkle logs, and zero silent swaps.',
+    'Access 26 live-verified free frontier AI models across 7 zero-card providers via one OpenAI & Anthropic gateway — backed by Ed25519 receipts, C2SP Merkle logs, and zero silent swaps.',
   openGraph: {
     type: 'website',
     url: appUrl,
     siteName: 'Wireseal',
-    title: 'Wireseal — 36 Verified Free Frontier AI Models · Zero Silent Swaps',
+    title: 'Wireseal — 26 Verified Free Frontier AI Models · Zero Silent Swaps',
     description:
-      'Dual-protocol (OpenAI & Anthropic) Zero-KYC free AI API gateway across 8 zero-card providers with continuous Ed25519 cryptographic receipts.',
+      'Dual-protocol (OpenAI & Anthropic) Zero-KYC free AI API gateway across 7 zero-card providers with continuous Ed25519 cryptographic receipts.',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Wireseal — 36 Verified Free Frontier AI Models',
+    title: 'Wireseal — 26 Verified Free Frontier AI Models',
     description:
-      'Compare and route 36 live-verified free frontier models across 8 zero-card providers with Ed25519 receipts and zero silent swaps.',
+      'Compare and route 26 live-verified free frontier models across 7 zero-card providers with Ed25519 receipts and zero silent swaps.',
   },
 };
 

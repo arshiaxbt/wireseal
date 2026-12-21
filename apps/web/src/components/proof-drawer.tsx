@@ -27,6 +27,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
 import { TurnstileWidget } from './turnstile-widget';
+import { EASE_OUT } from '@/lib/motion';
 import {
   cn,
   formatProviderName,
@@ -133,6 +134,7 @@ export function ProofDrawer() {
     <AnimatePresence>
       {proofTarget && entry && receipt && (
         <div
+          key="proof-drawer-dialog"
           className="fixed inset-0 z-50 flex justify-end"
           role="dialog"
           aria-modal="true"
@@ -140,21 +142,36 @@ export function ProofDrawer() {
         >
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.16, ease: 'easeOut' }}
+            animate={{
+              opacity: 1,
+              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
+            }}
             onClick={closeProof}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
 
           <motion.aside
             initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
-            animate={reduceMotion ? { opacity: 1 } : { transform: 'translateX(0%)' }}
-            exit={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
-            transition={{
-              duration: reduceMotion ? 0.05 : 0.22,
-              ease: [0.23, 1, 0.32, 1],
-            }}
+            animate={
+              reduceMotion
+                ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
+                : {
+                    transform: 'translateX(0%)',
+                    transition: { duration: 0.22, ease: EASE_OUT },
+                  }
+            }
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                : {
+                    transform: 'translateX(100%)',
+                    transition: { duration: 0.17, ease: EASE_OUT },
+                  }
+            }
             className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
@@ -265,24 +282,58 @@ export function ProofDrawer() {
                     </div>
                   </div>
 
-                  {verifyState.status === 'valid' && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
-                      <span className="flex items-center gap-1.5 font-medium">
-                        <CheckCircle2 className="size-3.5 shrink-0" />
-                        Ed25519 signature valid via browser WebCrypto
-                      </span>
-                      <span className="font-mono text-[11px] tabular-nums">
-                        {verifyState.durationMs}ms · {verifyState.kid}
-                      </span>
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {verifyState.status === 'valid' && (
+                      <motion.div
+                        key="verify-valid"
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.1 } }
+                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.08 } }
+                            : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+                        }
+                        className="overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
+                          <span className="flex items-center gap-1.5 font-medium">
+                            <CheckCircle2 className="size-3.5 shrink-0" />
+                            Ed25519 signature valid via browser WebCrypto
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums">
+                            {verifyState.durationMs}ms · {verifyState.kid}
+                          </span>
+                        </div>
+                      </motion.div>
+                    )}
 
-                  {verifyState.status === 'invalid' && (
-                    <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
-                      <AlertTriangle className="size-3.5 shrink-0" />
-                      <span>{verifyState.reason}</span>
-                    </div>
-                  )}
+                    {verifyState.status === 'invalid' && (
+                      <motion.div
+                        key="verify-invalid"
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.1 } }
+                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.08 } }
+                            : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+                        }
+                        className="overflow-hidden"
+                      >
+                        <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+                          <AlertTriangle className="size-3.5 shrink-0" />
+                          <span>{verifyState.reason}</span>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
                     <ReceiptRow
@@ -510,25 +561,59 @@ export function ProofDrawer() {
                     </Button>
                   </div>
 
-                  {liveError && (
-                    <div className="rounded-lg border border-failed-border bg-failed-bg px-2.5 py-2 text-xs text-failed">
-                      {liveError}
-                    </div>
-                  )}
-
-                  {liveOutput && (
-                    <div className="rounded-lg border border-verified-border bg-inset p-2.5">
-                      <div className="mb-1 text-[11px] font-medium text-verified">
-                        Fresh signed proof returned &amp; locally verified
-                      </div>
-                      <pre
-                        dir="ltr"
-                        className="overflow-x-auto font-mono text-[11px] text-secondary-foreground"
+                  <AnimatePresence initial={false}>
+                    {liveError && (
+                      <motion.div
+                        key="live-error"
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.1 } }
+                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.08 } }
+                            : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+                        }
+                        className="overflow-hidden"
                       >
-                        {liveOutput}
-                      </pre>
-                    </div>
-                  )}
+                        <div className="rounded-lg border border-failed-border bg-failed-bg px-2.5 py-2 text-xs text-failed">
+                          {liveError}
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {liveOutput && (
+                      <motion.div
+                        key="live-output"
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.1 } }
+                            : { height: 'auto', opacity: 1, transition: { duration: 0.22, ease: EASE_OUT } }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.08 } }
+                            : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                        }
+                        className="overflow-hidden"
+                      >
+                        <div className="rounded-lg border border-verified-border bg-inset p-2.5">
+                          <div className="mb-1 text-[11px] font-medium text-verified">
+                            Fresh signed proof returned &amp; locally verified
+                          </div>
+                          <pre
+                            dir="ltr"
+                            className="overflow-x-auto font-mono text-[11px] text-secondary-foreground"
+                          >
+                            {liveOutput}
+                          </pre>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-border bg-inset px-2.5 py-2">
                     <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-secondary-foreground">

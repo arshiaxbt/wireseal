@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { ArrowUpDown, Check, ChevronDown, Columns3, Plus, Search, X } from 'lucide-react';
 import type { ModelCategory } from '@wireseal/shared';
 import { useWireseal } from './app-providers';
@@ -8,6 +9,7 @@ import { TrustRing } from './trust-ring';
 import { SealVisualizer, type LiveSealResult } from './seal-visualizer';
 import { CompareDrawer } from './compare-drawer';
 import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
+import { EASE_OUT, SPRING_CATEGORY, SPRING_CONTROL, getWaveDelay } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -46,6 +48,40 @@ const SORT_OPTIONS: readonly { readonly id: SortMode; readonly label: string }[]
 
 const MAX_PINNED = 3;
 
+interface BrandGroup<T> {
+  readonly brandKey: BrandKey;
+  readonly meta: BrandMeta;
+  readonly models: readonly T[];
+  readonly minRank: number;
+}
+
+function groupModelsByBrand<
+  T extends { readonly model: { readonly id: string; readonly popularityRank: number } },
+>(entries: readonly T[]): readonly BrandGroup<T>[] {
+  const grouped = new Map<BrandKey, T[]>();
+  for (const entry of entries) {
+    const key = getModelBrandKey(entry.model);
+    const list = grouped.get(key);
+    if (list) {
+      list.push(entry);
+    } else {
+      grouped.set(key, [entry]);
+    }
+  }
+
+  return Array.from(grouped.entries())
+    .map(([brandKey, models]) => {
+      const sorted = [...models].sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+      return {
+        brandKey,
+        meta: BRAND_META[brandKey],
+        models: sorted,
+        minRank: sorted[0]?.model.popularityRank ?? Number.MAX_SAFE_INTEGER,
+      };
+    })
+    .sort((a, b) => a.minRank - b.minRank);
+}
+
 export function BeamSplitModels() {
   const {
     directory,
@@ -57,6 +93,7 @@ export function BeamSplitModels() {
     proofTarget,
     paletteOpen,
   } = useWireseal();
+  const reduceMotion = useReducedMotion();
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
@@ -67,16 +104,46 @@ export function BeamSplitModels() {
   const [pinnedIds, setPinnedIds] = React.useState<string[]>([]);
   const [compareOpen, setCompareOpen] = React.useState(false);
   const [verifiedResults, setVerifiedResults] = React.useState<Record<string, LiveSealResult>>({});
+  const [listDirection, setListDirection] = React.useState<1 | -1>(1);
 
-  // Real measured width/offset spring pill refs
-  const catWrapRef = React.useRef<HTMLDivElement | null>(null);
-  const catButtonRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [pillStyle, setPillStyle] = React.useState<{ left: number; width: number; ready: boolean }>({
-    left: 4,
-    width: 40,
-    ready: false,
-  });
+  const lastTriggerRef = React.useRef<'filter' | 'search'>('filter');
+
+  const handleCategoryChange = React.useCallback(
+    (next: CategoryFilter) => {
+      if (next === category) return;
+      const prevIdx = CATEGORIES.findIndex((c) => c.id === category);
+      const nextIdx = CATEGORIES.findIndex((c) => c.id === next);
+      setListDirection(nextIdx >= prevIdx ? 1 : -1);
+      lastTriggerRef.current = 'filter';
+      setCategory(next);
+    },
+    [category],
+  );
+
+  const handleAccessChange = React.useCallback(
+    (next: AccessFilter) => {
+      if (next === accessFilter) return;
+      const prevIdx = ACCESS_CHIPS.findIndex((c) => c.id === accessFilter);
+      const nextIdx = ACCESS_CHIPS.findIndex((c) => c.id === next);
+      setListDirection(nextIdx >= prevIdx ? 1 : -1);
+      lastTriggerRef.current = 'filter';
+      setAccessFilter(next);
+    },
+    [accessFilter],
+  );
+
+  const handleSortChange = React.useCallback(
+    (next: SortMode) => {
+      if (next === sortMode) return;
+      const prevIdx = SORT_OPTIONS.findIndex((o) => o.id === sortMode);
+      const nextIdx = SORT_OPTIONS.findIndex((o) => o.id === next);
+      setListDirection(nextIdx >= prevIdx ? 1 : -1);
+      lastTriggerRef.current = 'filter';
+      setSortMode(next);
+    },
+    [sortMode],
+  );
 
   const allModels = directory.models;
   const isBrandGroupedMode =
@@ -154,47 +221,38 @@ export function BeamSplitModels() {
 
   const visibleModels = React.useMemo(() => {
     if (!isDefaultUnfilteredView) return filteredModels;
-    return showAllModels ? filteredModels : featuredModels;
-  }, [isDefaultUnfilteredView, filteredModels, showAllModels, featuredModels]);
+    return showAllModels ? [...featuredModels, ...extraModels] : featuredModels;
+  }, [isDefaultUnfilteredView, filteredModels, showAllModels, featuredModels, extraModels]);
 
-  const brandGroups = React.useMemo(() => {
-    if (!isBrandGroupedMode) {
-      return [] as readonly {
-        readonly brandKey: BrandKey;
-        readonly meta: BrandMeta;
-        readonly models: readonly (typeof allModels)[number][];
-        readonly minRank: number;
-      }[];
-    }
+  const primaryBrandGroups = React.useMemo(() => {
+    if (!isBrandGroupedMode) return [] as readonly BrandGroup<(typeof allModels)[number]>[];
+    return groupModelsByBrand(isDefaultUnfilteredView ? featuredModels : filteredModels);
+  }, [isBrandGroupedMode, isDefaultUnfilteredView, featuredModels, filteredModels]);
 
-    const grouped = new Map<BrandKey, (typeof allModels)[number][]>();
-    for (const entry of visibleModels) {
-      const key = getModelBrandKey(entry.model);
-      const list = grouped.get(key);
-      if (list) {
-        list.push(entry);
-      } else {
-        grouped.set(key, [entry]);
-      }
-    }
-
-    return Array.from(grouped.entries())
-      .map(([brandKey, models]) => {
-        const sorted = [...models].sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-        return {
-          brandKey,
-          meta: BRAND_META[brandKey],
-          models: sorted,
-          minRank: sorted[0]?.model.popularityRank ?? Number.MAX_SAFE_INTEGER,
-        };
-      })
-      .sort((a, b) => a.minRank - b.minRank);
-  }, [isBrandGroupedMode, visibleModels]);
+  const specialistBrandGroups = React.useMemo(() => {
+    if (!isDefaultUnfilteredView) return [] as readonly BrandGroup<(typeof allModels)[number]>[];
+    return groupModelsByBrand(extraModels);
+  }, [isDefaultUnfilteredView, extraModels]);
 
   const navigableModels = React.useMemo(() => {
     if (!isBrandGroupedMode) return visibleModels;
-    return brandGroups.flatMap((group) => (collapsedBrands[group.brandKey] ? [] : group.models));
-  }, [isBrandGroupedMode, visibleModels, brandGroups, collapsedBrands]);
+    const primaryNav = primaryBrandGroups.flatMap((group) =>
+      collapsedBrands[group.brandKey] ? [] : group.models,
+    );
+    if (!isDefaultUnfilteredView || !showAllModels) return primaryNav;
+    const specialistNav = specialistBrandGroups.flatMap((group) =>
+      collapsedBrands[group.brandKey] ? [] : group.models,
+    );
+    return [...primaryNav, ...specialistNav];
+  }, [
+    isBrandGroupedMode,
+    isDefaultUnfilteredView,
+    showAllModels,
+    visibleModels,
+    primaryBrandGroups,
+    specialistBrandGroups,
+    collapsedBrands,
+  ]);
 
   const selectedEntry = React.useMemo(() => {
     const exactVisible = visibleModels.find((e) => e.model.id === activeModelId);
@@ -216,29 +274,6 @@ export function BeamSplitModels() {
       setActiveModelId(selectedEntry.model.id);
     }
   }, [selectedEntry, activeModelId, setActiveModelId]);
-
-  // Measure active category button for spring-sliding pill
-  const measurePill = React.useCallback(() => {
-    const btn = catButtonRefs.current[category];
-    if (!btn) return;
-    setPillStyle({
-      left: btn.offsetLeft,
-      width: btn.offsetWidth,
-      ready: true,
-    });
-  }, [category]);
-
-  React.useLayoutEffect(() => {
-    measurePill();
-  }, [measurePill]);
-
-  React.useEffect(() => {
-    const wrap = catWrapRef.current;
-    if (!wrap || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measurePill());
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, [measurePill]);
 
   // Keyboard shortcuts on `/`: ArrowUp / ArrowDown navigate models, `/` focuses search, Enter opens Get Key
   React.useEffect(() => {
@@ -493,7 +528,7 @@ export function BeamSplitModels() {
                   : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
             )}
           >
-            {isPinned ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
+            <PinMorphIcon isPinned={isPinned} reduceMotion={reduceMotion} />
           </button>
           <button
             type="button"
@@ -520,313 +555,582 @@ export function BeamSplitModels() {
     );
   };
 
+  const isSearching = searchQuery.trim().length > 0;
+  const shouldPlayWave = !reduceMotion && !isSearching && lastTriggerRef.current === 'filter';
+  const listViewKey = `${category}:${accessFilter}:${sortMode}`;
+
+  const listViewVariants = {
+    initial: (dir: number) =>
+      reduceMotion
+        ? { opacity: 0 }
+        : {
+            opacity: 0,
+            transform: `translateX(${dir * 12}px)`,
+            filter: 'blur(2px)',
+          },
+    animate: {
+      opacity: 1,
+      transform: 'translateX(0px)',
+      filter: 'blur(0px)',
+      transition: {
+        duration: reduceMotion ? 0.1 : 0.21,
+        ease: EASE_OUT,
+      },
+    },
+    exit: (dir: number) =>
+      reduceMotion
+        ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+        : {
+            opacity: 0,
+            transform: `translateX(${dir * -12}px)`,
+            filter: 'blur(2px)',
+            transition: {
+              duration: 0.13,
+              ease: EASE_OUT,
+            },
+          },
+  };
+
+  const renderBrandGroup = (
+    group: BrandGroup<(typeof allModels)[number]>,
+    isSpecialist: boolean,
+    waveIndex?: number,
+  ) => {
+    const hasActive = group.brandKey === selectedBrandKey;
+    const isCollapsed = Boolean(collapsedBrands[group.brandKey]);
+    const useWave = shouldPlayWave && typeof waveIndex === 'number';
+    const waveDelay = useWave ? getWaveDelay(waveIndex, reduceMotion) : 0;
+
+    return (
+      <motion.div
+        key={group.brandKey}
+        initial={useWave ? { opacity: 0, transform: 'translateY(6px)' } : false}
+        animate={{
+          opacity: 1,
+          transform: 'translateY(0px)',
+          transition: {
+            duration: useWave ? 0.2 : 0,
+            delay: waveDelay,
+            ease: EASE_OUT,
+          },
+        }}
+      >
+        <button
+          type="button"
+          aria-expanded={!isCollapsed}
+          aria-label={`${group.meta.name}, ${group.models.length} verified ${group.models.length === 1 ? 'model' : 'models'}`}
+          onClick={() => toggleBrandCollapse(group.brandKey)}
+          className={cn(
+            'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 py-2 text-left instrument-press',
+            hasActive
+              ? dark
+                ? 'bg-white/[0.06] text-foreground'
+                : 'bg-black/[0.045] text-foreground'
+              : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+          )}
+        >
+          {/* Crisp 1.5px top hairline track: emerald kinetic beam on active, silver hover shimmer on inactive */}
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute inset-x-0 top-0 h-[1.5px] overflow-hidden',
+              hasActive
+                ? 'bg-emerald-500/20'
+                : dark
+                  ? 'bg-white/[0.09]'
+                  : 'bg-black/[0.09]',
+            )}
+          >
+            {hasActive ? (
+              <span
+                className={cn(
+                  'ribbon-trace block h-full w-28 bg-gradient-to-r from-transparent to-transparent',
+                  dark ? 'via-emerald-400' : 'via-emerald-500',
+                )}
+              />
+            ) : (
+              <span
+                className={cn(
+                  'block h-full w-full bg-gradient-to-r from-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100',
+                  dark ? 'via-white/50' : 'via-black/30',
+                )}
+              />
+            )}
+          </span>
+
+          <span className="flex min-w-0 items-center gap-2 text-xs font-semibold">
+            <span
+              className="inline-flex shrink-0 items-center justify-center"
+              style={{
+                transform: !reduceMotion && hasActive ? 'scale(1.08)' : 'scale(1)',
+                transition: reduceMotion
+                  ? 'none'
+                  : 'transform 200ms var(--ease-out), opacity 160ms ease',
+              }}
+            >
+              <BrandIcon
+                brandKey={group.brandKey}
+                size={15}
+                className={cn(
+                  hasActive ? 'text-foreground' : 'opacity-80 group-hover:opacity-100',
+                )}
+              />
+            </span>
+            <span className="truncate">{group.meta.name}</span>
+            <span className="hidden truncate text-[11px] font-normal opacity-55 sm:inline">
+              · {group.meta.tagline}
+            </span>
+          </span>
+
+          <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums opacity-65">
+            <span>{group.models.length}</span>
+            <ChevronDown
+              aria-hidden="true"
+              className="size-3.5 shrink-0"
+              style={{
+                transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+                transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+              }}
+            />
+          </span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {!isCollapsed && (
+            <motion.div
+              key={`${group.brandKey}-accordion`}
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
+                  : {
+                      height: 'auto',
+                      opacity: 1,
+                      transition: { duration: 0.24, ease: EASE_OUT },
+                    }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                  : {
+                      height: 0,
+                      opacity: 0,
+                      transition: { duration: 0.18, ease: EASE_OUT },
+                    }
+              }
+              className="overflow-hidden"
+            >
+              <motion.div
+                role="listbox"
+                aria-label={`${group.meta.name} verified models`}
+                initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
+                animate={{
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0 : 0.24, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? undefined
+                    : {
+                        transform: 'translateY(-6px)',
+                        transition: { duration: 0.18, ease: EASE_OUT },
+                      }
+                }
+                className="space-y-1.5 pt-1.5"
+              >
+                {group.models.map((entry) => renderModelRow(entry, false, isSpecialist))}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    );
+  };
+
   return (
     <>
       <div className="grid min-h-full grid-cols-1 lg:grid-cols-12">
-        {/* LEFT SPLIT (~58%): Ultra-Clean Scannable Top-15 + Expandable 36-Model Comparison */}
+        {/* LEFT SPLIT (~58%): Ultra-Clean Scannable Featured 22 + Expandable Specialist AI Labs */}
         <section className="flex flex-col justify-between gap-5 border-b border-border p-5 sm:p-7 lg:col-span-7 lg:border-b-0 lg:border-r">
           <div className="space-y-4">
-            {/* Header + Spring-Sliding Category Pill */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                  Curated Free Models
-                </h1>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {allModels.length} verified free models · {directory.providers.length} zero-card
-                  providers · 0% silent swaps.
-                </p>
-              </div>
-
-              <div
-                ref={catWrapRef}
-                role="tablist"
-                aria-label="Filter models by category"
-                className="relative inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-border bg-surface p-1 backdrop-blur-md"
-              >
-                <div
-                  aria-hidden="true"
-                  className={cn(
-                    'slide-pill pointer-events-none absolute bottom-1 top-1 left-0 rounded-lg bg-primary',
-                    !pillStyle.ready && 'opacity-0',
-                  )}
-                  style={{
-                    width: `${pillStyle.width}px`,
-                    transform: `translateX(${pillStyle.left}px)`,
-                  }}
-                />
-                {CATEGORIES.map((cat) => {
-                  const isSelected = category === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      ref={(el) => {
-                        catButtonRefs.current[cat.id] = el;
-                      }}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      onClick={() => setCategory(cat.id)}
-                      className={cn(
-                        'relative z-10 shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-2.5',
-                        isSelected
-                          ? 'font-semibold text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {cat.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Compact Inline Search + Subtle Secondary Bar (Access · Sort · Compare) */}
-            <div className="space-y-2">
-              <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong">
-                <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={`Search ${allModels.length} verified free models...`}
-                  aria-label={`Search ${allModels.length} verified free models`}
-                  className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-                {searchQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                ) : (
-                  <kbd className="hidden rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
-                    /
-                  </kbd>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                {/* Access Filter Chips */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {ACCESS_CHIPS.map((chip) => {
-                    const active = accessFilter === chip.id;
-                    return (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        onClick={() => setAccessFilter(chip.id)}
-                        className={cn(
-                          'cursor-pointer rounded-lg border px-2.5 py-1 font-medium transition-colors instrument-press',
-                          active
-                            ? 'border-border-strong bg-surface-hover text-foreground'
-                            : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
-                        )}
-                      >
-                        {chip.label}
-                      </button>
-                    );
-                  })}
-                  <span className="ms-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                    {visibleModels.length}/{allModels.length}
-                  </span>
+            <LayoutGroup id="beam-split-controls">
+              {/* Header + Spring-Sliding Category Pill */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                    Curated Free Models
+                  </h1>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {allModels.length} verified free models · {directory.providers.length} zero-card
+                    providers · 0% silent swaps.
+                  </p>
                 </div>
 
-                {/* Sort + Compact Compare(N) */}
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
-                    <ArrowUpDown className="mx-1.5 size-3 text-muted-foreground" aria-hidden="true" />
-                    {SORT_OPTIONS.map((opt) => (
+                <motion.div
+                  layoutScroll
+                  role="tablist"
+                  aria-label="Filter models by category"
+                  className="relative inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-border bg-surface p-1 backdrop-blur-md"
+                >
+                  {CATEGORIES.map((cat) => {
+                    const isSelected = category === cat.id;
+                    return (
                       <button
-                        key={opt.id}
+                        key={cat.id}
                         type="button"
-                        onClick={() => setSortMode(opt.id)}
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => handleCategoryChange(cat.id)}
                         className={cn(
-                          'cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
-                          sortMode === opt.id
-                            ? 'bg-surface-hover text-foreground'
+                          'relative shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-2.5',
+                          isSelected
+                            ? 'font-semibold text-primary-foreground'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setCompareOpen(true)}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums instrument-press',
-                      pinnedIds.length > 0
-                        ? 'border-verified-border bg-verified-bg text-verified'
-                        : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                    )}
-                  >
-                    <Columns3 className="size-3" />
-                    Compare ({pinnedIds.length})
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Layout A Sticky Ribbon Brand Groups (Default/Top) or Flat Mode (Category/Sort/Search) */}
-            <div className="space-y-3">
-              {isBrandGroupedMode ? (
-                <div className="space-y-4">
-                  {brandGroups.map((group) => {
-                    const hasActive = group.brandKey === selectedBrandKey;
-                    const isCollapsed = Boolean(collapsedBrands[group.brandKey]);
-
-                    return (
-                      <div key={group.brandKey} className="space-y-1.5">
-                        <button
-                          type="button"
-                          aria-expanded={!isCollapsed}
-                          aria-label={`${group.meta.name}, ${group.models.length} verified ${group.models.length === 1 ? 'model' : 'models'}`}
-                          onClick={() => toggleBrandCollapse(group.brandKey)}
-                          className={cn(
-                            'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 py-2 text-left transition-colors',
-                            hasActive
-                              ? dark
-                                ? 'bg-white/[0.06] text-foreground'
-                                : 'bg-black/[0.045] text-foreground'
-                              : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
-                          )}
-                        >
-                          {/* Crisp 1.5px top hairline track: emerald kinetic beam on active, silver hover shimmer on inactive */}
-                          <span
+                        {isSelected && (
+                          <motion.span
+                            layoutId="models-category-pill"
                             aria-hidden="true"
-                            className={cn(
-                              'pointer-events-none absolute inset-x-0 top-0 h-[1.5px] overflow-hidden',
-                              hasActive
-                                ? 'bg-emerald-500/20'
-                                : dark
-                                  ? 'bg-white/[0.09]'
-                                  : 'bg-black/[0.09]',
-                            )}
-                          >
-                            {hasActive ? (
-                              <span
-                                className={cn(
-                                  'ribbon-trace block h-full w-28 bg-gradient-to-r from-transparent to-transparent',
-                                  dark ? 'via-emerald-400' : 'via-emerald-500',
-                                )}
-                              />
-                            ) : (
-                              <span
-                                className={cn(
-                                  'block h-full w-full bg-gradient-to-r from-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100',
-                                  dark ? 'via-white/50' : 'via-black/30',
-                                )}
-                              />
-                            )}
-                          </span>
-
-                          <span className="flex min-w-0 items-center gap-2 text-xs font-semibold">
-                            <BrandIcon
-                              brandKey={group.brandKey}
-                              size={15}
-                              className={cn(
-                                hasActive ? 'text-foreground' : 'opacity-80 group-hover:opacity-100',
-                              )}
-                            />
-                            <span className="truncate">{group.meta.name}</span>
-                            <span className="hidden truncate text-[11px] font-normal opacity-55 sm:inline">
-                              · {group.meta.tagline}
-                            </span>
-                          </span>
-
-                          <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums opacity-65">
-                            <span>{group.models.length}</span>
-                            <span className="inline-flex w-3 justify-center font-sans text-xs leading-none">
-                              {isCollapsed ? '+' : '−'}
-                            </span>
-                          </span>
-                        </button>
-
-                        {!isCollapsed && (
-                          <div
-                            role="listbox"
-                            aria-label={`${group.meta.name} verified models`}
-                            className="space-y-1.5"
-                          >
-                            {group.models.map((entry) =>
-                              renderModelRow(
-                                entry,
-                                false,
-                                !entry.model.isFeaturedTop && showAllModels,
-                              ),
-                            )}
-                          </div>
+                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
+                            className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                          />
                         )}
-                      </div>
+                        <span className="relative z-10">{cat.label}</span>
+                      </button>
                     );
                   })}
-                </div>
-              ) : (
-                <div role="listbox" aria-label="Verified free models" className="space-y-1.5">
-                  {filteredModels.map((entry) => renderModelRow(entry, true, false))}
-                </div>
-              )}
+                </motion.div>
+              </div>
 
-              {/* Restrained Design B Collapsible Specialist & Fast Models Bar */}
-              {isDefaultUnfilteredView && extraModels.length > 0 && (
-                <div>
-                  {!showAllModels ? (
+              {/* Compact Inline Search + Subtle Secondary Bar (Access · Sort · Compare) */}
+              <div className="space-y-2">
+                <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong">
+                  <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      lastTriggerRef.current = 'search';
+                      setSearchQuery(e.target.value);
+                    }}
+                    placeholder={`Search ${allModels.length} verified free models...`}
+                    aria-label={`Search ${allModels.length} verified free models`}
+                    className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                  {searchQuery ? (
                     <button
                       type="button"
-                      aria-expanded={false}
-                      onClick={() => setShowAllModels(true)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-surface/60 px-3.5 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface instrument-press"
+                      onClick={() => {
+                        lastTriggerRef.current = 'search';
+                        setSearchQuery('');
+                      }}
+                      aria-label="Clear search"
+                      className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
                     >
-                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                        <span className="text-xs font-medium text-foreground">
-                          Show {extraModels.length} more specialist &amp; fast models
-                        </span>
-                        <span className="font-mono text-[10.5px] text-muted-foreground">
-                          (4M Context · Audio/Video · 1000 t/s)
-                        </span>
-                      </span>
-                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200" />
+                      <X className="size-3.5" />
                     </button>
                   ) : (
-                    <div className="pt-1 text-center">
+                    <kbd className="hidden rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
+                      /
+                    </kbd>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  {/* Access Filter Chips with spring-sliding pill */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {ACCESS_CHIPS.map((chip) => {
+                      const active = accessFilter === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => handleAccessChange(chip.id)}
+                          className={cn(
+                            'relative cursor-pointer rounded-lg border px-2.5 py-1 font-medium transition-colors instrument-press',
+                            active
+                              ? 'border-transparent text-foreground'
+                              : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
+                          )}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="models-access-pill"
+                              aria-hidden="true"
+                              transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                              className="pointer-events-none absolute inset-0 rounded-lg border border-border-strong bg-surface-hover"
+                            />
+                          )}
+                          <span className="relative z-10">{chip.label}</span>
+                        </button>
+                      );
+                    })}
+                    <span className="ms-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                      {visibleModels.length}/{allModels.length}
+                    </span>
+                  </div>
+
+                  {/* Sort Pills with spring-sliding pill + Compact Compare(N) */}
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
+                      <ArrowUpDown
+                        className="mx-1.5 size-3 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      {SORT_OPTIONS.map((opt) => {
+                        const active = sortMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSortChange(opt.id)}
+                            className={cn(
+                              'relative cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
+                              active
+                                ? 'text-foreground'
+                                : 'text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="models-sort-pill"
+                                aria-hidden="true"
+                                transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                                className="pointer-events-none absolute inset-0 rounded-md bg-surface-hover"
+                              />
+                            )}
+                            <span className="relative z-10">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setCompareOpen(true)}
+                      className={cn(
+                        'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums instrument-press',
+                        pinnedIds.length > 0
+                          ? 'border-verified-border bg-verified-bg text-verified'
+                          : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                      )}
+                    >
+                      <Columns3 className="size-3" />
+                      <span>
+                        Compare (
+                        <span className="relative inline-flex min-w-[1ch] justify-center">
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            <motion.span
+                              key={pinnedIds.length}
+                              initial={
+                                reduceMotion
+                                  ? { opacity: 0 }
+                                  : { opacity: 0, transform: 'scale(0.75) translateY(-3px)' }
+                              }
+                              animate={{
+                                opacity: 1,
+                                transform: 'scale(1) translateY(0px)',
+                                transition: {
+                                  duration: reduceMotion ? 0.08 : 0.16,
+                                  ease: EASE_OUT,
+                                },
+                              }}
+                              exit={
+                                reduceMotion
+                                  ? { opacity: 0, transition: { duration: 0.06 } }
+                                  : {
+                                      opacity: 0,
+                                      transform: 'scale(0.75) translateY(3px)',
+                                      transition: { duration: 0.11, ease: EASE_OUT },
+                                    }
+                              }
+                              className="inline-block"
+                            >
+                              {pinnedIds.length}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        )
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </LayoutGroup>
+
+            {/* Layout A Sticky Ribbon Brand Groups (Default/Top) or Flat Mode (Category/Sort/Search) */}
+            <div className="relative overflow-x-clip">
+              <AnimatePresence mode="popLayout" initial={false} custom={listDirection}>
+                <motion.div
+                  key={listViewKey}
+                  custom={listDirection}
+                  variants={listViewVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="space-y-3"
+                >
+                  {isBrandGroupedMode ? (
+                    <div className="space-y-4">
+                      {primaryBrandGroups.map((group, idx) =>
+                        renderBrandGroup(group, false, idx),
+                      )}
+                    </div>
+                  ) : (
+                    <div role="listbox" aria-label="Verified free models" className="space-y-1.5">
+                      {filteredModels.map((entry, idx) => {
+                        const rowWaveDelay = getWaveDelay(idx, reduceMotion);
+                        return (
+                          <motion.div
+                            key={entry.model.id}
+                            initial={
+                              shouldPlayWave
+                                ? { opacity: 0, transform: 'translateY(6px)' }
+                                : false
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: {
+                                duration: shouldPlayWave ? 0.2 : 0,
+                                delay: shouldPlayWave ? rowWaveDelay : 0,
+                                ease: EASE_OUT,
+                              },
+                            }}
+                          >
+                            {renderModelRow(entry, true, false)}
+                          </motion.div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Option 3: Architectural Specialist AI Labs Toggle & Zero-Jump Accordion Underneath */}
+                  {isDefaultUnfilteredView && specialistBrandGroups.length > 0 && (
+                    <div className="pt-1">
                       <button
                         type="button"
-                        aria-expanded={true}
-                        onClick={() => setShowAllModels(false)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground instrument-press"
+                        aria-expanded={showAllModels}
+                        onClick={() => setShowAllModels((prev) => !prev)}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-dashed px-3.5 py-2.5 text-left instrument-press',
+                          showAllModels
+                            ? 'border-border-strong bg-surface text-foreground'
+                            : 'border-border bg-surface/60 text-foreground hover:border-border-strong hover:bg-surface',
+                        )}
                       >
-                        Show fewer models ↑
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                          <span className="text-xs font-medium text-foreground">
+                            {showAllModels
+                              ? `Hide ${specialistBrandGroups.length} specialist AI labs`
+                              : `Show ${specialistBrandGroups.length} specialist AI labs`}
+                          </span>
+                          <span className="inline-flex items-center gap-1" aria-hidden="true">
+                            {specialistBrandGroups.map((specGroup) => (
+                              <span
+                                key={specGroup.brandKey}
+                                title={specGroup.meta.name}
+                                className={cn(
+                                  'inline-flex size-[22px] items-center justify-center rounded-md border border-border',
+                                  dark
+                                    ? 'bg-white/[0.04] text-foreground/85'
+                                    : 'bg-black/[0.035] text-foreground/85',
+                                )}
+                              >
+                                <BrandIcon brandKey={specGroup.brandKey} size={13} />
+                              </span>
+                            ))}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span className="hidden font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline">
+                            {extraModels.length} models
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                            style={{
+                              transform: showAllModels ? 'rotate(180deg)' : 'rotate(0deg)',
+                              transition: reduceMotion
+                                ? 'none'
+                                : 'transform 200ms var(--ease-out)',
+                            }}
+                          />
+                        </span>
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {showAllModels && (
+                          <motion.div
+                            key="specialist-labs-accordion"
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.12, ease: EASE_OUT } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.25, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.1, ease: EASE_OUT } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.19, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <motion.div
+                              initial={reduceMotion ? false : { transform: 'translateY(-8px)' }}
+                              animate={{
+                                transform: 'translateY(0px)',
+                                transition: { duration: reduceMotion ? 0 : 0.25, ease: EASE_OUT },
+                              }}
+                              exit={
+                                reduceMotion
+                                  ? undefined
+                                  : {
+                                      transform: 'translateY(-6px)',
+                                      transition: { duration: 0.19, ease: EASE_OUT },
+                                    }
+                              }
+                              className="space-y-4 pt-3"
+                            >
+                              {specialistBrandGroups.map((group) => renderBrandGroup(group, true))}
+                            </motion.div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  )}
+
+                  {visibleModels.length === 0 && (
+                    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-10 text-center">
+                      <p className="text-xs font-medium text-foreground">
+                        No verified models match your filters.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          lastTriggerRef.current = 'filter';
+                          setCategory('all');
+                          setAccessFilter('all');
+                          setSearchQuery('');
+                        }}
+                        className="cursor-pointer rounded-lg border border-border-strong bg-inset px-3 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                      >
+                        Reset filters
                       </button>
                     </div>
                   )}
-                </div>
-              )}
-
-              {visibleModels.length === 0 && (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-10 text-center">
-                  <p className="text-xs font-medium text-foreground">
-                    No verified models match your filters.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCategory('all');
-                      setAccessFilter('all');
-                      setSearchQuery('');
-                    }}
-                    className="cursor-pointer rounded-lg border border-border-strong bg-inset px-3 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                  >
-                    Reset filters
-                  </button>
-                </div>
-              )}
+                </motion.div>
+              </AnimatePresence>
             </div>
           </div>
 
@@ -856,41 +1160,69 @@ export function BeamSplitModels() {
           <div className="space-y-4">
             {/* Selected Model Header + Official Brand Tile + Animated SVG Radial Trust Ring */}
             <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-foreground backdrop-blur-xl">
-                  <BrandIcon brandKey={selectedBrandKey} size={20} />
-                </div>
-                <div className="min-w-0 space-y-1.5">
-                  <div className="truncate text-xs text-muted-foreground">
-                    {formatModelMaker(selectedEntry.model)} · {selectedEntry.model.bestFor}
-                  </div>
-                  <h2 className="truncate text-2xl font-semibold tracking-tight text-foreground">
-                    {selectedEntry.model.name}
-                  </h2>
+              <div className="relative min-w-0 flex-1 overflow-x-clip">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.div
+                    key={selectedEntry.model.id}
+                    initial={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, transform: 'translateY(5px)', filter: 'blur(2px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      filter: 'blur(0px)',
+                      transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                        : {
+                            opacity: 0,
+                            transform: 'translateY(-4px)',
+                            filter: 'blur(2px)',
+                            transition: { duration: 0.13, ease: EASE_OUT },
+                          }
+                    }
+                    className="flex min-w-0 items-start gap-3"
+                  >
+                    <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-foreground backdrop-blur-xl">
+                      <BrandIcon brandKey={selectedBrandKey} size={20} />
+                    </div>
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="truncate text-xs text-muted-foreground">
+                        {formatModelMaker(selectedEntry.model)} · {selectedEntry.model.bestFor}
+                      </div>
+                      <h2 className="truncate text-2xl font-semibold tracking-tight text-foreground">
+                        {selectedEntry.model.name}
+                      </h2>
 
-                  {/* Exact Free Provider Badge(s) */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span
-                      className={cn(
-                        'inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium leading-none',
-                        selectedHasOAuth
-                          ? 'border-verified-border bg-verified-bg text-verified'
-                          : 'border-border-strong bg-inset text-secondary-foreground',
-                      )}
-                    >
-                      {selectedAccessBadge}
-                    </span>
-                    {selectedEntry.model.routes.length > 1 &&
-                      selectedEntry.model.routes.map((route) => (
+                      {/* Exact Free Provider Badge(s) */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span
-                          key={`${selectedEntry.model.id}-${route.provider}`}
-                          className="inline-flex items-center rounded-md border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                          className={cn(
+                            'inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium leading-none',
+                            selectedHasOAuth
+                              ? 'border-verified-border bg-verified-bg text-verified'
+                              : 'border-border-strong bg-inset text-secondary-foreground',
+                          )}
                         >
-                          {formatProviderShort(route.provider)}
+                          {selectedAccessBadge}
                         </span>
-                      ))}
-                  </div>
-                </div>
+                        {selectedEntry.model.routes.length > 1 &&
+                          selectedEntry.model.routes.map((route) => (
+                            <span
+                              key={`${selectedEntry.model.id}-${route.provider}`}
+                              className="inline-flex items-center rounded-md border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                            >
+                              {formatProviderShort(route.provider)}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
               </div>
 
               <TrustRing
@@ -910,24 +1242,108 @@ export function BeamSplitModels() {
               onLiveVerified={handleLiveVerified}
             />
 
-            {/* Clean 3-Stat Grid */}
+            {/* Clean 3-Stat Grid with Choreographed Value Crossfade */}
             <div className="grid grid-cols-3 gap-2 text-xs">
-              <div className="rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
+              <div className="overflow-hidden rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
                 <div className="text-[10px] text-muted-foreground">Context</div>
-                <div className="mt-0.5 font-mono font-semibold text-foreground tabular-nums">
-                  {formatContextLength(selectedEntry.model.contextLength)}
+                <div className="relative mt-0.5">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.div
+                      key={`${selectedEntry.model.id}-ctx`}
+                      initial={
+                        reduceMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, transform: 'translateY(5px)', filter: 'blur(2px)' }
+                      }
+                      animate={{
+                        opacity: 1,
+                        transform: 'translateY(0px)',
+                        filter: 'blur(0px)',
+                        transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                      }}
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.08 } }
+                          : {
+                              opacity: 0,
+                              transform: 'translateY(-4px)',
+                              filter: 'blur(2px)',
+                              transition: { duration: 0.12, ease: EASE_OUT },
+                            }
+                      }
+                      className="font-mono font-semibold text-foreground tabular-nums"
+                    >
+                      {formatContextLength(selectedEntry.model.contextLength)}
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </div>
-              <div className="rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
+              <div className="overflow-hidden rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
                 <div className="text-[10px] text-muted-foreground">Speed</div>
-                <div className="mt-0.5 font-mono font-semibold text-foreground tabular-nums">
-                  {selectedEntry.model.typicalTokPerSec} t/s
+                <div className="relative mt-0.5">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.div
+                      key={`${selectedEntry.model.id}-speed`}
+                      initial={
+                        reduceMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, transform: 'translateY(5px)', filter: 'blur(2px)' }
+                      }
+                      animate={{
+                        opacity: 1,
+                        transform: 'translateY(0px)',
+                        filter: 'blur(0px)',
+                        transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                      }}
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.08 } }
+                          : {
+                              opacity: 0,
+                              transform: 'translateY(-4px)',
+                              filter: 'blur(2px)',
+                              transition: { duration: 0.12, ease: EASE_OUT },
+                            }
+                      }
+                      className="font-mono font-semibold text-foreground tabular-nums"
+                    >
+                      {selectedEntry.model.typicalTokPerSec} t/s
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </div>
-              <div className="rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
+              <div className="overflow-hidden rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
                 <div className="text-[10px] text-muted-foreground">Modes</div>
-                <div className="mt-0.5 truncate font-semibold text-foreground">
-                  {formatModalitiesCompact(selectedEntry.model)}
+                <div className="relative mt-0.5">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.div
+                      key={`${selectedEntry.model.id}-modes`}
+                      initial={
+                        reduceMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, transform: 'translateY(5px)', filter: 'blur(2px)' }
+                      }
+                      animate={{
+                        opacity: 1,
+                        transform: 'translateY(0px)',
+                        filter: 'blur(0px)',
+                        transition: { duration: reduceMotion ? 0.1 : 0.19, ease: EASE_OUT },
+                      }}
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.08 } }
+                          : {
+                              opacity: 0,
+                              transform: 'translateY(-4px)',
+                              filter: 'blur(2px)',
+                              transition: { duration: 0.12, ease: EASE_OUT },
+                            }
+                      }
+                      className="truncate font-semibold text-foreground"
+                    >
+                      {formatModalitiesCompact(selectedEntry.model)}
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </div>
             </div>
@@ -961,17 +1377,8 @@ export function BeamSplitModels() {
                   : 'border-border-strong bg-surface text-foreground hover:bg-surface-hover',
               )}
             >
-              {isSelectedPinned ? (
-                <>
-                  <Check className="size-3.5" />
-                  Pinned
-                </>
-              ) : (
-                <>
-                  <Plus className="size-3.5" />
-                  Compare
-                </>
-              )}
+              <PinMorphIcon isPinned={isSelectedPinned} reduceMotion={reduceMotion} />
+              <span>{isSelectedPinned ? 'Pinned' : 'Compare'}</span>
             </button>
           </div>
         </section>
@@ -987,6 +1394,74 @@ export function BeamSplitModels() {
         onAddPin={addPin}
       />
     </>
+  );
+}
+
+function PinMorphIcon({
+  isPinned,
+  reduceMotion,
+}: {
+  readonly isPinned: boolean;
+  readonly reduceMotion: boolean | null;
+}) {
+  return (
+    <span className="relative inline-flex size-3.5 items-center justify-center">
+      <AnimatePresence mode="popLayout" initial={false}>
+        {isPinned ? (
+          <motion.span
+            key="pinned"
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'rotate(-45deg) scale(0.75)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'rotate(0deg) scale(1)',
+              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+            }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.06 } }
+                : {
+                    opacity: 0,
+                    transform: 'rotate(45deg) scale(0.75)',
+                    transition: { duration: 0.12, ease: EASE_OUT },
+                  }
+            }
+            className="inline-flex items-center justify-center"
+          >
+            <Check className="size-3.5" />
+          </motion.span>
+        ) : (
+          <motion.span
+            key="unpinned"
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'rotate(-45deg) scale(0.75)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'rotate(0deg) scale(1)',
+              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+            }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.06 } }
+                : {
+                    opacity: 0,
+                    transform: 'rotate(45deg) scale(0.75)',
+                    transition: { duration: 0.12, ease: EASE_OUT },
+                  }
+            }
+            className="inline-flex items-center justify-center"
+          >
+            <Plus className="size-3.5" />
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
   );
 }
 

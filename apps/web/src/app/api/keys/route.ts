@@ -16,7 +16,11 @@ import {
   resolveCredentialActor,
   type MaskedApiKeyRecord,
 } from '@/lib/credentials-store';
-import { getCloudflareEnv } from '@/lib/runtime-env';
+import {
+  getCloudflareEnv,
+  getGatewayServiceBinding,
+  type GatewayServiceBinding,
+} from '@/lib/runtime-env';
 import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 import { findReceiptById } from '@/lib/wireseal-data';
@@ -77,11 +81,14 @@ const DeleteKeySchema = z.object({
   id: z.string().min(1),
 });
 
+const MAX_ACTIVE_KEYS_PER_USER = 25;
+
 async function executeGatewayPingCall(options: {
   readonly apiBase: string;
   readonly bearerKey: string;
   readonly model: string;
   readonly zdrOnly: boolean;
+  readonly gatewayService?: GatewayServiceBinding | null;
 }) {
   const startedAt = Date.now();
   const reqHeaders: Record<string, string> = {
@@ -94,7 +101,8 @@ async function executeGatewayPingCall(options: {
     reqHeaders[WIRESEAL_HEADERS.ZDR_ONLY] = 'true';
   }
 
-  const res = await fetch(`${options.apiBase}/v1/chat/completions`, {
+  const targetUrl = `${options.apiBase}/v1/chat/completions`;
+  const init: RequestInit = {
     method: 'POST',
     headers: reqHeaders,
     body: JSON.stringify({
@@ -104,7 +112,10 @@ async function executeGatewayPingCall(options: {
       stream: false,
     }),
     signal: AbortSignal.timeout(20_000),
-  });
+  };
+  const res = options.gatewayService
+    ? await options.gatewayService.fetch(targetUrl, init)
+    : await fetch(targetUrl, init);
   const latencyMs = Math.max(1, Date.now() - startedAt);
   const rawJson = (await res.json().catch(() => ({}))) as {
     readonly error?: { readonly message?: string; readonly code?: string } | string;
@@ -217,7 +228,10 @@ export async function POST(request: Request) {
 
     const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
     const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-    const cfEnv = await getCloudflareEnv();
+    const [cfEnv, gatewayService] = await Promise.all([
+      getCloudflareEnv(),
+      getGatewayServiceBinding(),
+    ]);
 
     let zdrOnly = Boolean(parsed.data.zdrOnly);
     let bearerKey = parsed.data.apiKey?.trim() || null;
@@ -324,6 +338,7 @@ export async function POST(request: Request) {
         bearerKey,
         model: 'wireseal/auto',
         zdrOnly,
+        gatewayService,
       });
 
       // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only or Google-only),
@@ -351,6 +366,7 @@ export async function POST(request: Request) {
               bearerKey,
               model: compatibleModel.id,
               zdrOnly,
+              gatewayService,
             });
           }
         }
@@ -438,6 +454,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
     }
     const db = createNeonHttpDb(databaseUrl);
+    const activeRows = await db
+      .select({ id: apikey.id })
+      .from(apikey)
+      .where(and(eq(apikey.userId, actor.userId), isNull(apikey.revokedAt)))
+      .limit(MAX_ACTIVE_KEYS_PER_USER + 1);
+    if (activeRows.length >= MAX_ACTIVE_KEYS_PER_USER) {
+      return NextResponse.json(
+        {
+          error: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active API keys per account reached. Revoke an unused key before minting another.`,
+        },
+        { status: 400 },
+      );
+    }
     await db.insert(apikey).values({
       id: keyId,
       name: parsed.data.name.trim(),
@@ -456,6 +485,14 @@ export async function POST(request: Request) {
     });
   } else {
     const existing = getDemoKeysStore().get(actor.userId) ?? [];
+    if (existing.length >= MAX_ACTIVE_KEYS_PER_USER) {
+      return NextResponse.json(
+        {
+          error: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active API keys per account reached. Revoke an unused key before minting another.`,
+        },
+        { status: 400 },
+      );
+    }
     const record: MaskedApiKeyRecord = {
       id: keyId,
       name: parsed.data.name.trim(),

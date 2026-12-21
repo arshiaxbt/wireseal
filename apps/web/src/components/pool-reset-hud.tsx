@@ -25,6 +25,7 @@ export interface PoolHudCredentialItem {
 export interface PoolResetHudProps {
   readonly credentials: readonly PoolHudCredentialItem[];
   readonly telemetry: AccountTelemetryPayload | null;
+  readonly telemetryAvailable: boolean;
   readonly authHeaders: () => HeadersInit;
 }
 
@@ -73,7 +74,12 @@ function secondsUntilPacificMidnight(nowMs: number): number {
   }
 }
 
-export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetHudProps) {
+export function PoolResetHud({
+  credentials,
+  telemetry,
+  telemetryAvailable,
+  authHeaders,
+}: PoolResetHudProps) {
   const { t } = useI18n();
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [testingAll, setTestingAll] = React.useState(false);
@@ -246,7 +252,7 @@ export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetH
         <div className="rounded-xl border border-border bg-inset px-3.5 py-2.5">
           <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
             <span>{t.keys.utcReset}</span>
-            <span className="font-mono text-[9.5px]">OpenRouter · Groq · SN</span>
+            <span dir="ltr" className="font-mono text-[9.5px]">OpenRouter · Groq · SN</span>
           </div>
           <div
             dir="ltr"
@@ -260,7 +266,7 @@ export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetH
         <div className="rounded-xl border border-border bg-inset px-3.5 py-2.5">
           <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
             <span>{t.keys.pacificReset}</span>
-            <span className="font-mono text-[9.5px]">Google AI Studio</span>
+            <span dir="ltr" className="font-mono text-[9.5px]">Google AI Studio</span>
           </div>
           <div
             dir="ltr"
@@ -276,6 +282,7 @@ export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetH
             <span>{t.keys.pollinationsExpiry}</span>
             {pollinationsExpiry && (
               <span
+                dir="ltr"
                 className={cn(
                   'font-mono text-[10px] font-semibold tabular-nums',
                   pollinationsExpiry.tone === 'verified'
@@ -286,10 +293,10 @@ export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetH
                 )}
               >
                 {pollinationsExpiry.expired
-                  ? 'Expired'
+                  ? t.keys.expired
                   : pollinationsExpiry.daysLeft >= 1
                     ? `${pollinationsExpiry.daysLeft}d ${pollinationsExpiry.hoursLeft}h`
-                    : `${pollinationsExpiry.hoursLeft}h left`}
+                    : `${pollinationsExpiry.hoursLeft}h`}
               </span>
             )}
           </div>
@@ -309,20 +316,20 @@ export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetH
                 />
               </div>
               <div className="flex items-center justify-between font-mono text-[9.5px] text-muted-foreground">
-                <span>slot:{pollinationsExpiry.keyLabel}</span>
+                <span dir="ltr">slot:{pollinationsExpiry.keyLabel}</span>
                 {pollinationsExpiry.tone !== 'verified' && (
                   <a
                     href="/api/oauth/pollinations/start"
                     className="font-sans text-[10px] font-medium text-foreground underline underline-offset-4"
                   >
-                    Renew 1-Click
+                    {t.keys.renewOneClick}
                   </a>
                 )}
               </div>
             </div>
           ) : (
             <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">
-              Not connected · 30d PKCE
+              {t.keys.notConnectedPkce}
             </div>
           )}
         </div>
@@ -334,7 +341,11 @@ export function PoolResetHud({ credentials, telemetry, authHeaders }: PoolResetH
           <Timer className="size-3 shrink-0" />
           {t.keys.activeCooldowns}:
         </span>
-        {activeCooldowns.length === 0 ? (
+        {!telemetryAvailable ? (
+          <span className="font-mono text-[10.5px] text-muted-foreground">
+            {t.keys.telemetryUnavailable}
+          </span>
+        ) : activeCooldowns.length === 0 ? (
           <span className="font-mono text-[10.5px] text-verified">{t.keys.noCooldowns}</span>
         ) : (
           activeCooldowns.map((cd) => (

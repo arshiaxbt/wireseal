@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Columns2,
@@ -31,6 +32,7 @@ const SESSION_KEY_STORAGE = 'wireseal_arena_api_key';
 
 interface PaneTelemetry {
   readonly ttftMs: number | null;
+  readonly queuedMs: number | null;
   readonly tokPerSec: number | null;
   readonly tokens: number;
   readonly routeTier: string | null;
@@ -40,6 +42,36 @@ interface PaneTelemetry {
   readonly receipt: WiresealReceipt | null;
   readonly receiptVerified: boolean;
   readonly receiptVerifyMs: number | null;
+}
+
+interface StreamReceiptTrailer {
+  readonly id?: string;
+  readonly receiptId?: string;
+  readonly kid?: string;
+  readonly sig?: string;
+  readonly sha256?: string;
+  readonly toolCallSafety?: string;
+}
+
+const UPSTREAM_PROVIDER_KEY_PREFIXES = ['sk-or-', 'gsk_', 'nvapi-', 'AIza', 'sk_'] as const;
+
+function looksLikeUpstreamProviderKey(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('wsl_live_')) return false;
+  return UPSTREAM_PROVIDER_KEY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+function isFullWiresealReceipt(candidate: unknown): candidate is WiresealReceipt {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Record<string, unknown>;
+  return (
+    typeof obj.receiptId === 'string' &&
+    obj.receiptId.length > 0 &&
+    typeof obj.modelServed === 'string' &&
+    obj.modelServed.length > 0 &&
+    typeof obj.signature === 'string' &&
+    obj.signature.length > 0
+  );
 }
 
 interface ArenaPaneState {
@@ -54,6 +86,7 @@ interface ArenaPaneState {
 function emptyTelemetry(): PaneTelemetry {
   return {
     ttftMs: null,
+    queuedMs: null,
     tokPerSec: null,
     tokens: 0,
     routeTier: null,
@@ -209,6 +242,7 @@ export function ModelArena() {
   };
 
   const isRunning = panes.slice(0, paneCount).some((p) => p.status === 'streaming');
+  const isUpstreamKeyPasted = looksLikeUpstreamProviderKey(apiKey);
 
   const applyModifiers = React.useCallback(
     (baseModel: string): string => {
@@ -241,9 +275,11 @@ export function ModelArena() {
     const startedAt = performance.now();
     let firstTokenAt: number | null = null;
     let accumulated = '';
+    let reasoningChars = 0;
     let approxTokens = 0;
     let completionTokensFromUsage: number | null = null;
-    let parsedReceipt: WiresealReceipt | null = null;
+    let trailerReceiptId: string | null = null;
+    let streamErrorMessage: string | null = null;
 
     try {
       const reqHeaders: Record<string, string> = {
@@ -272,6 +308,11 @@ export function ModelArena() {
       const headerRouteTier = res.headers.get(WIRESEAL_HEADERS.ROUTE_TIER);
       const headerModelServed = res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED);
       const headerReceiptId = res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID);
+      const rawQueuedHeader = res.headers.get(WIRESEAL_HEADERS.QUEUED_MS);
+      const parsedQueuedMs =
+        rawQueuedHeader !== null && rawQueuedHeader.trim() !== '' && Number.isFinite(Number(rawQueuedHeader))
+          ? Math.max(0, Math.round(Number(rawQueuedHeader)))
+          : null;
 
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as {
@@ -290,6 +331,7 @@ export function ModelArena() {
                   error: msg,
                   telemetry: {
                     ...p.telemetry,
+                    queuedMs: parsedQueuedMs,
                     provider: headerProvider,
                     routeTier: headerRouteTier,
                     modelServed: headerModelServed,
@@ -309,6 +351,7 @@ export function ModelArena() {
                 ...p,
                 telemetry: {
                   ...p.telemetry,
+                  queuedMs: parsedQueuedMs,
                   provider: headerProvider,
                   routeTier: headerRouteTier,
                   modelServed: headerModelServed,
@@ -327,9 +370,14 @@ export function ModelArena() {
       const decoder = new TextDecoder();
       let buffer = '';
 
+      const computeTtftMs = (): number | null => {
+        if (firstTokenAt === null) return null;
+        return Math.max(0, Math.round(firstTokenAt - startedAt) - (parsedQueuedMs ?? 0));
+      };
+
       const flushUpdate = () => {
         const now = performance.now();
-        const ttftMs = firstTokenAt !== null ? Math.round(firstTokenAt - startedAt) : null;
+        const ttftMs = computeTtftMs();
         const streamSec =
           firstTokenAt !== null ? Math.max(0.05, (now - firstTokenAt) / 1000) : 0;
         const tokenCount = completionTokensFromUsage ?? approxTokens;
@@ -345,6 +393,7 @@ export function ModelArena() {
                   telemetry: {
                     ...p.telemetry,
                     ttftMs,
+                    queuedMs: parsedQueuedMs,
                     tokPerSec,
                     tokens: tokenCount,
                   },
@@ -354,59 +403,95 @@ export function ModelArena() {
         );
       };
 
+      const processSseLine = (rawLine: string) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) return;
+
+        // Parse SSE `: wireseal-receipt <json>` summary trailer (NEVER cast summary directly to WiresealReceipt!)
+        if (trimmed.startsWith(': wireseal-receipt')) {
+          const rawPayload = trimmed.slice(': wireseal-receipt'.length).trim();
+          if (rawPayload.startsWith('{')) {
+            try {
+              const parsedTrailer = JSON.parse(rawPayload) as StreamReceiptTrailer;
+              const extractedId =
+                (typeof parsedTrailer.id === 'string' && parsedTrailer.id.trim()) ||
+                (typeof parsedTrailer.receiptId === 'string' && parsedTrailer.receiptId.trim()) ||
+                null;
+              if (extractedId) {
+                trailerReceiptId = extractedId;
+              }
+            } catch {
+              // Ignore malformed receipt trailer
+            }
+          }
+          return;
+        }
+
+        if (!trimmed.startsWith('data:')) return;
+        const dataStr = trimmed.slice(5).trim();
+        if (dataStr === '[DONE]') return;
+
+        try {
+          const chunk = JSON.parse(dataStr) as {
+            choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+            usage?: { completion_tokens?: number };
+            error?: { message?: string } | string;
+          };
+
+          // Detect mid-stream SSE error frames explicitly
+          if (chunk.error) {
+            const errMsg =
+              typeof chunk.error === 'string'
+                ? chunk.error
+                : chunk.error.message || 'Upstream provider returned a mid-stream error.';
+            streamErrorMessage = errMsg;
+            return;
+          }
+
+          const deltaContent = chunk.choices?.[0]?.delta?.content ?? '';
+          const deltaReasoning = chunk.choices?.[0]?.delta?.reasoning_content ?? '';
+          if ((deltaContent || deltaReasoning) && firstTokenAt === null) {
+            firstTokenAt = performance.now();
+          }
+          if (deltaContent) {
+            accumulated += deltaContent;
+            approxTokens = Math.max(1, Math.round((accumulated.length + reasoningChars) / 4));
+          } else if (deltaReasoning) {
+            reasoningChars += deltaReasoning.length;
+            approxTokens = Math.max(1, Math.round((accumulated.length + reasoningChars) / 4));
+          }
+
+          if (
+            typeof chunk.usage?.completion_tokens === 'number' &&
+            chunk.usage.completion_tokens > 0
+          ) {
+            completionTokensFromUsage = chunk.usage.completion_tokens;
+          }
+        } catch {
+          // Skip non-JSON SSE keepalive chunks
+        }
+      };
+
       let lastFlush = 0;
 
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            for (const trailingLine of buffer.split(/\r?\n/)) {
+              processSseLine(trailingLine);
+            }
+          }
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
 
         const lines = buffer.split(/\r?\n/);
         buffer = lines.pop() ?? '';
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-
-          // Parse SSE `: wireseal-receipt <json>` cryptographic trailer
-          if (trimmed.startsWith(': wireseal-receipt')) {
-            const rawPayload = trimmed.slice(': wireseal-receipt'.length).trim();
-            if (rawPayload.startsWith('{')) {
-              try {
-                parsedReceipt = JSON.parse(rawPayload) as WiresealReceipt;
-              } catch {
-                // Ignore malformed receipt trailer
-              }
-            }
-            continue;
-          }
-
-          if (!trimmed.startsWith('data:')) continue;
-          const dataStr = trimmed.slice(5).trim();
-          if (dataStr === '[DONE]') continue;
-
-          try {
-            const chunk = JSON.parse(dataStr) as {
-              choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
-              usage?: { completion_tokens?: number };
-            };
-            const deltaText = chunk.choices?.[0]?.delta?.content ?? '';
-            if (deltaText) {
-              if (firstTokenAt === null) {
-                firstTokenAt = performance.now();
-              }
-              accumulated += deltaText;
-              approxTokens = Math.max(1, Math.round(accumulated.length / 4));
-            }
-            if (
-              typeof chunk.usage?.completion_tokens === 'number' &&
-              chunk.usage.completion_tokens > 0
-            ) {
-              completionTokensFromUsage = chunk.usage.completion_tokens;
-            }
-          } catch {
-            // Skip non-JSON SSE keepalive chunks
-          }
+          processSseLine(line);
         }
 
         const now = performance.now();
@@ -416,27 +501,65 @@ export function ModelArena() {
         }
       }
 
-      // Final flush + optional browser WebCrypto Ed25519 verification of streamed receipt trailer
+      // If mid-stream SSE error occurred, surface the exact error message instead of "(empty completion)"
+      if (streamErrorMessage) {
+        setPanes((prev) =>
+          prev.map((p) =>
+            p.slotIndex === slotIndex
+              ? {
+                  ...p,
+                  status: 'error',
+                  error: streamErrorMessage,
+                  output: accumulated,
+                  telemetry: {
+                    ...p.telemetry,
+                    ttftMs: computeTtftMs(),
+                    queuedMs: parsedQueuedMs,
+                    provider: headerProvider,
+                    modelServed: headerModelServed,
+                    routeTier: headerRouteTier,
+                    receiptId: trailerReceiptId ?? headerReceiptId,
+                  },
+                }
+              : p,
+          ),
+        );
+        return;
+      }
+
+      // Final flush + fetch full signed WiresealReceipt from Gateway (fallback to /api/receipts) for WebCrypto Ed25519 verification
       flushUpdate();
 
-      let receiptToVerify = parsedReceipt;
-      if (!receiptToVerify && headerReceiptId) {
+      const effectiveReceiptId = trailerReceiptId ?? headerReceiptId;
+      let fullReceipt: WiresealReceipt | null = null;
+      if (effectiveReceiptId) {
         try {
-          const rRes = await fetch(
-            `${apiBase}/v1/receipts/${encodeURIComponent(headerReceiptId)}`,
-          ).catch(() => null);
-          if (rRes?.ok) {
-            receiptToVerify = (await rRes.json()) as WiresealReceipt;
+          const encodedId = encodeURIComponent(effectiveReceiptId);
+          const gwRes = await fetch(`${apiBase}/v1/receipts/${encodedId}`).catch(() => null);
+          if (gwRes?.ok) {
+            const candidate = (await gwRes.json().catch(() => null)) as unknown;
+            if (isFullWiresealReceipt(candidate)) {
+              fullReceipt = candidate;
+            }
+          }
+          if (!fullReceipt) {
+            const localRes = await fetch(`/api/receipts/${encodedId}`).catch(() => null);
+            if (localRes?.ok) {
+              const candidate = (await localRes.json().catch(() => null)) as unknown;
+              if (isFullWiresealReceipt(candidate)) {
+                fullReceipt = candidate;
+              }
+            }
           }
         } catch {
-          // Optional fallback lookup
+          // Optional receipt lookup failure
         }
       }
 
       let verifiedOk = false;
       let verifyMs: number | null = null;
-      if (receiptToVerify) {
-        const check = await verifyReceiptInBrowser(receiptToVerify, directory.jwks);
+      if (fullReceipt) {
+        const check = await verifyReceiptInBrowser(fullReceipt, directory.jwks);
         if (check.ok) {
           verifiedOk = true;
           verifyMs = check.durationMs;
@@ -444,9 +567,9 @@ export function ModelArena() {
       }
 
       const endNow = performance.now();
-      const finalTtft = firstTokenAt !== null ? Math.round(firstTokenAt - startedAt) : null;
+      const finalTtft = computeTtftMs();
       const finalTokens =
-        receiptToVerify?.completionTokens ?? completionTokensFromUsage ?? approxTokens;
+        fullReceipt?.completionTokens ?? completionTokensFromUsage ?? approxTokens;
       const finalStreamSec =
         firstTokenAt !== null ? Math.max(0.05, (endNow - firstTokenAt) / 1000) : 0;
       const finalTps =
@@ -462,13 +585,14 @@ export function ModelArena() {
                 telemetry: {
                   ...p.telemetry,
                   ttftMs: finalTtft,
+                  queuedMs: parsedQueuedMs,
                   tokPerSec: finalTps,
                   tokens: finalTokens,
-                  provider: receiptToVerify?.upstreamProvider ?? headerProvider,
-                  modelServed: receiptToVerify?.modelServed ?? headerModelServed,
-                  routeTier: receiptToVerify?.routeTier ?? headerRouteTier,
-                  receiptId: receiptToVerify?.receiptId ?? headerReceiptId,
-                  receipt: receiptToVerify,
+                  provider: fullReceipt?.upstreamProvider ?? headerProvider,
+                  modelServed: fullReceipt?.modelServed ?? headerModelServed,
+                  routeTier: fullReceipt?.routeTier ?? headerRouteTier,
+                  receiptId: fullReceipt?.receiptId ?? effectiveReceiptId,
+                  receipt: fullReceipt,
                   receiptVerified: verifiedOk,
                   receiptVerifyMs: verifyMs,
                 },
@@ -664,11 +788,30 @@ export function ModelArena() {
           </label>
         </div>
 
+        {isUpstreamKeyPasted && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>{t.arena.providerKeyWarning}</span>
+            </span>
+            <Link
+              href="/keys"
+              className="shrink-0 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+            >
+              /keys
+            </Link>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-muted-foreground">Modifiers:</span>
+            <span className="text-muted-foreground">{t.arena.modifiersLabel}</span>
             <button
               type="button"
+              dir="ltr"
               aria-pressed={modZdr}
               onClick={() => setModZdr((v) => !v)}
               className={cn(
@@ -679,10 +822,11 @@ export function ModelArena() {
               )}
             >
               <Shield className="size-2.5" />
-              :zdr
+              <span>:zdr</span>
             </button>
             <button
               type="button"
+              dir="ltr"
               aria-pressed={modFast}
               onClick={() => setModFast((v) => !v)}
               className={cn(
@@ -696,6 +840,7 @@ export function ModelArena() {
             </button>
             <button
               type="button"
+              dir="ltr"
               aria-pressed={modFallback}
               onClick={() => setModFallback((v) => !v)}
               className={cn(
@@ -743,11 +888,12 @@ export function ModelArena() {
                         {blindLabel}
                       </Badge>
                       <span className="text-[10.5px] text-muted-foreground">
-                        Identity hidden (Blind A/B)
+                        {t.arena.identityHidden}
                       </span>
                     </div>
                   ) : (
                     <select
+                      dir="ltr"
                       aria-label={`Model for pane ${visualIdx + 1}`}
                       value={pane.modelId}
                       disabled={isRunning}
@@ -761,7 +907,7 @@ export function ModelArena() {
                       }}
                       className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-2.5 text-xs font-medium text-foreground focus:border-border-strong focus:outline-none disabled:opacity-60"
                     >
-                      <optgroup label="Semantic Routers">
+                      <optgroup label={t.arena.semanticRouters}>
                         {directory.aliases.map((alias) => (
                           <option key={alias.id} value={alias.id}>
                             {alias.id} (→ {alias.targetModelId})
@@ -769,7 +915,7 @@ export function ModelArena() {
                         ))}
                       </optgroup>
                       {userCombos.length > 0 && (
-                        <optgroup label="Your Custom Combos">
+                        <optgroup label={t.arena.yourCustomCombos}>
                           {userCombos.map((c) => (
                             <option key={c.id} value={`${COMBO_MODEL_PREFIX}${c.slug}`}>
                               {COMBO_MODEL_PREFIX}
@@ -778,7 +924,7 @@ export function ModelArena() {
                           ))}
                         </optgroup>
                       )}
-                      <optgroup label={`Curated Free Models (${directory.models.length})`}>
+                      <optgroup label={`${t.arena.curatedFreeModels} (${directory.models.length})`}>
                         {directory.models.map((entry) => (
                           <option key={entry.model.id} value={entry.model.id}>
                             {entry.model.name} ({entry.model.id})
@@ -802,6 +948,12 @@ export function ModelArena() {
                         {pane.telemetry.ttftMs !== null ? `${pane.telemetry.ttftMs}ms` : '—'}
                       </strong>
                     </span>
+                    {pane.telemetry.queuedMs !== null && pane.telemetry.queuedMs > 0 && (
+                      <span>
+                        {t.arena.queuedLabel}:{' '}
+                        <strong className="text-degraded">{pane.telemetry.queuedMs}ms</strong>
+                      </span>
+                    )}
                     <span>
                       Speed:{' '}
                       <strong className="text-foreground">
@@ -818,24 +970,24 @@ export function ModelArena() {
 
                   <div className="flex flex-wrap items-center gap-1">
                     {!hideIdentities && pane.telemetry.routeTier && (
-                      <Badge variant="outline" className="font-mono text-[9.5px]">
+                      <Badge dir="ltr" variant="outline" className="font-mono text-[9.5px]">
                         {pane.telemetry.routeTier}
                       </Badge>
                     )}
                     {!hideIdentities && pane.telemetry.provider && (
-                      <Badge variant="neutral" className="font-mono text-[9.5px]">
+                      <Badge dir="ltr" variant="neutral" className="font-mono text-[9.5px]">
                         {formatProviderShort(pane.telemetry.provider)}
                       </Badge>
                     )}
-                    {!hideIdentities && pane.telemetry.receipt && (
+                    {!hideIdentities && pane.telemetry.receipt?.modelServed && (
                       <button
                         type="button"
-                        onClick={() =>
-                          openProofForModel(
-                            pane.telemetry.receipt!.modelServed,
-                            pane.telemetry.receipt!,
-                          )
-                        }
+                        onClick={() => {
+                          const receipt = pane.telemetry.receipt;
+                          if (receipt && receipt.modelServed) {
+                            openProofForModel(receipt.modelServed, receipt);
+                          }
+                        }}
                         className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-verified hover:opacity-90"
                       >
                         <ShieldCheck className="size-3" />
@@ -846,7 +998,7 @@ export function ModelArena() {
                                   ? ` (${pane.telemetry.receiptVerifyMs}ms)`
                                   : ''
                               }`
-                            : 'Inspect Receipt'}
+                            : t.arena.inspectReceipt}
                         </span>
                       </button>
                     )}

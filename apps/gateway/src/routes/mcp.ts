@@ -62,8 +62,51 @@ export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_SERVER_NAME = 'wireseal-gateway';
 export const MCP_SERVER_VERSION = '3.2.0';
 
+const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
+const MAX_MCP_BATCH_SIZE = 50;
 const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const TOKEN_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
+
+function prefersEventStream(acceptHeader: string | undefined): boolean {
+  if (!acceptHeader) return false;
+  const lower = acceptHeader.toLowerCase();
+  if (!lower.includes('text/event-stream')) return false;
+
+  let sseQuality = -1;
+  let sseIndex = -1;
+  let jsonQuality = -1;
+  let jsonIndex = -1;
+
+  const parts = lower.split(',');
+  for (let i = 0; i < parts.length; i++) {
+    const rawPart = parts[i]!.trim();
+    if (!rawPart) continue;
+    const [mediaTypeRaw, ...params] = rawPart.split(';').map((s) => s.trim());
+    const mediaType = mediaTypeRaw ?? '';
+    let q = 1;
+    for (const p of params) {
+      if (p.startsWith('q=')) {
+        const parsedQ = Number.parseFloat(p.slice(2));
+        if (Number.isFinite(parsedQ)) {
+          q = parsedQ;
+        }
+      }
+    }
+    if (mediaType === 'text/event-stream' && q > sseQuality) {
+      sseQuality = q;
+      sseIndex = i;
+    } else if (mediaType === 'application/json' && q > jsonQuality) {
+      jsonQuality = q;
+      jsonIndex = i;
+    }
+  }
+
+  if (sseQuality <= 0) return false;
+  if (jsonQuality < 0) return true;
+  if (jsonQuality > sseQuality) return false;
+  if (jsonQuality === sseQuality && jsonIndex < sseIndex) return false;
+  return true;
+}
 
 const JsonRpcRequestSchema = z.object({
   jsonrpc: z.literal('2.0'),
@@ -296,7 +339,7 @@ async function handleListLiveModelsTool(
       id,
       -32602,
       `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
-      400,
+      200,
     );
   }
   const args = parsed.data;
@@ -448,7 +491,7 @@ async function handleVerifyReceiptTool(
 ): Promise<Response> {
   const parsed = VerifyReceiptArgsSchema.safeParse(rawArgs);
   if (!parsed.success) {
-    return jsonRpcError(id, -32602, 'Invalid arguments: receipt_id is required.', 400);
+    return jsonRpcError(id, -32602, 'Invalid arguments: receipt_id is required.', 200);
   }
   const receiptId = parsed.data.receipt_id.trim();
   if (!RECEIPT_ID_REGEX.test(receiptId)) {
@@ -541,7 +584,8 @@ async function handleVerifyReceiptTool(
 
   if (typeof receipt.merkleIndex === 'number') {
     merkleChecked = true;
-    const checkpoint = await store.getCheckpoint();
+    const checkpointOrigin = c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
+    const checkpoint = await store.getCheckpoint(checkpointOrigin);
     if (!checkpoint) {
       checkpointValid = false;
       inclusionValid = false;
@@ -751,7 +795,7 @@ async function handleDelegateSubtaskTool(
       id,
       -32602,
       `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
-      400,
+      200,
     );
   }
 
@@ -948,6 +992,14 @@ async function handleDelegateSubtaskTool(
   }
 
   const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
+  // Await receipt persistence BEFORE returning receipt_id so an agent immediately chaining
+  // wireseal_verify_receipt(receipt_id) never races with background waitUntil!
+  await persistReceiptIfRequested({
+    shouldPersist: true,
+    receiptStore,
+    receipt: signedReceipt,
+  });
+
   safeWaitUntil(
     c,
     Promise.all([
@@ -961,11 +1013,6 @@ async function handleDelegateSubtaskTool(
         completionTokens: completionTokens ?? 0,
         failoversDodged: routed.failoverCount,
         nowMs: runtime.now(),
-      }),
-      persistReceiptIfRequested({
-        shouldPersist: true,
-        receiptStore,
-        receipt: signedReceipt,
       }),
       incrementApiKeyUsageAsync({
         env: c.env,
@@ -1025,8 +1072,103 @@ async function handleDelegateSubtaskTool(
   );
 }
 
+async function dispatchSingleJsonRpc(c: Context<AppEnv>, rawItem: unknown): Promise<Response> {
+  const parsed = JsonRpcRequestSchema.safeParse(rawItem);
+  if (!parsed.success) {
+    return jsonRpcError(
+      null,
+      -32600,
+      'Invalid Request: expected JSON-RPC 2.0 object with method.',
+      400,
+    );
+  }
+
+  const { id, method, params } = parsed.data;
+
+  // ALL JSON-RPC notifications (omitted `id`, or `notifications/initialized`) return 202 Accepted cleanly
+  if (id === undefined || method === 'notifications/initialized') {
+    return new Response(null, { status: 202 });
+  }
+
+  switch (method) {
+    case 'initialize': {
+      return jsonRpcResult(id, {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {
+          tools: { listChanged: false },
+        },
+        serverInfo: {
+          name: MCP_SERVER_NAME,
+          version: MCP_SERVER_VERSION,
+        },
+      });
+    }
+
+    case 'ping': {
+      return jsonRpcResult(id, {});
+    }
+
+    case 'tools/list': {
+      return jsonRpcResult(id, {
+        tools: MCP_TOOL_DEFINITIONS,
+      });
+    }
+
+    case 'tools/call': {
+      const toolParams = ToolsCallParamsSchema.safeParse(params);
+      if (!toolParams.success) {
+        return jsonRpcError(
+          id,
+          -32602,
+          'Invalid params: expected { name: string, arguments?: object }.',
+          200,
+        );
+      }
+
+      const { name, arguments: toolArgs } = toolParams.data;
+      switch (name) {
+        case 'wireseal_list_live_models':
+          return handleListLiveModelsTool(c, id, toolArgs);
+        case 'wireseal_verify_receipt':
+          return handleVerifyReceiptTool(c, id, toolArgs);
+        case 'wireseal_check_pool_health':
+          return handleCheckPoolHealthTool(c, id);
+        case 'wireseal_delegate_subtask':
+          return handleDelegateSubtaskTool(c, id, toolArgs);
+        default:
+          return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 200);
+      }
+    }
+
+    default:
+      return jsonRpcError(id, -32601, `Method "${method}" not found.`, 200);
+  }
+}
+
 export const mcpRoute = new Hono<AppEnv>()
   .get('/mcp', (c) => {
+    if (prefersEventStream(c.req.header('accept'))) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32000,
+            message:
+              'Method Not Allowed: stateless MCP server does not support GET SSE streams. Use POST /mcp.',
+          },
+        }),
+        {
+          status: 405,
+          headers: {
+            Allow: 'POST, DELETE, OPTIONS',
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        },
+      );
+    }
+
     return c.json(
       {
         ok: true,
@@ -1043,6 +1185,14 @@ export const mcpRoute = new Hono<AppEnv>()
       200,
     );
   })
+  .delete('/mcp', () => {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    });
+  })
   .post('/mcp', async (c) => {
     let rawJson: unknown;
     try {
@@ -1051,74 +1201,40 @@ export const mcpRoute = new Hono<AppEnv>()
       return jsonRpcError(null, -32700, 'Parse error: request body must be valid JSON.', 400);
     }
 
-    const parsed = JsonRpcRequestSchema.safeParse(rawJson);
-    if (!parsed.success) {
-      return jsonRpcError(
-        null,
-        -32600,
-        'Invalid Request: expected JSON-RPC 2.0 object with method.',
-        400,
-      );
-    }
-
-    const { id, method, params } = parsed.data;
-
-    // Notifications (no `id` or `notifications/*`) return 202 Accepted cleanly
-    if (method === 'notifications/initialized' || (method.startsWith('notifications/') && id === undefined)) {
-      return new Response(null, { status: 202 });
-    }
-
-    switch (method) {
-      case 'initialize': {
-        return jsonRpcResult(id, {
-          protocolVersion: MCP_PROTOCOL_VERSION,
-          capabilities: {
-            tools: { listChanged: false },
-          },
-          serverInfo: {
-            name: MCP_SERVER_NAME,
-            version: MCP_SERVER_VERSION,
-          },
-        });
+    if (Array.isArray(rawJson)) {
+      if (rawJson.length === 0) {
+        return jsonRpcError(null, -32600, 'Invalid Request: batch array must not be empty.', 400);
+      }
+      if (rawJson.length > MAX_MCP_BATCH_SIZE) {
+        return jsonRpcError(
+          null,
+          -32600,
+          `Invalid Request: batch size exceeds maximum of ${MAX_MCP_BATCH_SIZE}.`,
+          400,
+        );
       }
 
-      case 'ping': {
-        return jsonRpcResult(id, {});
-      }
-
-      case 'tools/list': {
-        return jsonRpcResult(id, {
-          tools: MCP_TOOL_DEFINITIONS,
-        });
-      }
-
-      case 'tools/call': {
-        const toolParams = ToolsCallParamsSchema.safeParse(params);
-        if (!toolParams.success) {
-          return jsonRpcError(
-            id,
-            -32602,
-            'Invalid params: expected { name: string, arguments?: object }.',
-            400,
-          );
+      const batchResponses: unknown[] = [];
+      for (const item of rawJson) {
+        const res = await dispatchSingleJsonRpc(c, item);
+        if (res.status === 202) {
+          continue;
         }
-
-        const { name, arguments: toolArgs } = toolParams.data;
-        switch (name) {
-          case 'wireseal_list_live_models':
-            return handleListLiveModelsTool(c, id, toolArgs);
-          case 'wireseal_verify_receipt':
-            return handleVerifyReceiptTool(c, id, toolArgs);
-          case 'wireseal_check_pool_health':
-            return handleCheckPoolHealthTool(c, id);
-          case 'wireseal_delegate_subtask':
-            return handleDelegateSubtaskTool(c, id, toolArgs);
-          default:
-            return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 404);
-        }
+        batchResponses.push(await res.json());
       }
 
-      default:
-        return jsonRpcError(id, -32601, `Method "${method}" not found.`, 404);
+      if (batchResponses.length === 0) {
+        return new Response(null, { status: 202 });
+      }
+
+      return new Response(JSON.stringify(batchResponses), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
     }
+
+    return dispatchSingleJsonRpc(c, rawJson);
   });

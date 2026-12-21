@@ -133,17 +133,71 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       continue;
     }
 
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!parsed || typeof parsed !== 'object') {
       errorsCount++;
-      writeStderr('[wireseal-mcp] expected JSON-RPC 2.0 object on stdin');
-      writeStdout(buildJsonRpcErrorLine(null, -32600, 'Invalid Request: expected JSON object.'));
+      writeStderr('[wireseal-mcp] expected JSON-RPC 2.0 object or batch array on stdin');
+      writeStdout(
+        buildJsonRpcErrorLine(null, -32600, 'Invalid Request: expected JSON object or array.'),
+      );
       continue;
     }
 
-    const msgObj = parsed as { id?: unknown; method?: unknown };
-    const hasId = Object.prototype.hasOwnProperty.call(msgObj, 'id') && msgObj.id !== undefined;
-    const rpcId: string | number | null =
-      typeof msgObj.id === 'string' || typeof msgObj.id === 'number' ? msgObj.id : null;
+    const batchItems = Array.isArray(parsed) ? parsed : null;
+    const isBatch = batchItems !== null;
+    if (batchItems && batchItems.length === 0) {
+      errorsCount++;
+      writeStderr('[wireseal-mcp] empty JSON-RPC 2.0 batch array on stdin');
+      writeStdout(
+        buildJsonRpcErrorLine(null, -32600, 'Invalid Request: batch array must not be empty.'),
+      );
+      continue;
+    }
+
+    const isNotificationItem = (item: unknown): boolean => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+      const obj = item as { id?: unknown; method?: unknown };
+      return (
+        typeof obj.method === 'string' &&
+        (!Object.prototype.hasOwnProperty.call(obj, 'id') || obj.id === undefined)
+      );
+    };
+
+    const batchRequestIds: Array<string | number | null> = [];
+    let expectsResponse = false;
+    let singleRpcId: string | number | null = null;
+
+    if (batchItems) {
+      for (const item of batchItems) {
+        if (isNotificationItem(item)) continue;
+        expectsResponse = true;
+        const obj = item && typeof item === 'object' && !Array.isArray(item)
+          ? (item as { id?: unknown })
+          : null;
+        const itemId =
+          obj && (typeof obj.id === 'string' || typeof obj.id === 'number') ? obj.id : null;
+        batchRequestIds.push(itemId);
+      }
+    } else {
+      const msgObj = parsed as { id?: unknown };
+      expectsResponse =
+        Object.prototype.hasOwnProperty.call(msgObj, 'id') && msgObj.id !== undefined;
+      singleRpcId =
+        typeof msgObj.id === 'string' || typeof msgObj.id === 'number' ? msgObj.id : null;
+    }
+
+    const emitTransportError = (message: string): void => {
+      if (!expectsResponse) return;
+      if (isBatch) {
+        const errorBatch = batchRequestIds.map((reqId) => ({
+          jsonrpc: '2.0',
+          id: reqId,
+          error: { code: -32000, message },
+        }));
+        writeStdout(JSON.stringify(errorBatch));
+      } else {
+        writeStdout(buildJsonRpcErrorLine(singleRpcId, -32000, message));
+      }
+    };
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -162,29 +216,21 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
 
       const responseText = await response.text();
 
-      // Notifications (no id) that get 202/204 empty body produce no stdout line
-      if (!hasId && (response.status === 202 || response.status === 204 || !responseText.trim())) {
+      // Notifications (or notification-only batches) that get 202/204 empty body produce no stdout line
+      if (!expectsResponse && (response.status === 202 || response.status === 204 || !responseText.trim())) {
         continue;
       }
 
       if (!responseText.trim()) {
         errorsCount++;
         writeStderr(`[wireseal-mcp] gateway returned empty body (HTTP ${response.status})`);
-        if (hasId) {
-          writeStdout(
-            buildJsonRpcErrorLine(
-              rpcId,
-              -32000,
-              `Gateway returned empty response (HTTP ${response.status}).`,
-            ),
-          );
-        }
+        emitTransportError(`Gateway returned empty response (HTTP ${response.status}).`);
         continue;
       }
 
       try {
         const responseJson = JSON.parse(responseText) as unknown;
-        if (hasId) {
+        if (expectsResponse) {
           writeStdout(JSON.stringify(responseJson));
         }
       } catch {
@@ -192,25 +238,13 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
         writeStderr(
           `[wireseal-mcp] non-JSON response from gateway (HTTP ${response.status}): ${responseText.slice(0, 200)}`,
         );
-        if (hasId) {
-          writeStdout(
-            buildJsonRpcErrorLine(
-              rpcId,
-              -32000,
-              `Gateway returned non-JSON response (HTTP ${response.status}).`,
-            ),
-          );
-        }
+        emitTransportError(`Gateway returned non-JSON response (HTTP ${response.status}).`);
       }
     } catch (err) {
       errorsCount++;
       const errMsg = err instanceof Error ? err.message : String(err);
       writeStderr(`[wireseal-mcp] transport error forwarding to ${endpoint}: ${errMsg}`);
-      if (hasId) {
-        writeStdout(
-          buildJsonRpcErrorLine(rpcId, -32000, `Failed to reach Wireseal MCP gateway: ${errMsg}`),
-        );
-      }
+      emitTransportError(`Failed to reach Wireseal MCP gateway: ${errMsg}`);
     }
   }
 

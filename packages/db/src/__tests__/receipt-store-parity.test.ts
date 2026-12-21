@@ -740,8 +740,79 @@ describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', 
     expect(prepareSpy).toHaveBeenCalledTimes(1);
     const sql = prepareSpy.mock.calls[0]?.[0] ?? '';
     expect(sql).not.toContain('receipt_json');
-    expect(sql).toContain("substr(issued_at, 1, 13) || ':00:00Z'");
+    expect(sql).toContain("strftime('%Y-%m-%dT%H:00:00Z', issued_at)");
     expect(sql).toContain('silent_swap_detected');
+  });
+
+  it('normalizes non-Z timezone offsets and millisecond boundaries to UTC in getHourlyMetrics24h with exact InMemoryReceiptStore parity', async () => {
+    const d1 = createSqliteBackedD1();
+    const d1Store = new D1ReceiptStore(d1);
+    const memStore = new InMemoryReceiptStore();
+
+    // Anchor to a clean UTC hour inside the last 24h
+    const anchorUtcMs = Math.floor((Date.now() - 3 * 3_600_000) / 3_600_000) * 3_600_000;
+    const anchorDate = new Date(anchorUtcMs);
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const formatWithOffset = (utcMs: number, offsetHours: number, msPart: string): string => {
+      const local = new Date(utcMs + offsetHours * 3_600_000);
+      const sign = offsetHours >= 0 ? '+' : '-';
+      const absOff = pad2(Math.abs(offsetHours));
+      return `${local.getUTCFullYear()}-${pad2(local.getUTCMonth() + 1)}-${pad2(local.getUTCDate())}T${pad2(local.getUTCHours())}:${pad2(local.getUTCMinutes())}:${pad2(local.getUTCSeconds())}.${msPart}${sign}${absOff}:00`;
+    };
+
+    // sinceIso with +02:00 offset & .500ms boundary -> equals anchorUtcMs + 15m + 500ms UTC
+    const sinceUtcMs = anchorUtcMs + 15 * 60_000 + 500;
+    const sinceWithOffset = formatWithOffset(sinceUtcMs, 2, '500');
+
+    // 1. Just BEFORE sinceIso by 100ms (.400ms), encoded with +02:00 -> MUST be excluded!
+    const excludedBeforeBoundary = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: formatWithOffset(sinceUtcMs - 100, 2, '400'),
+      ttftMs: 999,
+      latencyMs: 1999,
+      completionTokens: 50,
+    });
+
+    // 2. Inside anchor UTC hour (encoded with +02:00 so local hour is +2 ahead!) -> MUST bucket into anchor UTC hour!
+    const includedPlus2 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: formatWithOffset(anchorUtcMs + 20 * 60_000 + 250, 2, '250'),
+      ttftMs: 100,
+      latencyMs: 1100,
+      completionTokens: 100,
+    });
+
+    // 3. Same anchor UTC hour (encoded with -05:00 so local hour is -5 behind!) -> MUST bucket into SAME anchor UTC hour!
+    const includedMinus5 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: formatWithOffset(anchorUtcMs + 40 * 60_000 + 750, -5, '750'),
+      ttftMs: 300,
+      latencyMs: 1300,
+      completionTokens: 200,
+    });
+
+    for (const item of [excludedBeforeBoundary, includedPlus2, includedMinus5]) {
+      await d1Store.putReceipt(item.receipt, 7 * 24 * 60 * 60);
+      await memStore.putReceipt(item.receipt, 7 * 24 * 60 * 60);
+    }
+
+    const [d1Hourly, memHourly] = await Promise.all([
+      d1Store.getHourlyMetrics24h(sinceWithOffset),
+      memStore.getHourlyMetrics24h(sinceWithOffset),
+    ]);
+
+    const expectedHourUtc = `${anchorDate.toISOString().slice(0, 13)}:00:00Z`;
+    expect(d1Hourly).toEqual(memHourly);
+    expect(d1Hourly['z-ai/glm-5.3:free']).toEqual([
+      {
+        hourUtc: expectedHourUtc,
+        calls: 2,
+        okCalls: 2,
+        okRate: 1,
+        p50TtftMs: 200,
+        p50TokPerSec: 150,
+      },
+    ]);
   });
 
   it('uses single WHERE receipt_id IN (...) query and d1.batch(...) for Merkle compaction batches', async () => {

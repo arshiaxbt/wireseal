@@ -358,9 +358,7 @@ export function OnboardingWizard() {
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
                 <span className="flex items-center gap-2 text-foreground">
                   <Shield className="size-3.5 shrink-0 text-verified" />
-                  <span>
-                    Enforce <strong>ZDR-Only</strong> (no-training routes only)
-                  </span>
+                  <span>{t.wizard.enforceZdrLabel}</span>
                 </span>
                 <input
                   type="checkbox"
@@ -407,13 +405,13 @@ export function OnboardingWizard() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
                       <Zap className="size-3.5 shrink-0" />
-                      <span>1-Click Connect Pollinations BYOP</span>
+                      <span>{t.wizard.oneClickPollinations}</span>
                     </div>
-                    <p className="mt-0.5 truncate text-[11px] opacity-80">
+                    <p dir="ltr" className="mt-0.5 truncate text-[11px] opacity-80">
                       GPT-6.2, Grok 4.7, DeepSeek, Kimi · Zero Card · ZDR
                     </p>
                   </div>
-                  <ArrowRight className="size-4 shrink-0" />
+                  <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
                 </a>
 
                 <a
@@ -423,13 +421,13 @@ export function OnboardingWizard() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
                       <Sparkles className="size-3.5 shrink-0 text-verified" />
-                      <span>1-Click Connect OpenRouter Free PKCE</span>
+                      <span>{t.wizard.oneClickOpenRouter}</span>
                     </div>
-                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">
                       GLM-5.3, Nemotron 550B, INTELLECT-4, Gemma 4 · Resets 00:00 UTC
                     </p>
                   </div>
-                  <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
                 </a>
 
                 <Link
@@ -438,10 +436,10 @@ export function OnboardingWizard() {
                   className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-2.5 text-start text-xs text-foreground hover:border-border-strong instrument-press"
                 >
                   <span className="flex items-center gap-2 font-medium">
-                    <KeyRound className="size-3.5 text-muted-foreground" />
-                    <span>Or add Free BYOK Key (Google AI Studio · Groq · NVIDIA NIM) in /keys</span>
+                    <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span>{t.wizard.addByokInKeys}</span>
                   </span>
-                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
                 </Link>
               </div>
             </div>
@@ -524,12 +522,14 @@ export function OnboardingWizard() {
                     </span>
                     <div>
                       <div className="text-xs font-semibold text-foreground">
-                        {handshake?.ok ? t.wizard.handshakeSuccess : 'Ed25519 Live Handshake'}
+                        {handshake?.ok ? t.wizard.handshakeSuccess : t.wizard.liveHandshakeTitle}
                       </div>
                       <div className="text-[10.5px] text-muted-foreground">
-                        {isSignedIn
-                          ? 'Fires a real max_tokens:8 BYOK call with signed receipt'
-                          : 'Sign in with a free provider in Step 2 to fire a live ping'}
+                        {isSignedIn && connectedProviders.length > 0
+                          ? t.wizard.liveHandshakeDesc
+                          : isSignedIn
+                            ? t.wizard.connectProviderFirstPrompt
+                            : t.wizard.signInToPingDesc}
                       </div>
                     </div>
                   </div>
@@ -537,8 +537,13 @@ export function OnboardingWizard() {
                   <button
                     type="button"
                     onClick={() => void handleRunHandshake()}
-                    disabled={runningHandshake}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                    disabled={
+                      runningHandshake ||
+                      checkingVault ||
+                      !isSignedIn ||
+                      connectedProviders.length === 0
+                    }
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
                   >
                     {runningHandshake ? (
                       <Loader2 className="size-3.5 animate-spin" />
@@ -550,6 +555,20 @@ export function OnboardingWizard() {
                     </span>
                   </button>
                 </div>
+
+                {!checkingVault && (!isSignedIn || connectedProviders.length === 0) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded">
+                    <span>{t.wizard.connectProviderFirstPrompt}</span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+                    >
+                      <span>{t.wizard.goToStep2}</span>
+                      <ArrowRight className="size-3 rtl:rotate-180" />
+                    </button>
+                  </div>
+                )}
 
                 {handshake?.ok && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-3 py-2 text-[11px] text-verified">
@@ -608,11 +627,13 @@ export function OnboardingWizard() {
               onClick={() => setStep((prev) => (prev === 3 ? 2 : 1))}
               className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-3 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
             >
-              <ArrowLeft className="size-3.5" />
+              <ArrowLeft className="size-3.5 rtl:rotate-180" />
               <span>{t.wizard.back}</span>
             </button>
           ) : (
-            <span className="font-mono text-[10.5px] text-muted-foreground">Step 1 / 3</span>
+            <span className="font-mono text-[10.5px] text-muted-foreground">
+              {t.wizard.stepCounter}
+            </span>
           )}
 
           {step < 3 ? (
@@ -622,7 +643,7 @@ export function OnboardingWizard() {
               className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
               <span>{t.wizard.next}</span>
-              <ArrowRight className="size-3.5" />
+              <ArrowRight className="size-3.5 rtl:rotate-180" />
             </button>
           ) : (
             <button

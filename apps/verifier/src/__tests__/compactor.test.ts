@@ -261,12 +261,12 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       expect(await verifyInclusionProof(leafHash, idx!, 5, proof, verifiedCp.rootHash!)).toBe(true);
     }
 
-    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 26 models + 1800s TTL!)
+    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 26 models + 86400s TTL!)
     const rawKv = await kv.get(KV_MODELS_STATUS_KEY);
     expect(rawKv).not.toBeNull();
     const published = JSON.parse(rawKv!) as Record<string, unknown>;
     expect(published['updatedAt']).toBe(nowIso);
-    expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(1800);
+    expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(86400);
 
     const parsedById = new Map<string, ModelStatusRecord>();
     for (const [id, entry] of Object.entries(published)) {
@@ -623,7 +623,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(fetchedUrls).toHaveLength(4);
     expect(summary.kvWrites).toBe(1);
     expect(kv.totalPuts()).toBe(1);
-    expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(1800);
+    expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(86400);
 
     // Batched getReceiptsByIds used instead of sequential getReceipt calls!
     expect(getReceiptsByIdsCalls).toBe(1);

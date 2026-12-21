@@ -155,4 +155,63 @@ describe('wireseal mcp stdio JSON-RPC 2.0 bridge', () => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('supports JSON-RPC 2.0 batch arrays (mixed responses, 202 notification-only batches, and -32600 for empty [])', async () => {
+    const stdoutLines: string[] = [];
+    const stderrLines: string[] = [];
+    const forwardedBodies: string[] = [];
+
+    const inputLines = [
+      JSON.stringify([
+        { jsonrpc: '2.0', id: 1, method: 'ping' },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      ]),
+      JSON.stringify([
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', method: 'custom/noop' },
+      ]),
+      JSON.stringify([]),
+    ];
+
+    const result = await runMcpBridge({
+      gatewayUrl: 'https://api.wireseal.dev',
+      input: Readable.from([`${inputLines.join('\n')}\n`]),
+      stdout: (line) => stdoutLines.push(line),
+      stderr: (line) => stderrLines.push(line),
+      fetchFn: async (_url, init) => {
+        const body = String(init?.body ?? '');
+        forwardedBodies.push(body);
+        const batch = JSON.parse(body) as Array<{ id?: number; method: string }>;
+        const responses = batch
+          .filter((item) => item.id !== undefined)
+          .map((item) => ({
+            jsonrpc: '2.0',
+            id: item.id,
+            result: { method: item.method },
+          }));
+        if (responses.length === 0) {
+          return new Response(null, { status: 202 });
+        }
+        return new Response(JSON.stringify(responses), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+
+    expect(result.messagesProcessed).toBe(3);
+    expect(result.errorsCount).toBe(1); // empty [] batch
+    expect(forwardedBodies).toHaveLength(2); // empty [] rejected locally before HTTP
+
+    // 2 stdout lines: mixed batch array response + -32600 error for empty [] (notification-only batch produced 0 stdout lines!)
+    expect(stdoutLines).toHaveLength(2);
+    expect(JSON.parse(stdoutLines[0]!)).toEqual([
+      { jsonrpc: '2.0', id: 1, result: { method: 'ping' } },
+      { jsonrpc: '2.0', id: 2, result: { method: 'tools/list' } },
+    ]);
+    const emptyErr = JSON.parse(stdoutLines[1]!) as { id: null; error: { code: number } };
+    expect(emptyErr.id).toBeNull();
+    expect(emptyErr.error.code).toBe(-32600);
+  });
 });

@@ -704,9 +704,17 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
          user_id, provider, key_label, reason, cooldown_until_ms, updated_at_ms
        ) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, provider, key_label) DO UPDATE SET
-         reason = excluded.reason,
-         cooldown_until_ms = excluded.cooldown_until_ms,
-         updated_at_ms = excluded.updated_at_ms`,
+         reason = CASE
+           WHEN provider_key_cooldowns.cooldown_until_ms > excluded.cooldown_until_ms
+             THEN provider_key_cooldowns.reason
+           ELSE excluded.reason
+         END,
+         cooldown_until_ms = MAX(provider_key_cooldowns.cooldown_until_ms, excluded.cooldown_until_ms),
+         updated_at_ms = CASE
+           WHEN provider_key_cooldowns.cooldown_until_ms > excluded.cooldown_until_ms
+             THEN provider_key_cooldowns.updated_at_ms
+           ELSE excluded.updated_at_ms
+         END`,
       input.userId,
       input.provider,
       keyLabel,
@@ -715,12 +723,26 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       nowMs,
     );
 
+    const effectiveRow = this.sql
+      .exec<{ reason: string; cooldown_until_ms: number }>(
+        `SELECT reason, cooldown_until_ms
+         FROM provider_key_cooldowns
+         WHERE user_id = ? AND provider = ? AND key_label = ?`,
+        input.userId,
+        input.provider,
+        keyLabel,
+      )
+      .toArray()[0];
+
+    const effectiveUntilMs = effectiveRow ? Number(effectiveRow.cooldown_until_ms) : cooldownUntilMs;
+    const effectiveReason = effectiveRow ? effectiveRow.reason : reason;
+
     return {
       provider: input.provider,
       keyLabel,
-      reason,
-      cooldownUntilMs,
-      remainingSeconds: clampedSeconds,
+      reason: effectiveReason,
+      cooldownUntilMs: effectiveUntilMs,
+      remainingSeconds: Math.max(1, Math.ceil((effectiveUntilMs - nowMs) / 1000)),
     };
   }
 
@@ -1151,19 +1173,26 @@ export class FallbackInMemoryQuotaLimiter {
     const clampedSeconds = clampCooldownSeconds(input.durationSeconds, reason);
     const cooldownUntilMs = nowMs + clampedSeconds * 1000;
     const key = `${input.userId}:${input.provider}:${keyLabel}`;
+    const existing = this.cooldowns.get(key);
+    const keepExisting =
+      existing !== undefined &&
+      existing.cooldownUntilMs > nowMs &&
+      existing.cooldownUntilMs > cooldownUntilMs;
+    const effectiveUntilMs = keepExisting ? existing.cooldownUntilMs : cooldownUntilMs;
+    const effectiveReason = keepExisting ? existing.reason : reason;
     this.cooldowns.set(key, {
       userId: input.userId,
       provider: input.provider,
       keyLabel,
-      reason,
-      cooldownUntilMs,
+      reason: effectiveReason,
+      cooldownUntilMs: effectiveUntilMs,
     });
     return {
       provider: input.provider,
       keyLabel,
-      reason,
-      cooldownUntilMs,
-      remainingSeconds: clampedSeconds,
+      reason: effectiveReason,
+      cooldownUntilMs: effectiveUntilMs,
+      remainingSeconds: Math.max(1, Math.ceil((effectiveUntilMs - nowMs) / 1000)),
     };
   }
 

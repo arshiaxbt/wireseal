@@ -114,15 +114,23 @@ describe('wireseal init', () => {
     ) as { env: Record<string, string> };
     expect(claudePreview.env['ANTHROPIC_BASE_URL']).toBe('https://api.wireseal.dev');
     expect(claudePreview.env['ANTHROPIC_AUTH_TOKEN']).toBe('wsl_live_dryrun_key_123456');
-    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/coding');
+    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/auto-code');
     expect(claudePreview.env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('wireseal/fast');
     expect(claudePreview.env['WIRESEAL_ZDR_ONLY']).toBe('true');
 
     const opencodePreview = JSON.parse(
       parsed.files.find((f) => f.client === 'opencode')!.content,
     ) as {
-      provider: { wireseal: { options: { baseURL: string; apiKey: string; headers?: Record<string, string> } } };
+      model: string;
+      provider: {
+        wireseal: {
+          options: { baseURL: string; apiKey: string; headers?: Record<string, string> };
+          models: Record<string, unknown>;
+        };
+      };
     };
+    expect(opencodePreview.model).toBe('wireseal/wireseal/auto-code');
+    expect(opencodePreview.provider.wireseal.models['wireseal/auto-code']).toBeDefined();
     expect(opencodePreview.provider.wireseal.options.baseURL).toBe('https://api.wireseal.dev/v1');
     expect(opencodePreview.provider.wireseal.options.apiKey).toBe('{env:WIRESEAL_API_KEY}');
     expect(opencodePreview.provider.wireseal.options.headers?.[HEADER_WIRESEAL_ZDR_ONLY]).toBe('true');
@@ -130,9 +138,21 @@ describe('wireseal init', () => {
     const envPreview = parsed.files.find((f) => f.client === 'env')!.content;
     expect(envPreview).toContain('OPENAI_BASE_URL=https://api.wireseal.dev/v1');
     expect(envPreview).toContain('OPENAI_API_KEY=wsl_live_dryrun_key_123456');
+    expect(envPreview).toContain('OPENAI_MODEL=wireseal/auto-code');
     expect(envPreview).toContain('ANTHROPIC_BASE_URL=https://api.wireseal.dev');
     expect(envPreview).toContain('ANTHROPIC_AUTH_TOKEN=wsl_live_dryrun_key_123456');
+    expect(envPreview).toContain('ANTHROPIC_MODEL=wireseal/auto-code');
     expect(envPreview).toContain('WIRESEAL_ZDR_ONLY=true');
+
+    const cursorSnippet = JSON.parse(
+      parsed.instructions.find((i) => i.client === 'cursor')!.snippet,
+    ) as { 'cursor.customModels': string[] };
+    expect(cursorSnippet['cursor.customModels']).toContain('wireseal/auto-code');
+
+    const clineSnippet = JSON.parse(
+      parsed.instructions.find((i) => i.client === 'cline')!.snippet,
+    ) as { openAiModelId: string };
+    expect(clineSnippet.openAiModelId).toBe('wireseal/auto-code');
   });
 
   it('merges into existing Claude Code, OpenCode, and .env files cleanly and runs a verified 4-token smoke test', async () => {
@@ -263,7 +283,7 @@ describe('wireseal init', () => {
     ) as { theme: string; env: Record<string, string> };
     expect(claudeSaved.theme).toBe('dark');
     expect(claudeSaved.env['EXISTING_VAR']).toBe('keep-me');
-    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/coding');
+    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/auto-code');
 
     const opencodeSaved = JSON.parse(
       await fs.readFile(path.join(cwd, 'opencode.json'), 'utf8'),

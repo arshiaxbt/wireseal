@@ -49,6 +49,10 @@
         {
           "binding": "VERIFIER",
           "service": "wireseal-verifier-staging"
+        },
+        {
+          "binding": "GATEWAY",
+          "service": "wireseal-gateway-staging"
         }
       ]
     },
@@ -78,6 +82,10 @@
         {
           "binding": "VERIFIER",
           "service": "wireseal-verifier-production"
+        },
+        {
+          "binding": "GATEWAY",
+          "service": "wireseal-gateway"
         }
       ]
     }

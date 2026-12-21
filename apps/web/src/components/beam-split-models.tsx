@@ -127,7 +127,7 @@ export function BeamSplitModels() {
     proofTarget,
     paletteOpen,
   } = useWireseal();
-  const { t } = useI18n();
+  const { t, isRtl } = useI18n();
   const reduceMotion = useReducedMotion();
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
@@ -1375,14 +1375,12 @@ export function BeamSplitModels() {
               }
               className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid/95 px-3.5 py-2.5 text-start text-xs shadow-lg backdrop-blur-md instrument-press"
             >
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
                 <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
-                <span className="truncate text-muted-foreground">
-                  {t.home.selected}{' '}
-                  <strong className="font-semibold text-foreground">
-                    {selectedEntry.model.name}
-                  </strong>
-                </span>
+                <span className="shrink-0 text-muted-foreground">{t.home.selected}</span>
+                <strong dir="ltr" className="min-w-0 truncate font-semibold text-foreground">
+                  {selectedEntry.model.name}
+                </strong>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 font-medium text-verified">
                 {t.home.viewSealSpecs}
@@ -1393,22 +1391,22 @@ export function BeamSplitModels() {
 
           {/* Slim 1-Line Bottom Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 font-mono text-[11px] text-muted-foreground">
-            <span>{apiHostDisplay}</span>
+            <span dir="ltr">{apiHostDisplay}</span>
             <div className="flex flex-wrap items-center gap-3">
-              <span>OpenAI &amp; Anthropic · $0</span>
+              <span dir="ltr">OpenAI &amp; Anthropic · $0</span>
               <span aria-hidden="true" className="opacity-35">
                 ·
               </span>
               <Link href="/status" className="text-foreground/80 hover:text-foreground">
-                Live Status
+                {t.home.liveStatus}
               </Link>
-              <a href="/llms.txt" className="hover:text-foreground">
+              <a dir="ltr" href="/llms.txt" className="hover:text-foreground">
                 /llms.txt
               </a>
-              <a href="/openapi.json" className="hover:text-foreground">
+              <a dir="ltr" href="/openapi.json" className="hover:text-foreground">
                 /openapi.json
               </a>
-              <a href="/api/jwks" className="hover:text-foreground">
+              <a dir="ltr" href="/api/jwks" className="hover:text-foreground">
                 /api/jwks
               </a>
             </div>
@@ -1634,9 +1632,10 @@ export function BeamSplitModels() {
                 <span className="font-medium text-muted-foreground">{t.home.live24h}</span>
                 <Link
                   href="/status"
-                  className="font-mono text-[10px] text-verified hover:underline underline-offset-4"
+                  className="inline-flex items-center gap-1 font-mono text-[10px] text-verified hover:underline underline-offset-4"
                 >
-                  {t.home.liveStatus} →
+                  <span>{t.home.liveStatus}</span>
+                  <span aria-hidden="true">{isRtl ? '←' : '→'}</span>
                 </Link>
               </div>
               <Sparkline24h

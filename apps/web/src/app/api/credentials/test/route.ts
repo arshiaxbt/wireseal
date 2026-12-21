@@ -34,6 +34,45 @@ interface TestKeyResult {
 }
 
 const VALIDATION_TIMEOUT_MS = 8_000;
+const TEST_RATE_LIMIT_MAX = 15;
+const TEST_RATE_LIMIT_WINDOW_MS = 60_000;
+
+declare global {
+  var __wiresealCredTestRateLimit: Map<string, number[]> | undefined;
+}
+
+function checkCredentialTestRateLimit(userId: string): {
+  readonly allowed: boolean;
+  readonly retryAfterSeconds: number;
+} {
+  if (!globalThis.__wiresealCredTestRateLimit) {
+    globalThis.__wiresealCredTestRateLimit = new Map();
+  }
+  const store = globalThis.__wiresealCredTestRateLimit;
+  const now = Date.now();
+  const cutoff = now - TEST_RATE_LIMIT_WINDOW_MS;
+
+  // Periodic light pruning to prevent unbounded growth in long-lived isolates
+  if (store.size > 500) {
+    for (const [key, timestamps] of store.entries()) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) store.delete(key);
+      else store.set(key, fresh);
+    }
+  }
+
+  const recent = (store.get(userId) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= TEST_RATE_LIMIT_MAX) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + TEST_RATE_LIMIT_WINDOW_MS - now) / 1000));
+    store.set(userId, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  recent.push(now);
+  store.set(userId, recent);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
 
 /**
  * Auth-enforcing live key validation implementing Section 2.2 of the Wireseal V2.5 spec:
@@ -296,6 +335,23 @@ export async function POST(request: Request) {
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  const rateLimit = checkCredentialTestRateLimit(actor.userId);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        valid: false,
+        error: `Rate limit reached (${TEST_RATE_LIMIT_MAX} credential checks per minute). Retry in ${rateLimit.retryAfterSeconds}s.`,
+      },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(rateLimit.retryAfterSeconds),
+          'Cache-Control': 'no-store',
+        },
+      },
+    );
   }
 
   let body: unknown;

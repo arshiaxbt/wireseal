@@ -291,4 +291,74 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     const errBody = (await res2.json()) as { error: { code: string } };
     expect(errBody.error.code).toBe('user_rpm_exceeded');
   });
+
+  it('uses MAX(cooldown_until_ms) and preserves existing reason in setCooldown so short proactive cooldowns never overwrite longer upstream_429 cooldowns', async () => {
+    const { state } = createSqliteDoState();
+    const env = createBaseTestEnv();
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const fallback = new FallbackInMemoryQuotaLimiter();
+    const t0 = Date.parse('2026-12-21T12:00:00.000Z');
+
+    // 1. Set 90s hard upstream_429 cooldown on DO & fallback
+    const hardDo = await coordinator.setCooldown({
+      userId: 'user_cd',
+      provider: 'openrouter',
+      keyLabel: 'primary',
+      durationSeconds: 90,
+      reason: 'upstream_429',
+      nowMs: t0,
+    });
+    expect(hardDo.reason).toBe('upstream_429');
+    expect(hardDo.remainingSeconds).toBe(90);
+
+    // 2. A shorter proactive cooldown 1s later MUST NOT overwrite the 90s upstream_429 cooldown or its reason!
+    const shortDo = await coordinator.setCooldown({
+      userId: 'user_cd',
+      provider: 'openrouter',
+      keyLabel: 'primary',
+      durationSeconds: 5,
+      reason: 'proactive_ratelimit_exhausted',
+      nowMs: t0 + 1_000,
+    });
+    expect(shortDo.reason).toBe('upstream_429');
+    expect(shortDo.cooldownUntilMs).toBe(t0 + 90_000);
+    expect(shortDo.remainingSeconds).toBe(89);
+
+    const activeDo = await coordinator.getActiveCooldowns({ userId: 'user_cd', nowMs: t0 + 1_000 });
+    expect(activeDo).toHaveLength(1);
+    expect(activeDo[0]?.reason).toBe('upstream_429');
+    expect(activeDo[0]?.cooldownUntilMs).toBe(t0 + 90_000);
+
+    // 3. A strictly longer cooldown DOES extend cooldown_until_ms and update reason
+    const extendedDo = await coordinator.setCooldown({
+      userId: 'user_cd',
+      provider: 'openrouter',
+      keyLabel: 'primary',
+      durationSeconds: 90,
+      reason: 'upstream_503',
+      nowMs: t0 + 20_000,
+    });
+    expect(extendedDo.reason).toBe('upstream_503');
+    expect(extendedDo.cooldownUntilMs).toBe(t0 + 110_000);
+
+    // 4. FallbackInMemoryQuotaLimiter parity check
+    fallback.setCooldown({
+      userId: 'user_cd',
+      provider: 'openrouter',
+      keyLabel: 'primary',
+      durationSeconds: 90,
+      reason: 'upstream_429',
+      nowMs: t0,
+    });
+    const shortFb = fallback.setCooldown({
+      userId: 'user_cd',
+      provider: 'openrouter',
+      keyLabel: 'primary',
+      durationSeconds: 5,
+      reason: 'proactive_ratelimit_exhausted',
+      nowMs: t0 + 1_000,
+    });
+    expect(shortFb.reason).toBe('upstream_429');
+    expect(shortFb.cooldownUntilMs).toBe(t0 + 90_000);
+  });
 });

@@ -102,16 +102,15 @@ export function clampProactiveCooldownSeconds(rawSeconds: number | null): number
  * and exact reset/retry-after durations for cooldown steering and bounded micro-queuing.
  */
 export function parseRateLimitHeaders(headers: Headers, nowMs = Date.now()): RateLimitHints {
-  const remainingRequests = parseNonNegativeInt(
-    headers.get('x-ratelimit-remaining-requests'),
-  );
+  const remainingRequests =
+    parseNonNegativeInt(headers.get('x-ratelimit-remaining-requests')) ??
+    parseNonNegativeInt(headers.get('x-ratelimit-remaining'));
   const remainingTokens = parseNonNegativeInt(
     headers.get('x-ratelimit-remaining-tokens'),
   );
-  const resetRequestsSeconds = parseDurationOrTimestampSeconds(
-    headers.get('x-ratelimit-reset-requests'),
-    nowMs,
-  );
+  const resetRequestsSeconds =
+    parseDurationOrTimestampSeconds(headers.get('x-ratelimit-reset-requests'), nowMs) ??
+    parseDurationOrTimestampSeconds(headers.get('x-ratelimit-reset'), nowMs);
   const resetTokensSeconds = parseDurationOrTimestampSeconds(
     headers.get('x-ratelimit-reset-tokens'),
     nowMs,

@@ -311,22 +311,40 @@ export function VerifyLedger({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
-          <Badge variant={incidents.length === 0 ? 'verified' : 'failed'}>
-            {incidents.length === 0 ? '0 INCIDENTS (24H)' : `${incidents.length} INCIDENTS`}
+          <Badge dir="ltr" variant={incidents.length === 0 ? 'verified' : 'failed'}>
+            {incidents.length === 0
+              ? t.verify.incidents24hZero
+              : formatMessage(t.verify.incidentsCount, { count: incidents.length })}
           </Badge>
-          <Badge variant={directory.checkpoint ? 'verified' : 'neutral'}>
+          <Badge dir="ltr" variant={directory.checkpoint ? 'verified' : 'neutral'}>
             {directory.checkpoint
               ? `Merkle #${directory.checkpoint.treeSize}`
-              : 'Merkle: Pending'}
+              : t.verify.merklePending}
           </Badge>
-          {directory.keyId && <Badge variant="outline">{directory.keyId}</Badge>}
+          {directory.keyId && (
+            <Badge dir="ltr" variant="outline">
+              {directory.keyId}
+            </Badge>
+          )}
         </div>
       </header>
 
       {/* 3 Concise Visual Proof Pillars */}
       <section aria-label="Authenticity proof pillars" className="grid gap-3 sm:grid-cols-3">
-        {PROOF_PILLARS.map((pillar) => {
+        {PROOF_PILLARS.map((pillar, idx) => {
           const Icon = pillar.icon;
+          const title =
+            idx === 0
+              ? t.verify.pillarReceiptsTitle
+              : idx === 1
+                ? t.verify.pillarTilesTitle
+                : t.verify.pillarZeroSwapsTitle;
+          const summary =
+            idx === 0
+              ? t.verify.pillarReceiptsBody
+              : idx === 1
+                ? t.verify.pillarTilesBody
+                : t.verify.pillarZeroSwapsBody;
           return (
             <div
               key={pillar.title}
@@ -334,9 +352,9 @@ export function VerifyLedger({
             >
               <div className="flex items-center gap-2">
                 <Icon className="size-3.5 shrink-0 text-verified" />
-                <h2 className="text-xs font-semibold text-foreground">{pillar.title}</h2>
+                <h2 className="text-xs font-semibold text-foreground">{title}</h2>
               </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">{pillar.summary}</p>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">{summary}</p>
             </div>
           );
         })}
@@ -378,12 +396,13 @@ export function VerifyLedger({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-xs font-semibold text-foreground">
-              Verify Receipt by ID (<code className="font-mono text-verified">rcpt_...</code>)
+              {t.verify.lookupTitle} (
+              <code dir="ltr" className="font-mono text-verified">
+                rcpt_...
+              </code>
+              )
             </h2>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Fetches <code className="text-foreground">GET /api/receipts/[id]</code> and verifies
-              Ed25519 signature + RFC 6962 C2SP Merkle tile inclusion locally in your browser.
-            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.lookupSubtitle}</p>
           </div>
           {latestRealReceiptId && (
             <button
@@ -394,7 +413,8 @@ export function VerifyLedger({
               }}
               className="cursor-pointer rounded-lg border border-border bg-inset px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
             >
-              Try Latest ({truncateMiddle(latestRealReceiptId, 10, 4)})
+              {t.verify.tryLatest} (
+              <span dir="ltr">{truncateMiddle(latestRealReceiptId, 10, 4)}</span>)
             </button>
           )}
         </div>
@@ -422,7 +442,7 @@ export function VerifyLedger({
             ) : (
               <ShieldCheck className="size-3.5" />
             )}
-            Verify Locally
+            {t.verify.lookupButton}
           </button>
         </form>
 
@@ -503,8 +523,8 @@ export function VerifyLedger({
                         }
                         className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
                       >
-                        Full Proof
-                        <ArrowUpRight className="size-3" />
+                        {t.verify.fullProof}
+                        <ArrowUpRight className="size-3 rtl:-scale-x-100" />
                       </button>
                     </div>
                   </div>
@@ -595,13 +615,8 @@ export function VerifyLedger({
       <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-xs font-semibold text-foreground">
-              Live Cryptographic Drift, Quantization &amp; Tool-Hijack Radar
-            </h2>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Backed strictly by real persisted D1 receipts, Neon quarantine transitions, and
-              OpenRouter endpoint quantization metadata.
-            </p>
+            <h2 className="text-xs font-semibold text-foreground">{t.verify.radarTitle}</h2>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.radarSubtitle}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -611,7 +626,7 @@ export function VerifyLedger({
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-inset px-2.5 text-[11px] font-medium text-foreground hover:border-border-strong disabled:opacity-50 instrument-press"
             >
               <RefreshCw className={cn('size-3', refreshingRadar && 'animate-spin')} />
-              Refresh
+              {t.verify.refresh}
             </button>
             <a
               href="/api/incidents?format=rss"
@@ -620,7 +635,7 @@ export function VerifyLedger({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-inset px-2.5 font-mono text-[11px] font-medium text-foreground hover:border-border-strong instrument-press"
             >
               <Rss className="size-3 text-verified" />
-              RSS Feed
+              {t.verify.rssFeed}
             </a>
           </div>
         </div>
@@ -629,9 +644,9 @@ export function VerifyLedger({
           <div className="flex items-center justify-between gap-3 rounded-xl border border-verified-border bg-verified-bg px-4 py-3 text-xs text-verified">
             <span className="flex items-center gap-2 font-medium">
               <CheckCircle2 className="size-4 shrink-0" />
-              0 silent swaps or forged tool calls detected in the last 24h
+              {t.verify.noSwaps24h}
             </span>
-            <span className="hidden font-mono text-[10.5px] sm:inline">ALL CLEAR</span>
+            <span className="hidden font-mono text-[10.5px] sm:inline">{t.verify.allClear}</span>
           </div>
         ) : (
           <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-inset">
@@ -696,8 +711,13 @@ export function VerifyLedger({
                   key={modelId}
                   className="rounded-xl border border-border bg-inset px-3 py-2 text-[11px]"
                 >
-                  <div className="truncate font-medium text-foreground">{modelName}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <div dir="ltr" className="truncate font-medium text-foreground">
+                    {modelName}
+                  </div>
+                  <div
+                    dir="ltr"
+                    className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted-foreground tabular-nums"
+                  >
                     <span className="text-verified">FP8+ {Math.round(summary.fp8PlusPct)}%</span>
                     <span>4-bit {Math.round(summary.fourBitPct)}%</span>
                     <span>Unk {Math.round(summary.unknownPct)}%</span>
@@ -718,7 +738,7 @@ export function VerifyLedger({
           <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
             {(
               [
-                { id: 'all', label: `All (${directory.models.length})` },
+                { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
                 { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
                 {
                   id: 'pollinations-byop',
@@ -762,7 +782,9 @@ export function VerifyLedger({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Filter verified models"
-            placeholder={`Filter ${directory.models.length} models...`}
+            placeholder={formatMessage(t.verify.filterModelsPlaceholder, {
+              count: directory.models.length,
+            })}
             className="w-44 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
         </div>
@@ -871,7 +893,7 @@ export function VerifyLedger({
                       ) : (
                         <>
                           <ShieldCheck className="size-3" />
-                          Verify Receipt
+                          {t.verify.verifyReceipt}
                         </>
                       )}
                     </button>
@@ -881,7 +903,7 @@ export function VerifyLedger({
                       onClick={() => openProofForModel(entry.model.id)}
                       className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-inset px-3 font-mono text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
                     >
-                      Run BYOK Proof
+                      {t.verify.runByokProof}
                     </button>
                   )}
 
@@ -891,8 +913,8 @@ export function VerifyLedger({
                     aria-label={`Inspect proof for ${entry.model.name}`}
                     className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                   >
-                    Proof
-                    <ArrowUpRight className="size-3" />
+                    {t.verify.proof}
+                    <ArrowUpRight className="size-3 rtl:-scale-x-100" />
                   </button>
                 </div>
               </div>
@@ -901,7 +923,7 @@ export function VerifyLedger({
 
           {filteredModels.length === 0 && (
             <div className="px-5 py-8 text-center text-xs text-muted-foreground">
-              No models match your filter.
+              {t.verify.noMatchingModels}
             </div>
           )}
         </div>
@@ -915,12 +937,10 @@ export function VerifyLedger({
             <div className="flex items-center gap-2">
               <Terminal className="size-3.5 text-foreground" />
               <h2 className="text-xs font-semibold text-foreground">
-                Independent Verifier CLI
+                {t.verify.independentCliTitle}
               </h2>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Run blind probes, C2SP Merkle verification, and BYOK A/B diffs from your own IP.
-            </p>
+            <p className="text-xs text-muted-foreground">{t.verify.independentCliSub}</p>
           </div>
 
           <div className="space-y-2">

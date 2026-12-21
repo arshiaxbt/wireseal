@@ -146,6 +146,34 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       });
       expect(frontierTools.tier).toBe('frontier');
       expect(frontierTools.reason).toBe('agentic_multi_tool_loop');
+
+      // Multi-turn window: short follow-up "Yes, apply that fix" after a multi-file diff MUST stay frontier!
+      const followUpAfterDiff = classifyPromptComplexity({
+        messages: [
+          { role: 'system', content: 'You are a helpful coding assistant.' },
+          {
+            role: 'user',
+            content:
+              'Review changes across src/router.ts and src/quota.ts:\ndiff --git a/src/router.ts b/src/router.ts\n--- a/src/router.ts\n+++ b/src/router.ts',
+          },
+          { role: 'assistant', content: 'Found the cooldown overwrite bug. Ready to apply?' },
+          { role: 'user', content: 'Yes, apply that fix' },
+        ],
+      });
+      expect(followUpAfterDiff.tier).toBe('frontier');
+      expect(followUpAfterDiff.reason).toBe('git_diff_review');
+
+      // System prompt words ("architecture", "optimize") must NOT falsely escalate a trivial user turn!
+      const trivialWithSystemPrompt = classifyPromptComplexity({
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a principal software architect. Optimize for clarity and proof quality.',
+          },
+          { role: 'user', content: 'Hi!' },
+        ],
+      });
+      expect(trivialWithSystemPrompt.tier).toBe('trivial');
     });
 
     it('routes wireseal/auto & wireseal/auto-code by tier across /v1/chat/completions, /v1/messages, and /v1/responses without EVER overriding pinned models', async () => {
@@ -475,7 +503,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       const savedComboReceipt = await new D1ReceiptStore(d1).getReceipt(comboReceiptId);
       expect(savedComboReceipt?.comboSlug).toBe('coding-stack');
 
-      // 4. `:fast` modifier on combo sorts by live observed p50TtftMs (210ms glm-5.3 beats 1850ms intellect-4!)
+      // 4. `:fast` modifier on combo sorts provider routes WITHIN each step while strictly preserving Step 1 -> Step 2 priority!
       resetFallbackQuotaLimiterForTests();
       const fastComboRes = await app.request(
         'http://api.wireseal.dev/v1/chat/completions',
@@ -490,7 +518,9 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         env,
       );
       expect(fastComboRes.status).toBe(200);
-      expect(fastComboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
+      expect(fastComboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
+        'prime-intellect/intellect-4:free',
+      );
 
       // 5. Unknown combo returns crisp 404 combo_not_found
       const missingComboRes = await app.request(
@@ -538,6 +568,225 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       };
       expect(statusJson.models['prime-intellect/intellect-4:free']?.hourly24h).toHaveLength(1);
     });
+
+    it('preserves frontier/semantic ranking on :fast aliases & Step 1->2 priority on :fast combos while sorting providers within each model/step', async () => {
+      const kv = new MockKVNamespace();
+      const rawKey = 'wsl_live_v32_fast_fix_key';
+      await seedApiKeyInKv(kv, rawKey, { userId: 'user_fast_fix' });
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+      const nowIso = '2026-12-21T12:00:00.000Z';
+      const userCombos: UserRoutingPreset[] = [
+        {
+          id: 'preset_multi_provider',
+          slug: 'multi-step',
+          name: 'Multi-Provider Step 1',
+          steps: [
+            { modelId: 'openai/gpt-oss-120b' }, // has groq + sambanova + openrouter routes
+            { modelId: 'z-ai/glm-5.3:free' },
+          ],
+          zdrOnly: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ];
+
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+
+      const app = createGatewayApp({
+        resolveUserCredentials: async () => [
+          { provider: 'nvidia-nim', apiKey: 'nvapi-test-key', quotaSource: 'byok' },
+          { provider: 'openrouter', apiKey: 'sk-or-v1-fast-key', quotaSource: 'oauth-openrouter' },
+          { provider: 'groq', apiKey: 'gsk_fast_groq_key', quotaSource: 'byok' },
+          { provider: 'sambanova', apiKey: 'samba_fast_key', quotaSource: 'byok' },
+          { provider: 'pollinations-byop', apiKey: 'sk_fast_poll_key', quotaSource: 'oauth-pollinations' },
+        ],
+        resolveUserCombos: async () => userCombos,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+          return makeOpenAiCompletion(body.model ?? 'unknown', 'fast ok');
+        },
+        now: () => Date.parse(nowIso),
+      });
+
+      // 1. wireseal/auto-code:fast on a frontier prompt MUST stay in frontier tier (NEVER downgraded to a fast/trivial model!)
+      const frontierAutoCodeFastRes = await app.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'wireseal/auto-code:fast',
+            messages: [
+              {
+                role: 'user',
+                content:
+                  'diff --git a/src/router.ts b/src/router.ts\n--- a/src/router.ts\n+++ b/src/router.ts\nAnalyze this race condition and propose an architecture refactor.',
+              },
+            ],
+          }),
+        },
+        env,
+      );
+      expect(frontierAutoCodeFastRes.status).toBe(200);
+      expect(frontierAutoCodeFastRes.headers.get(WIRESEAL_HEADERS.ROUTE_TIER)).toBe('frontier');
+      expect([
+        'openai/gpt-6.2-astra',
+        'openai/gpt-6.2-sol',
+        'nvidia/nemotron-3-ultra-550b-a55b:free',
+        'z-ai/glm-5.3:free',
+        'google/gemini-helium',
+      ]).toContain(frontierAutoCodeFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED));
+
+      // 2. wireseal/reasoning:fast MUST keep a top reasoning model and prefer faster provider (openrouter over nvidia-nim)
+      const reasoningFastRes = await app.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'wireseal/reasoning:fast',
+            messages: [{ role: 'user', content: 'Prove sqrt(2) is irrational.' }],
+          }),
+        },
+        env,
+      );
+      expect(reasoningFastRes.status).toBe(200);
+      expect(reasoningFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).not.toBe(
+        'openai/gpt-oss-120b',
+      );
+      expect(reasoningFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).not.toBe(
+        'google/gemma-4-31b-it:free',
+      );
+
+      // 3. wireseal/combo/multi-step:fast preserves Step 1 (openai/gpt-oss-120b) and picks fastest provider (groq) within Step 1
+      const comboFastRes = await app.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+            'X-Wireseal-Provider': 'openrouter',
+          },
+          body: JSON.stringify({
+            model: 'wireseal/combo/multi-step:fast',
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        },
+        env,
+      );
+      expect(comboFastRes.status).toBe(200);
+      expect(comboFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-120b');
+      expect(comboFastRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
+    });
+
+    it('respects cooldowns on pinned :fallback (healthy Groq runs ahead of 429-cooled OpenRouter) and preserves <=4s Smart Micro-Queue when no healthy fallback exists', async () => {
+      const { state } = createSqliteDoState();
+      const kv = new MockKVNamespace();
+      const rawKey = 'wsl_live_v32_fb_cd_key';
+      await seedApiKeyInKv(kv, rawKey, { userId: 'user_fb_cd' });
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+      let coordinator!: QuotaCoordinatorDO;
+      const quotaNamespace: DurableObjectNamespaceLike = {
+        idFromName: (name) => name,
+        get: () => coordinator,
+      };
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        QUOTA_DO: quotaNamespace,
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+      coordinator = new QuotaCoordinatorDO(state, env);
+
+      const nowMs = Date.parse('2026-12-21T12:00:00.000Z');
+
+      // Put OpenRouter in 60s hard 429 cooldown
+      await setProviderCooldown(env, {
+        userId: 'user_fb_cd',
+        provider: 'openrouter',
+        keyLabel: 'primary',
+        durationSeconds: 60,
+        reason: 'upstream_429',
+        nowMs,
+      });
+
+      const attemptedProviders: string[] = [];
+      const appHealthyGroq = createGatewayApp({
+        resolveUserCredentials: async () => [
+          { provider: 'openrouter', apiKey: 'sk-or-v1-cooled', quotaSource: 'oauth-openrouter' },
+          { provider: 'groq', apiKey: 'gsk_healthy_groq', quotaSource: 'byok' },
+        ],
+        fetchImpl: async (url, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+          attemptedProviders.push(String(url));
+          return makeOpenAiCompletion(body.model ?? 'openai/gpt-oss-120b', 'healthy groq fallback');
+        },
+        now: () => nowMs,
+      });
+
+      // 1. Pinned OpenRouter-only model with :fallback -> MUST skip 429-cooled OpenRouter siblings and pick healthy Groq FIRST!
+      const healthyFallbackRes = await appHealthyGroq.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'prime-intellect/intellect-4:free:fallback',
+            messages: [{ role: 'user', content: 'hello' }],
+          }),
+        },
+        env,
+      );
+      expect(healthyFallbackRes.status).toBe(200);
+      expect(healthyFallbackRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
+      expect(attemptedProviders).toHaveLength(1);
+      expect(attemptedProviders[0]).toContain('groq');
+
+      // 2. When ONLY OpenRouter is connected and its cooldown expires in <=4s (3s remaining),
+      //    pinned :fallback MUST trigger the <=4s Smart Micro-Queue and serve the pinned model!
+      const recordedSleeps: number[] = [];
+      const appMicroQueue = createGatewayApp({
+        resolveUserCredentials: async () => [
+          { provider: 'openrouter', apiKey: 'sk-or-v1-cooled', quotaSource: 'oauth-openrouter' },
+        ],
+        sleepImpl: async (ms) => {
+          recordedSleeps.push(ms);
+        },
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+          return makeOpenAiCompletion(body.model ?? 'prime-intellect/intellect-4:free', 'micro-queued primary');
+        },
+        now: () => nowMs + 57_000, // 3s remaining on 60s cooldown!
+      });
+
+      const mqRes = await appMicroQueue.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'prime-intellect/intellect-4:free:fallback',
+            messages: [{ role: 'user', content: 'wait 3s' }],
+          }),
+        },
+        env,
+      );
+      expect(mqRes.status).toBe(200);
+      expect(mqRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
+        'prime-intellect/intellect-4:free',
+      );
+      expect(recordedSleeps).toHaveLength(1);
+      expect(recordedSleeps[0]).toBeGreaterThanOrEqual(3000);
+      expect(recordedSleeps[0]).toBeLessThanOrEqual(4000);
+      expect(mqRes.headers.get(WIRESEAL_HEADERS.QUEUED_MS)).toBe(String(recordedSleeps[0]));
+    });
   });
 
   // =========================================================================
@@ -579,6 +828,31 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(lowTokensHints.shouldProactivelyCooldown).toBe(true);
       // Clamped to 5..90s!
       expect(lowTokensHints.proactiveCooldownSeconds).toBe(5);
+
+      // OpenRouter standard X-RateLimit-Remaining + X-RateLimit-Reset (epoch ms & epoch s, without -requests suffix)
+      const openRouterMsHints = parseRateLimitHeaders(
+        new Headers({
+          'X-RateLimit-Remaining': '0',
+          'X-RateLimit-Reset': String(nowMs + 42_000),
+        }),
+        nowMs,
+      );
+      expect(openRouterMsHints.remainingRequests).toBe(0);
+      expect(openRouterMsHints.resetRequestsSeconds).toBeCloseTo(42, 1);
+      expect(openRouterMsHints.shouldProactivelyCooldown).toBe(true);
+      expect(openRouterMsHints.proactiveCooldownSeconds).toBe(42);
+
+      const openRouterSecHints = parseRateLimitHeaders(
+        new Headers({
+          'X-RateLimit-Remaining': '0',
+          'X-RateLimit-Reset': String(Math.floor(nowMs / 1000) + 18),
+        }),
+        nowMs,
+      );
+      expect(openRouterSecHints.remainingRequests).toBe(0);
+      expect(openRouterSecHints.resetRequestsSeconds).toBeCloseTo(18, 1);
+      expect(openRouterSecHints.shouldProactivelyCooldown).toBe(true);
+      expect(openRouterSecHints.proactiveCooldownSeconds).toBe(18);
     });
 
     it('triggers proactive DO cooldown on remainingRequests===0 and performs 1-shot <=4s micro-queue retry emitting X-Wireseal-Queued-Ms', async () => {
@@ -601,7 +875,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       });
       coordinator = new QuotaCoordinatorDO(state, env);
 
-      const nowMs = Date.parse('2026-12-21T12:00:00.000Z');
+      let currentNowMs = Date.parse('2026-12-21T12:00:00.000Z');
+      const nowMs = currentNowMs;
       const recordedSleeps: number[] = [];
       let callCount = 0;
 
@@ -635,7 +910,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           }
           return makeOpenAiCompletion('openai/gpt-oss-120b', 'micro-queue succeeded');
         },
-        now: () => nowMs,
+        now: () => currentNowMs,
       });
 
       // 1. Trigger proactive cooldown on 200 OK
@@ -671,15 +946,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(telJson.activeCooldowns[0]?.reason).toBe('proactive_ratelimit_exhausted');
       expect(telJson.activeCooldowns[0]?.remainingSeconds).toBe(12);
 
-      // 2. Clear cooldown and test pinned 429 with Retry-After: 2s -> bounded micro-queue wait & retry!
-      await setProviderCooldown(env, {
-        userId: 'user_a9',
-        provider: 'groq',
-        keyLabel: 'primary',
-        durationSeconds: 5,
-        reason: 'proactive_ratelimit_exhausted',
-        nowMs: nowMs - 60_000, // expired immediately
-      });
+      // 2. Advance clock past the 12s proactive cooldown so it expires naturally, then test pinned 429 with Retry-After: 2s -> bounded micro-queue wait & retry!
+      currentNowMs = nowMs + 20_000;
 
       const ctx2 = createMockExecutionContext();
       const res2 = await app.request(
@@ -704,6 +972,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       await ctx2.flushWaitUntil();
 
       // 3. Pre-existing DO cooldown with remainingSeconds <= 4 -> pre-queue wait & succeed!
+      const t3Base = currentNowMs + 60_000;
       const appAtT10 = createGatewayApp({
         resolveUserCredentials: async () => [
           {
@@ -717,7 +986,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           recordedSleeps.push(ms);
         },
         fetchImpl: async () => makeOpenAiCompletion('openai/gpt-oss-120b', 'pre-queued ok'),
-        now: () => nowMs + 9_000, // 3s left on a 12s cooldown!
+        now: () => t3Base + 9_000, // 3s left on a 12s cooldown!
       });
 
       await setProviderCooldown(env, {
@@ -726,7 +995,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         keyLabel: 'primary',
         durationSeconds: 12,
         reason: 'proactive_ratelimit_exhausted',
-        nowMs,
+        nowMs: t3Base,
       });
 
       const res3 = await appAtT10.request(
@@ -1095,6 +1364,286 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(verdict.merkle.checked).toBe(true);
       expect(verdict.merkle.checkpoint_valid).toBe(true);
       expect(verdict.merkle.inclusion_valid).toBe(true);
+    });
+
+    it('enforces MCP Streamable HTTP compliance: GET 405 for SSE Accept, DELETE 204 + CORS, batch arrays, HTTP 200 for -32601/-32602, awaited delegate receipt persistence, and WIRESEAL_ORIGIN checkpoint lookup', async () => {
+      const kv = new MockKVNamespace();
+      const d1 = new SqliteD1Database();
+      const rawKey = 'wsl_live_v32_mcp_spec_key';
+      await seedApiKeyInKv(kv, rawKey, { userId: 'user_mcp_spec' });
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        RECEIPTS_D1: d1,
+        WIRESEAL_ORIGIN: 'prod.wireseal.dev/transparency/v1',
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+
+      const nowMs = Date.parse('2026-12-21T12:00:00.000Z');
+      const app = createGatewayApp({
+        resolveUserCredentials: async () => [
+          { provider: 'openrouter', apiKey: 'sk-or-v1-spec-key', quotaSource: 'oauth-openrouter' },
+        ],
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+          return makeOpenAiCompletion(body.model ?? 'z-ai/glm-5.3:free', 'immediate verify ok');
+        },
+        now: () => nowMs,
+      });
+
+      // 1. GET /mcp with Accept: text/event-stream -> HTTP 405 + Allow: POST, DELETE, OPTIONS
+      const sseGetRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        { headers: { Accept: 'text/event-stream' } },
+        env,
+      );
+      expect(sseGetRes.status).toBe(405);
+      expect(sseGetRes.headers.get('allow')).toBe('POST, DELETE, OPTIONS');
+
+      // GET /mcp preferring application/json still returns 200 discovery JSON
+      const jsonGetRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        { headers: { Accept: 'application/json, text/event-stream;q=0.5' } },
+        env,
+      );
+      expect(jsonGetRes.status).toBe(200);
+
+      // 2. DELETE /mcp -> 204 No Content & CORS preflight allows DELETE
+      const delRes = await app.request('http://api.wireseal.dev/mcp', { method: 'DELETE' }, env);
+      expect(delRes.status).toBe(204);
+
+      const corsRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'OPTIONS',
+          headers: {
+            Origin: 'https://claude.ai',
+            'Access-Control-Request-Method': 'DELETE',
+          },
+        },
+        env,
+      );
+      expect(corsRes.headers.get('access-control-allow-methods')).toContain('DELETE');
+
+      // 3. Any notification (id === undefined, even non-notifications/*) -> 202 Accepted
+      const genericNotifRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'ping' }),
+        },
+        env,
+      );
+      expect(genericNotifRes.status).toBe(202);
+
+      // 4. HTTP 200 for JSON-RPC -32601 (resources/list, prompts/list) and -32602 (invalid params)
+      const resourcesRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'resources/list' }),
+        },
+        env,
+      );
+      expect(resourcesRes.status).toBe(200);
+      const resourcesJson = (await resourcesRes.json()) as { id: number; error: { code: number } };
+      expect(resourcesJson.id).toBe(10);
+      expect(resourcesJson.error.code).toBe(-32601);
+
+      const badParamsRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 11,
+            method: 'tools/call',
+            params: { name: 'wireseal_verify_receipt', arguments: {} },
+          }),
+        },
+        env,
+      );
+      expect(badParamsRes.status).toBe(200);
+      const badParamsJson = (await badParamsRes.json()) as { error: { code: number } };
+      expect(badParamsJson.error.code).toBe(-32602);
+
+      // 5. JSON-RPC 2.0 Batch Arrays: empty [] -> -32600; notifications-only -> 202; mixed -> 200 array
+      const emptyBatchRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify([]),
+        },
+        env,
+      );
+      expect(emptyBatchRes.status).toBe(400);
+      const emptyBatchJson = (await emptyBatchRes.json()) as { error: { code: number } };
+      expect(emptyBatchJson.error.code).toBe(-32600);
+
+      const notifOnlyBatchRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify([
+            { jsonrpc: '2.0', method: 'notifications/initialized' },
+            { jsonrpc: '2.0', method: 'custom/heartbeat' },
+          ]),
+        },
+        env,
+      );
+      expect(notifOnlyBatchRes.status).toBe(202);
+      expect(await notifOnlyBatchRes.text()).toBe('');
+
+      const mixedBatchRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify([
+            { jsonrpc: '2.0', id: 'b1', method: 'ping' },
+            { jsonrpc: '2.0', method: 'notifications/initialized' },
+            { jsonrpc: '2.0', id: 'b2', method: 'prompts/list' },
+          ]),
+        },
+        env,
+      );
+      expect(mixedBatchRes.status).toBe(200);
+      const mixedBatchJson = (await mixedBatchRes.json()) as Array<{
+        id: string;
+        result?: unknown;
+        error?: { code: number };
+      }>;
+      expect(mixedBatchJson).toHaveLength(2);
+      expect(mixedBatchJson[0]).toEqual({ jsonrpc: '2.0', id: 'b1', result: {} });
+      expect(mixedBatchJson[1]?.id).toBe('b2');
+      expect(mixedBatchJson[1]?.error?.code).toBe(-32601);
+
+      // 6. wireseal_delegate_subtask awaits receipt persistence BEFORE returning receipt_id:
+      //    chaining wireseal_verify_receipt immediately WITHOUT flushing waitUntil MUST succeed!
+      const ctxNoFlush = createMockExecutionContext();
+      const delSubtaskRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 20,
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_delegate_subtask',
+              arguments: { prompt: 'Say hi' },
+            },
+          }),
+        },
+        env,
+        ctxNoFlush.executionCtx,
+      );
+      expect(delSubtaskRes.status).toBe(200);
+      const delSubtaskJson = (await delSubtaskRes.json()) as {
+        result: { structuredContent: { receipt_id: string } };
+      };
+      const immediateReceiptId = delSubtaskJson.result.structuredContent.receipt_id;
+      expect(immediateReceiptId).toMatch(/^rcpt_/);
+
+      // Immediately verify receipt WITHOUT calling ctxNoFlush.flushWaitUntil()!
+      const immediateVerifyRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 21,
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_verify_receipt',
+              arguments: { receipt_id: immediateReceiptId },
+            },
+          }),
+        },
+        env,
+      );
+      expect(immediateVerifyRes.status).toBe(200);
+      const immediateVerifyJson = (await immediateVerifyRes.json()) as {
+        result: { structuredContent: { ok: boolean; signature_valid: boolean } };
+      };
+      expect(immediateVerifyJson.result.structuredContent.ok).toBe(true);
+      expect(immediateVerifyJson.result.structuredContent.signature_valid).toBe(true);
+
+      // 7. wireseal_verify_receipt passes WIRESEAL_ORIGIN to getCheckpoint (ignoring a newer checkpoint from another origin!)
+      const store = new D1ReceiptStore(d1);
+      const storedReceipt = (await store.getReceipt(immediateReceiptId))!;
+      const { signature: _sig, merkleIndex: _idx, merkleRoot: _root, ...corePayload } =
+        storedReceipt;
+      const leafHash = await hashLeaf(canonicalReceiptPayload(corePayload));
+      const rootHash = await computeMerkleRoot([leafHash]);
+      await store.putTile(tilePathFor(0, 0, 1), buildTileBytes([leafHash]));
+      const signingMaterial = await getSigningKeyMaterial(env);
+      const prodCp = await signCheckpoint(
+        { origin: 'prod.wireseal.dev/transparency/v1', treeSize: 1, rootHash },
+        signingMaterial.privateKey,
+        signingMaterial.keyId,
+      );
+      await store.putCheckpoint({
+        origin: 'prod.wireseal.dev/transparency/v1',
+        treeSize: 1,
+        rootHashBase64: bytesToBase64(rootHash),
+        note: prodCp.note,
+        updatedAt: '2026-12-21T12:00:00.000Z',
+      });
+      // Seed a NEWER checkpoint from a different origin with a mismatched root!
+      const wrongRoot = await hashLeaf('wrong-origin-leaf');
+      const stagingCp = await signCheckpoint(
+        { origin: 'staging.wireseal.dev/transparency/v1', treeSize: 1, rootHash: wrongRoot },
+        signingMaterial.privateKey,
+        signingMaterial.keyId,
+      );
+      await store.putCheckpoint({
+        origin: 'staging.wireseal.dev/transparency/v1',
+        treeSize: 1,
+        rootHashBase64: bytesToBase64(wrongRoot),
+        note: stagingCp.note,
+        updatedAt: '2026-12-21T13:00:00.000Z',
+      });
+      await store.markReceiptsMerklized([
+        { receiptId: immediateReceiptId, merkleIndex: 0, merkleRoot: bytesToBase64(rootHash) },
+      ]);
+
+      const originVerifyRes = await app.request(
+        'http://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 22,
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_verify_receipt',
+              arguments: { receipt_id: immediateReceiptId },
+            },
+          }),
+        },
+        env,
+      );
+      expect(originVerifyRes.status).toBe(200);
+      const originVerifyJson = (await originVerifyRes.json()) as {
+        result: { structuredContent: { ok: boolean; merkle: { inclusion_valid: boolean } } };
+      };
+      expect(originVerifyJson.result.structuredContent.ok).toBe(true);
+      expect(originVerifyJson.result.structuredContent.merkle.inclusion_valid).toBe(true);
+      await ctxNoFlush.flushWaitUntil();
     });
   });
 });

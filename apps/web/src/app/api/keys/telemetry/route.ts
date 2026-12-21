@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
+import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
 export interface AccountTelemetryPayload {
@@ -81,14 +82,19 @@ export async function GET(request: Request) {
   }
 
   try {
-    const res = await fetch(`${apiBase}/v1/account/telemetry?${qs.toString()}`, {
+    const gatewayService = await getGatewayServiceBinding();
+    const targetUrl = `${apiBase}/v1/account/telemetry?${qs.toString()}`;
+    const init: RequestInit = {
       method: 'GET',
       headers: {
         Accept: 'application/json',
         'X-Wireseal-Internal-Secret': secret,
       },
       signal: AbortSignal.timeout(3_500),
-    });
+    };
+    const res = gatewayService
+      ? await gatewayService.fetch(targetUrl, init)
+      : await fetch(targetUrl, init);
 
     if (!res.ok) {
       return NextResponse.json(emptyTelemetry(actor.userId), {

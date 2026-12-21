@@ -7,6 +7,8 @@ import {
   type AppEnv,
 } from '../env.js';
 
+const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
+
 const C2SP_TILE_PATH_REGEX =
   /^tile\/(data|[0-9]{1,2})\/(x[0-9]{3}\/)*[0-9]{3}(\.p\/[1-9][0-9]{0,2})?$/;
 
@@ -41,8 +43,11 @@ export const transparencyRoute = new Hono<AppEnv>()
       );
     }
 
-    const origin = c.req.query('origin')?.trim() || undefined;
-    const checkpoint = await store.getCheckpoint(origin);
+    const explicitOrigin = c.req.query('origin')?.trim();
+    const defaultOrigin = c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
+    const checkpoint = explicitOrigin
+      ? await store.getCheckpoint(explicitOrigin)
+      : (await store.getCheckpoint(defaultOrigin)) ?? (await store.getCheckpoint());
     if (!checkpoint) {
       return c.json(
         {

@@ -434,11 +434,16 @@ export class D1ReceiptStore implements ReceiptStore {
     sinceIso: string,
   ): Promise<Record<string, readonly HourlyMetricBucket[]>> {
     const nowIso = new Date().toISOString();
+    const parsedSinceMs = Date.parse(sinceIso);
+    const normalizedSinceIso = Number.isFinite(parsedSinceMs)
+      ? new Date(parsedSinceMs).toISOString()
+      : sinceIso;
+
     const res = await this.db
       .prepare(
         `SELECT
            model_served AS model_id,
-           substr(issued_at, 1, 13) || ':00:00Z' AS hour_utc,
+           strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc,
            ttft_ms,
            CASE
              WHEN completion_tokens > 0 AND latency_ms > 0 THEN
@@ -452,10 +457,10 @@ export class D1ReceiptStore implements ReceiptStore {
            END AS tok_per_sec,
            silent_swap_detected
          FROM receipts
-         WHERE issued_at >= ? AND expires_at > ?
-         ORDER BY issued_at ASC`,
+         WHERE strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) >= ? AND expires_at > ?
+         ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) ASC`,
       )
-      .bind(sinceIso, nowIso)
+      .bind(normalizedSinceIso, nowIso)
       .all<HourlyMetricColumnRow>();
 
     const samples: HourlyMetricSample[] = (res.results ?? []).map((row) => ({

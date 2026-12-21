@@ -579,7 +579,7 @@ export function ProofDrawer() {
                   <div className="grid grid-cols-2 gap-2">
                     <div className="rounded-xl border border-border bg-surface p-3">
                       <div className="text-[11px] text-muted-foreground">24h Observed Calls</div>
-                      <div className="mt-1 flex items-baseline gap-2">
+                      <div dir="ltr" className="mt-1 flex items-baseline gap-2">
                         <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
                           {entry.passive.observedCalls24h}
                         </span>
@@ -595,7 +595,10 @@ export function ProofDrawer() {
                       <div className="text-[11px] text-muted-foreground">
                         Observed p50 TTFT / Speed
                       </div>
-                      <div className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums">
+                      <div
+                        dir="ltr"
+                        className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums"
+                      >
                         <span>
                           {entry.passive.p50TtftMs !== null
                             ? `${Math.round(entry.passive.p50TtftMs)}ms`
@@ -611,7 +614,10 @@ export function ProofDrawer() {
 
                     <div className="rounded-xl border border-border bg-surface p-3">
                       <div className="text-[11px] text-muted-foreground">Tool-Call Safety</div>
-                      <div className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums">
+                      <div
+                        dir="ltr"
+                        className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums"
+                      >
                         <span>
                           {entry.passive.toolSafetyPct !== null
                             ? `${entry.passive.toolSafetyPct}%`
@@ -627,7 +633,10 @@ export function ProofDrawer() {
                       <div className="text-[11px] text-muted-foreground">
                         Endpoint Quantization
                       </div>
-                      <div className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums">
+                      <div
+                        dir="ltr"
+                        className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums"
+                      >
                         {entry.quantization
                           ? `FP8+ ${Math.round(entry.quantization.fp8PlusPct)}% · 4-bit ${Math.round(entry.quantization.fourBitPct)}%`
                           : 'Not reported'}
@@ -756,7 +765,7 @@ export function ProofDrawer() {
                                 >
                                   <Zap className="size-3" />
                                   Connect {directOAuth.providerName} Free (1-Click)
-                                  <ArrowRight className="size-3" />
+                                  <ArrowRight className="size-3 rtl:rotate-180" />
                                 </a>
                               ) : (
                                 <Link
@@ -766,7 +775,7 @@ export function ProofDrawer() {
                                 >
                                   <KeyRound className="size-3" />
                                   Connect Free {formatProviderName(primaryProvider)} Key
-                                  <ArrowRight className="size-3" />
+                                  <ArrowRight className="size-3 rtl:rotate-180" />
                                 </Link>
                               )}
                             </div>

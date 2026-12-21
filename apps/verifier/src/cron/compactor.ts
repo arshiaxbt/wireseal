@@ -25,7 +25,7 @@ import {
 import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.js';
 
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
-export const KV_MODELS_STATUS_TTL_SECONDS = 1800; // 30 minutes
+export const KV_MODELS_STATUS_TTL_SECONDS = 86400; // 24 hours (freshness enforced via root updatedAt)
 export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
 
@@ -827,7 +827,7 @@ export async function runBatchCompaction(
   }
 
   // 6. Write ONE consolidated KV key `models:status:latest` with root `updatedAt` ISO timestamp
-  //    and 30m `expirationTtl: 1800` so Gateway `/v1/status` never serves frozen snapshots!
+  //    and 24h `expirationTtl: 86400` (freshness enforced via root `updatedAt` so staging doesn't vanish abruptly)!
   let kvWrites = 0;
   if (options.env.GATEWAY_KV) {
     const payload = {

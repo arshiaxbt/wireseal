@@ -63,7 +63,7 @@
   --status-degraded: #92400e;
   --status-degraded-bg: rgba(217, 119, 6, 0.10);
   --status-degraded-border: rgba(217, 119, 6, 0.28);
-  --status-failed: #dc2626;
+  --status-failed: #991b1b;
   --status-failed-bg: rgba(220, 38, 38, 0.10);
   --status-failed-border: rgba(220, 38, 38, 0.28);
 }

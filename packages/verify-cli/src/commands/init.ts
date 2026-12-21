@@ -272,7 +272,7 @@ function buildClaudeCodeConfig(
       ...existingEnv,
       ANTHROPIC_BASE_URL: apiBase,
       ANTHROPIC_AUTH_TOKEN: apiKey,
-      ANTHROPIC_MODEL: 'wireseal/coding',
+      ANTHROPIC_MODEL: 'wireseal/auto-code',
       ANTHROPIC_SMALL_FAST_MODEL: 'wireseal/fast',
       WIRESEAL_ZDR_ONLY: zdrOnly ? 'true' : 'false',
     },
@@ -311,13 +311,13 @@ function buildOpenCodeConfig(
         name: 'Wireseal',
         options,
         models: {
-          'wireseal/coding': { name: 'Wireseal Coding (GLM-5.3)' },
+          'wireseal/auto-code': { name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)' },
           'wireseal/reasoning': { name: 'Wireseal Reasoning (Nemotron 3 Ultra)' },
           'wireseal/fast': { name: 'Wireseal Fast (GPT-OSS 120B)' },
         },
       },
     },
-    model: typeof existing['model'] === 'string' ? existing['model'] : 'wireseal/wireseal/coding',
+    model: typeof existing['model'] === 'string' ? existing['model'] : 'wireseal/wireseal/auto-code',
   };
 }
 
@@ -330,7 +330,7 @@ function buildCursorInstruction(
   const snippetObj: Record<string, unknown> = {
     'cursor.openaiBaseUrl': `${apiBase}/v1`,
     'cursor.openaiApiKey': displayKey,
-    'cursor.customModels': ['wireseal/coding', 'wireseal/reasoning', 'wireseal/fast'],
+    'cursor.customModels': ['wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast'],
     ...(zdrOnly ? { 'wireseal.zdrOnly': true } : {}),
   };
 
@@ -338,7 +338,7 @@ function buildCursorInstruction(
     'Open Cursor Settings → Models → OpenAI API Key.',
     `Enable "Override OpenAI Base URL" and set it to: ${apiBase}/v1`,
     `Paste your Wireseal API key (${displayKey}) and click Verify.`,
-    'Add custom model IDs: wireseal/coding, wireseal/reasoning, wireseal/fast.',
+    'Add custom model IDs: wireseal/auto-code, wireseal/reasoning, wireseal/fast.',
     ...(zdrOnly
       ? ['ZDR Mode active: lock this key to ZDR-only in the Wireseal Dashboard or send X-Wireseal-Zdr-Only: true.']
       : []),
@@ -362,7 +362,7 @@ function buildClineInstruction(
     apiProvider: 'openai',
     openAiBaseUrl: `${apiBase}/v1`,
     openAiApiKey: displayKey,
-    openAiModelId: 'wireseal/coding',
+    openAiModelId: 'wireseal/auto-code',
     ...(zdrOnly
       ? {
           openAiHeaders: {
@@ -376,7 +376,7 @@ function buildClineInstruction(
     'Open Cline / Roo Code Settings → API Provider → select "OpenAI Compatible".',
     `Set Base URL to: ${apiBase}/v1`,
     `Set API Key to: ${displayKey}`,
-    'Set Model ID to: wireseal/coding (or wireseal/reasoning / wireseal/fast).',
+    'Set Model ID to: wireseal/auto-code (or wireseal/reasoning / wireseal/fast).',
     ...(zdrOnly
       ? [`Add custom header "${HEADER_WIRESEAL_ZDR_ONLY}: true" for Zero Data Retention enforcement.`]
       : []),
@@ -671,8 +671,10 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
           WIRESEAL_API_KEY: effectiveKey,
           OPENAI_BASE_URL: `${apiBaseUrl}/v1`,
           OPENAI_API_KEY: effectiveKey,
+          OPENAI_MODEL: 'wireseal/auto-code',
           ANTHROPIC_BASE_URL: apiBaseUrl,
           ANTHROPIC_AUTH_TOKEN: effectiveKey,
+          ANTHROPIC_MODEL: 'wireseal/auto-code',
           WIRESEAL_ZDR_ONLY: zdrOnly ? 'true' : 'false',
         });
         if (!dryRun) {

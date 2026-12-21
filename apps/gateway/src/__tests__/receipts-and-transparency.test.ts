@@ -259,5 +259,33 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
       env,
     );
     expect(badTileRes.status).toBe(400);
+
+    // Multi-origin disambiguation: prefers WIRESEAL_ORIGIN over a newer checkpoint from another origin
+    const matchingOriginCp = await signCheckpoint(
+      {
+        origin: 'test.wireseal.dev/transparency/v1',
+        treeSize: 1,
+        rootHash: root,
+      },
+      material.privateKey,
+      'wireseal.dev',
+    );
+    await store.putCheckpoint({
+      origin: matchingOriginCp.origin,
+      treeSize: matchingOriginCp.treeSize,
+      rootHashBase64: matchingOriginCp.rootHashBase64,
+      note: matchingOriginCp.note,
+      updatedAt: '2026-12-20T22:00:00.000Z', // older than wireseal.dev/transparency/v1!
+    });
+
+    const originSelectedRes = await app.request(
+      'http://api.wireseal.dev/v1/transparency/checkpoint?format=json',
+      {},
+      env,
+    );
+    expect(originSelectedRes.status).toBe(200);
+    const originSelectedJson = (await originSelectedRes.json()) as { origin: string; treeSize: number };
+    expect(originSelectedJson.origin).toBe('test.wireseal.dev/transparency/v1');
+    expect(originSelectedJson.treeSize).toBe(1);
   });
 });

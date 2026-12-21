@@ -1,66 +1,64 @@
 'use client';
 
+import * as React from 'react';
 import Link from 'next/link';
-import { useEffect } from 'react';
-import { WiresealLogo } from '@/components/wireseal-logo';
+import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
 
-export default function ErrorBoundary({
+export default function GlobalRouteError({
   error,
   reset,
 }: {
   readonly error: Error & { digest?: string };
   readonly reset: () => void;
 }) {
-  useEffect(() => {
-    // Log minimal digest for operator diagnostics without exposing stack traces in UI
-    if (error.digest) {
-      console.error('Wireseal route error:', error.digest);
-    }
+  React.useEffect(() => {
+    console.error('[Wireseal Error Boundary]', error);
   }, [error]);
 
   return (
-    <main className="flex min-h-[72dvh] w-full items-center justify-center px-6 py-16">
-      <div className="panel-enter w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center backdrop-blur-xl">
-        <div className="mx-auto mb-5 flex w-fit items-center justify-center">
-          <WiresealLogo size={40} className="text-foreground" />
+    <div className="mx-auto flex min-h-[70dvh] w-full max-w-lg flex-col items-center justify-center p-6 text-center">
+      <div className="w-full space-y-4 rounded-2xl border border-failed-border bg-surface p-6 backdrop-blur-xl">
+        <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-failed-border bg-failed-bg text-failed">
+          <AlertTriangle className="size-5" />
         </div>
 
-        <p className="font-mono text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-          <span className="mr-2 inline-block h-1.5 w-1.5 rounded-full bg-verified align-middle" />
-          Runtime Error
-        </p>
-
-        <h1 className="mt-3 text-xl font-semibold tracking-tight text-foreground">
-          Something went wrong
-        </h1>
-
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          An unexpected error interrupted this view. Please try again.
-        </p>
-
-        {error.digest ? (
-          <p className="mt-3 font-mono text-[11px] text-muted-foreground tabular-nums">
-            Ref: {error.digest}
+        <div className="space-y-1.5">
+          <h1 className="text-base font-semibold tracking-tight text-foreground">
+            Something went wrong
+          </h1>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            An unexpected runtime error occurred while rendering this view. Your keys and session
+            remain safe.
           </p>
-        ) : null}
+          {error.message && (
+            <p
+              dir="ltr"
+              className="mt-2 truncate rounded-lg border border-border bg-inset px-3 py-1.5 font-mono text-[11px] text-failed"
+              title={error.message}
+            >
+              {error.message}
+            </p>
+          )}
+        </div>
 
-        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
           <button
             type="button"
             onClick={reset}
-            className="instrument-press inline-flex cursor-pointer items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
-            Try Again
+            <RotateCcw className="size-3.5" />
+            <span>Try Again</span>
           </button>
-
           <Link
             href="/"
-            className="instrument-press inline-flex items-center justify-center rounded-lg border border-border bg-transparent px-4 py-2 text-sm font-medium text-foreground hover:border-border-strong hover:bg-surface-hover"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border-strong bg-inset px-4 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
           >
-            Back to Models →
+            <Home className="size-3.5" />
+            <span>Back to Models</span>
           </Link>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

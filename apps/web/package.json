@@ -9,9 +9,9 @@
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "tsc --noEmit",
-    "cf:build": "opennextjs-cloudflare build",
-    "deploy:staging": "opennextjs-cloudflare build && wrangler deploy --env staging",
-    "deploy:prod": "opennextjs-cloudflare build && wrangler deploy --env production"
+    "cf:build": "opennextjs-cloudflare build && node scripts/scrub-open-next-env.mjs",
+    "deploy:staging": "pnpm run cf:build && wrangler deploy --env staging",
+    "deploy:prod": "pnpm run cf:build && wrangler deploy --env production"
   },
   "dependencies": {
     "@better-auth/api-key": "^1.0.0",

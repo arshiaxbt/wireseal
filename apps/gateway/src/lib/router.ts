@@ -369,63 +369,9 @@ function computeMicroQueueWaitMs(waitSeconds: number): number {
   return Math.max(100, Math.min(MAX_MICRO_QUEUE_MS, rawMs));
 }
 
-function getLiveSpeedMetrics(status: NormalizedModelStatusEntry | undefined): {
-  readonly p50TtftMs: number | null;
-  readonly p50TokPerSec: number | null;
-} {
-  if (status?.v3Record?.passive) {
-    return {
-      p50TtftMs: status.v3Record.passive.p50TtftMs,
-      p50TokPerSec: status.v3Record.passive.p50TokPerSec,
-    };
-  }
-  if (status?.legacySnapshot) {
-    return {
-      p50TtftMs: status.legacySnapshot.medianTtftMs,
-      p50TokPerSec: status.legacySnapshot.medianTokensPerSec,
-    };
-  }
-  return { p50TtftMs: null, p50TokPerSec: null };
-}
-
-function sortCandidatesByFastest(
-  candidates: RouteCandidate[],
-  statusMap: ReadonlyMap<string, NormalizedModelStatusEntry>,
-): RouteCandidate[] {
+function sortProviderRoutesByFastest(candidates: readonly RouteCandidate[]): RouteCandidate[] {
+  if (candidates.length <= 1) return [...candidates];
   return [...candidates].sort((a, b) => {
-    const aLive = getLiveSpeedMetrics(statusMap.get(a.model.id));
-    const bLive = getLiveSpeedMetrics(statusMap.get(b.model.id));
-
-    // 1. Live observed p50TtftMs (lower is faster) when both have observations
-    if (aLive.p50TtftMs !== null && bLive.p50TtftMs !== null && aLive.p50TtftMs !== bLive.p50TtftMs) {
-      return aLive.p50TtftMs - bLive.p50TtftMs;
-    }
-    // Prefer models with live observed TTFT <= 800ms over unobserved models
-    if (aLive.p50TtftMs !== null && bLive.p50TtftMs === null && aLive.p50TtftMs <= 800) {
-      return -1;
-    }
-    if (bLive.p50TtftMs !== null && aLive.p50TtftMs === null && bLive.p50TtftMs <= 800) {
-      return 1;
-    }
-
-    // 2. Live observed p50TokPerSec (higher is faster) when both have observations
-    if (
-      aLive.p50TokPerSec !== null &&
-      bLive.p50TokPerSec !== null &&
-      aLive.p50TokPerSec !== bLive.p50TokPerSec
-    ) {
-      return bLive.p50TokPerSec - aLive.p50TokPerSec;
-    }
-
-    // 3. Static speed fallback (typicalTokPerSec & scores.speed)
-    if (a.model.typicalTokPerSec !== b.model.typicalTokPerSec) {
-      return b.model.typicalTokPerSec - a.model.typicalTokPerSec;
-    }
-    if (a.model.scores.speed !== b.model.scores.speed) {
-      return b.model.scores.speed - a.model.scores.speed;
-    }
-
-    // 4. Provider speed tie-breaker (for multi-provider routes of the same canonical model)
     const aProv = PROVIDER_STATIC_SPEED_RANK[a.route.provider] ?? 99;
     const bProv = PROVIDER_STATIC_SPEED_RANK[b.route.provider] ?? 99;
     if (aProv !== bProv) {
@@ -950,7 +896,11 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        list.push(...res.candidates);
+        // Sort provider routes within each combo step when :fast is active, strictly preserving Step 1 -> Step 2 -> Step 3 priority
+        const stepCandidates = preferFast
+          ? sortProviderRoutesByFastest(res.candidates)
+          : res.candidates;
+        list.push(...stepCandidates);
       }
       return list;
     };
@@ -1000,10 +950,6 @@ export async function planRouteExecution(options: {
         code: 'user_credential_required',
         message: `Combo "${preset.slug}" requires at least one connected free provider credential matching its steps. Wireseal never uses operator API keys.`,
       });
-    }
-
-    if (preferFast) {
-      allCandidates = sortCandidatesByFastest(allCandidates, statusMap);
     }
 
     return {
@@ -1076,7 +1022,11 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        list.push(...res.candidates);
+        // Sort provider routes within each model when :fast is active, preserving complexity tiering & semantic alias ranking
+        const modelCandidates = preferFast
+          ? sortProviderRoutesByFastest(res.candidates)
+          : res.candidates;
+        list.push(...modelCandidates);
       }
       return list;
     };
@@ -1128,10 +1078,6 @@ export async function planRouteExecution(options: {
       });
     }
 
-    if (preferFast) {
-      allCandidates = sortCandidatesByFastest(allCandidates, statusMap);
-    }
-
     return {
       requestedModelId: resolved.requestedId,
       targetModel: allCandidates[0]!.model,
@@ -1169,12 +1115,38 @@ export async function planRouteExecution(options: {
 
   let primaryCandidates = [...primary.candidates];
   if (preferFast && primaryCandidates.length > 1) {
-    primaryCandidates = sortCandidatesByFastest(primaryCandidates, statusMap);
+    primaryCandidates = sortProviderRoutesByFastest(primaryCandidates);
   }
+
+  let fallbackModelIds: string[] = [];
+  const expandFallbackCandidates = (ignoreCooldowns: boolean): RouteCandidate[] => {
+    const list: RouteCandidate[] = [];
+    for (const fallbackId of fallbackModelIds) {
+      const fallbackModel = getModelById(fallbackId);
+      if (!fallbackModel) continue;
+      if (effectiveZdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
+      const fb = expandCandidatesForModel({
+        model: fallbackModel,
+        status: statusMap.get(fallbackModel.id),
+        cachedCatalog,
+        userCreds,
+        cooldownMap,
+        preferredProvider: options.principal.preferredProvider,
+        zdrOnly: effectiveZdrOnly,
+        isFallbackModel: true,
+        ignoreCooldowns,
+      });
+      const stepCandidates = preferFast
+        ? sortProviderRoutesByFastest(fb.candidates)
+        : fb.candidates;
+      list.push(...stepCandidates);
+    }
+    return list;
+  };
 
   let fallbackCandidates: RouteCandidate[] = [];
   if (effectiveAllowFallback) {
-    const fallbackModelIds: string[] = [];
+    fallbackModelIds = [];
     for (const candidateModel of ELITE_MODELS) {
       if (
         candidateModel.id !== targetModel.id &&
@@ -1198,28 +1170,8 @@ export async function planRouteExecution(options: {
       }
     }
 
-    for (const fallbackId of fallbackModelIds) {
-      const fallbackModel = getModelById(fallbackId);
-      if (!fallbackModel) continue;
-      if (effectiveZdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
-      const fb = expandCandidatesForModel({
-        model: fallbackModel,
-        status: statusMap.get(fallbackModel.id),
-        cachedCatalog,
-        userCreds,
-        cooldownMap,
-        preferredProvider: options.principal.preferredProvider,
-        zdrOnly: effectiveZdrOnly,
-        isFallbackModel: true,
-        // Allow sibling model on same provider when caller explicitly opted into fallback
-        ignoreCooldowns: primary.skippedCooldown,
-      });
-      fallbackCandidates.push(...fb.candidates);
-    }
-
-    if (preferFast && fallbackCandidates.length > 1) {
-      fallbackCandidates = sortCandidatesByFastest(fallbackCandidates, statusMap);
-    }
+    // First collect strictly uncooled fallback candidates so healthy providers ALWAYS run ahead of 429-cooled providers!
+    fallbackCandidates = expandFallbackCandidates(false);
   }
 
   let allCandidates: RouteCandidate[] = [...primaryCandidates, ...fallbackCandidates];
@@ -1243,11 +1195,16 @@ export async function planRouteExecution(options: {
       ignoreCooldowns: true,
     });
     if (cooledPrimary.candidates.length > 0) {
-      allCandidates = preferFast
-        ? sortCandidatesByFastest(cooledPrimary.candidates, statusMap)
+      const sortedPrimary = preferFast
+        ? sortProviderRoutesByFastest(cooledPrimary.candidates)
         : cooledPrimary.candidates;
+      const cooledFallbacks = effectiveAllowFallback ? expandFallbackCandidates(true) : [];
+      allCandidates = [...sortedPrimary, ...cooledFallbacks];
       preQueueWaitMs = computeMicroQueueWaitMs(primary.minCooldownSeconds);
     }
+  } else if (allCandidates.length === 0 && effectiveAllowFallback && primary.skippedCooldown) {
+    // Only fall back to cooled sibling routes if zero uncooled routes exist and primary cooldown exceeds micro-queue window
+    allCandidates = expandFallbackCandidates(true);
   }
 
   if (allCandidates.length === 0) {

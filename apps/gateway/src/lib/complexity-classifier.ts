@@ -48,9 +48,8 @@ export function classifyPromptComplexity(input: PromptComplexityInput): PromptCo
   let hasFrontierReasoningTrigger = false;
   const distinctFiles = new Set<string>();
 
-  const inspectText = (text: string): void => {
+  const inspectSignals = (text: string): void => {
     if (!text) return;
-    totalChars += text.length;
 
     if (!hasCodeFence && CODE_FENCE_REGEX.test(text)) {
       hasCodeFence = true;
@@ -76,7 +75,16 @@ export function classifyPromptComplexity(input: PromptComplexityInput): PromptCo
     }
   };
 
+  // Measure total context size and tool-turn depth across the full conversation,
+  // while scanning content complexity signals across the recent conversation window
+  // (up to last 3 non-system messages + tool schemas) so short follow-ups like
+  // "Yes, apply that fix" after a diff/tool loop don't falsely downgrade from frontier
+  // and verbose system prompts don't falsely escalate trivial turns.
+  const nonSystemMessages: NormalizedMessage[] = [];
   for (const msg of input.messages) {
+    if (msg.role !== 'system') {
+      nonSystemMessages.push(msg);
+    }
     if (msg.role === 'tool') {
       toolTurnDepth++;
     }
@@ -88,16 +96,38 @@ export function classifyPromptComplexity(input: PromptComplexityInput): PromptCo
     }
 
     if (typeof msg.content === 'string') {
-      inspectText(msg.content);
+      totalChars += msg.content.length;
     } else if (Array.isArray(msg.content)) {
       for (const part of msg.content) {
         if (part.type === 'text') {
-          inspectText(part.text);
+          totalChars += part.text.length;
         } else if (part.type === 'image_url' || part.type === 'video_url') {
-          requiresVision = true;
           totalChars += 1024;
         } else if (part.type === 'input_audio') {
           totalChars += 512;
+        }
+      }
+    }
+  }
+
+  const recentWindow = (
+    nonSystemMessages.length > 0 ? nonSystemMessages : input.messages
+  ).slice(-3);
+
+  for (const msg of recentWindow) {
+    if (msg.tool_calls && msg.tool_calls.length > 0) {
+      for (const tc of msg.tool_calls) {
+        inspectSignals(tc.function.arguments);
+      }
+    }
+    if (typeof msg.content === 'string') {
+      inspectSignals(msg.content);
+    } else if (Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        if (part.type === 'text') {
+          inspectSignals(part.text);
+        } else if (part.type === 'image_url' || part.type === 'video_url') {
+          requiresVision = true;
         }
       }
     }
@@ -107,6 +137,13 @@ export function classifyPromptComplexity(input: PromptComplexityInput): PromptCo
   if (input.tools) {
     for (const tool of input.tools) {
       totalChars += tool.function.name.length + (tool.function.description?.length ?? 0);
+      if (tool.function.parameters) {
+        try {
+          totalChars += JSON.stringify(tool.function.parameters).length;
+        } catch {
+          // ignore non-serializable parameters
+        }
+      }
     }
   }
 

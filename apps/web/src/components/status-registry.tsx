@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
+  ArrowRight,
   ExternalLink,
   KeyRound,
   Rss,
@@ -136,7 +137,7 @@ export function StatusRegistry() {
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
           <div className="text-[11px] text-muted-foreground">{t.status.liveModels}</div>
           <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <span className="text-verified">
+            <span dir="ltr" className="text-verified">
               {summary.online}/{directory.models.length}
             </span>
             {summary.offline > 0 && (
@@ -149,26 +150,28 @@ export function StatusRegistry() {
 
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
           <div className="text-[11px] text-muted-foreground">{t.status.zdrCapable}</div>
-          <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            {summary.zdr}
-            <span className="ms-1.5 text-xs font-normal text-muted-foreground">no-training</span>
+          <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
+            <span dir="ltr">{summary.zdr}</span>
+            <span className="text-xs font-normal text-muted-foreground">{t.status.noTraining}</span>
           </div>
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
           <div className="text-[11px] text-muted-foreground">{t.status.oauthModels}</div>
-          <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            {summary.oauth}
-            <span className="ms-1.5 text-xs font-normal text-muted-foreground">zero card</span>
+          <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
+            <span dir="ltr">{summary.oauth}</span>
+            <span className="text-xs font-normal text-muted-foreground">{t.status.zeroCard}</span>
           </div>
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
           <div className="text-[11px] text-muted-foreground">{t.status.observedCalls}</div>
-          <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <span className="text-foreground">{summary.observedCalls}</span>
+          <div className="mt-1 inline-flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+            <span dir="ltr" className="text-foreground">
+              {summary.observedCalls}
+            </span>
             <span className="text-xs font-normal text-verified">
-              {directory.incidents.length} swaps
+              {directory.incidents.length} {t.status.swaps}
             </span>
           </div>
         </div>
@@ -244,7 +247,7 @@ export function StatusRegistry() {
           <table className="w-full min-w-[1040px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                <th className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 text-start font-medium lg:border-e-0">
+                <th className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 text-start font-medium xl:border-e-0">
                   {t.status.colModel}
                 </th>
                 <th className="px-3 py-3 text-start font-medium">{t.status.colStatus}</th>
@@ -270,19 +273,19 @@ export function StatusRegistry() {
                 const brandKey = getModelBrandKey(entry.model);
 
                 return (
-                  <tr key={entry.model.id} className="transition-colors hover:bg-surface-hover">
+                  <tr key={entry.model.id} className="group transition-colors hover:bg-surface-hover">
                     {/* Model + BrandIcon (sticky first column on horizontal scroll) */}
-                    <td className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 lg:border-e-0">
-                      <div className="flex items-center gap-2.5">
+                    <td className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover xl:border-e-0">
+                      <div className="relative z-10 flex items-center gap-2.5">
                         <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
                           <BrandIcon brandKey={brandKey} size={14} />
                         </span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate font-semibold text-foreground">
+                            <span dir="ltr" className="truncate font-semibold text-foreground">
                               {entry.model.name}
                             </span>
-                            <span className="font-mono text-[10px] text-muted-foreground">
+                            <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
                               {formatContextLength(entry.model.contextLength)}
                             </span>
                           </div>
@@ -305,7 +308,7 @@ export function StatusRegistry() {
                             entry.liveAvailable ? 'bg-verified' : 'bg-failed',
                           )}
                         />
-                        {entry.liveAvailable ? 'Online' : 'Offline'}
+                        {entry.liveAvailable ? t.common.online : t.common.offline}
                       </Badge>
                     </td>
 
@@ -319,17 +322,18 @@ export function StatusRegistry() {
                         {entry.verificationState === 'challenge-verified' ? (
                           <span className="inline-flex items-center gap-1 text-verified">
                             <ShieldCheck className="size-3" />
-                            Challenge-Verified
-                            {entry.trustScore ? ` (${entry.trustScore.total})` : ''}
+                            <span>{t.status.challengeVerified}</span>
+                            {entry.trustScore ? <span dir="ltr">({entry.trustScore.total})</span> : null}
                           </span>
                         ) : entry.verificationState === 'traffic-observed' ? (
-                          <span className="text-verified">
-                            Traffic-Observed ({entry.passive.observedCalls24h})
+                          <span className="inline-flex items-center gap-1 text-verified">
+                            <span>{t.status.trafficObserved}</span>
+                            <span dir="ltr">({entry.passive.observedCalls24h})</span>
                           </span>
                         ) : entry.verificationState === 'offline' ? (
-                          <span className="text-failed">Offline</span>
+                          <span className="text-failed">{t.common.offline}</span>
                         ) : (
-                          <span className="text-muted-foreground">Catalog Live</span>
+                          <span className="text-muted-foreground">{t.status.catalogLive}</span>
                         )}
                       </button>
                     </td>
@@ -346,12 +350,12 @@ export function StatusRegistry() {
 
                     {/* Real p50 TTFT & tok/s */}
                     <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-[11px] tabular-nums">
-                      <div className="text-foreground">
+                      <div dir="ltr" className="text-foreground">
                         {entry.passive.p50TtftMs !== null
                           ? `${Math.round(entry.passive.p50TtftMs)}ms`
                           : '—'}
                       </div>
-                      <div className="text-[10px] text-muted-foreground">
+                      <div dir="ltr" className="text-[10px] text-muted-foreground">
                         {entry.passive.p50TokPerSec !== null
                           ? `${Math.round(entry.passive.p50TokPerSec)} t/s obs`
                           : `${entry.model.typicalTokPerSec} t/s ref`}
@@ -361,12 +365,12 @@ export function StatusRegistry() {
                     {/* Quantization */}
                     <td className="px-3 py-3 font-mono text-[10.5px] text-secondary-foreground tabular-nums">
                       {entry.quantization ? (
-                        <div>
+                        <div dir="ltr" className="inline-flex items-center gap-1">
                           <span className="text-verified">
                             FP8+ {Math.round(entry.quantization.fp8PlusPct)}%
                           </span>
                           {entry.quantization.fourBitPct > 0 && (
-                            <span className="ms-1 text-degraded">
+                            <span className="text-degraded">
                               4b {Math.round(entry.quantization.fourBitPct)}%
                             </span>
                           )}
@@ -381,16 +385,16 @@ export function StatusRegistry() {
                       {hasZdrRoute ? (
                         <Badge variant="verified" className="gap-1">
                           <Shield className="size-2.5" />
-                          ZDR
+                          {t.common.zdr}
                         </Badge>
                       ) : (
-                        <Badge variant="degraded">Logs/Trains</Badge>
+                        <Badge variant="degraded">{t.status.logsTrains}</Badge>
                       )}
                     </td>
 
                     {/* Exact Free Limits + Reset Schedule */}
                     <td className="max-w-[200px] px-3 py-3">
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div dir="ltr" className="flex flex-wrap items-center gap-1">
                         {entry.model.routes.map((r) => (
                           <span
                             key={`${entry.model.id}-${r.provider}`}
@@ -403,7 +407,11 @@ export function StatusRegistry() {
                           {entry.model.resetSchedule}
                         </span>
                       </div>
-                      <div className="mt-0.5 max-w-[190px] truncate text-[10px] text-muted-foreground" title={primaryMeta?.freeLimits}>
+                      <div
+                        dir="ltr"
+                        className="mt-0.5 max-w-[190px] truncate text-[10px] text-muted-foreground"
+                        title={primaryMeta?.freeLimits}
+                      >
                         {primaryMeta?.freeLimits}
                       </div>
                     </td>
@@ -416,7 +424,7 @@ export function StatusRegistry() {
                         className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                       >
                         <KeyRound className="size-3 shrink-0" />
-                        Get Key
+                        {t.common.getKey}
                       </button>
                     </td>
                   </tr>
@@ -426,7 +434,7 @@ export function StatusRegistry() {
               {filteredModels.length === 0 && (
                 <tr>
                   <td colSpan={9} className="px-5 py-8 text-center text-xs text-muted-foreground">
-                    No models match your filter criteria.
+                    {t.status.noMatchingModels}
                   </td>
                 </tr>
               )}
@@ -439,13 +447,14 @@ export function StatusRegistry() {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {directory.providers.length} Zero-Card Free Upstream Providers
+            {formatMessage(t.status.zeroCardProvidersTitle, { count: directory.providers.length })}
           </h2>
           <Link
             href="/keys"
-            className="text-xs font-medium text-foreground underline underline-offset-4 hover:opacity-85"
+            className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4 hover:opacity-85"
           >
-            Connect Providers in /keys →
+            <span>{t.status.connectInKeys}</span>
+            <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
           </Link>
         </div>
 
@@ -461,31 +470,39 @@ export function StatusRegistry() {
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-foreground">{provider.name}</span>
+                    <span dir="ltr" className="text-xs font-semibold text-foreground">
+                      {provider.name}
+                    </span>
                     <div className="flex items-center gap-1">
                       <Badge variant="neutral" className="font-mono text-[9.5px]">
-                        {count} models
+                        {count} {t.status.modelsSuffix}
                       </Badge>
                       <Badge
                         variant={provider.privacyPolicy === 'zdr' ? 'verified' : 'degraded'}
                         className="text-[9.5px]"
                       >
-                        {provider.privacyPolicy === 'zdr' ? 'ZDR' : 'Logs/Trains'}
+                        {provider.privacyPolicy === 'zdr' ? t.common.zdr : t.status.logsTrains}
                       </Badge>
                     </div>
                   </div>
-                  <p className="text-[11px] leading-snug text-muted-foreground">
+                  <p dir="ltr" className="text-[11px] leading-snug text-muted-foreground">
                     {provider.freeLimits}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-border pt-2 font-mono text-[10px] text-muted-foreground">
-                  <span>Reset: {provider.resetSchedule}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span>{t.status.resetLabel}</span>
+                    <span dir="ltr">{provider.resetSchedule}</span>
+                  </span>
                   <Link
                     href={`/keys?provider=${encodeURIComponent(provider.id)}`}
-                    className="font-sans text-[11px] font-medium text-foreground hover:underline underline-offset-4"
+                    className="inline-flex items-center gap-1 font-sans text-[11px] font-medium text-foreground hover:underline underline-offset-4"
                   >
-                    {provider.oauthSupported ? '1-Click OAuth →' : 'Add Key →'}
+                    <span>
+                      {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
+                    </span>
+                    <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
                   </Link>
                 </div>
               </div>

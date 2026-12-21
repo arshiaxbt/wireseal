@@ -131,7 +131,14 @@ export function QuotaCalculator({
     const hoursByReq = dailyRequests / preset.reqPerHour;
     const hoursByTok = dailyTokens / preset.tokensPerHour;
     const codingHoursPerDay = Math.min(24, Math.min(hoursByReq, hoursByTok));
-    const monthlyTokens = dailyTokens * 30;
+    const tokensPerRequest = preset.tokensPerHour / preset.reqPerHour;
+    const usableTokensFor24h = 24 * preset.tokensPerHour;
+    const usableDailyTokens = Math.min(
+      dailyTokens,
+      usableTokensFor24h,
+      dailyRequests * tokensPerRequest,
+    );
+    const monthlyTokens = usableDailyTokens * 30;
     const monthlyValueUsd = (monthlyTokens / 1_000_000) * preset.paidPricePer1MTokens;
 
     return {

@@ -13,6 +13,8 @@ import {
 
 export type { StoredCredentialSummary };
 
+const MAX_CREDENTIALS_PER_USER = 21;
+
 const SaveCredentialSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS),
   keyLabel: z.string().trim().min(1).max(32).optional().default('primary'),
@@ -106,6 +108,20 @@ export async function POST(request: Request) {
     }
   } else if (provider === 'pollinations-byop') {
     complianceGate = 'pollinations-quest-balance';
+  }
+
+  // Enforce per-user credential cap (updates to an existing provider:keyLabel slot are always allowed)
+  const existingCredentials = await listUserCredentials(actor);
+  const isUpdatingExistingSlot = existingCredentials.some(
+    (c) => c.provider === provider && c.keyLabel === keyLabel,
+  );
+  if (!isUpdatingExistingSlot && existingCredentials.length >= MAX_CREDENTIALS_PER_USER) {
+    return NextResponse.json(
+      {
+        error: `Maximum of ${MAX_CREDENTIALS_PER_USER} stored provider credentials per account reached. Remove an unused key slot before adding another.`,
+      },
+      { status: 400 },
+    );
   }
 
   const saved = await upsertEncryptedCredential({

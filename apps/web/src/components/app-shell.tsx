@@ -296,6 +296,59 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
         </div>
       </aside>
 
+      {/* Mobile Compact Top Utility Bar (<md): ensures Live Status, Quick Setup & ⌘K Search are 100% reachable on 375px */}
+      <header
+        aria-label="Mobile utilities"
+        className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-rail/90 px-3 backdrop-blur-xl md:hidden"
+      >
+        <Link
+          href="/"
+          aria-label="Wireseal Home"
+          className="flex min-w-0 items-center gap-1.5 text-foreground instrument-press"
+        >
+          <WiresealLogo size={22} />
+          <span className="hidden truncate text-xs font-semibold tracking-tight min-[360px]:inline">
+            Wireseal
+          </span>
+        </Link>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Link
+            href="/status"
+            aria-current={isStatusActive ? 'page' : undefined}
+            aria-label={t.nav.status}
+            className={cn(
+              'inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[10.5px] font-medium whitespace-nowrap instrument-press',
+              isStatusActive
+                ? 'border-transparent bg-primary text-primary-foreground'
+                : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Activity className="size-3 shrink-0" />
+            <span>{t.nav.status}</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={openWizard}
+            aria-label={t.nav.quickSetup}
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-verified-border bg-verified-bg px-2 text-[10.5px] font-medium text-verified whitespace-nowrap instrument-press"
+          >
+            <Sparkles className="size-3 shrink-0" />
+            <span>{t.nav.quickSetup}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label={t.nav.search}
+            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:text-foreground instrument-press"
+          >
+            <Command className="size-3.5 shrink-0" />
+          </button>
+        </div>
+      </header>
+
       {/* Main Workspace */}
       <main
         id="main-content"

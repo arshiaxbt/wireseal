@@ -21,7 +21,12 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { COMBO_MODEL_PREFIX, COMBO_SLUG_REGEX } from '@wireseal/shared/models';
+import {
+  COMBO_MODEL_PREFIX,
+  COMBO_SLUG_REGEX,
+  type UserRoutingPreset,
+} from '@wireseal/shared/models';
+import { formatMessage } from '@/lib/i18n';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
@@ -359,8 +364,34 @@ export function ConnectGuide() {
   // Searchable 26-Model Picker Popover
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
+  const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
   const pickerRef = React.useRef<HTMLDivElement | null>(null);
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  // Quietly load authenticated user's saved combos into Target Model picker (gated behind /api/auth/get-session so unauth visitors emit 0 console 401s)
+  React.useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/auth/get-session', { credentials: 'same-origin' })
+      .then(async (sessionRes) => {
+        if (cancelled || !sessionRes.ok) return;
+        const sessionData = (await sessionRes.json().catch(() => null)) as {
+          user?: { id?: string } | null;
+        } | null;
+        if (cancelled || !sessionData?.user?.id) return;
+        const res = await fetch('/api/combos', { credentials: 'same-origin' });
+        if (cancelled || !res.ok) return;
+        const data = (await res.json()) as { combos?: UserRoutingPreset[] };
+        if (Array.isArray(data.combos)) {
+          setUserCombos(data.combos);
+        }
+      })
+      .catch(() => {
+        // Optional enrichment for signed-in users
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
   const [testerOpen, setTesterOpen] = React.useState(false);
@@ -433,12 +464,20 @@ export function ConnectGuide() {
         a.targetModelId.toLowerCase().includes(q) ||
         a.description.toLowerCase().includes(q),
     );
+    const combos = userCombos.filter(
+      (c) =>
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q) ||
+        `${COMBO_MODEL_PREFIX}${c.slug}`.toLowerCase().includes(q),
+    );
     return {
       elite,
       pollinations,
       byok,
       aliases,
-      total: elite.length + pollinations.length + byok.length + aliases.length,
+      combos,
+      total: elite.length + pollinations.length + byok.length + aliases.length + combos.length,
     };
   }, [
     directory.aliases,
@@ -446,10 +485,12 @@ export function ConnectGuide() {
     directory.optionalByokModels,
     directory.pollinationsModels,
     pickerQuery,
+    userCombos,
   ]);
 
   const selectedEntry = directory.models.find((m) => m.model.id === selectedModelId);
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
+  const selectedCombo = userCombos.find((c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId);
   const apiBase = getPublicApiBaseUrl();
   // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
   const requiresByokHeader = Boolean(selectedEntry && !isModelOAuthAccessible(selectedEntry.model));
@@ -480,7 +521,7 @@ export function ConnectGuide() {
       `OPENAI_API_KEY=${snippetApiKey}`,
       `ANTHROPIC_BASE_URL=${apiBase}`,
       `ANTHROPIC_AUTH_TOKEN=${snippetApiKey}`,
-      `WIRESEAL_MODEL=${selectedModelId}`,
+      `WIRESEAL_MODEL=${effectiveModelId}`,
       `WIRESEAL_ZDR_ONLY=${zdrHeaderEnabled ? 'true' : 'false'}`,
       ...(requiresByokHeader ? ['# Optional stateless BYOK key (or save once in /keys):', '# UPSTREAM_FREE_KEY='] : []),
       '',
@@ -522,7 +563,7 @@ export function ConnectGuide() {
         method: 'POST',
         headers: reqHeaders,
         body: JSON.stringify({
-          model: selectedModelId,
+          model: effectiveModelId,
           messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
           max_tokens: 64,
           stream: false,
@@ -645,8 +686,8 @@ export function ConnectGuide() {
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {t.connect.subtitlePrefix}{' '}
-            <span className="font-medium text-foreground">
-              {selectedEntry?.model.name ?? selectedAlias?.id ?? effectiveModelId}
+            <span dir="ltr" className="inline-block font-medium text-foreground">
+              {selectedEntry?.model.name ?? selectedCombo?.name ?? selectedAlias?.id ?? effectiveModelId}
             </span>
             .
           </p>
@@ -691,7 +732,7 @@ export function ConnectGuide() {
               {sharedComboTemplate.zdrOnly && <Badge variant="verified">ZDR-Only</Badge>}
             </div>
             <Link
-              href="/keys"
+              href={comboParam ? `/keys?combo=${encodeURIComponent(comboParam)}` : '/keys'}
               className="text-xs font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
             >
               {t.connect.comboTemplateSave}
@@ -717,21 +758,18 @@ export function ConnectGuide() {
           <div className="flex flex-wrap items-center gap-2">
             <Terminal className="size-3.5 shrink-0 text-verified" />
             <span className="text-xs font-semibold text-foreground">
-              10-Second Auto Setup (CLI)
+              {t.connect.autoSetupTitle}
             </span>
             <Badge variant="verified" className="font-mono text-[10px]">
-              Auto-Detects Cursor · Claude · Cline · .env
+              {t.connect.autoDetectsBadge}
             </Badge>
             {lastMintedKey && (
               <Badge variant="neutral" className="font-mono text-[10px]">
-                Key Pre-Filled (RAM-Only)
+                {t.connect.keyPreFilledBadge}
               </Badge>
             )}
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            Writes config safely, defaults to ZDR inside git repositories, and runs a live Ed25519
-            smoke test.
-          </p>
+          <p className="text-[11px] text-muted-foreground">{t.connect.autoSetupDesc}</p>
         </div>
 
         <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid px-3 py-2 sm:shrink-0">
@@ -740,8 +778,8 @@ export function ConnectGuide() {
           </code>
           <CopyButton
             value={initCliCommand}
-            label="Copy"
-            copiedLabel="Copied"
+            label={t.common.copy}
+            copiedLabel={t.common.copied}
             className="shrink-0"
           />
         </div>
@@ -757,7 +795,7 @@ export function ConnectGuide() {
           )}
         >
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            Target Model ({directory.models.length} Curated) or Alias
+            {formatMessage(t.connect.targetModelLabel, { count: directory.models.length })}
           </span>
 
           <button
@@ -775,11 +813,21 @@ export function ConnectGuide() {
                 )}
                 aria-hidden="true"
               />
-              <span className="truncate font-medium">
-                {selectedEntry?.model.name ?? selectedAlias?.id ?? selectedModelId}
+              <span dir="ltr" className="truncate font-medium">
+                {selectedEntry?.model.name ??
+                  selectedCombo?.name ??
+                  selectedAlias?.id ??
+                  selectedModelId}
               </span>
-              <span className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline">
-                {selectedEntry ? formatContextLength(selectedEntry.model.contextLength) : 'Alias'}
+              <span
+                dir="ltr"
+                className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
+              >
+                {selectedEntry
+                  ? formatContextLength(selectedEntry.model.contextLength)
+                  : selectedCombo
+                    ? 'Combo'
+                    : 'Alias'}
               </span>
             </span>
             <ChevronDown
@@ -848,6 +896,45 @@ export function ConnectGuide() {
                     </div>
                   ) : (
                     <>
+                      {pickerFiltered.combos.length > 0 && (
+                        <div className="mb-1">
+                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-verified">
+                            {t.connect.yourCustomCombos} ({pickerFiltered.combos.length})
+                          </div>
+                          {pickerFiltered.combos.map((combo) => {
+                            const comboModelId = `${COMBO_MODEL_PREFIX}${combo.slug}`;
+                            return (
+                              <button
+                                key={combo.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selectedModelId === comboModelId}
+                                onClick={() => {
+                                  setSelectedModelId(comboModelId);
+                                  setZdrHeaderEnabled(combo.zdrOnly);
+                                  setPickerOpen(false);
+                                  setPickerQuery('');
+                                }}
+                                className={cn(
+                                  'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                                  selectedModelId === comboModelId &&
+                                    'bg-surface-hover text-foreground',
+                                )}
+                              >
+                                <span className="min-w-0 truncate font-medium text-foreground">
+                                  {combo.name}
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="shrink-0 font-mono text-[10px] text-verified"
+                                >
+                                  {comboModelId}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       <PickerGroup
                         title={`1-Click OpenRouter Free (${pickerFiltered.elite.length})`}
                         entries={pickerFiltered.elite}
@@ -915,7 +1002,7 @@ export function ConnectGuide() {
 
         <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            Gateway Base URL
+            {t.connect.gatewayBaseUrl}
           </span>
           <div className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3">
             <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
@@ -923,8 +1010,8 @@ export function ConnectGuide() {
             </code>
             <CopyButton
               value={`${apiBase}/v1`}
-              label="Copy"
-              copiedLabel="Copied"
+              label={t.common.copy}
+              copiedLabel={t.common.copied}
               className="shrink-0"
             />
           </div>
@@ -985,13 +1072,13 @@ export function ConnectGuide() {
               )}
             >
               <Shield className="size-3" />
-              ZDR-Only Header
+              {t.connect.zdrHeader}
             </button>
 
             <CopyButton
               value={snippet}
-              label="Copy Code"
-              copiedLabel="Copied"
+              label={t.connect.copyCode}
+              copiedLabel={t.common.copied}
               className="border-transparent bg-primary text-primary-foreground hover:opacity-90"
             />
           </div>
@@ -1000,7 +1087,7 @@ export function ConnectGuide() {
         <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
           <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
             <motion.pre
-              key={`${target}:${selectedModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
+              key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
               custom={targetDirection}
               variants={{
                 initial: (dir: number) =>
@@ -1044,7 +1131,9 @@ export function ConnectGuide() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           {unlockHint ? (
             <span>
-              <strong className="font-medium text-foreground">{unlockHint.headline}:</strong>{' '}
+              <strong dir="ltr" className="inline-block font-medium text-foreground">
+                {unlockHint.headline}:
+              </strong>{' '}
               {directOAuth ? (
                 <a
                   href={directOAuth.startPath}
@@ -1062,17 +1151,28 @@ export function ConnectGuide() {
               )}{' '}
               {requiresByokHeader && (
                 <>
-                  or pass <code className="text-foreground">X-Provider-Key</code>.
+                  or pass{' '}
+                  <code dir="ltr" className="text-foreground">
+                    X-Provider-Key
+                  </code>
+                  .
                 </>
               )}
             </span>
           ) : (
             <span>
-              Every response emits <code className="text-foreground">X-Wireseal-Receipt-Id</code>{' '}
-              &amp; <code className="text-foreground">X-Wireseal-Model-Served</code>.
+              Every response emits{' '}
+              <code dir="ltr" className="text-foreground">
+                X-Wireseal-Receipt-Id
+              </code>{' '}
+              &amp;{' '}
+              <code dir="ltr" className="text-foreground">
+                X-Wireseal-Model-Served
+              </code>
+              .
             </span>
           )}
-          <span className="font-mono text-verified">Zero Silent Swaps</span>
+          <span className="font-mono text-verified">{t.connect.zeroSilentSwaps}</span>
         </div>
 
         {/* Inline Slug Modifiers (:zdr, :fast, :fallback) Strip */}
@@ -1084,11 +1184,12 @@ export function ConnectGuide() {
             </div>
             <p className="text-muted-foreground">{t.connect.slugModifiersDesc}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px]">
+          <div dir="ltr" className="flex shrink-0 items-center gap-1 font-mono text-[10.5px]">
             {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
               <button
                 key={mod || 'none'}
                 type="button"
+                dir={mod ? 'ltr' : undefined}
                 aria-pressed={slugModifier === mod}
                 onClick={() => setSlugModifier(mod)}
                 className={cn(
@@ -1098,7 +1199,7 @@ export function ConnectGuide() {
                     : 'border-border bg-inset text-muted-foreground hover:text-foreground',
                 )}
               >
-                {mod || 'default'}
+                {mod || t.connect.defaultModifier}
               </button>
             ))}
           </div>
@@ -1115,14 +1216,10 @@ export function ConnectGuide() {
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">Test Your Own Key</span>
-              <Badge variant="verified">100% Your Quota · $0 Operator Spend</Badge>
+              <span className="text-xs font-semibold text-foreground">{t.connect.testOwnKey}</span>
+              <Badge variant="verified">{t.connect.testOwnKeyBadge}</Badge>
             </div>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Send a direct browser call to <code className="text-foreground">{apiBase}/v1</code>{' '}
-              with your own <code className="text-foreground">wsl_live_</code> key and inspect the
-              live Ed25519 receipt.
-            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.connect.testOwnKeyDesc}</p>
           </div>
           <ChevronDown
             aria-hidden="true"
@@ -1158,10 +1255,11 @@ export function ConnectGuide() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] text-muted-foreground">
-                      Your Wireseal Key (RAM-only, never stored)
+                      {t.connect.yourWiresealKey}
                     </span>
                     <input
                       type="password"
+                      dir="ltr"
                       required
                       value={userApiKey}
                       onChange={(e) => setUserApiKey(e.target.value)}
@@ -1172,10 +1270,11 @@ export function ConnectGuide() {
 
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] text-muted-foreground">
-                      Optional Stateless X-Provider-Key (skip if saved in /keys)
+                      {t.connect.optionalProviderKey}
                     </span>
                     <input
                       type="password"
+                      dir="ltr"
                       value={statelessProviderKey}
                       onChange={(e) => setStatelessProviderKey(e.target.value)}
                       placeholder="sk-or-v1-... / sk_... / nvapi-... (optional)"
@@ -1203,7 +1302,7 @@ export function ConnectGuide() {
                     ) : (
                       <Play className="size-3.5" />
                     )}
-                    {testingCall ? 'Calling Gateway...' : 'Run Direct Call'}
+                    {testingCall ? t.connect.callingGateway : t.connect.runDirectCall}
                   </button>
                 </div>
 
@@ -1333,7 +1432,7 @@ export function ConnectGuide() {
                             className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-verified hover:underline underline-offset-4"
                           >
                             <ShieldCheck className="size-3.5" />
-                            Inspect Signed Receipt in Proof Drawer
+                            {t.connect.inspectReceiptDrawer}
                           </button>
                         )}
                       </div>
@@ -1383,13 +1482,18 @@ function PickerGroup({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 {selected && <Check className="size-3 shrink-0 text-verified" />}
-                <span className="truncate font-medium text-foreground">{entry.model.name}</span>
+                <span dir="ltr" className="truncate font-medium text-foreground">
+                  {entry.model.name}
+                </span>
               </div>
               <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
                 {entry.model.id}
               </div>
             </div>
-            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+            <span
+              dir="ltr"
+              className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+            >
               {formatContextLength(entry.model.contextLength)} · {entry.model.typicalTokPerSec} t/s
             </span>
           </button>

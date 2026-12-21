@@ -73,6 +73,10 @@ export interface VerifierServiceBinding {
   runLiveProof?: (input: VerifierLiveProofRpcRequest) => Promise<VerifierLiveProofRpcResponse>;
 }
 
+export interface GatewayServiceBinding {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>;
+}
+
 export interface CloudflareExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
 }
@@ -81,6 +85,7 @@ export interface WiresealCloudflareEnv {
   readonly GATEWAY_KV?: CloudflareKvBinding;
   readonly RECEIPTS_D1?: D1DatabaseLike;
   readonly VERIFIER?: VerifierServiceBinding;
+  readonly GATEWAY?: GatewayServiceBinding;
   readonly [key: string]: unknown;
 }
 
@@ -97,6 +102,19 @@ export async function getCloudflareEnv(): Promise<WiresealCloudflareEnv | null> 
     }
   } catch {
     // Non-Cloudflare runtime (Next.js dev/start/build)
+  }
+  return null;
+}
+
+/**
+ * Safely returns the Cloudflare `GATEWAY` Service Binding when deployed on Workers
+ * so Worker-to-Worker requests bypass public `*.workers.dev` Error 1042 restrictions.
+ */
+export async function getGatewayServiceBinding(): Promise<GatewayServiceBinding | null> {
+  const cfEnv = await getCloudflareEnv();
+  const gateway = cfEnv?.GATEWAY;
+  if (gateway && typeof gateway.fetch === 'function') {
+    return gateway;
   }
   return null;
 }

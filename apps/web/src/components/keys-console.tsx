@@ -223,6 +223,7 @@ export function KeysConsole({
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
   const [newKeyZdrOnly, setNewKeyZdrOnly] = React.useState(false);
   const [minting, setMinting] = React.useState(false);
+  const [mintError, setMintError] = React.useState<string | null>(null);
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
   const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
@@ -431,6 +432,7 @@ export function KeysConsole({
   async function handleMintKey(event?: React.FormEvent) {
     event?.preventDefault();
     setMinting(true);
+    setMintError(null);
     try {
       const res = await fetch('/api/keys', {
         method: 'POST',
@@ -467,7 +469,12 @@ export function KeysConsole({
           },
           ...prev,
         ]);
+      } else {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setMintError(errData.error ?? `Could not create key (HTTP ${res.status}).`);
       }
+    } catch {
+      setMintError('Network error while creating API key.');
     } finally {
       setMinting(false);
     }
@@ -744,13 +751,18 @@ export function KeysConsole({
         <section className="mx-auto max-w-lg space-y-5 rounded-2xl border border-border bg-surface p-6 backdrop-blur-xl">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-foreground">Instant Free API Key</h2>
+              <h2 className="text-sm font-semibold text-foreground">{t.keys.instantFreeKey}</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                1 click = instant account + live <code className="text-foreground">wsl_live_</code>{' '}
+                1 click = instant account + live{' '}
+                <code dir="ltr" className="text-foreground">
+                  wsl_live_
+                </code>{' '}
                 API key · Zero Card.
               </p>
             </div>
-            <Badge variant="verified">1-Click · $0</Badge>
+            <Badge dir="ltr" variant="verified">
+              1-Click · $0
+            </Badge>
           </div>
 
           <div className="space-y-2.5">
@@ -761,13 +773,13 @@ export function KeysConsole({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
                   <Zap className="size-3.5 shrink-0" />
-                  <span>Continue Free with Pollinations</span>
+                  <span>{t.keys.continueWithPollinations}</span>
                 </div>
-                <p className="mt-0.5 truncate text-[11px] opacity-80">
+                <p dir="ltr" className="mt-0.5 truncate text-[11px] opacity-80">
                   GPT-6.2, Grok 4.7, DeepSeek, Kimi · 30-day PKCE token
                 </p>
               </div>
-              <ArrowRight className="size-4 shrink-0" />
+              <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
             </a>
 
             <a
@@ -777,19 +789,19 @@ export function KeysConsole({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
                   <Sparkles className="size-3.5 shrink-0 text-verified" />
-                  <span>Continue Free with OpenRouter</span>
+                  <span>{t.keys.continueWithOpenRouter}</span>
                 </div>
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">
                   GLM-5.3, Nemotron 550B, Gemma 4 · Resets 00:00 UTC
                 </p>
               </div>
-              <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
             </a>
           </div>
 
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
             <span className="h-px flex-1 bg-border" />
-            <span>or sign in with email or GitHub</span>
+            <span>{t.keys.orSignInEmailGithub}</span>
             <span className="h-px flex-1 bg-border" />
           </div>
 
@@ -816,7 +828,7 @@ export function KeysConsole({
                   className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
                 >
                   <Mail className="size-3.5" />
-                  Email Magic Link {isMagicLinkEmailConfigured ? '' : '(Preview)'}
+                  {t.keys.emailMagicLink} {isMagicLinkEmailConfigured ? '' : '(Preview)'}
                 </button>
                 <button
                   type="button"
@@ -825,7 +837,7 @@ export function KeysConsole({
                   className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
                 >
                   <Github className="size-3.5" />
-                  Continue with GitHub
+                  {t.keys.continueWithGithub}
                 </button>
               </div>
             </form>
@@ -884,38 +896,38 @@ export function KeysConsole({
           >
             <HudTile
               icon={Layers}
-              label="Free Pool"
+              label={t.keys.hudFreePool}
               value={`${activeConnectedProviderCount}/${PROVIDER_LIST.length}`}
               sub={`${credentials.length} encrypted key${credentials.length === 1 ? '' : 's'}`}
               accent={activeConnectedProviderCount > 0 ? 'verified' : undefined}
             />
             <HudTile
               icon={Activity}
-              label="Today (UTC)"
+              label={t.keys.hudTodayUtc}
               value={`${telemetry?.requestsToday ?? 0} req`}
               sub={`${formatCompactCount(totalTokensToday)} tokens`}
             />
             <HudTile
               icon={RefreshCw}
-              label="429s Dodged"
+              label={t.keys.hudDodged429}
               value={String(telemetry?.failoversDodgedToday ?? 0)}
               sub={
                 telemetry && telemetry.activeCooldowns.length > 0
                   ? `${telemetry.activeCooldowns.length} key cooling`
-                  : 'OmniRoute ready'
+                  : t.keys.hudOmniRouteReady
               }
               accent={(telemetry?.failoversDodgedToday ?? 0) > 0 ? 'verified' : undefined}
             />
             <HudTile
               icon={DollarSign}
-              label="Est. $ Saved"
+              label={t.keys.hudEstSaved}
               value={`$${(telemetry?.estimatedUsdSavedToday ?? 0).toFixed(2)}`}
-              sub="vs paid list price"
+              sub={t.keys.hudVsPaid}
               accent={(telemetry?.estimatedUsdSavedToday ?? 0) > 0 ? 'verified' : undefined}
             />
             <HudTile
               icon={Clock}
-              label="Next Reset / Expiry"
+              label={t.keys.hudNextReset}
               value={formatTimeUntilUtcMidnight(nowMs)}
               sub={
                 pollinationsPrimaryExpiry
@@ -931,6 +943,7 @@ export function KeysConsole({
           <PoolResetHud
             credentials={credentials}
             telemetry={telemetry}
+            telemetryAvailable={Boolean(telemetry?.available)}
             authHeaders={authHeaders}
           />
 
@@ -1010,7 +1023,7 @@ export function KeysConsole({
                       className="inline-flex items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
                     >
                       Open Python, Cursor &amp; Claude Guide
-                      <ArrowRight className="size-3" />
+                      <ArrowRight className="size-3 rtl:rotate-180" />
                     </Link>
                   </div>
                 </motion.section>
@@ -1025,8 +1038,10 @@ export function KeysConsole({
               className="flex flex-col justify-between gap-3.5 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">Create Wireseal Key</h2>
-                <span className="font-mono text-[11px] text-verified">ACTIVE · $0</span>
+                <h2 className="text-xs font-semibold text-foreground">{t.keys.createKey}</h2>
+                <span dir="ltr" className="font-mono text-[11px] text-verified">
+                  ACTIVE · $0
+                </span>
               </div>
 
               <div className="space-y-2.5">
@@ -1048,16 +1063,20 @@ export function KeysConsole({
                     ) : (
                       <Plus className="size-3.5" />
                     )}
-                    New Free Key
+                    {t.keys.newFreeKey}
                   </button>
                 </div>
+
+                {mintError && (
+                  <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
+                    {mintError}
+                  </div>
+                )}
 
                 <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 py-2 text-[11px]">
                   <span className="flex items-center gap-2 text-foreground">
                     <Shield className="size-3.5 shrink-0 text-verified" />
-                    <span>
-                      Enforce <strong>ZDR-Only</strong> (block training-logging routes on this key)
-                    </span>
+                    <span>{t.keys.enforceZdrKey}</span>
                   </span>
                   <input
                     type="checkbox"
@@ -1130,13 +1149,15 @@ export function KeysConsole({
               </AnimatePresence>
 
               <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
-                <span className="truncate">{apiBase}/v1</span>
+                <span dir="ltr" className="truncate">
+                  {apiBase}/v1
+                </span>
                 <Link
                   href="/connect"
                   className="inline-flex shrink-0 items-center gap-1 font-sans text-foreground hover:underline underline-offset-4"
                 >
-                  Setup Guide
-                  <ArrowRight className="size-3" />
+                  {t.keys.setupGuide}
+                  <ArrowRight className="size-3 rtl:rotate-180" />
                 </Link>
               </div>
             </form>
@@ -1144,7 +1165,7 @@ export function KeysConsole({
             {/* Real Live Gateway Test Ping Card */}
             <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">Live Gateway Test</h2>
+                <h2 className="text-xs font-semibold text-foreground">{t.keys.liveGatewayTest}</h2>
                 <Radio
                   className={cn(
                     'size-3.5',
@@ -1221,13 +1242,13 @@ export function KeysConsole({
                 <div className="space-y-1 text-xs text-muted-foreground">
                   <div className="flex items-center gap-2">
                     <span className="size-1.5 rounded-full border border-muted-foreground" />
-                    <span>
+                    <span dir="ltr">
                       {activeConnectedProviderCount > 0
                         ? `Ready · ${activeConnectedProviderCount} provider${activeConnectedProviderCount === 1 ? '' : 's'} connected`
                         : 'Connect ≥1 free provider below first'}
                     </span>
                   </div>
-                  <p className="text-[11px] opacity-80">
+                  <p dir="ltr" className="text-[11px] opacity-80">
                     Calls real <code className="text-foreground">/v1/chat/completions</code>{' '}
                     (<code className="text-foreground">max_tokens: 8</code>) with signed receipt.
                   </p>
@@ -1245,7 +1266,7 @@ export function KeysConsole({
                 ) : (
                   <CheckCircle2 className="size-3.5" />
                 )}
-                {pinging ? 'Calling Gateway live...' : 'Send Verified Test Ping'}
+                {pinging ? t.keys.callingGateway : t.keys.sendTestPing}
               </button>
             </div>
           </div>
@@ -1254,11 +1275,9 @@ export function KeysConsole({
           <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
               <h2 className="text-xs font-semibold text-foreground">
-                Active Keys ({keys.length})
+                {t.keys.activeKeys} ({keys.length})
               </h2>
-              <span className="text-[11px] text-muted-foreground">
-                Revoking purges Cloudflare KV immediately
-              </span>
+              <span className="text-[11px] text-muted-foreground">{t.keys.revokingPurgesKv}</span>
             </div>
 
             <div
@@ -1270,24 +1289,24 @@ export function KeysConsole({
               <table className="w-full min-w-[540px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-5 py-2.5 text-start font-medium">Label &amp; Policy</th>
-                    <th className="px-3 py-2.5 text-start font-medium">Prefix</th>
-                    <th className="px-3 py-2.5 text-end font-medium">Requests</th>
-                    <th className="px-3 py-2.5 text-end font-medium">Last Used</th>
-                    <th className="px-5 py-2.5 text-end font-medium">Action</th>
+                    <th className="px-5 py-2.5 text-start font-medium">{t.keys.colLabelPolicy}</th>
+                    <th className="px-3 py-2.5 text-start font-medium">{t.keys.colPrefix}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.keys.colRequests}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.keys.colLastUsed}</th>
+                    <th className="px-5 py-2.5 text-end font-medium">{t.keys.colAction}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {loadingKeys && keys.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground">
-                        Loading API keys...
+                        {t.common.loading}
                       </td>
                     </tr>
                   ) : keys.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground">
-                        No active keys yet. Create your first free key above.
+                        {t.keys.noActiveKeys}
                       </td>
                     </tr>
                   ) : (
@@ -1298,7 +1317,7 @@ export function KeysConsole({
                             <span className="font-medium text-foreground">{key.name}</span>
                             {key.zdrOnly && (
                               <Badge variant="verified" className="font-mono text-[9.5px]">
-                                ZDR-Only
+                                {t.common.zdrOnly}
                               </Badge>
                             )}
                           </div>
@@ -1307,11 +1326,11 @@ export function KeysConsole({
                           <span dir="ltr">{key.start}••••••••</span>
                         </td>
                         <td className="px-3 py-3 text-end font-mono tabular-nums text-foreground">
-                          {key.requestCount}
+                          <span dir="ltr">{key.requestCount}</span>
                         </td>
                         <td className="px-3 py-3 text-end font-mono text-[11px] text-muted-foreground tabular-nums">
                           <span suppressHydrationWarning>
-                            {key.lastRequest ? formatRelativeTime(key.lastRequest) : 'Never'}
+                            {key.lastRequest ? formatRelativeTime(key.lastRequest) : t.keys.never}
                           </span>
                         </td>
                         <td className="px-5 py-3 text-end">
@@ -1322,7 +1341,7 @@ export function KeysConsole({
                             className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-failed-border bg-failed-bg px-2.5 py-1 text-[11px] font-medium text-failed hover:opacity-90 disabled:opacity-50 instrument-press"
                           >
                             <Trash2 className="size-3" />
-                            Revoke
+                            {t.keys.revoke}
                           </button>
                         </td>
                       </tr>
@@ -1338,7 +1357,7 @@ export function KeysConsole({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-xs font-semibold text-foreground">
-                  1-Click OAuth 2.1 PKCE Providers ({OAUTH_PROVIDER_IDS.length})
+                  {t.keys.oauthProvidersTitle} ({OAUTH_PROVIDER_IDS.length})
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
                   Connect in one click with zero card — or add labeled backup keys (e.g.{' '}
@@ -1582,12 +1601,18 @@ export function KeysConsole({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xs font-semibold text-foreground">
-                  Zero-Card Free BYOK Providers ({CORE_BYOK_PROVIDERS.length + SPECIALIST_BYOK_PROVIDERS.length})
+                  {t.keys.byokProvidersTitle} ({CORE_BYOK_PROVIDERS.length + SPECIALIST_BYOK_PROVIDERS.length})
                 </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
                   Add a primary key or labeled backup slots (e.g.{' '}
-                  <code className="text-foreground">backup-2</code>) for automatic{' '}
-                  <code className="text-foreground">429</code> rotation · AES-256-GCM encrypted.
+                  <code dir="ltr" className="text-foreground">
+                    backup-2
+                  </code>
+                  ) for automatic{' '}
+                  <code dir="ltr" className="text-foreground">
+                    429
+                  </code>{' '}
+                  rotation · AES-256-GCM encrypted.
                 </p>
               </div>
 
@@ -1595,8 +1620,8 @@ export function KeysConsole({
                 <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
                   {(
                     [
-                      { id: 'vault', label: 'Encrypted Vault' },
-                      { id: 'stateless', label: 'Stateless Header' },
+                      { id: 'vault', label: t.keys.encryptedVault },
+                      { id: 'stateless', label: t.keys.statelessHeader },
                     ] as const
                   ).map((mode) => {
                     const active = byokMode === mode.id;
@@ -1702,7 +1727,9 @@ export function KeysConsole({
                         onClick={() => setCoreProvidersOpen((prev) => !prev)}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>Core Free BYOK Providers ({CORE_BYOK_PROVIDERS.length})</span>
+                        <span>
+                          {t.keys.coreByokProviders} ({CORE_BYOK_PROVIDERS.length})
+                        </span>
                         <span className="flex items-center gap-2">
                           <span className="hidden font-mono normal-case tracking-normal sm:inline">
                             Google AI Studio · NVIDIA NIM · Groq
@@ -1799,7 +1826,9 @@ export function KeysConsole({
                         onClick={() => setSpecialistProvidersOpen((prev) => !prev)}
                         className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>Specialist Free BYOK Providers ({SPECIALIST_BYOK_PROVIDERS.length})</span>
+                        <span>
+                          {t.keys.specialistByokProviders} ({SPECIALIST_BYOK_PROVIDERS.length})
+                        </span>
                         <span className="flex items-center gap-2">
                           <span className="font-mono normal-case tracking-normal">
                             Kilo · SambaNova
@@ -1951,6 +1980,7 @@ function HudTile({
         />
       </div>
       <div
+        dir="ltr"
         className={cn(
           'font-mono text-base font-semibold tracking-tight tabular-nums',
           accent === 'verified'
@@ -1962,7 +1992,9 @@ function HudTile({
       >
         {value}
       </div>
-      <div className="truncate font-mono text-[10px] text-muted-foreground">{sub}</div>
+      <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
+        {sub}
+      </div>
     </div>
   );
 }

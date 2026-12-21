@@ -58,7 +58,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     '*',
     cors({
       origin: '*',
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
       exposeHeaders: EXPOSED_CORS_HEADERS,
       maxAge: 86400,
     }),

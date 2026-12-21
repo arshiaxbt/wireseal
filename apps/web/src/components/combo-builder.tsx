@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   ArrowDown,
   ArrowUp,
@@ -48,10 +49,83 @@ function encodeComboTemplate(combo: Pick<UserRoutingPreset, 'slug' | 'name' | 's
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function slugifyComboName(val: string): string {
+  return val
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+}
+
+interface DecodedComboTemplate {
+  readonly slug: string;
+  readonly name: string;
+  readonly zdrOnly: boolean;
+  readonly steps: readonly UserRoutingPresetStep[];
+}
+
+const KNOWN_MODEL_IDS = new Set(ALL_MODELS.map((m) => m.id));
+
+function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null {
+  if (!raw) return null;
+  try {
+    let jsonStr = raw;
+    if (!raw.trim().startsWith('{')) {
+      const padded = raw.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (padded.length % 4)) % 4;
+      const binary = atob(padded + '='.repeat(padLen));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      jsonStr = new TextDecoder().decode(bytes);
+    }
+    const parsed = JSON.parse(jsonStr) as {
+      slug?: unknown;
+      name?: unknown;
+      zdrOnly?: unknown;
+      steps?: unknown;
+    };
+    if (
+      typeof parsed.slug !== 'string' ||
+      !COMBO_SLUG_REGEX.test(parsed.slug) ||
+      typeof parsed.name !== 'string' ||
+      !Array.isArray(parsed.steps) ||
+      parsed.steps.length === 0
+    ) {
+      return null;
+    }
+    const validSteps: UserRoutingPresetStep[] = [];
+    for (const rawStep of parsed.steps.slice(0, MAX_COMBO_STEPS)) {
+      if (!rawStep || typeof rawStep !== 'object') continue;
+      const s = rawStep as { modelId?: unknown; provider?: unknown };
+      if (typeof s.modelId !== 'string' || !KNOWN_MODEL_IDS.has(s.modelId)) continue;
+      validSteps.push({
+        modelId: s.modelId,
+        ...(typeof s.provider === 'string' && s.provider.trim().length > 0
+          ? { provider: s.provider as UpstreamProviderId }
+          : {}),
+      });
+    }
+    if (validSteps.length === 0) return null;
+    return {
+      slug: parsed.slug,
+      name: parsed.name.slice(0, 64),
+      zdrOnly: Boolean(parsed.zdrOnly),
+      steps: validSteps,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const DEFAULT_MODEL_ID = ALL_MODELS[0]?.id ?? 'openai/gpt-6.2-astra';
 
 export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
   const { t } = useI18n();
+  const searchParams = useSearchParams();
+  const comboQueryParam = searchParams.get('combo')?.trim() ?? null;
 
   const [combos, setCombos] = React.useState<UserRoutingPreset[]>([]);
   const [loading, setLoading] = React.useState(false);
@@ -67,6 +141,8 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [copiedTemplateId, setCopiedTemplateId] = React.useState<string | null>(null);
+  const slugManuallyEditedRef = React.useRef(false);
+  const hydratedComboParamRef = React.useRef<string | null>(null);
 
   const loadCombos = React.useCallback(async () => {
     setLoading(true);
@@ -87,7 +163,24 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     void loadCombos();
   }, [loadCombos]);
 
+  // Hydrate `?combo=<base64url>` shared template when arriving from /connect
+  React.useEffect(() => {
+    if (!comboQueryParam || hydratedComboParamRef.current === comboQueryParam) return;
+    const decoded = decodeComboQueryParam(comboQueryParam);
+    if (!decoded) return;
+    hydratedComboParamRef.current = comboQueryParam;
+    slugManuallyEditedRef.current = true;
+    setEditingId(null);
+    setName(decoded.name);
+    setSlug(decoded.slug);
+    setZdrOnly(decoded.zdrOnly);
+    setSteps([...decoded.steps]);
+    setError(null);
+    setEditorOpen(true);
+  }, [comboQueryParam]);
+
   function openNewEditor() {
+    slugManuallyEditedRef.current = false;
     setEditingId(null);
     setSlug('');
     setName('');
@@ -101,6 +194,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
   }
 
   function openEditEditor(combo: UserRoutingPreset) {
+    slugManuallyEditedRef.current = true;
     setEditingId(combo.id);
     setSlug(combo.slug);
     setName(combo.name);
@@ -108,6 +202,12 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     setSteps(combo.steps.length > 0 ? [...combo.steps] : [{ modelId: DEFAULT_MODEL_ID }]);
     setError(null);
     setEditorOpen(true);
+  }
+
+  function closeEditor() {
+    slugManuallyEditedRef.current = false;
+    setEditorOpen(false);
+    setError(null);
   }
 
   function moveStep(index: number, delta: -1 | 1) {
@@ -257,11 +357,18 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
-              {editingId ? `Edit ${COMBO_MODEL_PREFIX}${slug}` : 'Create Failover Combo'}
+              {editingId ? (
+                <span dir="ltr" className="font-mono">
+                  {COMBO_MODEL_PREFIX}
+                  {slug}
+                </span>
+              ) : (
+                t.keys.comboCreateTitle
+              )}
             </span>
             <button
               type="button"
-              onClick={() => setEditorOpen(false)}
+              onClick={closeEditor}
               aria-label={t.common.close}
               className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
             >
@@ -271,7 +378,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
 
           <div className="grid gap-2.5 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
-              <span className="text-[10.5px] text-muted-foreground">Display Name</span>
+              <span className="text-[10.5px] text-muted-foreground">{t.keys.comboDisplayName}</span>
               <input
                 type="text"
                 required
@@ -279,13 +386,8 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                 onChange={(e) => {
                   const val = e.target.value;
                   setName(val);
-                  if (!editingId && !slug) {
-                    const auto = val
-                      .toLowerCase()
-                      .replace(/[^a-z0-9-]+/g, '-')
-                      .replace(/^-+|-+$/g, '')
-                      .slice(0, 32);
-                    if (auto.length >= 2) setSlug(auto);
+                  if (!editingId && !slugManuallyEditedRef.current) {
+                    setSlug(slugifyComboName(val));
                   }
                 }}
                 placeholder="Coding ZDR Chain"
@@ -295,17 +397,24 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
 
             <label className="flex flex-col gap-1">
               <span className="text-[10.5px] text-muted-foreground">
-                Slug (<code dir="ltr">{COMBO_MODEL_PREFIX}&lt;slug&gt;</code>)
+                {t.keys.comboSlug} (<code dir="ltr">{COMBO_MODEL_PREFIX}&lt;slug&gt;</code>)
               </span>
               <input
                 type="text"
                 required
                 dir="ltr"
                 value={slug}
-                onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                onChange={(e) => {
+                  const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+                  slugManuallyEditedRef.current = cleaned.length > 0;
+                  setSlug(cleaned);
+                }}
                 placeholder="coding-zdr"
                 className="h-9 rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
               />
+              {name.trim().length > 0 && !slug.trim() && (
+                <span className="text-[10.5px] text-degraded">{t.keys.comboNonAsciiHint}</span>
+              )}
             </label>
           </div>
 
@@ -313,7 +422,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
               <span>
-                Ordered Fallback Steps ({steps.length}/{MAX_COMBO_STEPS})
+                {t.keys.comboOrderedSteps} ({steps.length}/{MAX_COMBO_STEPS})
               </span>
               <button
                 type="button"
@@ -322,7 +431,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                 className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline disabled:opacity-40"
               >
                 <Plus className="size-3" />
-                Add Step
+                {t.keys.comboAddStep}
               </button>
             </div>
 
@@ -338,6 +447,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                       {idx + 1}
                     </span>
                     <select
+                      dir="ltr"
                       aria-label={`Step ${idx + 1} model`}
                       value={step.modelId}
                       onChange={(e) => updateStepModel(idx, e.target.value)}
@@ -355,7 +465,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                       onChange={(e) => updateStepProvider(idx, e.target.value)}
                       className="h-8 w-36 rounded-md border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground focus:border-border-strong focus:outline-none"
                     >
-                      <option value="">Auto provider</option>
+                      <option value="">{t.keys.comboAutoProvider}</option>
                       {(modelObj?.routes ?? []).map((r) => (
                         <option key={r.provider} value={r.provider}>
                           {formatProviderShort(r.provider)}
@@ -400,7 +510,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-[11px]">
             <span className="flex items-center gap-1.5 text-foreground">
               <Shield className="size-3.5 text-verified" />
-              <span>Enforce ZDR-Only across every step in this combo</span>
+              <span>{t.keys.comboEnforceZdr}</span>
             </span>
             <input
               type="checkbox"
@@ -419,7 +529,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => setEditorOpen(false)}
+              onClick={closeEditor}
               className="h-8 cursor-pointer rounded-lg border border-border px-3 text-xs text-muted-foreground hover:text-foreground"
             >
               {t.common.cancel}
@@ -443,11 +553,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
         </div>
       ) : combos.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-inset px-4 py-5 text-center text-xs text-muted-foreground">
-          No custom failover combos yet. Create one to route{' '}
-          <code dir="ltr" className="text-foreground">
-            wireseal/combo/my-stack
-          </code>{' '}
-          across ordered models automatically.
+          {t.keys.comboNoCombos}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -470,7 +576,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                     </code>
                     {combo.zdrOnly && (
                       <Badge variant="verified" className="font-mono text-[9.5px]">
-                        ZDR-Only
+                        {t.common.zdrOnly}
                       </Badge>
                     )}
                   </div>
@@ -478,7 +584,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CopyButton
                       value={comboModelSlug}
-                      label="Copy Slug"
+                      label={t.keys.comboCopySlug}
                       copiedLabel={t.common.copied}
                     />
                     <button
@@ -492,7 +598,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                       )}
                     >
                       {copied ? <Check className="size-3" /> : <Link2 className="size-3" />}
-                      <span>{copied ? t.common.copied : 'Share URL'}</span>
+                      <span>{copied ? t.common.copied : t.keys.comboShareUrl}</span>
                     </button>
                     <button
                       type="button"

@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png">
-  <img alt="Wireseal — Cryptographically Verified Free AI API Gateway with Ed25519 receipts, C2SP Merkle anti-swap proofs, and Anti-StealC firewall" src="docs/assets/hero-dark.png" width="100%">
+  <img alt="Wireseal — Cryptographically Verified Free AI API Gateway with Ed25519 receipts, C2SP Merkle anti-swap proofs, and Anti-StealC firewall" src="docs/assets/hero-dark.png" width="1200" height="330">
 </picture>
 
 <br />
@@ -44,27 +44,9 @@ Open-source, dual-protocol (**OpenAI `/v1/chat/completions`** + **Anthropic `/v1
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-light.png">
-    <img alt="Wireseal Portal — Curated 33 verified free models catalog with live signature waveform and cryptographic receipt proof inspector" src="docs/assets/preview-dark.png" width="100%">
+    <img alt="Wireseal Portal — Curated 33 verified free models catalog with live signature waveform and cryptographic receipt proof inspector" src="docs/assets/preview-dark.png" width="1280" height="760">
   </picture>
 </div>
-
----
-
-## Why Wireseal?
-
-Free AI proxies and multi-model aggregators have a trust problem: opaque routing makes silent model downgrades, stealth quantization, and unverified Zero-Data-Retention (ZDR) claims impossible for callers to catch — while commercial routers tax your own BYOK keys.
-
-| Capability | **Wireseal** | OpenRouter | LiteLLM | One-API / New-API |
-| :--- | :---: | :---: | :---: | :---: |
-| **Per-response Ed25519 cryptographic receipts** | **Yes** (header + SSE trailer) | No | No | No |
-| **Public RFC 6962 / C2SP Merkle transparency log** | **Yes** (`tlog-tiles`) | No | No | No |
-| **Offline independent verifier CLI (`0` runtime deps)** | **Yes** (`Apache-2.0`) | No | No | No |
-| **Anti-StealC tool-call schema firewall** | **Yes** (built-in) | No | Plugin / EE | No |
-| **BYOK markup / overage fee** | **`0%` forever** | `5%` overage | `0%` (self-host) | `0%` (self-host) |
-| **Zero-card free pooling + `402`/`429` failover** | **12 providers / 33 models** | Single hub | Manual config | Manual config |
-| **Runs on Cloudflare Free + Neon Free (`$0/mo`)** | **Yes** (up to ~`48K req/d`) | SaaS only | Needs VPS/Docker | Needs VPS/Docker |
-
-> **What Wireseal deliberately does *not* do:** Wireseal is **not** a paid credit reseller and **never** pools operator-funded AI keys (`$0` operator AI spend). You connect your own free-tier OAuth PKCE or BYOK keys in an AES-256-GCM encrypted vault, and all upstream free-tier rate limits and terms belong strictly to your connected accounts.
 
 ---
 
@@ -91,13 +73,30 @@ npx wireseal mcp
 
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-dark-static.png">
-    <source media="(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-light-static.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-dark-static.png">
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-verify-dark.gif" type="image/gif">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/terminal-verify-light.gif" type="image/gif">
     <img alt="Terminal demo of npx wireseal-verify receipt verifying Ed25519 signature, exact model route, ZDR header, C2SP Merkle proof, and Anti-StealC firewall" src="docs/assets/terminal-verify-dark-static.png" width="920" height="368">
   </picture>
 </div>
+
+---
+
+## Why Wireseal?
+
+Free AI proxies and multi-model aggregators have a trust problem: opaque routing makes silent model downgrades, stealth quantization, and unverified Zero-Data-Retention (ZDR) claims impossible for callers to catch — while commercial routers tax your own BYOK keys.
+
+| Capability | **Wireseal** | OpenRouter | LiteLLM | One-API / New-API |
+| :--- | :---: | :---: | :---: | :---: |
+| **Per-response Ed25519 cryptographic receipts** | **Yes** (header + SSE trailer) | No | No | No |
+| **Public RFC 6962 / C2SP Merkle transparency log** | **Yes** (`tlog-tiles`) | No | No | No |
+| **Offline independent verifier CLI (`0` runtime deps)** | **Yes** (`Apache-2.0`) | No | No | No |
+| **Anti-StealC tool-call schema firewall** | **Yes** (built-in) | No | Plugin / EE | No |
+| **BYOK markup / overage fee** | **`0%` forever** | `5%` overage | `0%` (self-host) | `0%` (self-host) |
+| **Zero-card free pooling + `402`/`429` failover** | **12 providers / 33 models** | Single hub | Manual config | Manual config |
+| **Runs on Cloudflare Free + Neon Free (`$0/mo`)** | **Yes** (up to ~`48K req/d`) | SaaS only | Needs VPS/Docker | Needs VPS/Docker |
+
+> **What Wireseal deliberately does *not* do:** Wireseal is **not** a paid credit reseller and **never** pools operator-funded AI keys (`$0` operator AI spend). You connect your own free-tier OAuth PKCE or BYOK keys in an AES-256-GCM encrypted vault, and all upstream free-tier rate limits and terms belong strictly to your connected accounts.
 
 ---
 

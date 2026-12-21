@@ -264,8 +264,30 @@
 }
 
 .seal-breathe {
-  transform-origin: 20px 11px;
+  transform-origin: 20px 20px;
   animation: sealBreathe 2.3s var(--ease-out) infinite;
+}
+
+/* Brand Sticky Ribbon Top Shimmer Trace */
+@keyframes ribbonGlide {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(320%);
+    opacity: 0;
+  }
+}
+
+.ribbon-trace {
+  animation: ribbonGlide 3.6s var(--ease-out) infinite;
 }
 
 /* Crisp Entrances — never scale(0), always GPU-composited */
@@ -389,7 +411,8 @@
   .packet-surge,
   .spin-halo,
   .logo-wire,
-  .seal-breathe {
+  .seal-breathe,
+  .ribbon-trace {
     animation: none !important;
   }
 

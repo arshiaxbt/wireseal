@@ -7,6 +7,7 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { Badge } from './ui/badge';
+import { BrandIcon, getModelBrandKey } from './brand-icon';
 import {
   cn,
   formatContextLength,
@@ -176,18 +177,26 @@ export function CompareDrawer({
                           <div className="space-y-4">
                             {/* Column Header */}
                             <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="truncate text-[11px] text-muted-foreground">
-                                  {formatModelMaker(entry.model)} · {entry.model.bestFor}
+                              <div className="flex min-w-0 items-start gap-2.5">
+                                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
+                                  <BrandIcon
+                                    brandKey={getModelBrandKey(entry.model)}
+                                    size={15}
+                                  />
                                 </div>
-                                <h3 className="mt-0.5 truncate text-sm font-semibold text-foreground">
-                                  {entry.model.name}
-                                </h3>
-                                <div
-                                  dir="ltr"
-                                  className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground"
-                                >
-                                  {entry.model.id}
+                                <div className="min-w-0">
+                                  <div className="truncate text-[11px] text-muted-foreground">
+                                    {formatModelMaker(entry.model)} · {entry.model.bestFor}
+                                  </div>
+                                  <h3 className="mt-0.5 truncate text-sm font-semibold text-foreground">
+                                    {entry.model.name}
+                                  </h3>
+                                  <div
+                                    dir="ltr"
+                                    className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground"
+                                  >
+                                    {entry.model.id}
+                                  </div>
                                 </div>
                               </div>
                               <button

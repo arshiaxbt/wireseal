@@ -16,26 +16,30 @@ export function WiresealLogo({
       aria-hidden="true"
       className={cn('shrink-0', className)}
     >
-      <rect
-        x="2.5"
-        y="2.5"
-        width="35"
-        height="35"
-        rx="10"
-        stroke="currentColor"
-        strokeOpacity="0.22"
-        strokeWidth="1.35"
-      />
       <path
         className="logo-wire"
-        d="M10 15.5L15.4 27.5L20 18.2L24.6 27.5L30 15.5"
+        d="M7 33L33 7"
         stroke="currentColor"
-        strokeWidth="2.4"
+        strokeOpacity="0.45"
+        strokeWidth="2"
         strokeLinecap="round"
+      />
+      <path
+        d="M13 13H27V27H13V13Z"
+        fill="currentColor"
+        fillOpacity="0.06"
+        stroke="currentColor"
+        strokeWidth="2.1"
         strokeLinejoin="round"
       />
-      <circle className="seal-breathe" cx="20" cy="11" r="2.3" fill="#10B981" />
-      <circle cx="20" cy="11" r="2.2" fill="#10B981" />
+      <path
+        d="M15.5 24.5L24.5 15.5"
+        stroke="#10B981"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+      />
+      <circle className="seal-breathe" cx="20" cy="20" r="2.5" fill="#10B981" />
+      <circle cx="20" cy="20" r="2.5" fill="#10B981" />
     </svg>
   );
 }

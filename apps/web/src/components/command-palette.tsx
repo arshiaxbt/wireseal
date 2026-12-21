@@ -7,6 +7,7 @@ import {
   Code2,
   Copy,
   KeyRound,
+  Monitor,
   Moon,
   Search,
   ShieldCheck,
@@ -41,8 +42,8 @@ export function CommandPalette() {
     openKeyModal,
     openProofForModel,
     setActiveModelId,
-    theme,
-    toggleTheme,
+    themePreference,
+    setThemePreference,
   } = useWireseal();
 
   const [query, setQuery] = React.useState('');
@@ -110,13 +111,31 @@ export function CommandPalette() {
         },
       },
       {
-        id: 'action-toggle-theme',
+        id: 'action-theme-system',
         group: 'Quick Actions',
-        label: theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
-        hint: theme === 'dark' ? 'Dark → Light' : 'Light → Dark',
-        keywords: 'theme dark light appearance',
-        icon: theme === 'dark' ? Sun : Moon,
-        run: () => toggleTheme(),
+        label: 'Theme: System (Follow OS)',
+        hint: themePreference === 'system' ? 'Active' : 'Auto',
+        keywords: 'theme system os auto follow appearance dark light',
+        icon: Monitor,
+        run: () => setThemePreference('system'),
+      },
+      {
+        id: 'action-theme-dark',
+        group: 'Quick Actions',
+        label: 'Theme: Dark Mode',
+        hint: themePreference === 'dark' ? 'Active' : 'Dark',
+        keywords: 'theme dark night mode appearance',
+        icon: Moon,
+        run: () => setThemePreference('dark'),
+      },
+      {
+        id: 'action-theme-light',
+        group: 'Quick Actions',
+        label: 'Theme: Light Mode',
+        hint: themePreference === 'light' ? 'Active' : 'Light',
+        keywords: 'theme light day mode appearance',
+        icon: Sun,
+        run: () => setThemePreference('light'),
       },
       {
         id: 'action-copy-cli',
@@ -170,7 +189,16 @@ export function CommandPalette() {
     }
 
     return list;
-  }, [directory.models, openKeyModal, openProofForModel, router, setActiveModelId, theme, toggleTheme]);
+  }, [
+    directory.models,
+    directory.providers.length,
+    openKeyModal,
+    openProofForModel,
+    router,
+    setActiveModelId,
+    themePreference,
+    setThemePreference,
+  ]);
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();

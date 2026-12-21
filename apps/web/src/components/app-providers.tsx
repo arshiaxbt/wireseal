@@ -4,6 +4,7 @@ import * as React from 'react';
 import type { WiresealReceipt } from '@wireseal/shared';
 import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
 
+export type ThemePreference = 'system' | 'dark' | 'light';
 export type ThemeMode = 'dark' | 'light';
 
 export interface ProofDrawerTarget {
@@ -14,6 +15,9 @@ export interface ProofDrawerTarget {
 interface WiresealContextValue {
   readonly directory: WiresealDirectoryPayload;
   readonly theme: ThemeMode;
+  readonly themePreference: ThemePreference;
+  readonly setThemePreference: (pref: ThemePreference) => void;
+  readonly cycleTheme: () => void;
   readonly toggleTheme: () => void;
   readonly zdrOnly: boolean;
   readonly setZdrOnly: React.Dispatch<React.SetStateAction<boolean>>;
@@ -31,6 +35,26 @@ interface WiresealContextValue {
 
 const WiresealContext = React.createContext<WiresealContextValue | null>(null);
 
+function resolveThemeMode(pref: ThemePreference): ThemeMode {
+  if (pref === 'dark' || pref === 'light') return pref;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'dark';
+}
+
+function applyThemeToDocument(pref: ThemePreference, resolved: ThemeMode, persist: boolean): void {
+  document.documentElement.dataset.themePref = pref;
+  document.documentElement.dataset.theme = resolved;
+  if (persist) {
+    try {
+      localStorage.setItem('wireseal-theme', pref);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }
+}
+
 export function AppProviders({
   directory,
   children,
@@ -39,6 +63,7 @@ export function AppProviders({
   readonly children: React.ReactNode;
 }) {
   const defaultModelId = directory.models[0]?.model.id ?? directory.eliteModels[0]?.model.id ?? '';
+  const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
   const [theme, setTheme] = React.useState<ThemeMode>('dark');
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
@@ -47,24 +72,43 @@ export function AppProviders({
   const [paletteOpen, setPaletteOpen] = React.useState(false);
 
   React.useEffect(() => {
-    const current = document.documentElement.dataset.theme;
-    if (current === 'light' || current === 'dark') {
-      setTheme(current);
-    }
+    const rawPref = document.documentElement.dataset.themePref;
+    const pref: ThemePreference =
+      rawPref === 'dark' || rawPref === 'light' || rawPref === 'system' ? rawPref : 'system';
+    const rawTheme = document.documentElement.dataset.theme;
+    const resolved: ThemeMode =
+      rawTheme === 'dark' || rawTheme === 'light' ? rawTheme : resolveThemeMode(pref);
+    setThemePreferenceState(pref);
+    setTheme(resolved);
   }, []);
 
-  const toggleTheme = React.useCallback(() => {
-    setTheme((prev) => {
-      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
-      try {
-        localStorage.setItem('wireseal-theme', next);
-      } catch {
-        // Ignore storage errors in restricted environments
-      }
-      return next;
-    });
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleOsThemeChange = (event: MediaQueryListEvent) => {
+      if (themePreference !== 'system') return;
+      const resolved: ThemeMode = event.matches ? 'dark' : 'light';
+      applyThemeToDocument('system', resolved, false);
+      setTheme(resolved);
+    };
+    mq.addEventListener('change', handleOsThemeChange);
+    return () => mq.removeEventListener('change', handleOsThemeChange);
+  }, [themePreference]);
+
+  const setThemePreference = React.useCallback((nextPref: ThemePreference) => {
+    const resolved = resolveThemeMode(nextPref);
+    applyThemeToDocument(nextPref, resolved, true);
+    setThemePreferenceState(nextPref);
+    setTheme(resolved);
   }, []);
+
+  const cycleTheme = React.useCallback(() => {
+    const nextPref: ThemePreference =
+      themePreference === 'system' ? 'dark' : themePreference === 'dark' ? 'light' : 'system';
+    setThemePreference(nextPref);
+  }, [themePreference, setThemePreference]);
+
+  const toggleTheme = cycleTheme;
 
   const allModels = React.useMemo(
     () => (directory.models.length > 0 ? directory.models : [...directory.eliteModels, ...directory.optionalByokModels]),
@@ -137,6 +181,9 @@ export function AppProviders({
     () => ({
       directory,
       theme,
+      themePreference,
+      setThemePreference,
+      cycleTheme,
       toggleTheme,
       zdrOnly,
       setZdrOnly,
@@ -154,6 +201,9 @@ export function AppProviders({
     [
       directory,
       theme,
+      themePreference,
+      setThemePreference,
+      cycleTheme,
       toggleTheme,
       zdrOnly,
       activeModelId,

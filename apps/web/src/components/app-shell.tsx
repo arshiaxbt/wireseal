@@ -8,6 +8,7 @@ import {
   Command,
   KeyRound,
   Layers,
+  Monitor,
   Moon,
   Plus,
   ShieldCheck,
@@ -27,7 +28,14 @@ const NAV_ITEMS = [
 
 export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const pathname = usePathname();
-  const { theme, toggleTheme, setPaletteOpen, openKeyModal } = useWireseal();
+  const { themePreference, cycleTheme, setPaletteOpen, openKeyModal } = useWireseal();
+
+  const ThemeIcon =
+    themePreference === 'system' ? Monitor : themePreference === 'dark' ? Moon : Sun;
+  const themeLabel =
+    themePreference === 'system' ? 'System' : themePreference === 'dark' ? 'Dark' : 'Light';
+  const nextThemeLabel =
+    themePreference === 'system' ? 'Dark' : themePreference === 'dark' ? 'Light' : 'System';
 
   const activeNavIndex = React.useMemo(() => {
     const idx = NAV_ITEMS.findIndex((item) =>
@@ -111,14 +119,14 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           <div className="rail-item relative flex items-center">
             <button
               type="button"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={cycleTheme}
+              aria-label={`Theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
               className="flex size-10 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
-              {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              <ThemeIcon className="size-4" />
             </button>
             <span className="rail-tip absolute left-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-              {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+              Theme: {themeLabel}
             </span>
           </div>
 
@@ -172,12 +180,12 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
 
         <button
           type="button"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          onClick={cycleTheme}
+          aria-label={`Theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
           className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-medium text-muted-foreground instrument-press"
         >
-          {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
-          <span>Theme</span>
+          <ThemeIcon className="size-4" />
+          <span>{themeLabel}</span>
         </button>
 
         <button

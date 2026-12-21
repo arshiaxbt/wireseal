@@ -7,6 +7,7 @@ import { useSession } from '@/lib/auth-client';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { CopyButton } from './copy-button';
+import { BrandIcon, getModelBrandKey } from './brand-icon';
 import {
   formatContextLength,
   formatModelUnlockHint,
@@ -129,9 +130,16 @@ export function GetKeyModal() {
           <div className="flex min-w-0 items-center gap-3">
             <TrustRing score={snapshot.trustScore.total} subLabel={latencyDisplay} />
             <div className="min-w-0">
-              <h2 id="get-key-modal-title" className="truncate text-sm font-semibold">
-                {model.name}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <BrandIcon
+                  brandKey={getModelBrandKey(model)}
+                  size={15}
+                  className="text-foreground/85"
+                />
+                <h2 id="get-key-modal-title" className="truncate text-sm font-semibold">
+                  {model.name}
+                </h2>
+              </div>
               <p className="truncate text-xs text-muted-foreground">
                 {model.bestFor} · {ctxLabel} · $0
               </p>

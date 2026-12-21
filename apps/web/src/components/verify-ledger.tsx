@@ -29,7 +29,10 @@ import {
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
+import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { formatMessage } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 import {
   cn,
   formatModelMaker,
@@ -114,11 +117,16 @@ export function VerifyLedger({
 } = {}) {
   const searchParams = useSearchParams();
   const { directory, openProofForModel } = useWireseal();
+  const { t } = useI18n();
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [rowStates, setRowStates] = React.useState<Record<string, RowCheckState>>({});
   const [cryptoTab, setCryptoTab] = React.useState<'jwks' | 'checkpoint'>('jwks');
+  const [simModelId, setSimModelId] = React.useState<string>(() => {
+    const multiRoute = directory.models.find((m) => m.model.routes.length >= 3);
+    return multiRoute?.model.id ?? directory.models[0]?.model.id ?? '';
+  });
 
   // Receipt Lookup by ID (`rcpt_...`)
   const [lookupId, setLookupId] = React.useState('');
@@ -295,11 +303,10 @@ export function VerifyLedger({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Authenticity Center
+            {t.verify.title}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            True browser WebCrypto Ed25519 + RFC 6962 tile verification across all{' '}
-            {directory.models.length} curated free models.
+            {formatMessage(t.verify.subtitleTemplate, { models: directory.models.length })}
           </p>
         </div>
 
@@ -334,6 +341,37 @@ export function VerifyLedger({
           );
         })}
       </section>
+
+      {/* Interactive Routing Topology & Failover Simulator (B4) */}
+      {(() => {
+        const simEntry =
+          directory.models.find((m) => m.model.id === simModelId) ?? directory.models[0];
+        if (!simEntry) return null;
+        return (
+          <section className="space-y-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-foreground">{t.verify.simulatorTitle}</h2>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.simulatorSub}</p>
+              </div>
+              <select
+                aria-label="Select model to simulate failover"
+                value={simEntry.model.id}
+                onChange={(e) => setSimModelId(e.target.value)}
+                className="h-8 rounded-lg border border-border bg-inset px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
+              >
+                {directory.models.map((m) => (
+                  <option key={m.model.id} value={m.model.id}>
+                    {m.model.name} ({m.model.routes.length}{' '}
+                    {m.model.routes.length === 1 ? 'route' : 'routes'})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <RoutingSimulator entry={simEntry} compact />
+          </section>
+        );
+      })()}
 
       {/* Receipt Lookup by ID (rcpt_...) + True RFC 6962 Tile Verification */}
       <section className="space-y-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">

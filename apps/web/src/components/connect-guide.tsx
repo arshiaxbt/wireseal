@@ -10,19 +10,23 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  GitBranch,
   KeyRound,
   Loader2,
   Play,
   Search,
   Shield,
   ShieldCheck,
+  Sparkles,
   Terminal,
   X,
 } from 'lucide-react';
+import { COMBO_MODEL_PREFIX, COMBO_SLUG_REGEX } from '@wireseal/shared/models';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
+import { useI18n } from '@/lib/i18n/context';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -43,6 +47,7 @@ type ConnectTarget =
   | 'javascript'
   | 'cursor'
   | 'claude'
+  | 'mcp'
   | 'cline'
   | 'kilo'
   | 'openwebui'
@@ -54,12 +59,62 @@ const TARGET_TABS: readonly { readonly id: ConnectTarget; readonly label: string
   { id: 'javascript', label: 'JavaScript' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'claude', label: 'Claude Code' },
+  { id: 'mcp', label: 'MCP Server' },
   { id: 'cline', label: 'Cline' },
   { id: 'kilo', label: 'Kilo Code' },
   { id: 'openwebui', label: 'OpenWebUI' },
   { id: 'n8n', label: 'n8n' },
   { id: 'curl', label: 'cURL' },
 ];
+
+interface DecodedComboTemplate {
+  readonly slug: string;
+  readonly name: string;
+  readonly zdrOnly: boolean;
+  readonly steps: readonly { readonly modelId: string; readonly provider?: string }[];
+}
+
+function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null {
+  if (!raw) return null;
+  try {
+    let jsonStr = raw;
+    if (!raw.trim().startsWith('{')) {
+      const padded = raw.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (padded.length % 4)) % 4;
+      const binary = atob(padded + '='.repeat(padLen));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      jsonStr = new TextDecoder().decode(bytes);
+    }
+    const parsed = JSON.parse(jsonStr) as Partial<DecodedComboTemplate>;
+    if (
+      typeof parsed.slug !== 'string' ||
+      !COMBO_SLUG_REGEX.test(parsed.slug) ||
+      typeof parsed.name !== 'string' ||
+      !Array.isArray(parsed.steps) ||
+      parsed.steps.length === 0
+    ) {
+      return null;
+    }
+    const validSteps = parsed.steps
+      .filter(
+        (s): s is { modelId: string; provider?: string } =>
+          Boolean(s && typeof s.modelId === 'string' && s.modelId.trim().length > 0),
+      )
+      .slice(0, 8);
+    if (validSteps.length === 0) return null;
+    return {
+      slug: parsed.slug,
+      name: parsed.name.slice(0, 64),
+      zdrOnly: Boolean(parsed.zdrOnly),
+      steps: validSteps,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function buildCodeSnippet(options: {
   readonly target: ConnectTarget;
@@ -143,6 +198,33 @@ export ANTHROPIC_AUTH_TOKEN="${apiKey}"${
         zdrHeader ? `\nexport WIRESEAL_ZDR_ONLY="true"` : ''
       }
 claude --model "${modelId}"`;
+
+    case 'mcp':
+      return `# Option A — Streamable HTTP MCP Server (Claude Code / Cursor / MCP Clients)
+{
+  "mcpServers": {
+    "wireseal": {
+      "url": "${apiBase}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${apiKey}"
+      }
+    }
+  }
+}
+
+# Option B — Local Stdio MCP Server (zero daemon, uses your local env)
+{
+  "mcpServers": {
+    "wireseal-local": {
+      "command": "npx",
+      "args": ["--package=wireseal-verify", "wireseal", "mcp"],
+      "env": {
+        "WIRESEAL_API_KEY": "${apiKey}",
+        "WIRESEAL_API_URL": "${apiBase}"
+      }
+    }
+  }
+}`;
 
     case 'cline': {
       const clineHeaders =
@@ -234,23 +316,34 @@ interface DirectTestResult {
 export function ConnectGuide() {
   const searchParams = useSearchParams();
   const { directory, openKeyModal, openProofForModel, lastMintedKey, zdrOnly } = useWireseal();
+  const { t } = useI18n();
   const reduceMotion = useReducedMotion();
+
+  const comboParam = searchParams.get('combo')?.trim() ?? null;
+  const sharedComboTemplate = React.useMemo(() => decodeComboQueryParam(comboParam), [comboParam]);
 
   const initialModelParam = searchParams.get('model')?.trim();
   const defaultModelId = React.useMemo(() => {
+    if (sharedComboTemplate) {
+      return `${COMBO_MODEL_PREFIX}${sharedComboTemplate.slug}`;
+    }
     if (initialModelParam) {
       const matched = directory.models.find((m) => m.model.id === initialModelParam);
       if (matched) return matched.model.id;
       const matchedAlias = directory.aliases.find((a) => a.id === initialModelParam);
       if (matchedAlias) return matchedAlias.id;
+      if (initialModelParam.startsWith(COMBO_MODEL_PREFIX)) return initialModelParam;
     }
     return directory.models[0]?.model.id ?? 'openai/gpt-6.2-astra';
-  }, [directory.aliases, directory.models, initialModelParam]);
+  }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
   const [target, setTarget] = React.useState<ConnectTarget>('python');
   const [targetDirection, setTargetDirection] = React.useState<1 | -1>(1);
-  const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(zdrOnly);
+  const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
+    sharedComboTemplate?.zdrOnly ?? zdrOnly,
+  );
+  const [slugModifier, setSlugModifier] = React.useState<'' | ':zdr' | ':fast' | ':fallback'>('');
 
   const handleTargetChange = React.useCallback(
     (next: ConnectTarget) => {
@@ -285,10 +378,13 @@ export function ConnectGuide() {
   }, [lastMintedKey, userApiKey]);
 
   React.useEffect(() => {
-    if (initialModelParam) {
+    if (sharedComboTemplate) {
+      setSelectedModelId(`${COMBO_MODEL_PREFIX}${sharedComboTemplate.slug}`);
+      setZdrHeaderEnabled(sharedComboTemplate.zdrOnly);
+    } else if (initialModelParam) {
       setSelectedModelId(defaultModelId);
     }
-  }, [defaultModelId, initialModelParam]);
+  }, [defaultModelId, initialModelParam, sharedComboTemplate]);
 
   React.useEffect(() => {
     if (!pickerOpen) return;
@@ -360,9 +456,13 @@ export function ConnectGuide() {
   const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
   const directOAuth = selectedEntry ? getModelDirectOAuthStart(selectedEntry.model) : null;
   const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
+  const effectiveModelId =
+    slugModifier && !selectedModelId.endsWith(slugModifier)
+      ? `${selectedModelId}${slugModifier}`
+      : selectedModelId;
   const snippet = buildCodeSnippet({
     target,
-    modelId: selectedModelId,
+    modelId: effectiveModelId,
     apiBase,
     requiresByokHeader,
     zdrHeader: zdrHeaderEnabled,
@@ -541,12 +641,12 @@ export function ConnectGuide() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Connect Hub
+            {t.connect.title}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Drop-in OpenAI &amp; Anthropic setup across 8 clients + cURL for{' '}
+            {t.connect.subtitlePrefix}{' '}
             <span className="font-medium text-foreground">
-              {selectedEntry?.model.name ?? selectedAlias?.id ?? selectedModelId}
+              {selectedEntry?.model.name ?? selectedAlias?.id ?? effectiveModelId}
             </span>
             .
           </p>
@@ -559,7 +659,7 @@ export function ConnectGuide() {
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
           >
             <Download className="size-3.5" />
-            Download .env
+            {t.connect.downloadEnv}
           </button>
           <button
             type="button"
@@ -567,10 +667,49 @@ export function ConnectGuide() {
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
             <KeyRound className="size-3.5" />
-            Get Free Key
+            {t.common.getFreeKey}
           </button>
         </div>
       </header>
+
+      {/* Read-Only Shared Combo Template Banner (?combo=...) */}
+      {sharedComboTemplate && (
+        <section className="space-y-2.5 rounded-2xl border border-verified-border bg-verified-bg/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <GitBranch className="size-3.5 text-verified" />
+              <span className="text-xs font-semibold text-foreground">
+                {t.connect.comboTemplateTitle}: {sharedComboTemplate.name}
+              </span>
+              <code
+                dir="ltr"
+                className="rounded border border-border bg-surface-solid px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
+              >
+                {COMBO_MODEL_PREFIX}
+                {sharedComboTemplate.slug}
+              </code>
+              {sharedComboTemplate.zdrOnly && <Badge variant="verified">ZDR-Only</Badge>}
+            </div>
+            <Link
+              href="/keys"
+              className="text-xs font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+            >
+              {t.connect.comboTemplateSave}
+            </Link>
+          </div>
+          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+            {sharedComboTemplate.steps.map((step, idx) => (
+              <React.Fragment key={`${idx}-${step.modelId}`}>
+                {idx > 0 && <span className="text-muted-foreground">→</span>}
+                <span className="rounded border border-border bg-surface-solid px-2 py-0.5 text-foreground">
+                  {idx + 1}. {step.modelId}
+                  {step.provider ? ` (${formatProviderShort(step.provider)})` : ''}
+                </span>
+              </React.Fragment>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 10-Second Auto Setup (`npx wireseal init`) Strip */}
       <section className="flex flex-col justify-between gap-3 rounded-2xl border border-verified-border bg-verified-bg/60 p-4 sm:flex-row sm:items-center">
@@ -934,6 +1073,35 @@ export function ConnectGuide() {
             </span>
           )}
           <span className="font-mono text-verified">Zero Silent Swaps</span>
+        </div>
+
+        {/* Inline Slug Modifiers (:zdr, :fast, :fallback) Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3 text-[11px]">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground">
+              <Sparkles className="size-3 text-verified" />
+              <span>{t.connect.slugModifiersTitle}</span>
+            </div>
+            <p className="text-muted-foreground">{t.connect.slugModifiersDesc}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px]">
+            {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
+              <button
+                key={mod || 'none'}
+                type="button"
+                aria-pressed={slugModifier === mod}
+                onClick={() => setSlugModifier(mod)}
+                className={cn(
+                  'cursor-pointer rounded-md border px-2 py-1 transition-colors',
+                  slugModifier === mod
+                    ? 'border-verified-border bg-verified-bg text-verified'
+                    : 'border-border bg-inset text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {mod || 'default'}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 

@@ -16,6 +16,13 @@ export {
   type InitResult,
 } from './commands/init.js';
 export {
+  runMcpBridge,
+  resolveMcpApiKey,
+  readApiKeyFromDotEnv,
+  type McpBridgeOptions,
+  type McpBridgeResult,
+} from './commands/mcp.js';
+export {
   runReceiptVerification,
   formatReceiptResult,
   type ReceiptCommandOptions,

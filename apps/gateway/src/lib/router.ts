@@ -1,15 +1,18 @@
 import {
   ALL_MODELS,
+  COMBO_MODEL_PREFIX,
   ELITE_MODELS,
   getAliasById,
   getModelById,
   ModelStatusRecordSchema,
   ModelStatusSnapshotSchema,
+  parseModelSlugModifiers,
   resolveModelOrAlias,
   type ModelStatusRecord,
   type ModelStatusSnapshot,
   type ProofTier,
   type QuotaSource,
+  type RouteComplexityTier,
   type SemanticAlias,
   type UpstreamProviderId,
   type UpstreamRoute,
@@ -18,6 +21,8 @@ import {
 import type {
   GatewayBindings,
   ProviderCredentialResolver,
+  SleepFn,
+  UserCombosResolver,
   UserCredentialsListResolver,
 } from '../env.js';
 import {
@@ -32,6 +37,12 @@ import {
   readCachedCatalogSyncV2,
   type MultiProviderCatalogSyncResult,
 } from './catalog-sync.js';
+import { loadUserRoutingPresets } from './combos.js';
+import {
+  classifyPromptComplexity,
+  type PromptComplexityInput,
+  type PromptComplexityResult,
+} from './complexity-classifier.js';
 import {
   acquireQuotaWithCooldowns,
   getActiveProviderCooldowns,
@@ -90,6 +101,10 @@ export interface RoutedExecutionResult {
   readonly upstream: UpstreamInvocationResult;
   readonly failoverCount: number;
   readonly attemptedProviders: readonly string[];
+  readonly routeTier?: RouteComplexityTier;
+  readonly routeReason?: string;
+  readonly comboSlug?: string;
+  readonly queuedMs: number;
 }
 
 export interface NormalizedModelStatusEntry {
@@ -287,6 +302,139 @@ function cooldownKey(provider: string, keyLabel: string): string {
   return `${provider}:${keyLabel}`;
 }
 
+const TRIVIAL_BOOST_MODELS = new Set<string>([
+  'openai/gpt-oss-120b',
+  'qwen/qwen4-35b-a3b',
+  'google/gemma-4-31b-it:free',
+  'google/gemini-3.8-flash',
+]);
+
+const STANDARD_BOOST_MODELS = new Set<string>([
+  'z-ai/glm-5.3:free',
+  'openai/gpt-5.3-codex',
+  'prime-intellect/intellect-4:free',
+  'google/gemini-4-hydrogen',
+]);
+
+const FRONTIER_BOOST_MODELS = new Set<string>([
+  'openai/gpt-6.2-astra',
+  'openai/gpt-6.2-sol',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'x-ai/grok-4.7',
+  'google/gemini-helium',
+]);
+
+const AUTO_CODE_TRIVIAL_MODELS = new Set<string>([
+  'openai/gpt-oss-120b',
+  'qwen/qwen4-35b-a3b',
+  'google/gemma-4-31b-it:free',
+  'google/gemini-3.8-flash',
+  'deepseek/deepseek-v4.1-flash-1017',
+]);
+
+const AUTO_CODE_STANDARD_MODELS = new Set<string>([
+  'z-ai/glm-5.3:free',
+  'openai/gpt-5.3-codex',
+  'deepseek/deepseek-v4.1-flash-1017',
+  'prime-intellect/intellect-4:free',
+]);
+
+const AUTO_CODE_FRONTIER_MODELS = new Set<string>([
+  'openai/gpt-6.2-astra',
+  'openai/gpt-6.2-sol',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'z-ai/glm-5.3:free',
+  'google/gemini-helium',
+]);
+
+const PROVIDER_STATIC_SPEED_RANK: Record<UpstreamProviderId, number> = {
+  groq: 1,
+  sambanova: 2,
+  'google-ai-studio': 3,
+  openrouter: 4,
+  'pollinations-byop': 5,
+  'nvidia-nim': 6,
+  'kilo-gateway': 7,
+};
+
+const MAX_MICRO_QUEUE_MS = 4_000;
+const MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS = 4;
+const MICRO_QUEUE_JITTER_MS = 100;
+
+const defaultSleepImpl: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function computeMicroQueueWaitMs(waitSeconds: number): number {
+  const clampedSec = Math.max(0, Math.min(MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS, waitSeconds));
+  const rawMs = Math.round(clampedSec * 1000) + MICRO_QUEUE_JITTER_MS;
+  return Math.max(100, Math.min(MAX_MICRO_QUEUE_MS, rawMs));
+}
+
+function getLiveSpeedMetrics(status: NormalizedModelStatusEntry | undefined): {
+  readonly p50TtftMs: number | null;
+  readonly p50TokPerSec: number | null;
+} {
+  if (status?.v3Record?.passive) {
+    return {
+      p50TtftMs: status.v3Record.passive.p50TtftMs,
+      p50TokPerSec: status.v3Record.passive.p50TokPerSec,
+    };
+  }
+  if (status?.legacySnapshot) {
+    return {
+      p50TtftMs: status.legacySnapshot.medianTtftMs,
+      p50TokPerSec: status.legacySnapshot.medianTokensPerSec,
+    };
+  }
+  return { p50TtftMs: null, p50TokPerSec: null };
+}
+
+function sortCandidatesByFastest(
+  candidates: RouteCandidate[],
+  statusMap: ReadonlyMap<string, NormalizedModelStatusEntry>,
+): RouteCandidate[] {
+  return [...candidates].sort((a, b) => {
+    const aLive = getLiveSpeedMetrics(statusMap.get(a.model.id));
+    const bLive = getLiveSpeedMetrics(statusMap.get(b.model.id));
+
+    // 1. Live observed p50TtftMs (lower is faster) when both have observations
+    if (aLive.p50TtftMs !== null && bLive.p50TtftMs !== null && aLive.p50TtftMs !== bLive.p50TtftMs) {
+      return aLive.p50TtftMs - bLive.p50TtftMs;
+    }
+    // Prefer models with live observed TTFT <= 800ms over unobserved models
+    if (aLive.p50TtftMs !== null && bLive.p50TtftMs === null && aLive.p50TtftMs <= 800) {
+      return -1;
+    }
+    if (bLive.p50TtftMs !== null && aLive.p50TtftMs === null && bLive.p50TtftMs <= 800) {
+      return 1;
+    }
+
+    // 2. Live observed p50TokPerSec (higher is faster) when both have observations
+    if (
+      aLive.p50TokPerSec !== null &&
+      bLive.p50TokPerSec !== null &&
+      aLive.p50TokPerSec !== bLive.p50TokPerSec
+    ) {
+      return bLive.p50TokPerSec - aLive.p50TokPerSec;
+    }
+
+    // 3. Static speed fallback (typicalTokPerSec & scores.speed)
+    if (a.model.typicalTokPerSec !== b.model.typicalTokPerSec) {
+      return b.model.typicalTokPerSec - a.model.typicalTokPerSec;
+    }
+    if (a.model.scores.speed !== b.model.scores.speed) {
+      return b.model.scores.speed - a.model.scores.speed;
+    }
+
+    // 4. Provider speed tie-breaker (for multi-provider routes of the same canonical model)
+    const aProv = PROVIDER_STATIC_SPEED_RANK[a.route.provider] ?? 99;
+    const bProv = PROVIDER_STATIC_SPEED_RANK[b.route.provider] ?? 99;
+    if (aProv !== bProv) {
+      return aProv - bProv;
+    }
+    return a.route.priority - b.route.priority;
+  });
+}
+
 function computeLiveLatencyBonus(
   aliasId: string,
   status: NormalizedModelStatusEntry | undefined,
@@ -295,7 +443,11 @@ function computeLiveLatencyBonus(
   if (!passive || passive.observedCalls24h < 3) {
     return 0;
   }
-  if (aliasId !== 'wireseal/fast' && aliasId !== 'wireseal/auto') {
+  if (
+    aliasId !== 'wireseal/fast' &&
+    aliasId !== 'wireseal/auto' &&
+    aliasId !== 'wireseal/auto-code'
+  ) {
     return 0;
   }
 
@@ -321,7 +473,7 @@ function computeLiveLatencyBonus(
     if (modelMatchRate < 0.95) {
       delta -= (1 - modelMatchRate) * 30;
     }
-  } else if (aliasId === 'wireseal/auto') {
+  } else {
     if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
       if (passive.p50TtftMs <= 400) delta += 6;
       else if (passive.p50TtftMs <= 800) delta += 3;
@@ -346,12 +498,49 @@ function scoreModelForSemanticAlias(
   model: WiresealModel,
   alias: SemanticAlias,
   status?: NormalizedModelStatusEntry,
+  complexity?: PromptComplexityResult,
 ): number {
   const isTarget = model.id === alias.targetModelId;
   const flagshipBonus = model.isFlagship ? 3 : 0;
   const liveBonus = computeLiveLatencyBonus(alias.id, status);
+  const visionBoost = complexity?.requiresVision ? (model.supportsVision ? 500 : -500) : 0;
 
   switch (alias.id) {
+    case 'wireseal/auto-code': {
+      let tierBoost = 0;
+      if (complexity) {
+        if (complexity.tier === 'trivial') {
+          tierBoost =
+            (AUTO_CODE_TRIVIAL_MODELS.has(model.id) ? 60 : 0) +
+            model.scores.speed * 0.45 +
+            model.scores.coding * 0.45 +
+            Math.min(20, model.typicalTokPerSec / 25);
+        } else if (complexity.tier === 'standard') {
+          tierBoost =
+            (AUTO_CODE_STANDARD_MODELS.has(model.id) ? 55 : 0) +
+            (model.category === 'coding' ? 20 : 0) +
+            model.scores.coding * 0.8 +
+            model.scores.reasoning * 0.2;
+        } else {
+          // frontier
+          tierBoost =
+            (AUTO_CODE_FRONTIER_MODELS.has(model.id) ? 65 : 0) +
+            (model.category === 'coding' ? 15 : 0) +
+            (model.isFlagship ? 10 : 0) +
+            model.scores.coding * 0.65 +
+            model.scores.reasoning * 0.4;
+        }
+        return tierBoost + visionBoost + liveBonus;
+      }
+      return (
+        (model.category === 'coding' ? 22 : 0) +
+        model.scores.coding * 0.85 +
+        model.scores.reasoning * 0.15 +
+        (isTarget ? 4 : 0) +
+        flagshipBonus +
+        liveBonus
+      );
+    }
     case 'wireseal/coding':
       return (
         (model.category === 'coding' ? 20 : 0) +
@@ -388,15 +577,29 @@ function scoreModelForSemanticAlias(
         (isTarget ? 4 : 0)
       );
     case 'wireseal/auto':
-    default:
-      return (
+    default: {
+      const baseAutoScore =
         (model.isFlagship ? 15 : 0) +
         model.scores.reasoning * 0.45 +
         model.scores.coding * 0.45 +
         model.scores.speed * 0.1 +
         (isTarget ? 4 : 0) +
-        liveBonus
-      );
+        liveBonus;
+
+      if (complexity) {
+        let tierBoost = 0;
+        if (complexity.tier === 'trivial') {
+          tierBoost = TRIVIAL_BOOST_MODELS.has(model.id) ? 65 : 0;
+        } else if (complexity.tier === 'standard') {
+          tierBoost = STANDARD_BOOST_MODELS.has(model.id) ? 55 : 0;
+        } else {
+          // frontier
+          tierBoost = FRONTIER_BOOST_MODELS.has(model.id) ? 65 : 0;
+        }
+        return baseAutoScore + tierBoost + visionBoost;
+      }
+      return baseAutoScore;
+    }
   }
 }
 
@@ -407,6 +610,7 @@ function expandCandidatesForModel(options: {
   readonly userCreds: ReadonlyMap<UpstreamProviderId, ResolvedProviderCredential[]>;
   readonly cooldownMap: ReadonlyMap<string, CooldownRecord>;
   readonly preferredProvider: UpstreamProviderId | undefined;
+  readonly restrictProvider?: UpstreamProviderId;
   readonly zdrOnly: boolean;
   readonly isFallbackModel: boolean;
   readonly ignoreCooldowns?: boolean;
@@ -426,6 +630,7 @@ function expandCandidatesForModel(options: {
     userCreds,
     cooldownMap,
     preferredProvider,
+    restrictProvider,
     zdrOnly,
     isFallbackModel,
     ignoreCooldowns,
@@ -451,7 +656,11 @@ function expandCandidatesForModel(options: {
     };
   }
 
-  const sortedRoutes = [...model.routes].sort((a, b) => {
+  const baseRoutes = restrictProvider
+    ? model.routes.filter((r) => r.provider === restrictProvider)
+    : model.routes;
+
+  const sortedRoutes = [...baseRoutes].sort((a, b) => {
     if (preferredProvider) {
       if (a.provider === preferredProvider && b.provider !== preferredProvider) return -1;
       if (b.provider === preferredProvider && a.provider !== preferredProvider) return 1;
@@ -524,22 +733,27 @@ export interface RoutePlan {
   readonly allowFallback: boolean;
   readonly zdrOnly: boolean;
   readonly candidates: readonly RouteCandidate[];
+  /** V3.2 transparent micro-router complexity tier (populated for wireseal/auto & wireseal/auto-code). */
+  readonly routeTier?: RouteComplexityTier;
+  readonly routeReason?: string;
+  /** V3.2 user custom combo slug (populated for wireseal/combo/<slug>). */
+  readonly comboSlug?: string;
+  /** V3.2 bounded pre-dispatch wait (<=4000ms) when all candidate keys have cooldown <=4s. */
+  readonly preQueueWaitMs?: number;
   /** Populated when `quotaInput` is supplied to `planRouteExecution` (coalesced 1-RPC acquire+cooldowns). */
   readonly quotaLease?: Extract<AcquireQuotaResult, { readonly allowed: true }>;
 }
 
 /**
- * OmniRoute-in-the-Cloud Route Planner:
- * - Loads ALL user provider credentials across all 7 providers including multi-key labels (`keyLabel`),
- *   skipping Postgres/KV vault lookup completely when stateless `X-Provider-Key` already satisfies a pinned model.
+ * OmniRoute-in-the-Cloud Route Planner (V3.2):
+ * - Parses slug modifiers (`:zdr`, `:fast`, `:fallback`) via `parseModelSlugModifiers`.
+ * - Resolves user-owned custom failover combos (`wireseal/combo/<slug>`) via KV + Neon Postgres.
+ * - Classifies prompt complexity (`trivial` | `standard` | `frontier`) strictly for
+ *   `wireseal/auto` and `wireseal/auto-code` — NEVER overriding pinned canonical models.
  * - Coalesces `acquireQuotaWithCooldowns` into the single pre-upstream `Promise.all` (2 -> 1 DO RPC).
- * - Semantic aliases (`wireseal/auto`, `wireseal/flagship`, `wireseal/coding`, `wireseal/reasoning`,
- *   `wireseal/vision`, `wireseal/fast`): dynamically rank ALL user-connected matching models (incorporating
- *   live observed `p50TtftMs`, `p50TokPerSec`, and 24h success rate when `observedCalls24h >= 3`!) while
- *   filtering out offline models, quarantined routes, active DO 429 cooldowns, and non-ZDR routes.
- * - Pinned model IDs: maintain strict Zero-Silent-Swap (same-model cross-provider & multi-key rotation
- *   only; sibling fallback models ONLY when caller explicitly passes `X-Wireseal-Allow-Fallback: true`).
  * - Fail-closed `ZDR-Only`: returns HTTP 422 (`code: 'zdr_route_unavailable'`) when zero ZDR routes exist.
+ * - Smart Micro-Queue (`<=4s`): when all candidate keys are in short cooldown (`<=4s`), attaches
+ *   a bounded `preQueueWaitMs` so `executeRoutedInference` waits once instead of failing immediately.
  */
 export async function planRouteExecution(options: {
   readonly requestedModel: string;
@@ -547,17 +761,26 @@ export async function planRouteExecution(options: {
   readonly principal: AuthenticatedPrincipal;
   readonly env: GatewayBindings;
   readonly nowMs?: number;
+  readonly complexityInput?: PromptComplexityInput;
   readonly quotaInput?: Omit<AcquireQuotaInput, 'modelId'> & { readonly modelId?: string };
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;
+  readonly resolveUserCombos?: UserCombosResolver;
 }): Promise<RoutePlan> {
   const nowMs = options.nowMs ?? Date.now();
-  const trimmedModel = options.requestedModel.trim();
-  const alias = getAliasById(trimmedModel);
-  const resolved = resolveModelOrAlias(trimmedModel);
+  const parsedSlug = parseModelSlugModifiers(options.requestedModel);
+  const effectiveZdrOnly = options.principal.zdrOnly || parsedSlug.modifiers.zdr;
+  const effectiveAllowFallback = options.allowFallback || parsedSlug.modifiers.fallback;
+  const preferFast = parsedSlug.modifiers.fast;
 
-  if (!resolved) {
+  const isComboAttempt =
+    parsedSlug.comboSlug !== null || parsedSlug.baseModelId.startsWith(COMBO_MODEL_PREFIX);
+
+  const alias = !isComboAttempt ? getAliasById(parsedSlug.baseModelId) : undefined;
+  const resolved = !isComboAttempt ? resolveModelOrAlias(parsedSlug.raw) : null;
+
+  if (!isComboAttempt && !resolved) {
     throw new RouteResolutionError({
       status: 404,
       code: 'model_not_found',
@@ -565,28 +788,42 @@ export async function planRouteExecution(options: {
     });
   }
 
-  const zdrOnly = options.principal.zdrOnly;
-  const sortedPrimaryRoutes = [...resolved.model.routes].sort((a, b) => a.priority - b.priority);
+  if (isComboAttempt && (!parsedSlug.comboSlug || options.principal.isPlayground)) {
+    throw new RouteResolutionError({
+      status: 404,
+      code: 'combo_not_found',
+      message: `Custom routing combo "${options.requestedModel}" was not found for this account.`,
+    });
+  }
+
+  const sortedPrimaryRoutes = resolved
+    ? [...resolved.model.routes].sort((a, b) => a.priority - b.priority)
+    : [];
   const defaultStatelessProvider =
     options.principal.preferredProvider ??
     inferProviderFromKeyPrefix(
       options.principal.statelessProviderKey,
-      new Set(sortedPrimaryRoutes.map((r) => r.provider)),
+      sortedPrimaryRoutes.length > 0
+        ? new Set(sortedPrimaryRoutes.map((r) => r.provider))
+        : undefined,
     ) ??
     inferProviderFromKeyPrefix(options.principal.statelessProviderKey) ??
     sortedPrimaryRoutes[0]?.provider;
 
   // Skip Postgres/KV credential vault fetch entirely when stateless X-Provider-Key already satisfies a pinned model!
   const skipVaultLookup =
+    !isComboAttempt &&
     !alias &&
-    !options.allowFallback &&
+    !effectiveAllowFallback &&
     Boolean(options.principal.statelessProviderKey) &&
     Boolean(defaultStatelessProvider) &&
-    resolved.model.routes.some(
-      (r) => r.provider === defaultStatelessProvider && (!zdrOnly || r.privacyPolicy === 'zdr'),
+    Boolean(
+      resolved?.model.routes.some(
+        (r) => r.provider === defaultStatelessProvider && (!effectiveZdrOnly || r.privacyPolicy === 'zdr'),
+      ),
     );
 
-  const [statusMap, cachedCatalog, userCreds, doResult] = await Promise.all([
+  const [statusMap, cachedCatalog, userCreds, doResult, userCombos] = await Promise.all([
     loadUnifiedModelStatusMap(options.env, nowMs),
     readCachedCatalogSyncV2(options.env, nowMs),
     resolveAllUserProviderCredentials({
@@ -602,12 +839,21 @@ export async function planRouteExecution(options: {
     options.quotaInput
       ? acquireQuotaWithCooldowns(options.env, {
           ...options.quotaInput,
-          modelId: options.quotaInput.modelId ?? resolved.model.id,
+          modelId: options.quotaInput.modelId ?? resolved?.model.id ?? parsedSlug.baseModelId,
         }).then((res) => ({ kind: 'coalesced' as const, res }))
       : getActiveProviderCooldowns(options.env, {
           userId: options.principal.userId,
           nowMs,
         }).then((activeCooldowns) => ({ kind: 'cooldowns-only' as const, activeCooldowns })),
+    isComboAttempt && parsedSlug.comboSlug
+      ? loadUserRoutingPresets({
+          userId: options.principal.userId,
+          env: options.env,
+          nowMs,
+          onBackgroundWrite: options.onBackgroundWrite,
+          runtimeResolver: options.resolveUserCombos,
+        })
+      : Promise.resolve(null),
   ]);
 
   let acquiredLease: Extract<AcquireQuotaResult, { readonly allowed: true }> | undefined;
@@ -649,8 +895,138 @@ export async function planRouteExecution(options: {
   );
 
   try {
-  // === Branch A: Semantic Alias (OmniRoute-in-the-Cloud Dynamic Auto-Router) ===
-  if (alias) {
+  // === Branch C: Custom User Routing Combo (`wireseal/combo/<slug>`) ===
+  if (isComboAttempt && parsedSlug.comboSlug) {
+    const preset = userCombos?.find((p) => p.slug === parsedSlug.comboSlug);
+    if (!preset) {
+      throw new RouteResolutionError({
+        status: 404,
+        code: 'combo_not_found',
+        message: `Custom routing combo "${parsedSlug.baseModelId}" was not found for this account.`,
+      });
+    }
+
+    const comboZdrOnly = effectiveZdrOnly || preset.zdrOnly;
+    let allCandidates: RouteCandidate[] = [];
+    let anySkippedZdr = false;
+    let anySkippedQuarantined = false;
+    let anySkippedCooldown = false;
+    let minCooldownSeconds: number | null = null;
+    let anyConnectedRouteFound = false;
+
+    const expandComboSteps = (ignoreCooldowns: boolean): RouteCandidate[] => {
+      const list: RouteCandidate[] = [];
+      for (const step of preset.steps) {
+        const stepModel = getModelById(step.modelId) ?? resolveModelOrAlias(step.modelId)?.model;
+        if (!stepModel) continue;
+        const candidateRoutes = step.provider
+          ? stepModel.routes.filter((r) => r.provider === step.provider)
+          : stepModel.routes;
+        if (candidateRoutes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0)) {
+          anyConnectedRouteFound = true;
+        }
+        const res = expandCandidatesForModel({
+          model: stepModel,
+          status: statusMap.get(stepModel.id),
+          cachedCatalog,
+          userCreds,
+          cooldownMap,
+          preferredProvider: step.provider ?? options.principal.preferredProvider,
+          restrictProvider: step.provider,
+          zdrOnly: comboZdrOnly,
+          isFallbackModel: false,
+          ignoreCooldowns,
+        });
+        if (!ignoreCooldowns) {
+          if (res.skippedZdr) anySkippedZdr = true;
+          if (res.skippedQuarantined) anySkippedQuarantined = true;
+          if (res.skippedCooldown) {
+            anySkippedCooldown = true;
+            if (res.minCooldownSeconds !== null) {
+              minCooldownSeconds =
+                minCooldownSeconds === null
+                  ? res.minCooldownSeconds
+                  : Math.min(minCooldownSeconds, res.minCooldownSeconds);
+            }
+          }
+        }
+        list.push(...res.candidates);
+      }
+      return list;
+    };
+
+    allCandidates = expandComboSteps(false);
+    let preQueueWaitMs: number | undefined;
+
+    if (
+      allCandidates.length === 0 &&
+      anySkippedCooldown &&
+      minCooldownSeconds !== null &&
+      minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+    ) {
+      const cooledCandidates = expandComboSteps(true);
+      if (cooledCandidates.length > 0) {
+        allCandidates = cooledCandidates;
+        preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
+      }
+    }
+
+    if (allCandidates.length === 0) {
+      if (comboZdrOnly && anySkippedZdr) {
+        throw new RouteResolutionError({
+          status: 422,
+          code: 'zdr_route_unavailable',
+          message: `No Zero-Data-Retention (ZDR) route is currently connected or available for combo "${preset.slug}".`,
+        });
+      }
+      if (anySkippedCooldown) {
+        throw new RouteResolutionError({
+          status: 429,
+          code: 'all_provider_routes_rate_limited',
+          message: `All connected routes in combo "${preset.slug}" are in 429 cooldown. Retry after ${minCooldownSeconds ?? 30}s.`,
+          retryAfterSeconds: minCooldownSeconds ?? 30,
+        });
+      }
+      if (anySkippedQuarantined && anyConnectedRouteFound) {
+        throw new RouteResolutionError({
+          status: 503,
+          code: 'route_quarantined',
+          message: `All connected routes in combo "${preset.slug}" are currently quarantined by authenticity verification.`,
+          retryAfterSeconds: 60,
+        });
+      }
+      throw new RouteResolutionError({
+        status: 401,
+        code: 'user_credential_required',
+        message: `Combo "${preset.slug}" requires at least one connected free provider credential matching its steps. Wireseal never uses operator API keys.`,
+      });
+    }
+
+    if (preferFast) {
+      allCandidates = sortCandidatesByFastest(allCandidates, statusMap);
+    }
+
+    return {
+      requestedModelId: parsedSlug.raw,
+      targetModel: allCandidates[0]!.model,
+      isSemanticAlias: true,
+      allowFallback: true,
+      zdrOnly: comboZdrOnly,
+      candidates: allCandidates,
+      comboSlug: preset.slug,
+      ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
+      ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
+    };
+  }
+
+  // === Branch A: Semantic Alias (OmniRoute-in-the-Cloud Dynamic Auto-Router + V3.2 Prompt-Aware Micro-Router) ===
+  if (alias && resolved) {
+    const isPromptAwareAlias = alias.id === 'wireseal/auto' || alias.id === 'wireseal/auto-code';
+    const complexity =
+      isPromptAwareAlias && options.complexityInput
+        ? classifyPromptComplexity(options.complexityInput)
+        : undefined;
+
     const eligibleModels = ALL_MODELS.filter((model) => {
       if (alias.id === 'wireseal/vision' && !model.supportsVision) {
         return false;
@@ -658,49 +1034,71 @@ export async function planRouteExecution(options: {
       return true;
     }).sort((a, b) => {
       const scoreDiff =
-        scoreModelForSemanticAlias(b, alias, statusMap.get(b.id)) -
-        scoreModelForSemanticAlias(a, alias, statusMap.get(a.id));
+        scoreModelForSemanticAlias(b, alias, statusMap.get(b.id), complexity) -
+        scoreModelForSemanticAlias(a, alias, statusMap.get(a.id), complexity);
       if (scoreDiff !== 0) return scoreDiff;
       return a.popularityRank - b.popularityRank;
     });
 
-    const allCandidates: RouteCandidate[] = [];
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
 
-    for (const model of eligibleModels) {
-      if (model.routes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0)) {
-        anyConnectedRouteFound = true;
-      }
-      const res = expandCandidatesForModel({
-        model,
-        status: statusMap.get(model.id),
-        cachedCatalog,
-        userCreds,
-        cooldownMap,
-        preferredProvider: options.principal.preferredProvider,
-        zdrOnly,
-        isFallbackModel: false,
-      });
-      if (res.skippedZdr) anySkippedZdr = true;
-      if (res.skippedQuarantined) anySkippedQuarantined = true;
-      if (res.skippedCooldown) {
-        anySkippedCooldown = true;
-        if (res.minCooldownSeconds !== null) {
-          minCooldownSeconds =
-            minCooldownSeconds === null
-              ? res.minCooldownSeconds
-              : Math.min(minCooldownSeconds, res.minCooldownSeconds);
+    const expandAliasCandidates = (ignoreCooldowns: boolean): RouteCandidate[] => {
+      const list: RouteCandidate[] = [];
+      for (const model of eligibleModels) {
+        if (model.routes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0)) {
+          anyConnectedRouteFound = true;
         }
+        const res = expandCandidatesForModel({
+          model,
+          status: statusMap.get(model.id),
+          cachedCatalog,
+          userCreds,
+          cooldownMap,
+          preferredProvider: options.principal.preferredProvider,
+          zdrOnly: effectiveZdrOnly,
+          isFallbackModel: false,
+          ignoreCooldowns,
+        });
+        if (!ignoreCooldowns) {
+          if (res.skippedZdr) anySkippedZdr = true;
+          if (res.skippedQuarantined) anySkippedQuarantined = true;
+          if (res.skippedCooldown) {
+            anySkippedCooldown = true;
+            if (res.minCooldownSeconds !== null) {
+              minCooldownSeconds =
+                minCooldownSeconds === null
+                  ? res.minCooldownSeconds
+                  : Math.min(minCooldownSeconds, res.minCooldownSeconds);
+            }
+          }
+        }
+        list.push(...res.candidates);
       }
-      allCandidates.push(...res.candidates);
+      return list;
+    };
+
+    let allCandidates = expandAliasCandidates(false);
+    let preQueueWaitMs: number | undefined;
+
+    if (
+      allCandidates.length === 0 &&
+      anySkippedCooldown &&
+      minCooldownSeconds !== null &&
+      minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+    ) {
+      const cooledCandidates = expandAliasCandidates(true);
+      if (cooledCandidates.length > 0) {
+        allCandidates = cooledCandidates;
+        preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
+      }
     }
 
     if (allCandidates.length === 0) {
-      if (zdrOnly && anySkippedZdr) {
+      if (effectiveZdrOnly && anySkippedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -730,61 +1128,72 @@ export async function planRouteExecution(options: {
       });
     }
 
+    if (preferFast) {
+      allCandidates = sortCandidatesByFastest(allCandidates, statusMap);
+    }
+
     return {
       requestedModelId: resolved.requestedId,
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
       allowFallback: true,
-      zdrOnly,
+      zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
+      ...(complexity ? { routeTier: complexity.tier, routeReason: complexity.reason } : {}),
+      ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
       ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
     };
   }
 
   // === Branch B: Pinned Canonical Model ID (Strict Zero-Silent-Swap) ===
-  const hasAnyZdrRoute = resolved.model.routes.some((r) => r.privacyPolicy === 'zdr');
-  if (zdrOnly && !hasAnyZdrRoute && !options.allowFallback) {
+  const targetModel = resolved!.model;
+  const hasAnyZdrRoute = targetModel.routes.some((r) => r.privacyPolicy === 'zdr');
+  if (effectiveZdrOnly && !hasAnyZdrRoute && !effectiveAllowFallback) {
     throw new RouteResolutionError({
       status: 422,
       code: 'zdr_route_unavailable',
-      message: `Model "${resolved.model.id}" has zero Zero-Data-Retention (ZDR) upstream routes.`,
+      message: `Model "${targetModel.id}" has zero Zero-Data-Retention (ZDR) upstream routes.`,
     });
   }
 
   const primary = expandCandidatesForModel({
-    model: resolved.model,
-    status: statusMap.get(resolved.model.id),
+    model: targetModel,
+    status: statusMap.get(targetModel.id),
     cachedCatalog,
     userCreds,
     cooldownMap,
     preferredProvider: options.principal.preferredProvider,
-    zdrOnly,
+    zdrOnly: effectiveZdrOnly,
     isFallbackModel: false,
   });
 
-  const allCandidates: RouteCandidate[] = [...primary.candidates];
+  let primaryCandidates = [...primary.candidates];
+  if (preferFast && primaryCandidates.length > 1) {
+    primaryCandidates = sortCandidatesByFastest(primaryCandidates, statusMap);
+  }
 
-  if (options.allowFallback) {
+  let fallbackCandidates: RouteCandidate[] = [];
+  if (effectiveAllowFallback) {
     const fallbackModelIds: string[] = [];
     for (const candidateModel of ELITE_MODELS) {
       if (
-        candidateModel.id !== resolved.model.id &&
-        candidateModel.category === resolved.model.category
+        candidateModel.id !== targetModel.id &&
+        candidateModel.category === targetModel.category
       ) {
         fallbackModelIds.push(candidateModel.id);
       }
     }
     for (const candidateModel of ALL_MODELS) {
       if (
-        candidateModel.id !== resolved.model.id &&
-        candidateModel.category === resolved.model.category &&
+        candidateModel.id !== targetModel.id &&
+        candidateModel.category === targetModel.category &&
         !fallbackModelIds.includes(candidateModel.id)
       ) {
         fallbackModelIds.push(candidateModel.id);
       }
     }
     for (const candidateModel of ELITE_MODELS) {
-      if (candidateModel.id !== resolved.model.id && !fallbackModelIds.includes(candidateModel.id)) {
+      if (candidateModel.id !== targetModel.id && !fallbackModelIds.includes(candidateModel.id)) {
         fallbackModelIds.push(candidateModel.id);
       }
     }
@@ -792,7 +1201,7 @@ export async function planRouteExecution(options: {
     for (const fallbackId of fallbackModelIds) {
       const fallbackModel = getModelById(fallbackId);
       if (!fallbackModel) continue;
-      if (zdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
+      if (effectiveZdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
       const fb = expandCandidatesForModel({
         model: fallbackModel,
         status: statusMap.get(fallbackModel.id),
@@ -800,28 +1209,60 @@ export async function planRouteExecution(options: {
         userCreds,
         cooldownMap,
         preferredProvider: options.principal.preferredProvider,
-        zdrOnly,
+        zdrOnly: effectiveZdrOnly,
         isFallbackModel: true,
         // Allow sibling model on same provider when caller explicitly opted into fallback
         ignoreCooldowns: primary.skippedCooldown,
       });
-      allCandidates.push(...fb.candidates);
+      fallbackCandidates.push(...fb.candidates);
+    }
+
+    if (preferFast && fallbackCandidates.length > 1) {
+      fallbackCandidates = sortCandidatesByFastest(fallbackCandidates, statusMap);
+    }
+  }
+
+  let allCandidates: RouteCandidate[] = [...primaryCandidates, ...fallbackCandidates];
+  let preQueueWaitMs: number | undefined;
+
+  if (
+    allCandidates.length === 0 &&
+    primary.skippedCooldown &&
+    primary.minCooldownSeconds !== null &&
+    primary.minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+  ) {
+    const cooledPrimary = expandCandidatesForModel({
+      model: targetModel,
+      status: statusMap.get(targetModel.id),
+      cachedCatalog,
+      userCreds,
+      cooldownMap,
+      preferredProvider: options.principal.preferredProvider,
+      zdrOnly: effectiveZdrOnly,
+      isFallbackModel: false,
+      ignoreCooldowns: true,
+    });
+    if (cooledPrimary.candidates.length > 0) {
+      allCandidates = preferFast
+        ? sortCandidatesByFastest(cooledPrimary.candidates, statusMap)
+        : cooledPrimary.candidates;
+      preQueueWaitMs = computeMicroQueueWaitMs(primary.minCooldownSeconds);
     }
   }
 
   if (allCandidates.length === 0) {
-    if (zdrOnly && (primary.skippedZdr || !hasAnyZdrRoute)) {
+    if (effectiveZdrOnly && (primary.skippedZdr || !hasAnyZdrRoute)) {
       throw new RouteResolutionError({
         status: 422,
         code: 'zdr_route_unavailable',
-        message: `No Zero-Data-Retention (ZDR) upstream route is currently available for "${resolved.model.id}".`,
+        message: `No Zero-Data-Retention (ZDR) upstream route is currently available for "${targetModel.id}".`,
       });
     }
-    if (primary.skippedCooldown && !primary.missingCredential) {
+    if (primary.skippedCooldown) {
       throw new RouteResolutionError({
         status: 429,
         code: 'all_provider_routes_rate_limited',
-        message: `All connected routes for "${resolved.model.id}" are in 429 cooldown. Retry after ${primary.minCooldownSeconds ?? 30}s.`,
+        message: `All connected routes for "${targetModel.id}" are in 429 cooldown. Retry after ${primary.minCooldownSeconds ?? 30}s.`,
         retryAfterSeconds: primary.minCooldownSeconds ?? 30,
       });
     }
@@ -829,7 +1270,7 @@ export async function planRouteExecution(options: {
       throw new RouteResolutionError({
         status: 503,
         code: 'route_quarantined',
-        message: `All upstream routes for "${resolved.model.id}" are currently quarantined by authenticity verification. Pass X-Wireseal-Allow-Fallback: true to allow explicit fallback.`,
+        message: `All upstream routes for "${targetModel.id}" are currently quarantined by authenticity verification. Pass X-Wireseal-Allow-Fallback: true to allow explicit fallback.`,
         retryAfterSeconds: 60,
       });
     }
@@ -837,24 +1278,25 @@ export async function planRouteExecution(options: {
       throw new RouteResolutionError({
         status: 503,
         code: 'model_offline',
-        message: `Model "${resolved.model.id}" is currently offline at upstream providers.`,
+        message: `Model "${targetModel.id}" is currently offline at upstream providers.`,
         retryAfterSeconds: 60,
       });
     }
     throw new RouteResolutionError({
       status: 401,
       code: 'user_credential_required',
-      message: `Model "${resolved.model.id}" requires your own free provider credential (connect 1-Click OpenRouter / Pollinations BYOP OAuth or pass X-Provider-Key). Wireseal never uses operator API keys.`,
+      message: `Model "${targetModel.id}" requires your own free provider credential (connect 1-Click OpenRouter / Pollinations BYOP OAuth or pass X-Provider-Key). Wireseal never uses operator API keys.`,
     });
   }
 
   return {
-    requestedModelId: resolved.requestedId,
-    targetModel: resolved.model,
+    requestedModelId: resolved!.requestedId,
+    targetModel,
     isSemanticAlias: false,
-    allowFallback: options.allowFallback,
-    zdrOnly,
+    allowFallback: effectiveAllowFallback,
+    zdrOnly: effectiveZdrOnly,
     candidates: allCandidates,
+    ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
     ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
   };
   } catch (err) {
@@ -865,12 +1307,16 @@ export async function planRouteExecution(options: {
 
 /**
  * Executes an inference request across planned OmniRoute candidates:
+ * - Proactive Rate-Limit Steering: on successful responses where `remainingRequests === 0` or
+ *   `remainingTokens < 256`, records non-blocking DO cooldown (`reason: 'proactive_ratelimit_exhausted'`, `5..90s`).
+ * - Smart Micro-Queue (`<=4s`): when all candidate keys had cooldown `<=4s` or the last-resort
+ *   attempt hits `429` with `retryAfterSeconds <= 4`, performs at most 1 bounded wait (`<=4000ms`)
+ *   and retries cleanly, exposing `queuedMs` for `X-Wireseal-Queued-Ms`.
  * - On upstream `429` / `502` / `503`:
  *   1. Records short-TTL `(provider, keyLabel)` cooldown (30s–90s) in the user's sharded DO!
- *   2. For semantic aliases, automatically rotates across user keys, providers, and ranked models.
+ *   2. For semantic aliases & combos, automatically rotates across user keys, providers, and ranked models.
  *   3. For pinned models, strictly enforces Zero-Silent-Swap: fails over across keys/providers serving
- *      the EXACT same canonical model, or sibling models ONLY when `X-Wireseal-Allow-Fallback: true`.
- * - Tracks `failoverCount` and `attemptedProviders` for transparent response headers and signed receipts.
+ *      the EXACT same canonical model, or sibling models ONLY when `X-Wireseal-Allow-Fallback: true` / `:fallback`.
  */
 export async function executeRoutedInference(options: {
   readonly plan: RoutePlan;
@@ -880,10 +1326,15 @@ export async function executeRoutedInference(options: {
   readonly nowMs: number;
   readonly userId?: string;
   readonly ttfbTimeoutMs?: number;
+  readonly sleepImpl?: SleepFn;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
 }): Promise<RoutedExecutionResult> {
   const { plan, request, env, fetchImpl, nowMs, userId, ttfbTimeoutMs, onBackgroundWrite } = options;
+  const sleep = options.sleepImpl ?? defaultSleepImpl;
   let lastError: UpstreamHttpError | null = null;
+  let queuedMs = 0;
+  let hasQueued = false;
+  let failoverCount = 0;
   const attemptedProviders: string[] = [];
   const attemptedErrors: Array<{
     readonly provider: UpstreamProviderId;
@@ -893,6 +1344,14 @@ export async function executeRoutedInference(options: {
     readonly retryAfterSeconds: number | null;
     readonly message: string;
   }> = [];
+
+  // Bounded 1-shot pre-dispatch micro-queue wait when all candidate keys were in short cooldown (<=4s)
+  if (typeof plan.preQueueWaitMs === 'number' && plan.preQueueWaitMs > 0) {
+    const waitMs = Math.min(MAX_MICRO_QUEUE_MS, Math.max(100, Math.round(plan.preQueueWaitMs)));
+    await sleep(waitMs);
+    queuedMs += waitMs;
+    hasQueued = true;
+  }
 
   for (let i = 0; i < plan.candidates.length; i++) {
     const candidate = plan.candidates[i]!;
@@ -927,22 +1386,75 @@ export async function executeRoutedInference(options: {
         apiKey: candidate.apiKey,
         ttfbTimeoutMs: candidateTtfbTimeoutMs,
         fetchImpl,
-        nowMs,
+        nowMs: nowMs + queuedMs,
       });
+
+      // V3.2 Proactive Rate-Limit Header Steering: cool down exhausted key BEFORE next request hits 429!
+      if (userId && upstream.rateLimitHints?.shouldProactivelyCooldown) {
+        const proactivePromise = setProviderCooldown(env, {
+          userId,
+          provider: candidate.route.provider,
+          keyLabel: candidate.keyLabel,
+          durationSeconds: upstream.rateLimitHints.proactiveCooldownSeconds ?? 30,
+          reason: 'proactive_ratelimit_exhausted',
+          nowMs: nowMs + queuedMs,
+        }).catch(() => {
+          // Non-fatal proactive DO cooldown write error
+        });
+        if (onBackgroundWrite) {
+          onBackgroundWrite(proactivePromise);
+        } else {
+          void proactivePromise;
+        }
+      }
 
       return {
         requestedModelId: plan.requestedModelId,
         servedModelId: candidate.model.id,
         candidate,
         upstream,
-        failoverCount: i,
+        failoverCount,
         attemptedProviders,
+        ...(plan.routeTier ? { routeTier: plan.routeTier } : {}),
+        ...(plan.routeReason ? { routeReason: plan.routeReason } : {}),
+        ...(plan.comboSlug ? { comboSlug: plan.comboSlug } : {}),
+        queuedMs,
       };
     } catch (err) {
       if (!(err instanceof UpstreamHttpError)) {
         throw err;
       }
       lastError = err;
+
+      // Determine whether another eligible candidate exists to fail over to immediately
+      const nextCandidate = plan.candidates[i + 1];
+      const canFailoverToNext = Boolean(
+        nextCandidate &&
+          RETRYABLE_UPSTREAM_STATUSES.has(err.status) &&
+          (plan.isSemanticAlias ||
+            (!nextCandidate.isFallbackModel && nextCandidate.model.id === plan.targetModel.id) ||
+            plan.allowFallback),
+      );
+
+      // V3.2 Smart Micro-Queue (<=4s): when pinned/last-resort hits 429 with retryAfter <= 4s and no
+      // other uncooled candidate exists, perform at most 1 bounded wait and retry cleanly!
+      if (
+        err.status === 429 &&
+        !canFailoverToNext &&
+        !hasQueued &&
+        err.retryAfterSeconds !== null &&
+        Number.isFinite(err.retryAfterSeconds) &&
+        err.retryAfterSeconds >= 0 &&
+        err.retryAfterSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+      ) {
+        const waitMs = computeMicroQueueWaitMs(err.retryAfterSeconds);
+        await sleep(waitMs);
+        hasQueued = true;
+        queuedMs += waitMs;
+        i--; // Retry same candidate in place without incrementing failoverCount
+        continue;
+      }
+
       attemptedErrors.push({
         provider: candidate.route.provider,
         keyLabel: candidate.keyLabel,
@@ -960,7 +1472,7 @@ export async function executeRoutedInference(options: {
           keyLabel: candidate.keyLabel,
           durationSeconds: err.retryAfterSeconds ?? undefined,
           reason: err.code === 'upstream_ttfb_timeout' ? 'upstream_timeout' : `upstream_${err.status}`,
-          nowMs,
+          nowMs: nowMs + queuedMs,
         }).catch(() => {
           // Non-fatal DO cooldown write error
         });
@@ -976,30 +1488,11 @@ export async function executeRoutedInference(options: {
         throw err;
       }
 
-      const nextCandidate = plan.candidates[i + 1];
-      if (!nextCandidate) {
+      if (!canFailoverToNext) {
         break;
       }
 
-      if (!RETRYABLE_UPSTREAM_STATUSES.has(err.status)) {
-        break;
-      }
-
-      if (plan.isSemanticAlias) {
-        continue;
-      }
-
-      const isSameModelFailover =
-        !nextCandidate.isFallbackModel && nextCandidate.model.id === plan.targetModel.id;
-
-      if (isSameModelFailover) {
-        continue;
-      }
-
-      // Strict Zero-Silent-Swap: never silently retry on a different model unless opted in
-      if (!plan.allowFallback) {
-        break;
-      }
+      failoverCount++;
     }
   }
 

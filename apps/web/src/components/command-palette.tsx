@@ -5,17 +5,23 @@ import { useRouter } from 'next/navigation';
 import {
   Activity,
   ArrowRight,
+  Calculator,
   Code2,
+  Columns2,
   Copy,
+  Globe,
   KeyRound,
   Monitor,
   Moon,
   Search,
   ShieldCheck,
+  Sparkles,
   Sun,
   Terminal,
 } from 'lucide-react';
 import { useWireseal } from './app-providers';
+import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import {
   cn,
@@ -43,10 +49,13 @@ export function CommandPalette() {
     setPaletteOpen,
     openKeyModal,
     openProofForModel,
+    openWizard,
+    openCalculator,
     setActiveModelId,
     themePreference,
     setThemePreference,
   } = useWireseal();
+  const { locale, setLocale } = useI18n();
 
   const [query, setQuery] = React.useState('');
   const [selectedIndex, setSelectedIndex] = React.useState(0);
@@ -113,15 +122,51 @@ export function CommandPalette() {
         run: () => router.push('/connect'),
       },
       {
+        id: 'nav-arena',
+        group: 'Navigate',
+        label: 'Live Model Arena (Side-by-Side Streaming & Blind A/B)',
+        hint: '/playground',
+        keywords: 'arena playground compare side by side stream blind ab ttft receipts',
+        icon: Columns2,
+        run: () => router.push('/playground'),
+      },
+      {
         id: 'nav-status',
         group: 'Navigate',
         label: 'Live Free LLM Registry & Provider Status (26 Models · 7 Providers)',
         hint: '/status',
         keywords:
-          'status registry live uptime quantization zdr limits reset schedule free-llm-api-resources table',
+          'status registry live uptime quantization zdr limits reset schedule free-llm-api-resources table sparkline',
         icon: Activity,
         run: () => router.push('/status'),
       },
+      {
+        id: 'action-wizard',
+        group: 'Quick Actions',
+        label: '30-Second Quick Setup Wizard',
+        hint: 'Setup',
+        keywords: 'onboarding wizard quick setup cursor claude code cline mcp handshake',
+        icon: Sparkles,
+        run: () => openWizard(),
+      },
+      {
+        id: 'action-calculator',
+        group: 'Quick Actions',
+        label: 'Free Quota & Coding Hours/Day Calculator',
+        hint: 'Calc',
+        keywords: 'quota calculator coding hours free requests tokens value',
+        icon: Calculator,
+        run: () => openCalculator(),
+      },
+      ...SUPPORTED_LOCALES.map((code) => ({
+        id: `action-lang-${code}`,
+        group: 'Quick Actions' as const,
+        label: `Language: ${LOCALE_META[code].nativeName} (${LOCALE_META[code].shortLabel})`,
+        hint: locale === code ? 'Active' : code.toUpperCase(),
+        keywords: `language locale i18n ${code} ${LOCALE_META[code].nativeName} rtl persian farsi chinese spanish english`,
+        icon: Globe,
+        run: () => setLocale(code),
+      })),
       {
         id: 'action-copy-base',
         group: 'Quick Actions',
@@ -223,6 +268,10 @@ export function CommandPalette() {
     directory.providers.length,
     openKeyModal,
     openProofForModel,
+    openWizard,
+    openCalculator,
+    locale,
+    setLocale,
     router,
     setActiveModelId,
     themePreference,

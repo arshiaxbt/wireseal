@@ -177,6 +177,11 @@ export const messagesRoute = new Hono<AppEnv>()
         : (auth.principal.statelessProviderAuth ?? ('byok' as const));
     const requestSha256Promise = sha256Hex(rawBodyText);
 
+    const thinkingBudgetTokens =
+      anthropicReq.thinking?.type === 'enabled'
+        ? (anthropicReq.thinking.budget_tokens ?? 4096)
+        : undefined;
+
     let plan;
     try {
       plan = await planRouteExecution({
@@ -185,6 +190,12 @@ export const messagesRoute = new Hono<AppEnv>()
         principal: auth.principal,
         env: c.env,
         nowMs: runtime.now(),
+        complexityInput: {
+          messages: openAiReq.messages,
+          ...(openAiReq.tools ? { tools: openAiReq.tools } : {}),
+          ...(openAiReq.reasoning_effort ? { reasoningEffort: openAiReq.reasoning_effort } : {}),
+          ...(thinkingBudgetTokens !== undefined ? { thinkingBudgetTokens } : {}),
+        },
         onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         quotaInput: {
           userId: auth.principal.userId,
@@ -200,6 +211,7 @@ export const messagesRoute = new Hono<AppEnv>()
         },
         resolveProviderCredential: runtime.resolveProviderCredential,
         resolveUserCredentials: runtime.resolveUserCredentials,
+        resolveUserCombos: runtime.resolveUserCombos,
       });
     } catch (err) {
       if (err instanceof RouteResolutionError) {
@@ -245,6 +257,7 @@ export const messagesRoute = new Hono<AppEnv>()
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
         userId: auth.principal.userId,
+        sleepImpl: runtime.sleepImpl,
         onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       });
     } catch (err) {
@@ -332,6 +345,9 @@ export const messagesRoute = new Hono<AppEnv>()
           privacyPolicy: routed.candidate.route.privacyPolicy,
           failoverCount: routed.failoverCount,
           attemptedProviders: routed.attemptedProviders,
+          ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+          ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+          ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
         });
       } catch (err) {
         safeWaitUntil(
@@ -362,6 +378,9 @@ export const messagesRoute = new Hono<AppEnv>()
         toolCallSafety: toolInspection.status,
         silentSwapDetected: routed.upstream.silentSwapDetected,
         ...(mappedFrom ? { mappedFrom } : {}),
+        ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+        ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+        ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
         signature: signedReceipt.signature,
       });
 
@@ -510,6 +529,9 @@ export const messagesRoute = new Hono<AppEnv>()
           privacyPolicy: routed.candidate.route.privacyPolicy,
           failoverCount: routed.failoverCount,
           attemptedProviders: routed.attemptedProviders,
+          ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+          ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+          ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
         });
       },
     });
@@ -527,6 +549,9 @@ export const messagesRoute = new Hono<AppEnv>()
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: 'streaming',
       ...(mappedFrom ? { mappedFrom } : {}),
+      ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+      ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+      ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
       // Omit X-Wireseal-Signature upfront on stream: true
     });
 
@@ -566,6 +591,9 @@ export const messagesRoute = new Hono<AppEnv>()
             privacyPolicy: routed.candidate.route.privacyPolicy,
             failoverCount: routed.failoverCount,
             attemptedProviders: routed.attemptedProviders,
+            ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+            ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+            ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
           }));
 
         const isIncident =

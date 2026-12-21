@@ -28,9 +28,11 @@ import {
   parseApiKeyMetadata,
   providerCredentials,
   R2ReceiptStore,
+  schema,
   serializeApiKeyMetadata,
   user,
   userProviderCredentials,
+  userRoutingPresets,
   type D1DatabaseLike,
   type D1PreparedStatementLike,
   type D1ResultLike,
@@ -519,6 +521,128 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     expect(Array.from((await store.getTile(t0))!)).toEqual(Array.from(dataB));
     expect(Array.from((await store.getTile(t1))!)).toEqual(Array.from(dataC));
   });
+
+  it('aggregates 24h hourly metric buckets with exact p50 medians, okRate, sorting, and 24-bucket cap', async () => {
+    const store = create();
+    const now = Date.now();
+    // Anchor on a clean UTC hour boundary inside the last 24h so bucketing is deterministic
+    const anchorHourMs = Math.floor((now - 2 * 60 * 60 * 1000) / 3_600_000) * 3_600_000;
+    const hourAStart = anchorHourMs - 2 * 3_600_000; // H-2
+    const hourBStart = anchorHourMs; // H
+    const sinceIso = new Date(hourAStart - 3_600_000).toISOString();
+
+    const isoAt = (baseMs: number, offsetMinutes: number) =>
+      new Date(baseMs + offsetMinutes * 60_000).toISOString();
+    const expectedHourA = `${new Date(hourAStart).toISOString().slice(0, 13)}:00:00Z`;
+    const expectedHourB = `${new Date(hourBStart).toISOString().slice(0, 13)}:00:00Z`;
+
+    // Outside window — must be excluded
+    const tooOld = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: new Date(hourAStart - 2 * 3_600_000).toISOString(),
+      ttftMs: 9999,
+      latencyMs: 12000,
+      completionTokens: 10,
+    });
+
+    // Hour A (3 calls: 2 ok, 1 silent swap)
+    // ttfts: [100, 200, 600] -> median 200
+    // tok/s:
+    //   c1: 100 / (1100 - 100) * 1000 = 100
+    //   c2: 150 / (950 - 200) * 1000 = 200
+    //   c3: 300 / (1600 - 600) * 1000 = 300 -> median 200
+    const hA1 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: isoAt(hourAStart, 5),
+      ttftMs: 100,
+      latencyMs: 1100,
+      completionTokens: 100,
+      silentSwapDetected: false,
+    });
+    const hA2 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: isoAt(hourAStart, 20),
+      ttftMs: 200,
+      latencyMs: 950,
+      completionTokens: 150,
+      silentSwapDetected: false,
+    });
+    const hA3 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: isoAt(hourAStart, 45),
+      ttftMs: 600,
+      latencyMs: 1600,
+      completionTokens: 300,
+      silentSwapDetected: true,
+    });
+
+    // Hour B (2 calls, even count -> average of middle two)
+    // ttfts: [120, 180] -> median 150
+    // tok/s: [80, 120] -> median 100
+    const hB1 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: isoAt(hourBStart, 10),
+      ttftMs: 120,
+      latencyMs: 1120,
+      completionTokens: 80,
+      silentSwapDetected: false,
+    });
+    const hB2 = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: isoAt(hourBStart, 30),
+      ttftMs: 180,
+      latencyMs: 1180,
+      completionTokens: 120,
+      silentSwapDetected: false,
+    });
+
+    // Second model with null ttft and 0 completion tokens -> null medians
+    const otherModel = await makeSignedReceipt({
+      modelServed: 'openai/gpt-oss-120b',
+      issuedAt: isoAt(hourBStart, 15),
+      ttftMs: null,
+      latencyMs: 200,
+      completionTokens: 0,
+      silentSwapDetected: false,
+    });
+
+    for (const item of [tooOld, hB2, hA3, hA1, hB1, hA2, otherModel]) {
+      await store.putReceipt(item.receipt, 7 * 24 * 60 * 60);
+    }
+
+    expect(typeof store.getHourlyMetrics24h).toBe('function');
+    const hourly = await store.getHourlyMetrics24h!(sinceIso);
+
+    expect(hourly['z-ai/glm-5.3:free']).toEqual([
+      {
+        hourUtc: expectedHourA,
+        calls: 3,
+        okCalls: 2,
+        okRate: 0.6667,
+        p50TtftMs: 200,
+        p50TokPerSec: 200,
+      },
+      {
+        hourUtc: expectedHourB,
+        calls: 2,
+        okCalls: 2,
+        okRate: 1,
+        p50TtftMs: 150,
+        p50TokPerSec: 100,
+      },
+    ]);
+
+    expect(hourly['openai/gpt-oss-120b']).toEqual([
+      {
+        hourUtc: expectedHourB,
+        calls: 1,
+        okCalls: 1,
+        okRate: 1,
+        p50TtftMs: null,
+        p50TokPerSec: null,
+      },
+    ]);
+  });
 });
 
 describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', () => {
@@ -578,6 +702,46 @@ describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', 
     expect(sql).toContain('ttft_ms');
     expect(sql).toContain('silent_swap_detected');
     expect(sql).toContain('tool_call_safety');
+  });
+
+  it('queries only lightweight columns (never receipt_json) in getHourlyMetrics24h and caps at 24 most recent UTC hours', async () => {
+    const d1 = createSqliteBackedD1();
+    const prepareSpy = vi.spyOn(d1, 'prepare');
+    const d1Store = new D1ReceiptStore(d1);
+    const memStore = new InMemoryReceiptStore();
+
+    // Seed 26 distinct UTC hours -> must cap to the 24 most recent sorted UTC hours
+    const baseHourMs = Math.floor((Date.now() - 26 * 3_600_000) / 3_600_000) * 3_600_000;
+    const sinceIso = new Date(baseHourMs - 60_000).toISOString();
+    for (let h = 0; h < 26; h++) {
+      const issuedAt = new Date(baseHourMs + h * 3_600_000 + 60_000).toISOString();
+      const { receipt } = await makeSignedReceipt({
+        modelServed: 'z-ai/glm-5.3:free',
+        issuedAt,
+        ttftMs: 100 + h,
+        latencyMs: 1100 + h,
+        completionTokens: 100,
+      });
+      await d1Store.putReceipt(receipt, 7 * 24 * 60 * 60);
+      await memStore.putReceipt(receipt, 7 * 24 * 60 * 60);
+    }
+
+    prepareSpy.mockClear();
+    const [d1Hourly, memHourly] = await Promise.all([
+      d1Store.getHourlyMetrics24h(sinceIso),
+      memStore.getHourlyMetrics24h(sinceIso),
+    ]);
+
+    expect(d1Hourly).toEqual(memHourly);
+    expect(d1Hourly['z-ai/glm-5.3:free']).toHaveLength(24);
+    expect(d1Hourly['z-ai/glm-5.3:free']?.[0]?.p50TtftMs).toBe(102);
+    expect(d1Hourly['z-ai/glm-5.3:free']?.[23]?.p50TtftMs).toBe(125);
+
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    const sql = prepareSpy.mock.calls[0]?.[0] ?? '';
+    expect(sql).not.toContain('receipt_json');
+    expect(sql).toContain("substr(issued_at, 1, 13) || ':00:00Z'");
+    expect(sql).toContain('silent_swap_detected');
   });
 
   it('uses single WHERE receipt_id IN (...) query and d1.batch(...) for Merkle compaction batches', async () => {
@@ -706,5 +870,24 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
     expect(migrationSql).toContain('ADD COLUMN IF NOT EXISTS "key_label"');
     expect(migrationSql).toContain('ADD COLUMN IF NOT EXISTS "expires_at"');
     expect(migrationSql).toContain('("user_id", "provider", "key_label")');
+
+    // V3.2 user_routing_presets Drizzle schema + idempotent Postgres migration SQL
+    expect(getTableName(userRoutingPresets)).toBe('user_routing_presets');
+    expect(schema.userRoutingPresets).toBe(userRoutingPresets);
+    expect(userRoutingPresets.zdrOnly.default).toBe(false);
+    const presetsConfig = getTableConfig(userRoutingPresets);
+    expect(presetsConfig.indexes.map((idx) => idx.config.name)).toEqual(
+      expect.arrayContaining([
+        'idx_user_routing_presets_user_slug',
+        'idx_user_routing_presets_user_id',
+      ]),
+    );
+    const v32MigrationSql = readFileSync(
+      resolve(import.meta.dirname, '../../drizzle/0005_v32_routing_combos.sql'),
+      'utf8',
+    );
+    expect(v32MigrationSql).toContain('CREATE TABLE IF NOT EXISTS "user_routing_presets"');
+    expect(v32MigrationSql).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "idx_user_routing_presets_user_slug"');
+    expect(v32MigrationSql).toContain('CREATE INDEX IF NOT EXISTS "idx_user_routing_presets_user_id"');
   });
 });

@@ -1,5 +1,6 @@
 import {
   ALL_MODELS,
+  COMBO_MODEL_PREFIX,
   ELITE_MODELS,
   getModelById,
   POLLINATIONS_BYOP_MODELS,
@@ -10,6 +11,7 @@ import {
   type ModelCategory,
   type QuantizationSummary,
   type UpstreamProviderId,
+  type UserRoutingPreset,
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
@@ -25,6 +27,7 @@ import {
   isModelLiveAvailable,
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
+import { loadUserRoutingPresets } from '../lib/combos.js';
 import {
   loadUnifiedModelStatusMap,
   type NormalizedModelStatusEntry,
@@ -128,6 +131,7 @@ function resolveAliasCategory(aliasId: string, targetCategory: ModelCategory): M
     case 'wireseal/fast':
       return 'fast';
     case 'wireseal/coding':
+    case 'wireseal/auto-code':
       return 'coding';
     case 'wireseal/reasoning':
       return 'reasoning';
@@ -187,6 +191,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
   const zdrOnly =
+    c.req.query('zdr')?.toLowerCase() === 'true' ||
     c.req.query('zdr_only')?.toLowerCase() === 'true' ||
     c.req.query('no_training')?.toLowerCase() === 'true' ||
     principal?.zdrOnly === true;
@@ -200,7 +205,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? (rawProvider as UpstreamProviderId)
       : undefined;
 
-  const [statusMap, catalogSync, userCredsMap] = await Promise.all([
+  const [statusMap, catalogSync, userCredsMap, userCombos] = await Promise.all([
     loadUnifiedModelStatusMap(c.env, runtime.now()),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
@@ -218,6 +223,15 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           runtimeListResolver: runtime.resolveUserCredentials,
         })
       : Promise.resolve(new Map<UpstreamProviderId, unknown[]>()),
+    principal && !principal.isPlayground
+      ? loadUserRoutingPresets({
+          userId: principal.userId,
+          env: c.env,
+          nowMs: runtime.now(),
+          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+          runtimeResolver: runtime.resolveUserCombos,
+        })
+      : Promise.resolve<readonly UserRoutingPreset[]>([]),
   ]);
 
   const connectedProviders = new Set<UpstreamProviderId>();
@@ -383,6 +397,96 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
 
+  const comboEntries = userCombos
+    .map((preset) => {
+      const effectiveComboZdr = zdrOnly || preset.zdrOnly;
+      const resolvedSteps = preset.steps
+        .map((step) => ({ step, model: getModelById(step.modelId) }))
+        .filter((item): item is { step: (typeof preset.steps)[number]; model: WiresealModel } =>
+          Boolean(item.model),
+        );
+      if (resolvedSteps.length === 0) return null;
+
+      const primaryStepModel = resolvedSteps[0]!.model;
+      const hasZdrStep = resolvedSteps.some(({ step, model }) =>
+        model.routes.some(
+          (r) =>
+            r.privacyPolicy === 'zdr' && (!step.provider || r.provider === step.provider),
+        ),
+      );
+      if (zdrOnly && !hasZdrStep) return null;
+
+      const comboAccessible = resolvedSteps.some(({ step, model }) =>
+        model.routes.some((r) => {
+          if (effectiveComboZdr && r.privacyPolicy !== 'zdr') return false;
+          if (step.provider && r.provider !== step.provider) return false;
+          return connectedProviders.has(r.provider);
+        }),
+      );
+      if (connectedOnly && !comboAccessible) return null;
+
+      const comboLiveAvailable = resolvedSteps.some(({ model }) => {
+        const entry = statusMap.get(model.id);
+        return entry?.liveAvailable === false ? false : isModelLiveAvailable(model, catalogSync);
+      });
+
+      const primaryProvider = preset.steps[0]?.provider ?? primaryStepModel.routes[0]!.provider;
+      const statusEntry = statusMap.get(primaryStepModel.id);
+
+      return {
+        id: `${COMBO_MODEL_PREFIX}${preset.slug}`,
+        object: 'model' as const,
+        created: Math.floor(Date.parse(preset.createdAt) / 1000) || CATALOG_CREATED_EPOCH,
+        owned_by: 'wireseal-combo',
+        name: preset.name,
+        best_for: `Custom Combo (${preset.steps.length} steps)`,
+        category: primaryStepModel.category,
+        scores: primaryStepModel.scores,
+        typical_tok_per_sec: primaryStepModel.typicalTokPerSec,
+        access_mode: primaryStepModel.accessMode,
+        context_length: primaryStepModel.contextLength,
+        max_output_tokens: primaryStepModel.maxOutputTokens,
+        input_modalities: primaryStepModel.inputModalities,
+        license: 'User Preset',
+        popularity_rank: 1000,
+        is_featured_top: false,
+        is_elite: false,
+        is_flagship: false,
+        is_alias: true,
+        is_combo: true,
+        combo_slug: preset.slug,
+        combo_steps: preset.steps,
+        liveAvailable: comboLiveAvailable,
+        live_available: comboLiveAvailable,
+        target_model_id: primaryStepModel.id,
+        fallback_model_ids: resolvedSteps.slice(1).map((s) => s.model.id),
+        description: `Custom failover combo "${preset.name}" (${preset.steps.map((s) => s.modelId).join(' -> ')}).`,
+        capabilities: {
+          supports_logprobs: primaryStepModel.supportsLogprobs,
+          supports_tools: primaryStepModel.supportsTools,
+          supports_vision: resolvedSteps.some((s) => s.model.supportsVision),
+        },
+        x_accessible: comboAccessible,
+        x_zdr: preset.zdrOnly || hasZdrStep,
+        x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
+        x_reset_schedule: primaryStepModel.resetSchedule,
+        x_live_available: comboLiveAvailable,
+        x_live_ttft_ms: resolveLiveTtftMs(statusEntry),
+        x_quantization: resolveQuantization(
+          primaryStepModel.id,
+          statusEntry,
+          catalogSync.quantization,
+        ),
+        x_verification: buildVerificationBlock(primaryStepModel, statusEntry),
+        x_privacy: {
+          policy: preset.zdrOnly || hasZdrStep ? ('zdr' as const) : primaryStepModel.privacyPolicy,
+          zdr: preset.zdrOnly || hasZdrStep,
+          compliance_gate: null,
+        },
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
   const response = new Response(
     JSON.stringify({
       object: 'list',
@@ -394,7 +498,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       },
       catalog_sync: catalogSync.summary,
       providers: PROVIDER_METADATA,
-      data: [...modelEntries, ...aliasEntries],
+      data: [...modelEntries, ...aliasEntries, ...comboEntries],
     }),
     {
       status: 200,

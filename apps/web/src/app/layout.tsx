@@ -1,8 +1,17 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
+import { cookies } from 'next/headers';
+import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
 import './globals.css';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 import { getPublicAppUrl } from '@/lib/utils';
+import {
+  DEFAULT_LOCALE,
+  getLocaleDirection,
+  getMessages,
+  isValidLocale,
+  LOCALE_COOKIE_NAME,
+  type Locale,
+} from '@/lib/i18n';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { LazyOverlays } from '@/components/lazy-overlays';
@@ -16,6 +25,12 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: '--font-geist-mono',
   subsets: ['latin'],
+  display: 'swap',
+});
+
+const vazirmatn = Vazirmatn({
+  variable: '--font-vazirmatn',
+  subsets: ['arabic'],
   display: 'swap',
 });
 
@@ -54,7 +69,15 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const fullDirectory = await getWiresealDirectoryData();
+  const [cookieStore, fullDirectory] = await Promise.all([
+    cookies(),
+    getWiresealDirectoryData(),
+  ]);
+  const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
+  const locale: Locale = isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE;
+  const dir = getLocaleDirection(locale);
+  const messages = getMessages(locale);
+
   // Trim up to 60 full JSON receipts from RootLayout Flight payload (passed directly in /verify/page.tsx)
   const directory = {
     ...fullDirectory,
@@ -62,17 +85,19 @@ export default async function RootLayout({
   };
 
   return (
-    <html lang="en" data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
+    <html lang={locale} dir={dir} data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
-        <AppProviders directory={directory}>
+      <body
+        className={`${geistSans.variable} ${geistMono.variable} ${vazirmatn.variable} font-sans antialiased`}
+      >
+        <AppProviders directory={directory} initialLocale={locale}>
           <a
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:border focus:border-border-strong focus:bg-surface-solid focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground"
           >
-            Skip to main content
+            {messages.common.skipToContent}
           </a>
           <AppShell>{children}</AppShell>
           <LazyOverlays />

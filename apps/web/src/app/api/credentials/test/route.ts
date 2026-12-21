@@ -1,19 +1,36 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
-import { UPSTREAM_PROVIDER_IDS, type UpstreamProviderId } from '@wireseal/shared';
-import { resolveCredentialActor } from '@/lib/credentials-store';
+import {
+  decryptSecret,
+  UPSTREAM_PROVIDER_IDS,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
+import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
+import { and, eq } from 'drizzle-orm';
+import {
+  getVaultMasterKey,
+  normalizeKeyLabel,
+  readRuntimeEnvVar,
+  resolveCredentialActor,
+} from '@/lib/credentials-store';
 
-const TestCredentialSchema = z.object({
-  provider: z.enum(UPSTREAM_PROVIDER_IDS),
-  apiKey: z.string().trim().min(4).max(512),
-});
+const TestCredentialSchema = z
+  .object({
+    provider: z.enum(UPSTREAM_PROVIDER_IDS),
+    apiKey: z.string().trim().min(4).max(512).optional(),
+    keyLabel: z.string().trim().min(1).max(32).optional(),
+  })
+  .refine((v) => Boolean(v.apiKey || v.keyLabel), {
+    message: 'Provider and either apiKey or keyLabel are required.',
+  });
 
 interface TestKeyResult {
   readonly valid: boolean;
   readonly warning?: 'rate_limited';
   readonly detail?: string;
   readonly error?: string;
+  readonly latencyMs?: number;
 }
 
 const VALIDATION_TIMEOUT_MS = 8_000;
@@ -291,25 +308,116 @@ export async function POST(request: Request) {
   const parsed = TestCredentialSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { valid: false, error: 'Provider and API key are required.' },
+      { valid: false, error: 'Provider and either apiKey or stored keyLabel are required.' },
       { status: 400 },
     );
   }
 
-  const { provider, apiKey } = parsed.data;
+  const { provider } = parsed.data;
+  let apiKey = parsed.data.apiKey?.trim() ?? '';
 
+  // Support testing a saved encrypted vault credential strictly in server RAM (never returned to client)
+  if (!apiKey && parsed.data.keyLabel) {
+    const label = normalizeKeyLabel(parsed.data.keyLabel);
+    if (actor.isDemo) {
+      return NextResponse.json(
+        {
+          valid: true,
+          latencyMs: 12,
+          detail: `Local preview slot "${label}" active (sign in with Neon vault for live upstream probe).`,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const [databaseUrl, masterKey] = await Promise.all([
+      readRuntimeEnvVar('DATABASE_URL'),
+      getVaultMasterKey(false),
+    ]);
+    if (!databaseUrl || !masterKey) {
+      return NextResponse.json(
+        { valid: false, error: 'Encrypted vault unavailable on server.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const db = createNeonHttpDb(databaseUrl);
+    const rows = await db
+      .select()
+      .from(userProviderCredentials)
+      .where(
+        and(
+          eq(userProviderCredentials.userId, actor.userId),
+          eq(userProviderCredentials.provider, provider),
+          eq(userProviderCredentials.keyLabel, label),
+        ),
+      )
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) {
+      return NextResponse.json(
+        { valid: false, error: `Stored credential "${provider}:${label}" not found.` },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
+      return NextResponse.json(
+        { valid: false, latencyMs: 1, error: 'Stored credential has expired. Reconnect to renew.' },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const envelope = {
+      algorithm: 'AES-256-GCM' as const,
+      ciphertext: row.ciphertext,
+      iv: row.iv,
+      authTag: row.authTag,
+    };
+
+    try {
+      apiKey = await decryptSecret(
+        envelope,
+        masterKey,
+        label === 'primary' ? `${actor.userId}:${provider}` : `${actor.userId}:${provider}:${label}`,
+      );
+    } catch {
+      try {
+        apiKey = await decryptSecret(envelope, masterKey, `${actor.userId}:${provider}`);
+      } catch {
+        return NextResponse.json(
+          { valid: false, error: 'Failed to decrypt stored credential.' },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+    }
+  }
+
+  const startedAt = Date.now();
   try {
     const result = await probeProviderCredential(provider, apiKey);
-    return NextResponse.json(result, {
-      status: result.valid ? 200 : provider === 'pollinations-byop' && apiKey.startsWith('pk_') ? 400 : 200,
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    return NextResponse.json(
+      { ...result, latencyMs },
+      {
+        status:
+          result.valid
+            ? 200
+            : provider === 'pollinations-byop' && apiKey.startsWith('pk_')
+              ? 400
+              : 200,
+        headers: { 'Cache-Control': 'no-store' },
+      },
+    );
   } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
     const timedOut =
       err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     return NextResponse.json(
       {
         valid: false,
+        latencyMs,
         error: timedOut
           ? 'Upstream verification timed out after 8s. Try again.'
           : 'Unable to reach upstream verification endpoint.',

@@ -120,6 +120,10 @@
     overflow-x: clip;
   }
 
+  html[lang="fa"] body {
+    font-family: var(--font-vazirmatn), var(--font-geist), system-ui, sans-serif;
+  }
+
   :focus-visible {
     outline: 1.5px solid var(--text-primary);
     outline-offset: 2px;
@@ -388,6 +392,10 @@
     transform 140ms var(--ease-out);
 }
 
+html[dir="rtl"] .rail-tip {
+  transform: translateX(4px) scale(0.96);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .rail-item:hover .rail-tip,
   .rail-item:focus-within .rail-tip {
@@ -404,6 +412,10 @@
 .bar-fill-scale {
   transform-origin: left center;
   transition: transform 380ms var(--ease-out);
+}
+
+html[dir="rtl"] .bar-fill-scale {
+  transform-origin: right center;
 }
 
 .rail-marker-spring {

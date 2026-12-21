@@ -24,9 +24,28 @@ export const WIRESEAL_HEADERS = {
   TOOL_SAFETY: 'X-Wireseal-Tool-Safety',
   SILENT_SWAP: 'X-Wireseal-Silent-Swap',
   MAPPED_FROM: 'X-Wireseal-Mapped-From',
+  ROUTE_TIER: 'X-Wireseal-Route-Tier',
+  ROUTE_REASON: 'X-Wireseal-Route-Reason',
+  QUEUED_MS: 'X-Wireseal-Queued-Ms',
+  routeTier: 'X-Wireseal-Route-Tier',
+  routeReason: 'X-Wireseal-Route-Reason',
+  queuedMs: 'X-Wireseal-Queued-Ms',
 } as const;
 
 export type WiresealHeaderName = (typeof WIRESEAL_HEADERS)[keyof typeof WIRESEAL_HEADERS];
+
+/** V3.2 transparent complexity routing tier emitted via `X-Wireseal-Route-Tier`. */
+export type RouteComplexityTier = 'trivial' | 'standard' | 'frontier';
+
+/** Compact hourly telemetry bucket (max 24 buckets) for 24h sparklines & status drilldowns. */
+export interface HourlyMetricBucket {
+  readonly hourUtc: string;
+  readonly calls: number;
+  readonly okCalls: number;
+  readonly okRate: number;
+  readonly p50TtftMs: number | null;
+  readonly p50TokPerSec: number | null;
+}
 
 export const HEADER_WIRESEAL_RECEIPT_ID = WIRESEAL_HEADERS.RECEIPT_ID;
 export const HEADER_WIRESEAL_SIGNATURE = WIRESEAL_HEADERS.SIGNATURE;
@@ -46,3 +65,6 @@ export const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
 export const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
 export const HEADER_WIRESEAL_SILENT_SWAP = WIRESEAL_HEADERS.SILENT_SWAP;
 export const HEADER_WIRESEAL_MAPPED_FROM = WIRESEAL_HEADERS.MAPPED_FROM;
+export const HEADER_WIRESEAL_ROUTE_TIER = WIRESEAL_HEADERS.ROUTE_TIER;
+export const HEADER_WIRESEAL_ROUTE_REASON = WIRESEAL_HEADERS.ROUTE_REASON;
+export const HEADER_WIRESEAL_QUEUED_MS = WIRESEAL_HEADERS.QUEUED_MS;

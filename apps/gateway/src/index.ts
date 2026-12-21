@@ -6,12 +6,15 @@ import type {
   AppEnv,
   GatewayRuntimeDeps,
   ProviderCredentialResolver,
+  SleepFn,
+  UserCombosResolver,
   UserCredentialsListResolver,
 } from './env.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { healthRoute } from './routes/health.js';
 import { jwksRoute } from './routes/jwks.js';
+import { mcpRoute } from './routes/mcp.js';
 import { messagesRoute } from './routes/messages.js';
 import { modelsRoute } from './routes/models.js';
 import { openaiResponsesRoute } from './routes/openai-responses.js';
@@ -24,6 +27,8 @@ export interface CreateGatewayAppOptions {
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;
+  readonly resolveUserCombos?: UserCombosResolver;
+  readonly sleepImpl?: SleepFn;
   readonly onApiKeyUsed?: ApiKeyUsedHook;
   readonly now?: () => number;
 }
@@ -40,6 +45,9 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     ...(options.resolveUserCredentials
       ? { resolveUserCredentials: options.resolveUserCredentials }
       : {}),
+    ...(options.resolveUserCombos ? { resolveUserCombos: options.resolveUserCombos } : {}),
+    sleepImpl:
+      options.sleepImpl ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
     ...(options.onApiKeyUsed ? { onApiKeyUsed: options.onApiKeyUsed } : {}),
     now: options.now ?? (() => Date.now()),
   };
@@ -70,7 +78,8 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', receiptsRoute)
     .route('/', statusRoute)
     .route('/', jwksRoute)
-    .route('/', transparencyRoute);
+    .route('/', transparencyRoute)
+    .route('/', mcpRoute);
 
   app.notFound((c) => {
     return c.json(

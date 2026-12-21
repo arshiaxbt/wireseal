@@ -188,6 +188,30 @@ export const userProviderCredentials = pgTable(
 export const providerCredentials = userProviderCredentials;
 
 /**
+ * User-defined custom routing combos (`wireseal/combo/<slug>`).
+ * Stores ordered JSON fallback steps (`modelId`, optional `provider`) and optional ZDR lock.
+ */
+export const userRoutingPresets = pgTable(
+  'user_routing_presets',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    stepsJson: text('steps_json').notNull(),
+    zdrOnly: boolean('zdr_only').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('idx_user_routing_presets_user_slug').on(table.userId, table.slug),
+    index('idx_user_routing_presets_user_id').on(table.userId),
+  ],
+);
+
+/**
  * Compact 15-minute authenticity verification probe summaries written by apps/verifier.
  * Never stores plaintext prompts or model outputs.
  */
@@ -250,6 +274,7 @@ export const schema = {
   verification,
   apikey,
   userProviderCredentials,
+  userRoutingPresets,
   modelProbeRuns,
   modelQuarantineEvents,
 };

@@ -11,6 +11,7 @@ const DEFAULT_GLOBAL_DAILY_REQUEST_BUDGET = 50_000;
 const DEFAULT_GLOBAL_DAILY_TOKEN_BUDGET = 50_000_000;
 
 export const MIN_COOLDOWN_SECONDS = 30;
+export const MIN_PROACTIVE_COOLDOWN_SECONDS = 5;
 export const MAX_COOLDOWN_SECONDS = 90;
 export const DEFAULT_COOLDOWN_SECONDS = 45;
 
@@ -214,11 +215,15 @@ function resolveLimits(
   };
 }
 
-export function clampCooldownSeconds(durationSeconds?: number): number {
+export function clampCooldownSeconds(durationSeconds?: number, reason?: string): number {
+  const minSeconds =
+    reason === 'proactive_ratelimit_exhausted'
+      ? MIN_PROACTIVE_COOLDOWN_SECONDS
+      : MIN_COOLDOWN_SECONDS;
   if (durationSeconds === undefined || !Number.isFinite(durationSeconds)) {
     return DEFAULT_COOLDOWN_SECONDS;
   }
-  return Math.max(MIN_COOLDOWN_SECONDS, Math.min(MAX_COOLDOWN_SECONDS, Math.round(durationSeconds)));
+  return Math.max(minSeconds, Math.min(MAX_COOLDOWN_SECONDS, Math.round(durationSeconds)));
 }
 
 function utcDayBucket(nowMs: number): string {
@@ -689,7 +694,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const nowMs = input.nowMs ?? Date.now();
     const keyLabel = input.keyLabel?.trim() || 'primary';
     const reason = input.reason?.trim() || 'upstream_429';
-    const clampedSeconds = clampCooldownSeconds(input.durationSeconds);
+    const clampedSeconds = clampCooldownSeconds(input.durationSeconds, reason);
     const cooldownUntilMs = nowMs + clampedSeconds * 1000;
 
     this.sql.exec('DELETE FROM provider_key_cooldowns WHERE cooldown_until_ms <= ?', nowMs);
@@ -1143,7 +1148,7 @@ export class FallbackInMemoryQuotaLimiter {
     const nowMs = input.nowMs ?? Date.now();
     const keyLabel = input.keyLabel?.trim() || 'primary';
     const reason = input.reason?.trim() || 'upstream_429';
-    const clampedSeconds = clampCooldownSeconds(input.durationSeconds);
+    const clampedSeconds = clampCooldownSeconds(input.durationSeconds, reason);
     const cooldownUntilMs = nowMs + clampedSeconds * 1000;
     const key = `${input.userId}:${input.provider}:${keyLabel}`;
     this.cooldowns.set(key, {

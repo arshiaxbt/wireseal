@@ -246,6 +246,13 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       principal: auth.principal,
       env: c.env,
       nowMs: runtime.now(),
+      complexityInput: {
+        messages: normalizedRequest.messages,
+        ...(normalizedRequest.tools ? { tools: normalizedRequest.tools } : {}),
+        ...(normalizedRequest.reasoning_effort
+          ? { reasoningEffort: normalizedRequest.reasoning_effort }
+          : {}),
+      },
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       quotaInput: {
         userId: auth.principal.userId,
@@ -261,6 +268,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
+      resolveUserCombos: runtime.resolveUserCombos,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
@@ -298,6 +306,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       userId: auth.principal.userId,
+      sleepImpl: runtime.sleepImpl,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     });
   } catch (err) {
@@ -378,6 +387,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         privacyPolicy: routed.candidate.route.privacyPolicy,
         failoverCount: routed.failoverCount,
         attemptedProviders: routed.attemptedProviders,
+        ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+        ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+        ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
       });
     } catch (err) {
       safeWaitUntil(
@@ -407,6 +419,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: toolInspection.status,
       silentSwapDetected: routed.upstream.silentSwapDetected,
+      ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+      ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+      ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
       signature: signedReceipt.signature,
     });
 
@@ -548,6 +563,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         privacyPolicy: routed.candidate.route.privacyPolicy,
         failoverCount: routed.failoverCount,
         attemptedProviders: routed.attemptedProviders,
+        ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+        ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+        ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
       });
     },
   });
@@ -564,6 +582,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     attemptedProviders: routed.attemptedProviders,
     zdrEnforced: plan.zdrOnly,
     toolCallSafety: 'streaming',
+    ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+    ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+    ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
     // Intentionally omit `signature` upfront on stream: true (emitted in SSE trailer + persisted receipt)
   });
 
@@ -603,6 +624,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           privacyPolicy: routed.candidate.route.privacyPolicy,
           failoverCount: routed.failoverCount,
           attemptedProviders: routed.attemptedProviders,
+          ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
+          ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
+          ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
         }));
 
       const isIncident =

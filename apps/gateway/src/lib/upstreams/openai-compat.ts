@@ -1,4 +1,5 @@
 import type { UpstreamProviderId } from '@wireseal/shared';
+import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import {
   extractUpstreamRequestId,
@@ -207,9 +208,14 @@ export async function invokeOpenAiCompat(
   }
 
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
+  const rateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
 
   if (!response.ok) {
-    const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'));
+    const retryAfter =
+      rateLimitHints.retryAfterSeconds ??
+      rateLimitHints.resetRequestsSeconds ??
+      rateLimitHints.resetTokensSeconds ??
+      parseRetryAfterSeconds(response.headers.get('retry-after'));
     let errorDetail = `Upstream ${options.provider} returned HTTP ${response.status}`;
     try {
       const text = await response.text();
@@ -260,6 +266,7 @@ export async function invokeOpenAiCompat(
       upstreamRequestId,
       upstreamOrigin,
       upstreamModelRequested: options.upstreamModelId,
+      rateLimitHints,
     };
   }
 
@@ -291,5 +298,6 @@ export async function invokeOpenAiCompat(
     upstreamModelRequested: options.upstreamModelId,
     upstreamModelReturned,
     silentSwapDetected,
+    rateLimitHints,
   };
 }

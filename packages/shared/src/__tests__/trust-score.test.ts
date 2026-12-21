@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeTrustScore,
   createEmptyPassiveModelMetrics,
+  HourlyMetricBucketSchema,
   IncidentRecordSchema,
   ModelStatusRecordSchema,
   PassiveModelMetricsSchema,
@@ -187,5 +188,36 @@ describe('Deterministic Wireseal Trust Score formula', () => {
       createdAt: '2026-12-21T11:58:00.000Z',
     });
     expect(incident.type).toBe('silent-swap');
+
+    // V3.2 optional hourly24h buckets on ModelStatusRecordSchema (max 24)
+    const bucket = HourlyMetricBucketSchema.parse({
+      hourUtc: '2026-12-21T17:00:00Z',
+      calls: 10,
+      okCalls: 9,
+      okRate: 0.9,
+      p50TtftMs: 120.5,
+      p50TokPerSec: 94.2,
+    });
+    const withHourly = ModelStatusRecordSchema.parse({
+      ...statusRecord,
+      hourly24h: [bucket],
+    });
+    expect(withHourly.hourly24h).toEqual([bucket]);
+
+    // Rejects > 24 hourly buckets
+    const tooManyBuckets = Array.from({ length: 25 }, (_, i) => ({
+      hourUtc: `2026-12-21T${String(i % 24).padStart(2, '0')}:00:00Z`,
+      calls: 1,
+      okCalls: 1,
+      okRate: 1,
+      p50TtftMs: 100,
+      p50TokPerSec: 80,
+    }));
+    expect(() =>
+      ModelStatusRecordSchema.parse({
+        ...statusRecord,
+        hourly24h: tooManyBuckets,
+      }),
+    ).toThrow();
   });
 });

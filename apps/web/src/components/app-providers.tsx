@@ -4,6 +4,8 @@ import * as React from 'react';
 import { MotionConfig } from 'motion/react';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
+import { DEFAULT_LOCALE, type Locale } from '@/lib/i18n';
+import { I18nProvider } from '@/lib/i18n/context';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 export type ThemeMode = 'dark' | 'light';
@@ -34,6 +36,12 @@ interface WiresealContextValue {
   readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
   readonly paletteOpen: boolean;
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly wizardOpen: boolean;
+  readonly openWizard: () => void;
+  readonly closeWizard: () => void;
+  readonly calculatorOpen: boolean;
+  readonly openCalculator: () => void;
+  readonly closeCalculator: () => void;
   /** Strictly RAM-only plaintext key from the current session (NEVER stored in localStorage). */
   readonly lastMintedKey: string | null;
   readonly setLastMintedKey: (key: string | null) => void;
@@ -92,9 +100,11 @@ function applyMintedReceiptToEntry(
 
 export function AppProviders({
   directory: initialDirectory,
+  initialLocale = DEFAULT_LOCALE,
   children,
 }: {
   readonly directory: WiresealDirectoryPayload;
+  readonly initialLocale?: Locale;
   readonly children: React.ReactNode;
 }) {
   const defaultModelId =
@@ -106,6 +116,8 @@ export function AppProviders({
   const [keyModalModel, setKeyModalModel] = React.useState<EnrichedModelEntry | null>(null);
   const [proofTarget, setProofTarget] = React.useState<ProofDrawerTarget | null>(null);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [wizardOpen, setWizardOpen] = React.useState(false);
+  const [calculatorOpen, setCalculatorOpen] = React.useState(false);
   const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
   const [mintedReceiptsByModel, setMintedReceiptsByModel] = React.useState<
     Record<string, WiresealReceipt>
@@ -228,6 +240,33 @@ export function AppProviders({
     setProofTarget(null);
   }, []);
 
+  const openWizard = React.useCallback(() => {
+    setWizardOpen(true);
+  }, []);
+
+  const closeWizard = React.useCallback(() => {
+    setWizardOpen(false);
+  }, []);
+
+  const openCalculator = React.useCallback(() => {
+    setCalculatorOpen(true);
+  }, []);
+
+  const closeCalculator = React.useCallback(() => {
+    setCalculatorOpen(false);
+  }, []);
+
+  // Auto-open Quick Setup wizard via `?setup=1` or Quota Calculator modal via `?calc=` on `/`
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('setup') === '1') {
+      setWizardOpen(true);
+    } else if (params.has('calc') && window.location.pathname === '/') {
+      setCalculatorOpen(true);
+    }
+  }, []);
+
   const onReceiptMinted = React.useCallback((modelId: string, receipt: WiresealReceipt) => {
     const keysToUpdate = new Set<string>([modelId, receipt.modelServed]);
     setMintedReceiptsByModel((prev) => {
@@ -247,6 +286,10 @@ export function AppProviders({
       } else if (event.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
+        } else if (wizardOpen) {
+          setWizardOpen(false);
+        } else if (calculatorOpen) {
+          setCalculatorOpen(false);
         } else if (keyModalModel) {
           setKeyModalModel(null);
         } else if (proofTarget) {
@@ -257,7 +300,7 @@ export function AppProviders({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [paletteOpen, keyModalModel, proofTarget]);
+  }, [paletteOpen, wizardOpen, calculatorOpen, keyModalModel, proofTarget]);
 
   const value = React.useMemo<WiresealContextValue>(
     () => ({
@@ -280,6 +323,12 @@ export function AppProviders({
       onReceiptMinted,
       paletteOpen,
       setPaletteOpen,
+      wizardOpen,
+      openWizard,
+      closeWizard,
+      calculatorOpen,
+      openCalculator,
+      closeCalculator,
       lastMintedKey,
       setLastMintedKey,
     }),
@@ -300,14 +349,22 @@ export function AppProviders({
       closeProof,
       onReceiptMinted,
       paletteOpen,
+      wizardOpen,
+      openWizard,
+      closeWizard,
+      calculatorOpen,
+      openCalculator,
+      closeCalculator,
       lastMintedKey,
     ],
   );
 
   return (
-    <WiresealContext.Provider value={value}>
-      <MotionConfig reducedMotion="user">{children}</MotionConfig>
-    </WiresealContext.Provider>
+    <I18nProvider initialLocale={initialLocale}>
+      <WiresealContext.Provider value={value}>
+        <MotionConfig reducedMotion="user">{children}</MotionConfig>
+      </WiresealContext.Provider>
+    </I18nProvider>
   );
 }
 

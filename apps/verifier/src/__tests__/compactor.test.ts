@@ -651,4 +651,94 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(presentChallengeA.verificationState).toBe('challenge-verified');
     expect(presentChallengeB.verificationState).toBe('challenge-verified');
   });
+
+  it('B3: publishes 24h hourly sparkline buckets (hourly24h) inside models:status:latest with strictly kvWrites: 1', async () => {
+    const keyFixture = await createTestEd25519Fixture('verifier-hourly-v32');
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const nowMs = Date.parse('2026-12-21T16:30:00.000Z');
+
+    // Seed live catalog so models stay live
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        providers: {
+          openrouter: {
+            ids: ['prime-intellect/intellect-4:free', 'z-ai/glm-5.3:free'],
+            source: 'live-api',
+            syncedAt: new Date(nowMs).toISOString(),
+          },
+        },
+      }),
+    );
+    kv.putCounts.clear();
+
+    // Insert receipts across 2 distinct UTC hours
+    const r1 = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'z-ai/glm-5.3:free',
+      issuedAt: '2026-12-21T14:15:00.000Z',
+      ttftMs: 220,
+      latencyMs: 1220,
+      completionTokens: 120,
+      silentSwapDetected: false,
+    });
+    const r2 = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'z-ai/glm-5.3:free',
+      issuedAt: '2026-12-21T15:10:00.000Z',
+      ttftMs: 300,
+      latencyMs: 1300,
+      completionTokens: 100,
+      silentSwapDetected: false,
+    });
+    const r3 = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'z-ai/glm-5.3:free',
+      issuedAt: '2026-12-21T15:45:00.000Z',
+      ttftMs: 400,
+      latencyMs: 1400,
+      completionTokens: 80,
+      silentSwapDetected: true,
+    });
+
+    await store.putReceipt(r1);
+    await store.putReceipt(r2);
+    await store.putReceipt(r3);
+
+    const summary = await runBatchCompaction({
+      env: {
+        ENVIRONMENT: 'test',
+        RECEIPT_STORE_DRIVER: 'd1',
+        RECEIPTS_D1: d1,
+        GATEWAY_KV: kv,
+        TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+        WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+      },
+      store,
+      nowMs,
+    });
+
+    expect(summary.kvWrites).toBe(1);
+    expect(kv.totalPuts()).toBe(1);
+
+    const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const glmRecord = ModelStatusRecordSchema.parse(published['z-ai/glm-5.3:free']);
+    expect(glmRecord.hourly24h).toBeDefined();
+    expect(glmRecord.hourly24h).toHaveLength(2);
+    expect(glmRecord.hourly24h![0]?.hourUtc).toBe('2026-12-21T14:00:00Z');
+    expect(glmRecord.hourly24h![0]?.calls).toBe(1);
+    expect(glmRecord.hourly24h![0]?.okRate).toBe(1);
+    expect(glmRecord.hourly24h![0]?.p50TtftMs).toBe(220);
+
+    expect(glmRecord.hourly24h![1]?.hourUtc).toBe('2026-12-21T15:00:00Z');
+    expect(glmRecord.hourly24h![1]?.calls).toBe(2);
+    expect(glmRecord.hourly24h![1]?.okCalls).toBe(1);
+    expect(glmRecord.hourly24h![1]?.okRate).toBe(0.5);
+    expect(glmRecord.hourly24h![1]?.p50TtftMs).toBe(350);
+  });
 });

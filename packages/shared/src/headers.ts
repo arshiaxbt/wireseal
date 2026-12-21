@@ -21,7 +21,25 @@ export {
   HEADER_WIRESEAL_TOOL_SAFETY,
   HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_MAPPED_FROM,
+  HEADER_WIRESEAL_ROUTE_TIER,
+  HEADER_WIRESEAL_ROUTE_REASON,
+  HEADER_WIRESEAL_QUEUED_MS,
+  type RouteComplexityTier,
+  type HourlyMetricBucket,
 } from './header-constants.js';
+
+export const RouteComplexityTierSchema = z.enum(['trivial', 'standard', 'frontier']);
+
+export const HourlyMetricBucketSchema = z
+  .object({
+    hourUtc: z.string().datetime({ offset: true }),
+    calls: z.number().int().nonnegative(),
+    okCalls: z.number().int().nonnegative(),
+    okRate: z.number().min(0).max(1),
+    p50TtftMs: z.number().nonnegative().nullable(),
+    p50TokPerSec: z.number().nonnegative().nullable(),
+  })
+  .strict();
 
 export const ProofTierSchema = z.enum(['T1-Audited', 'T2-Proven', 'T3-Attested']);
 export type ProofTier = z.infer<typeof ProofTierSchema>;
@@ -118,6 +136,10 @@ export const WiresealReceiptPayloadSchema = z
     privacyPolicy: PrivacyPolicySchema.optional(),
     failoverCount: z.number().int().nonnegative().optional(),
     attemptedProviders: z.array(z.string().min(1).max(100)).optional(),
+    /** V3.2 optional transparent routing & combo attestation fields (signed whenever present). */
+    routeTier: RouteComplexityTierSchema.optional(),
+    routeReason: z.string().min(1).max(200).optional(),
+    comboSlug: z.string().min(1).max(64).optional(),
   })
   .strict();
 export type WiresealReceiptPayload = z.infer<typeof WiresealReceiptPayloadSchema>;

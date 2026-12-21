@@ -179,5 +179,22 @@ describe('Ed25519 receipt cryptography (WebCrypto)', () => {
     const canonicalV1 = canonicalReceiptPayload(base);
     expect(canonicalV1).not.toContain('upstreamOrigin');
     expect(canonicalV1).not.toContain('toolCallSafety');
+    expect(canonicalV1).not.toContain('routeTier');
+
+    // V3.2 optional transparent routing & combo attestation fields
+    const v32Payload: WiresealReceiptPayload = {
+      ...v3Payload,
+      routeTier: 'frontier',
+      routeReason: 'auto-code: multi-file diff + tool schema',
+      comboSlug: 'swe-daily',
+    };
+    const signedV32 = await signReceipt(v32Payload, keyPair.privateKey);
+    expect(await verifyReceipt(signedV32, keyPair.publicKey)).toBe(true);
+    expect(
+      await verifyReceipt({ ...signedV32, routeTier: 'trivial' }, keyPair.publicKey),
+    ).toBe(false);
+    expect(
+      await verifyReceipt({ ...signedV32, comboSlug: 'tampered' }, keyPair.publicKey),
+    ).toBe(false);
   });
 });

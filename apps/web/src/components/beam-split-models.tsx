@@ -7,6 +7,7 @@ import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/r
 import {
   ArrowDown,
   ArrowUpDown,
+  Calculator,
   Check,
   ChevronDown,
   Columns3,
@@ -19,7 +20,10 @@ import type { ModelCategory } from '@wireseal/shared/models';
 import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { SealVisualizer, type LiveSealResult } from './seal-visualizer';
+import { Sparkline24h } from './sparkline-24h';
 import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
+import { formatMessage } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 
 const LazyCompareDrawer = dynamic(
   () => import('./compare-drawer').then((mod) => ({ default: mod.CompareDrawer })),
@@ -118,10 +122,12 @@ export function BeamSplitModels() {
     activeModelId,
     setActiveModelId,
     openKeyModal,
+    openCalculator,
     keyModalModel,
     proofTarget,
     paletteOpen,
   } = useWireseal();
+  const { t } = useI18n();
   const reduceMotion = useReducedMotion();
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
@@ -542,7 +548,7 @@ export function BeamSplitModels() {
           type="button"
           aria-pressed={isSelected}
           onClick={() => setActiveModelId(entry.model.id)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg text-start"
         >
           {showInlineBrandIcon ? (
             <span
@@ -600,7 +606,7 @@ export function BeamSplitModels() {
                 </span>
               )}
             </div>
-            <div className={cn('truncate text-[11px]', subtleTextClass)}>
+            <div dir="ltr" className={cn('truncate text-[11px]', subtleTextClass)}>
               {entry.model.bestFor}
               {entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : ''}
             </div>
@@ -633,8 +639,10 @@ export function BeamSplitModels() {
 
         {/* Right: Context, Speed, Pin (+/✓), Get Key */}
         <div className="flex shrink-0 items-center gap-2.5 font-mono text-xs tabular-nums sm:gap-3">
-          <span className={cn('w-9 text-right', subtleTextClass)}>{ctxLabel}</span>
-          <span className={cn('hidden w-14 text-right sm:inline', subtleTextClass)}>
+          <span dir="ltr" className={cn('w-9 text-end', subtleTextClass)}>
+            {ctxLabel}
+          </span>
+          <span dir="ltr" className={cn('hidden w-14 text-end sm:inline', subtleTextClass)}>
             {speedTps} t/s
           </span>
           <button
@@ -686,7 +694,7 @@ export function BeamSplitModels() {
                   : 'bg-black/[0.06] text-foreground hover:bg-black/[0.12]',
             )}
           >
-            Get Key
+            {t.common.getKey}
           </button>
         </div>
       </div>
@@ -758,7 +766,7 @@ export function BeamSplitModels() {
           aria-expanded={!isCollapsed}
           onClick={() => toggleBrandCollapse(group.brandKey)}
           className={cn(
-            'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 py-2 text-left instrument-press',
+            'group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 py-2 text-start instrument-press',
             hasActive
               ? dark
                 ? 'bg-white/[0.06] text-foreground'
@@ -888,18 +896,20 @@ export function BeamSplitModels() {
     <>
       <div className="grid min-h-full grid-cols-1 lg:grid-cols-12">
         {/* LEFT SPLIT (~58%): Ultra-Clean Scannable Featured 22 + Expandable Specialist AI Labs */}
-        <section className="flex flex-col justify-between gap-5 border-b border-border p-5 sm:p-7 lg:col-span-7 lg:border-b-0 lg:border-r">
+        <section className="flex flex-col justify-between gap-5 border-b border-border p-5 sm:p-7 lg:col-span-7 lg:border-b-0 lg:border-e">
           <div className="space-y-4">
             <LayoutGroup id="beam-split-controls">
               {/* Header + Spring-Sliding Category Pill */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                    Curated Free Models
+                    {t.home.title}
                   </h1>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {allModels.length} verified free models · {directory.providers.length} zero-card
-                    providers · 0% silent swaps.
+                    {formatMessage(t.home.subtitleTemplate, {
+                      models: allModels.length,
+                      providers: directory.providers.length,
+                    })}
                   </p>
                 </div>
 
@@ -911,6 +921,18 @@ export function BeamSplitModels() {
                 >
                   {CATEGORIES.map((cat) => {
                     const isSelected = category === cat.id;
+                    const catLabel =
+                      cat.id === 'all'
+                        ? t.home.categoryAll
+                        : cat.id === 'flagship'
+                          ? t.home.categoryFlagship
+                          : cat.id === 'reasoning'
+                            ? t.home.categoryReasoning
+                            : cat.id === 'coding'
+                              ? t.home.categoryCoding
+                              : cat.id === 'vision'
+                                ? t.home.categoryVision
+                                : t.home.categoryFast;
                     return (
                       <button
                         key={cat.id}
@@ -933,14 +955,14 @@ export function BeamSplitModels() {
                             className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
                           />
                         )}
-                        <span className="relative z-10">{cat.label}</span>
+                        <span className="relative z-10">{catLabel}</span>
                       </button>
                     );
                   })}
                 </motion.div>
               </div>
 
-              {/* Compact Inline Search + Subtle Secondary Bar (Access · Sort · Compare) */}
+              {/* Compact Inline Search + Subtle Secondary Bar (Access · Sort · Compare · Quota Calc) */}
               <div className="space-y-2">
                 <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface-solid/95 px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50">
                   <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -952,11 +974,18 @@ export function BeamSplitModels() {
                       lastTriggerRef.current = 'search';
                       setSearchQuery(e.target.value);
                     }}
-                    placeholder={`Search ${allModels.length} verified free models...`}
-                    aria-label={`Search ${allModels.length} verified free models`}
+                    placeholder={formatMessage(t.home.searchPlaceholder, {
+                      count: allModels.length,
+                    })}
+                    aria-label={formatMessage(t.home.searchPlaceholder, {
+                      count: allModels.length,
+                    })}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
-                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  <span
+                    dir="ltr"
+                    className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                  >
                     {isDefaultUnfilteredView
                       ? `${allModels.length} models`
                       : `${filteredModels.length}/${allModels.length}`}
@@ -985,6 +1014,12 @@ export function BeamSplitModels() {
                   <div className="flex flex-wrap items-center gap-1">
                     {ACCESS_CHIPS.map((chip) => {
                       const active = accessFilter === chip.id;
+                      const chipLabel =
+                        chip.id === 'all'
+                          ? t.home.accessAll
+                          : chip.id === 'oauth'
+                            ? t.home.accessOAuth
+                            : t.home.accessByok;
                       return (
                         <button
                           key={chip.id}
@@ -1005,7 +1040,7 @@ export function BeamSplitModels() {
                               className="pointer-events-none absolute inset-0 rounded-lg border border-border-strong bg-surface-hover"
                             />
                           )}
-                          <span className="relative z-10">{chip.label}</span>
+                          <span className="relative z-10">{chipLabel}</span>
                         </button>
                       );
                     })}
@@ -1026,12 +1061,12 @@ export function BeamSplitModels() {
                       )}
                     >
                       <Shield className="size-2.5 shrink-0" />
-                      <span>ZDR-Only</span>
+                      <span>{t.common.zdrOnly}</span>
                     </button>
                   </div>
 
-                  {/* Sort Pills with spring-sliding pill + Compact Compare(N) */}
-                  <div className="flex items-center gap-2">
+                  {/* Sort Pills with spring-sliding pill + Quota Calc + Compact Compare(N) */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
                       <ArrowUpDown
                         className="mx-1.5 size-3 text-muted-foreground"
@@ -1039,6 +1074,12 @@ export function BeamSplitModels() {
                       />
                       {SORT_OPTIONS.map((opt) => {
                         const active = sortMode === opt.id;
+                        const optLabel =
+                          opt.id === 'top'
+                            ? t.home.sortTop
+                            : opt.id === 'speed'
+                              ? t.home.sortSpeed
+                              : t.home.sortContext;
                         return (
                           <button
                             key={opt.id}
@@ -1059,11 +1100,20 @@ export function BeamSplitModels() {
                                 className="pointer-events-none absolute inset-0 rounded-md bg-surface-hover"
                               />
                             )}
-                            <span className="relative z-10">{opt.label}</span>
+                            <span className="relative z-10">{optLabel}</span>
                           </button>
                         );
                       })}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={openCalculator}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                    >
+                      <Calculator className="size-3 text-verified" />
+                      <span>{t.home.quotaCalculator}</span>
+                    </button>
 
                     <button
                       type="button"
@@ -1077,7 +1127,7 @@ export function BeamSplitModels() {
                     >
                       <Columns3 className="size-3" />
                       <span>
-                        Compare (
+                        {t.home.compare} (
                         <span className="relative inline-flex min-w-[1ch] justify-center">
                           <AnimatePresence mode="popLayout" initial={false}>
                             <motion.span
@@ -1188,7 +1238,7 @@ export function BeamSplitModels() {
                         aria-expanded={showAllModels}
                         onClick={() => setShowAllModels((prev) => !prev)}
                         className={cn(
-                          'flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-dashed px-3.5 py-2.5 text-left instrument-press',
+                          'flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-dashed px-3.5 py-2.5 text-start instrument-press',
                           showAllModels
                             ? 'border-border-strong bg-surface text-foreground'
                             : 'border-border bg-surface/60 text-foreground hover:border-border-strong hover:bg-surface',
@@ -1197,8 +1247,12 @@ export function BeamSplitModels() {
                         <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
                           <span className="text-xs font-medium text-foreground">
                             {showAllModels
-                              ? `Hide ${specialistBrandGroups.length} specialist AI labs`
-                              : `Show ${specialistBrandGroups.length} specialist AI labs`}
+                              ? formatMessage(t.home.hideSpecialist, {
+                                  count: specialistBrandGroups.length,
+                                })
+                              : formatMessage(t.home.showSpecialist, {
+                                  count: specialistBrandGroups.length,
+                                })}
                           </span>
                           <span className="inline-flex items-center gap-1" aria-hidden="true">
                             {specialistBrandGroups.map((specGroup) => (
@@ -1218,7 +1272,10 @@ export function BeamSplitModels() {
                           </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-2">
-                          <span className="hidden font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline">
+                          <span
+                            dir="ltr"
+                            className="hidden font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline"
+                          >
                             {extraModels.length} models
                           </span>
                           <ChevronDown
@@ -1285,9 +1342,7 @@ export function BeamSplitModels() {
 
                   {visibleModels.length === 0 && (
                     <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-10 text-center">
-                      <p className="text-xs font-medium text-foreground">
-                        No verified models match your filters.
-                      </p>
+                      <p className="text-xs font-medium text-foreground">{t.home.noModels}</p>
                       <button
                         type="button"
                         onClick={() => {
@@ -1299,7 +1354,7 @@ export function BeamSplitModels() {
                         }}
                         className="cursor-pointer rounded-lg border border-border-strong bg-inset px-3 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
                       >
-                        Reset filters
+                        {t.home.resetFilters}
                       </button>
                     </div>
                   )}
@@ -1318,19 +1373,19 @@ export function BeamSplitModels() {
                   block: 'start',
                 })
               }
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid/95 px-3.5 py-2.5 text-left text-xs shadow-lg backdrop-blur-md instrument-press"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid/95 px-3.5 py-2.5 text-start text-xs shadow-lg backdrop-blur-md instrument-press"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className="size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
                 <span className="truncate text-muted-foreground">
-                  Selected:{' '}
+                  {t.home.selected}{' '}
                   <strong className="font-semibold text-foreground">
                     {selectedEntry.model.name}
                   </strong>
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 font-medium text-verified">
-                View Seal &amp; Specs
+                {t.home.viewSealSpecs}
                 <ArrowDown className="size-3.5" aria-hidden="true" />
               </span>
             </button>
@@ -1399,16 +1454,17 @@ export function BeamSplitModels() {
                       <BrandIcon brandKey={selectedBrandKey} size={20} />
                     </div>
                     <div className="min-w-0 space-y-1.5">
-                      <div className="truncate text-xs text-muted-foreground">
+                      <div dir="ltr" className="truncate text-xs text-muted-foreground">
                         {formatModelMaker(selectedEntry.model)} · {selectedEntry.model.bestFor}
                       </div>
-                      <h2 className="truncate text-2xl font-semibold tracking-tight text-foreground">
+                      <h2 dir="ltr" className="truncate text-2xl font-semibold tracking-tight text-foreground">
                         {selectedEntry.model.name}
                       </h2>
 
                       {/* Exact Free Provider Badge(s) */}
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span
+                          dir="ltr"
                           className={cn(
                             'inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium leading-none',
                             selectedHasOAuth
@@ -1461,7 +1517,7 @@ export function BeamSplitModels() {
             {/* Clean 3-Stat Grid with Choreographed Value Crossfade */}
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="overflow-hidden rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
-                <div className="text-[10px] text-muted-foreground">Context</div>
+                <div className="text-[10px] text-muted-foreground">{t.home.context}</div>
                 <div className="relative mt-0.5">
                   <AnimatePresence mode="popLayout" initial={false}>
                     <motion.div
@@ -1495,7 +1551,7 @@ export function BeamSplitModels() {
                 </div>
               </div>
               <div className="overflow-hidden rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
-                <div className="text-[10px] text-muted-foreground">Speed</div>
+                <div className="text-[10px] text-muted-foreground">{t.home.speed}</div>
                 <div className="relative mt-0.5">
                   <AnimatePresence mode="popLayout" initial={false}>
                     <motion.div
@@ -1521,6 +1577,7 @@ export function BeamSplitModels() {
                               transition: { duration: 0.12, ease: EASE_OUT },
                             }
                       }
+                      dir="ltr"
                       className="font-mono font-semibold text-foreground tabular-nums"
                     >
                       {selectedEntry.model.typicalTokPerSec} t/s
@@ -1529,7 +1586,7 @@ export function BeamSplitModels() {
                 </div>
               </div>
               <div className="overflow-hidden rounded-xl border border-border bg-surface p-2.5 backdrop-blur-xl">
-                <div className="text-[10px] text-muted-foreground">Modes</div>
+                <div className="text-[10px] text-muted-foreground">{t.home.modes}</div>
                 <div className="relative mt-0.5">
                   <AnimatePresence mode="popLayout" initial={false}>
                     <motion.div
@@ -1566,9 +1623,28 @@ export function BeamSplitModels() {
 
             {/* Animated GPU-Composited Capability Bars */}
             <div className="space-y-3">
-              <CapabilityMeter label="Reasoning" value={selectedEntry.model.scores.reasoning} />
-              <CapabilityMeter label="Coding" value={selectedEntry.model.scores.coding} />
-              <CapabilityMeter label="Speed" value={selectedEntry.model.scores.speed} />
+              <CapabilityMeter label={t.home.reasoning} value={selectedEntry.model.scores.reasoning} />
+              <CapabilityMeter label={t.home.coding} value={selectedEntry.model.scores.coding} />
+              <CapabilityMeter label={t.home.speed} value={selectedEntry.model.scores.speed} />
+            </div>
+
+            {/* Live 24h Uptime & TTFT SVG Sparkline (B3) */}
+            <div className="rounded-xl border border-border bg-surface p-3 backdrop-blur-xl">
+              <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
+                <span className="font-medium text-muted-foreground">{t.home.live24h}</span>
+                <Link
+                  href="/status"
+                  className="font-mono text-[10px] text-verified hover:underline underline-offset-4"
+                >
+                  {t.home.liveStatus} →
+                </Link>
+              </div>
+              <Sparkline24h
+                buckets={selectedEntry.hourly24h}
+                modelName={selectedEntry.model.name}
+                liveAvailable={selectedEntry.liveAvailable}
+                variant="inspector"
+              />
             </div>
           </div>
 
@@ -1579,7 +1655,7 @@ export function BeamSplitModels() {
               onClick={() => openKeyModal(selectedEntry.model.id)}
               className="flex-1 cursor-pointer rounded-xl bg-primary px-4 py-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
-              Get Free API Key for {selectedEntry.model.name} →
+              {formatMessage(t.home.getKeyFor, { model: selectedEntry.model.name })}
             </button>
             <button
               type="button"
@@ -1594,7 +1670,7 @@ export function BeamSplitModels() {
               )}
             >
               <PinMorphIcon isPinned={isSelectedPinned} reduceMotion={reduceMotion} />
-              <span>{isSelectedPinned ? 'Pinned' : 'Compare'}</span>
+              <span>{isSelectedPinned ? t.home.pinned : t.home.compare}</span>
             </button>
           </div>
         </section>

@@ -1,4 +1,8 @@
-import { WiresealReceiptSchema, type WiresealReceipt } from '../headers.js';
+import {
+  WiresealReceiptSchema,
+  type HourlyMetricBucket,
+  type WiresealReceipt,
+} from '../headers.js';
 import type { IncidentRecord, PassiveModelMetrics } from '../trust-score.js';
 
 export const DEFAULT_RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
@@ -63,6 +67,18 @@ export interface PassiveMetricSample {
 }
 
 /**
+ * Minimal structural projection of a receipt required for 24h hourly sparkline aggregation.
+ * Computed directly from lightweight SQL columns without touching `receipt_json`.
+ */
+export interface HourlyMetricSample {
+  readonly modelId: string;
+  readonly hourUtc: string;
+  readonly ttftMs: number | null;
+  readonly tokPerSec: number | null;
+  readonly silentSwapDetected?: boolean;
+}
+
+/**
  * Pluggable storage seam isolating signed receipts & C2SP tlog-tiles from the underlying store.
  * Default V1/V3 driver is Cloudflare D1 Free (zero card / zero KYC); R2 is drop-in via 1 env var.
  */
@@ -81,6 +97,8 @@ export interface ReceiptStore {
   pruneExpiredReceipts(olderThanIso: string): Promise<number>;
   /** Aggregates real 24h passive telemetry per model from persisted receipts since `sinceIso`. */
   getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>>;
+  /** Aggregates real 24h hourly telemetry buckets per model (max 24 sorted UTC hours) since `sinceIso`. */
+  getHourlyMetrics24h?(sinceIso: string): Promise<Record<string, readonly HourlyMetricBucket[]>>;
   /** Returns real incident records derived from receipts with silent swaps or unsafe tool calls. */
   listIncidents(limit?: number): Promise<IncidentRecord[]>;
 
@@ -216,6 +234,138 @@ export function aggregatePassiveMetrics24h(
   }
 
   return out;
+}
+
+const MAX_HOURLY_BUCKETS = 24;
+
+/**
+ * Pure deterministic aggregator turning lightweight hourly telemetry samples into
+ * sorted `HourlyMetricBucket[]` per model (capped at the most recent 24 UTC hours).
+ * Shared across D1, R2, and InMemory ReceiptStore implementations for 100% parity.
+ */
+export function aggregateHourlyMetrics24h(
+  samples: readonly HourlyMetricSample[],
+): Record<string, readonly HourlyMetricBucket[]> {
+  const byModel = new Map<
+    string,
+    Map<
+      string,
+      {
+        calls: number;
+        okCalls: number;
+        ttfts: number[];
+        tokPerSec: number[];
+      }
+    >
+  >();
+
+  for (const sample of samples) {
+    if (!sample.modelId || !sample.hourUtc) continue;
+    let modelHours = byModel.get(sample.modelId);
+    if (!modelHours) {
+      modelHours = new Map();
+      byModel.set(sample.modelId, modelHours);
+    }
+
+    let bucket = modelHours.get(sample.hourUtc);
+    if (!bucket) {
+      bucket = { calls: 0, okCalls: 0, ttfts: [], tokPerSec: [] };
+      modelHours.set(sample.hourUtc, bucket);
+    }
+
+    bucket.calls++;
+    if (sample.silentSwapDetected !== true) {
+      bucket.okCalls++;
+    }
+    if (typeof sample.ttftMs === 'number' && Number.isFinite(sample.ttftMs) && sample.ttftMs >= 0) {
+      bucket.ttfts.push(sample.ttftMs);
+    }
+    if (
+      typeof sample.tokPerSec === 'number' &&
+      Number.isFinite(sample.tokPerSec) &&
+      sample.tokPerSec >= 0
+    ) {
+      bucket.tokPerSec.push(sample.tokPerSec);
+    }
+  }
+
+  const out: Record<string, readonly HourlyMetricBucket[]> = {};
+
+  for (const [modelId, hoursMap] of byModel.entries()) {
+    const sortedHours = [...hoursMap.keys()].sort();
+    const recentHours =
+      sortedHours.length > MAX_HOURLY_BUCKETS
+        ? sortedHours.slice(sortedHours.length - MAX_HOURLY_BUCKETS)
+        : sortedHours;
+
+    out[modelId] = recentHours.map((hourUtc) => {
+      const stats = hoursMap.get(hourUtc)!;
+      const medianTtft = computeMedian(stats.ttfts);
+      const medianTps = computeMedian(stats.tokPerSec);
+      const okRate = stats.calls > 0 ? Number((stats.okCalls / stats.calls).toFixed(4)) : 1;
+      return {
+        hourUtc,
+        calls: stats.calls,
+        okCalls: stats.okCalls,
+        okRate,
+        p50TtftMs: medianTtft === null ? null : Number(medianTtft.toFixed(1)),
+        p50TokPerSec: medianTps === null ? null : Number(medianTps.toFixed(1)),
+      };
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Pure deterministic aggregator deriving 24h hourly buckets from full/projected receipt samples.
+ * Used by `InMemoryReceiptStore` and `R2ReceiptStore` for exact parity with `D1ReceiptStore`.
+ */
+export function aggregateHourlyMetricsFromReceipts(
+  receipts: readonly PassiveMetricSample[],
+  sinceIso: string,
+): Record<string, readonly HourlyMetricBucket[]> {
+  const sinceMs = Date.parse(sinceIso);
+  const samples: HourlyMetricSample[] = [];
+
+  for (const r of receipts) {
+    const issuedMs = Date.parse(r.issuedAt);
+    if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
+      continue;
+    }
+
+    const hourUtc = Number.isFinite(issuedMs)
+      ? `${new Date(issuedMs).toISOString().slice(0, 13)}:00:00Z`
+      : `${r.issuedAt.slice(0, 13)}:00:00Z`;
+
+    let tokPerSec: number | null = null;
+    if (
+      typeof r.completionTokens === 'number' &&
+      Number.isFinite(r.completionTokens) &&
+      r.completionTokens > 0 &&
+      typeof r.latencyMs === 'number' &&
+      Number.isFinite(r.latencyMs) &&
+      r.latencyMs > 0
+    ) {
+      const effectiveMs =
+        typeof r.ttftMs === 'number' && Number.isFinite(r.ttftMs) && r.latencyMs > r.ttftMs
+          ? r.latencyMs - r.ttftMs
+          : r.latencyMs;
+      if (effectiveMs > 0) {
+        tokPerSec = (r.completionTokens / effectiveMs) * 1000;
+      }
+    }
+
+    samples.push({
+      modelId: r.modelServed,
+      hourUtc,
+      ttftMs: r.ttftMs,
+      tokPerSec,
+      silentSwapDetected: r.silentSwapDetected === true,
+    });
+  }
+
+  return aggregateHourlyMetrics24h(samples);
 }
 
 /**
@@ -429,6 +579,19 @@ export class InMemoryReceiptStore implements ReceiptStore {
       }
     }
     return aggregatePassiveMetrics24h(active, sinceIso);
+  }
+
+  async getHourlyMetrics24h(
+    sinceIso: string,
+  ): Promise<Record<string, readonly HourlyMetricBucket[]>> {
+    const nowMs = Date.now();
+    const active: WiresealReceipt[] = [];
+    for (const record of this.receipts.values()) {
+      if (record.expiresAtMs > nowMs) {
+        active.push(record.receipt);
+      }
+    }
+    return aggregateHourlyMetricsFromReceipts(active, sinceIso);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {

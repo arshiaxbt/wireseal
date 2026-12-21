@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { getBooleanFlag, getStringFlag, hasFlag, parseArgs } from './lib/args.js';
 import { DEFAULT_API_BASE_URL, type FetchLike } from './lib/http.js';
@@ -10,6 +11,7 @@ import {
   SUPPORTED_INIT_CLIENTS,
   type InitClientTarget,
 } from './commands/init.js';
+import { runMcpBridge } from './commands/mcp.js';
 import { formatReceiptResult, runReceiptVerification } from './commands/receipt.js';
 import {
   DEFAULT_STATE_FILE,
@@ -24,30 +26,32 @@ import {
   SUPPORTED_DIFF_PROVIDERS,
 } from './commands/diff.js';
 
-export const CLI_VERSION = '3.1.0';
+export const CLI_VERSION = '3.2.0';
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
+  readonly stdin?: Readable;
   readonly fetchFn?: FetchLike;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly homeDir?: string;
 }
 
-const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup & Independent Cryptographic Verifier for Wireseal
+const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup, MCP Bridge & Independent Cryptographic Verifier for Wireseal
 
 Usage:
   wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
+  wireseal mcp [--gateway URL] [--api-key KEY]
   wireseal-verify receipt <receipt-id> [--api URL] [--json]
   wireseal-verify log-verify [--api URL] [--state-file PATH] [--json]
   wireseal-verify probe <model> [--api URL] [--api-key KEY] [--json]
   wireseal-verify diff <model> --byok <official-key> --provider <${SUPPORTED_DIFF_PROVIDERS.join('|')}> [--api URL] [--api-key KEY] [--prompts N] [--json]
 
 Options:
-  --api, --base-url URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
+  --gateway, --api, --base-url URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
   --web-url URL          Wireseal web dashboard base URL for receipt verify links (derived automatically by default)
-  --api-key, --key KEY   Wireseal API key (default: $WIRESEAL_API_KEY)
+  --api-key, --key KEY   Wireseal API key (default: $WIRESEAL_API_KEY or .env)
   --client TARGET        Target tool for init (${SUPPORTED_INIT_CLIENTS.join(' | ')})
   --zdr / --no-zdr       Force Zero Data Retention mode on/off (default: ON inside git repos)
   --non-interactive      Run init without interactive prompts
@@ -84,9 +88,11 @@ export async function runCli(
 
   const jsonMode = getBooleanFlag(parsed.flags, 'json');
   const apiBaseUrl =
+    getStringFlag(parsed.flags, 'gateway') ??
     getStringFlag(parsed.flags, 'base-url') ??
     getStringFlag(parsed.flags, 'api') ??
     env['WIRESEAL_API_URL'] ??
+    env['WIRESEAL_API_BASE'] ??
     DEFAULT_API_BASE_URL;
   const apiKey =
     getStringFlag(parsed.flags, 'key') ??
@@ -132,6 +138,20 @@ export async function runCli(
         });
         io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatInitResult(result, noColor));
         return result.ok ? 0 : 1;
+      }
+
+      case 'mcp': {
+        await runMcpBridge({
+          gatewayUrl: apiBaseUrl,
+          apiKey,
+          cwd: io.cwd,
+          env,
+          input: io.stdin,
+          stdout: io.stdout,
+          stderr: io.stderr,
+          fetchFn: io.fetchFn,
+        });
+        return 0;
       }
 
       case 'receipt': {

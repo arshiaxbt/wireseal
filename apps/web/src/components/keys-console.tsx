@@ -42,7 +42,12 @@ import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
+import { PoolResetHud } from './pool-reset-hud';
+import { ComboBuilder } from './combo-builder';
+import { QuotaCalculator } from './quota-calculator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { formatMessage } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 import {
   cn,
   formatProviderName,
@@ -203,6 +208,7 @@ export function KeysConsole({
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
   const { directory, openProofForModel, lastMintedKey, setLastMintedKey } = useWireseal();
+  const { t } = useI18n();
   const { data: session, isPending: sessionPending } = useSession();
   const reduceMotion = useReducedMotion();
 
@@ -288,15 +294,17 @@ export function KeysConsole({
     return map;
   }, [credentials]);
 
-  const activeConnectedProviderCount = React.useMemo(() => {
-    let count = 0;
+  const activeConnectedProviderIds = React.useMemo(() => {
+    const out: string[] = [];
     for (const provider of PROVIDER_LIST) {
       const list = credsByProvider.get(provider.id) ?? [];
       const hasValid = list.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
-      if (hasValid) count++;
+      if (hasValid) out.push(provider.id);
     }
-    return count;
+    return out;
   }, [credsByProvider, nowMs]);
+
+  const activeConnectedProviderCount = activeConnectedProviderIds.length;
 
   const authHeaders = React.useCallback((): HeadersInit => {
     return demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : {};
@@ -658,11 +666,13 @@ export function KeysConsole({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            API Keys &amp; Provider Hub
+            {t.keys.title}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            One key routes across all {directory.models.length} curated free models ·{' '}
-            {PROVIDER_LIST.length} zero-card providers · 0% operator spend.
+            {formatMessage(t.keys.subtitleTemplate, {
+              models: directory.models.length,
+              providers: PROVIDER_LIST.length,
+            })}
           </p>
         </div>
 
@@ -691,7 +701,7 @@ export function KeysConsole({
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
               >
                 <LogOut className="size-3.5" />
-                Sign out
+                {t.keys.signOut}
               </button>
             </>
           )}
@@ -916,6 +926,13 @@ export function KeysConsole({
               className="col-span-2 sm:col-span-1"
             />
           </section>
+
+          {/* Live 1-Second Free-Pool Reset Clock, Cooldown HUD & Parallel Test All Keys (B6) */}
+          <PoolResetHud
+            credentials={credentials}
+            telemetry={telemetry}
+            authHeaders={authHeaders}
+          />
 
           {/* Brand-New Auto-Minted Live API Key Banner (Single-Use Reveal) */}
           <AnimatePresence initial={false}>
@@ -1244,7 +1261,12 @@ export function KeysConsole({
               </span>
             </div>
 
-            <div className="overflow-x-auto">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Active API keys"
+              className="overflow-x-auto"
+            >
               <table className="w-full min-w-[540px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -1881,6 +1903,12 @@ export function KeysConsole({
               </span>
             </div>
           </section>
+
+          {/* 5. Custom Failover Combos Builder (A3: wireseal/combo/<slug>) */}
+          <ComboBuilder authHeaders={authHeaders} />
+
+          {/* 6. Interactive Free Quota & Coding Hours/Day Calculator (A13) */}
+          <QuotaCalculator connectedProviders={activeConnectedProviderIds} />
         </div>
       )}
     </div>

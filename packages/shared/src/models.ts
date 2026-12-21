@@ -1,4 +1,5 @@
 import type { PrivacyPolicy, ProbeTrack } from './headers.js';
+export type { HourlyMetricBucket, RouteComplexityTier } from './header-constants.js';
 
 /**
  * Approved single-credential, zero-credit-card upstream providers (live-verified Dec 21, 2026).
@@ -37,6 +38,12 @@ export type QuotaResetSchedule =
   | 'Rolling 24h'
   | 'Quest / Starter Pollen';
 
+export type ProviderResetScheduleType =
+  | 'utc-midnight'
+  | 'pacific-midnight'
+  | 'rolling-pollen'
+  | 'rolling-rpm';
+
 export interface EstimatedListPricePer1M {
   readonly input: number;
   readonly output: number;
@@ -44,6 +51,7 @@ export interface EstimatedListPricePer1M {
 
 export type SemanticAliasId =
   | 'wireseal/auto'
+  | 'wireseal/auto-code'
   | 'wireseal/flagship'
   | 'wireseal/reasoning'
   | 'wireseal/coding'
@@ -62,6 +70,10 @@ export interface ProviderMetadata {
   readonly keyPrefixHint: string;
   readonly freeLimits: string;
   readonly resetSchedule: QuotaResetSchedule;
+  readonly estimatedDailyRequests: number;
+  readonly estimatedDailyTokens: number;
+  readonly resetScheduleType: ProviderResetScheduleType;
+  readonly tokenExpiryDays: number | null;
   readonly privacyPolicy: PrivacyPolicy;
   readonly complianceGate?: ComplianceGate;
   readonly badgeLabel: string;
@@ -84,6 +96,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'sk-or-v1-...',
     freeLimits: '20 RPM / 50 RPD ($0 spend) or 1,000 RPD (≥$10 lifetime top-up); resets 00:00 UTC',
     resetSchedule: '00:00 UTC',
+    estimatedDailyRequests: 50,
+    estimatedDailyTokens: 150_000,
+    resetScheduleType: 'utc-midnight',
+    tokenExpiryDays: null,
     privacyPolicy: 'zdr',
     badgeLabel: '1-Click PKCE',
   },
@@ -100,6 +116,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     freeLimits:
       '$0.25 free starter Quest Pollen + earnable Quests; max 5 concurrent requests before $2 top-up',
     resetSchedule: 'Quest / Starter Pollen',
+    estimatedDailyRequests: 250,
+    estimatedDailyTokens: 600_000,
+    resetScheduleType: 'rolling-pollen',
+    tokenExpiryDays: 30,
     privacyPolicy: 'zdr',
     complianceGate: 'pollinations-quest-balance',
     badgeLabel: '1-Click BYOP',
@@ -115,6 +135,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'nvapi-...',
     freeLimits: '~40 RPM dynamic shared eval pool (phone SMS required, zero card)',
     resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 400,
+    estimatedDailyTokens: 800_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
     complianceGate: 'nim-non-commercial',
     badgeLabel: 'Free BYOK',
@@ -131,6 +155,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     freeLimits:
       'Dynamic per-project (~5–30 RPM, ~250–1,500 RPD; resets midnight PT; zero card, zero phone)',
     resetSchedule: 'Midnight PT',
+    estimatedDailyRequests: 1000,
+    estimatedDailyTokens: 1_500_000,
+    resetScheduleType: 'pacific-midnight',
+    tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
     complianceGate: 'google-geo',
     badgeLabel: 'Free BYOK',
@@ -146,6 +174,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'gsk_...',
     freeLimits: '10 RPM / 100 RPD / 8,000 TPM / 200,000 TPD per active Free Plan model',
     resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 1000,
+    estimatedDailyTokens: 200_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
     privacyPolicy: 'zdr',
     badgeLabel: 'Free BYOK',
   },
@@ -160,6 +192,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'kilo_pat_...',
     freeLimits: 'Per-account free-model request allowance ($0.00 free tier; zero card)',
     resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 150,
+    estimatedDailyTokens: 350_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
     badgeLabel: 'Free BYOK',
   },
@@ -174,6 +210,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     keyPrefixHint: 'sambanova-key',
     freeLimits: '20 RPM / 20 RPD / 200,000 TPD (zero card; ideal same-model failover route)',
     resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 200,
+    estimatedDailyTokens: 500_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
     privacyPolicy: 'zdr',
     badgeLabel: 'Free BYOK',
   },
@@ -259,7 +299,95 @@ export interface SemanticAlias {
   readonly targetModelId: string;
   /** Only considered when caller explicitly passes X-Wireseal-Allow-Fallback: true. */
   readonly fallbackModelIds: readonly string[];
+  readonly category?: ModelCategory;
   readonly description: string;
+}
+
+export const COMBO_MODEL_PREFIX = 'wireseal/combo/';
+export const COMBO_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,31}$/;
+export const MAX_USER_ROUTING_PRESETS = 10;
+export const MAX_COMBO_STEPS = 8;
+
+export interface ModelSlugModifiers {
+  readonly zdr: boolean;
+  readonly fast: boolean;
+  readonly fallback: boolean;
+}
+
+export interface ParsedModelSlug {
+  readonly raw: string;
+  readonly baseModelId: string;
+  readonly comboSlug: string | null;
+  readonly modifiers: ModelSlugModifiers;
+  readonly hasModifiers: boolean;
+}
+
+export interface UserRoutingPresetStep {
+  readonly modelId: string;
+  readonly provider?: UpstreamProviderId;
+}
+
+export interface UserRoutingPreset {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly steps: readonly UserRoutingPresetStep[];
+  readonly zdrOnly: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+const SLUG_MODIFIER_SUFFIX_REGEX = /:(zdr|fast|fallback)$/i;
+
+/**
+ * Strips trailing Wireseal routing modifiers (`:zdr`, `:fast`, `:fallback`, case-insensitive)
+ * without ever stripping upstream `:free` suffixes, and detects `wireseal/combo/<slug>` targets.
+ */
+export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
+  const trimmed = rawId.trim();
+  let baseModelId = trimmed;
+  let zdr = false;
+  let fast = false;
+  let fallback = false;
+
+  for (;;) {
+    const match = SLUG_MODIFIER_SUFFIX_REGEX.exec(baseModelId);
+    if (!match) break;
+    const mod = match[1]!.toLowerCase();
+    if (mod === 'zdr') {
+      zdr = true;
+    } else if (mod === 'fast') {
+      fast = true;
+    } else if (mod === 'fallback') {
+      fallback = true;
+    }
+    baseModelId = baseModelId.slice(0, match.index);
+  }
+
+  let comboSlug: string | null = null;
+  if (baseModelId.startsWith(COMBO_MODEL_PREFIX)) {
+    const candidate = baseModelId.slice(COMBO_MODEL_PREFIX.length);
+    if (COMBO_SLUG_REGEX.test(candidate)) {
+      comboSlug = candidate;
+    }
+  }
+
+  const modifiers: ModelSlugModifiers = { zdr, fast, fallback };
+  return {
+    raw: trimmed,
+    baseModelId,
+    comboSlug,
+    modifiers,
+    hasModifiers: zdr || fast || fallback,
+  };
+}
+
+export function extractComboSlug(id: string): string | null {
+  return parseModelSlugModifiers(id).comboSlug;
+}
+
+export function isComboModelId(id: string): boolean {
+  return extractComboSlug(id) !== null;
 }
 
 /**
@@ -1509,19 +1637,34 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
       'z-ai/glm-5.3:free',
       'google/gemma-4-31b-it:free',
     ],
+    category: 'reasoning',
     description:
       'Smart default alias resolving to INTELLECT-4 (284B MoE) with opt-in live :free fallbacks.',
+  },
+  {
+    id: 'wireseal/auto-code',
+    targetModelId: 'z-ai/glm-5.3:free',
+    fallbackModelIds: [
+      'deepseek/deepseek-v4.1-flash-1017',
+      'prime-intellect/intellect-4:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ],
+    category: 'coding',
+    description:
+      'Coding-focused complexity router resolving to GLM-5.3 (753B MoE) with adaptive SWE tier routing and opt-in coding fallbacks.',
   },
   {
     id: 'wireseal/flagship',
     targetModelId: 'prime-intellect/intellect-4:free',
     fallbackModelIds: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'z-ai/glm-5.3:free'],
+    category: 'reasoning',
     description: 'Flagship agentic & reasoning alias resolving to INTELLECT-4 (284B MoE).',
   },
   {
     id: 'wireseal/reasoning',
     targetModelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
     fallbackModelIds: ['prime-intellect/intellect-4:free', 'z-ai/glm-5.3:free'],
+    category: 'reasoning',
     description: 'Frontier deep-reasoning alias resolving to Nemotron 3 Ultra (550B).',
   },
   {
@@ -1531,6 +1674,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
       'prime-intellect/intellect-4:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
     ],
+    category: 'coding',
     description: 'Software engineering & tool-calling alias resolving to GLM-5.3 (753B MoE).',
   },
   {
@@ -1540,6 +1684,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
       'google/gemma-4-31b-it:free',
       'google/gemini-helium',
     ],
+    category: 'vision',
     description: 'Multimodal image & video alias resolving to Nemotron 3.5 Super VL.',
   },
   {
@@ -1549,6 +1694,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
       'qwen/qwen4-35b-a3b',
       'google/gemma-4-31b-it:free',
     ],
+    category: 'fast',
     description: 'Ultra-fast 500 tok/s LPU alias resolving to OpenAI GPT-OSS 120B (Groq/SambaNova ZDR).',
   },
 ] as const;
@@ -1561,6 +1707,7 @@ export interface ResolvedModelResult {
   readonly resolvedModelId: string;
   readonly model: WiresealModel;
   readonly alias?: SemanticAlias;
+  readonly modifiers?: ModelSlugModifiers;
 }
 
 export function getModelById(modelId: string): WiresealModel | undefined {
@@ -1575,7 +1722,11 @@ export function resolveModelOrAlias(modelOrAlias: string): ResolvedModelResult |
   const normalized = modelOrAlias.trim();
   if (!normalized) return null;
 
-  const alias = ALIAS_BY_ID.get(normalized);
+  const parsed = parseModelSlugModifiers(normalized);
+  const lookupId = parsed.baseModelId;
+  if (!lookupId) return null;
+
+  const alias = ALIAS_BY_ID.get(lookupId);
   if (alias) {
     const target = MODEL_BY_ID.get(alias.targetModelId);
     if (!target) return null;
@@ -1584,16 +1735,18 @@ export function resolveModelOrAlias(modelOrAlias: string): ResolvedModelResult |
       resolvedModelId: target.id,
       model: target,
       alias,
+      ...(parsed.hasModifiers ? { modifiers: parsed.modifiers } : {}),
     };
   }
 
-  const direct = MODEL_BY_ID.get(normalized);
+  const direct = MODEL_BY_ID.get(lookupId);
   if (!direct) return null;
 
   return {
     requestedId: normalized,
     resolvedModelId: direct.id,
     model: direct,
+    ...(parsed.hasModifiers ? { modifiers: parsed.modifiers } : {}),
   };
 }
 
@@ -1682,10 +1835,11 @@ const CLAUDE_HAIKU_MODEL_REGEX = /^claude-[a-z0-9._-]*haiku[a-z0-9._-]*$/i;
 /**
  * Validates that a signed receipt's `modelServed` legitimately satisfies `modelRequested`:
  * 1. Any receipt flagged with `silentSwapDetected === true` fails immediately.
- * 2. Dynamic routing (semantic aliases like `wireseal/auto` or `wireseal/coding`,
- *    Claude-Haiku auto-mapped calls, or explicit failover with `failoverCount > 0`)
- *    accepts any known canonical model from the Wireseal catalog.
- * 3. Pinned canonical model requests with 0 failovers must match `resolveModelOrAlias` strictly.
+ * 2. Dynamic routing (user combos `wireseal/combo/<slug>`, semantic aliases like `wireseal/auto`
+ *    or `wireseal/auto-code`, Claude-Haiku auto-mapped calls, explicit `:fallback` slug modifier,
+ *    or explicit failover with `failoverCount > 0`) accepts any known canonical model from the Wireseal catalog.
+ * 3. Pinned canonical model requests (with optional `:zdr`/`:fast` modifiers) and 0 failovers must
+ *    match `resolveModelOrAlias(parsed.baseModelId)` strictly.
  */
 export function isValidReceiptModelMatch(
   receipt: ReceiptModelMatchInput,
@@ -1700,9 +1854,13 @@ export function isValidReceiptModelMatch(
     return { ok: false, reason: 'Missing requested or served model identifier.' };
   }
 
+  const parsed = parseModelSlugModifiers(requested);
+
   const isDynamicRouting =
-    Boolean(getAliasById(requested)) ||
-    CLAUDE_HAIKU_MODEL_REGEX.test(requested) ||
+    parsed.comboSlug !== null ||
+    Boolean(getAliasById(parsed.baseModelId)) ||
+    CLAUDE_HAIKU_MODEL_REGEX.test(parsed.baseModelId) ||
+    parsed.modifiers.fallback ||
     (typeof receipt.failoverCount === 'number' && receipt.failoverCount > 0);
 
   if (isDynamicRouting) {
@@ -1715,8 +1873,8 @@ export function isValidReceiptModelMatch(
     };
   }
 
-  const resolved = resolveModelOrAlias(requested);
-  const expectedServed = resolved ? resolved.resolvedModelId : requested;
+  const resolved = resolveModelOrAlias(parsed.baseModelId);
+  const expectedServed = resolved ? resolved.resolvedModelId : parsed.baseModelId;
   if (served === expectedServed) {
     return { ok: true };
   }

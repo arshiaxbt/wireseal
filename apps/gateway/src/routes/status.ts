@@ -2,6 +2,7 @@ import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   ALL_MODELS,
   createEmptyPassiveModelMetrics,
+  type HourlyMetricBucket,
   type IncidentRecord,
   type ModelStatusRecord,
   type PassiveModelMetrics,
@@ -134,7 +135,10 @@ export const statusRoute = new Hono<AppEnv>()
       for (const model of ALL_MODELS) {
         const entry = statusMap.get(model.id);
         if (entry?.v3Record) {
-          records.push(entry.v3Record);
+          records.push({
+            ...entry.v3Record,
+            hourly24h: entry.v3Record.hourly24h ?? [],
+          });
         } else {
           records.push({
             modelId: model.id,
@@ -146,12 +150,13 @@ export const statusRoute = new Hono<AppEnv>()
             latestReceiptId: null,
             latestReceiptAt: null,
             activeProvider: model.routes[0]!.provider,
+            hourly24h: [],
           });
         }
       }
     } else {
       source = 'live-fallback';
-      const [catalogSync, passiveMetrics] = await Promise.all([
+      const [catalogSync, passiveMetrics, hourlyMetrics] = await Promise.all([
         fetchLiveMultiProviderCatalogSync({
           env: c.env,
           fetchImpl: runtime.fetchImpl,
@@ -163,12 +168,18 @@ export const statusRoute = new Hono<AppEnv>()
               .getPassiveMetrics24h(since24hIso)
               .catch((): Record<string, PassiveModelMetrics> => ({}))
           : Promise.resolve<Record<string, PassiveModelMetrics>>({}),
+        receiptStore?.getHourlyMetrics24h
+          ? receiptStore
+              .getHourlyMetrics24h(since24hIso)
+              .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
+          : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
       ]);
 
       for (const model of ALL_MODELS) {
         const liveAvailable = isModelLiveAvailable(model, catalogSync);
         const passive = passiveMetrics[model.id] ?? createEmptyPassiveModelMetrics();
         const quantization = catalogSync.quantization[model.id] ?? null;
+        const hourly24h = (hourlyMetrics[model.id] ?? []).slice(-24);
 
         let verificationState: VerificationState;
         if (!liveAvailable) {
@@ -192,6 +203,7 @@ export const statusRoute = new Hono<AppEnv>()
           latestReceiptId: null,
           latestReceiptAt: passive.lastObservedAt,
           activeProvider: activeRoute.provider,
+          hourly24h,
         });
       }
     }

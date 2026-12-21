@@ -15,9 +15,9 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V3.1 Public Gateway & Authenticity API',
-      version: '3.1.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI Chat Completions, OpenAI Responses & Anthropic Messages) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with OmniRoute failover, Anti-StealC tool-call safety, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
+      title: 'Wireseal V3.2 Public Gateway, MCP & Authenticity API',
+      version: '3.2.0',
+      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages & Streamable HTTP MCP) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with complexity routing (wireseal/auto-code), custom failover combos (wireseal/combo/<slug>), inline slug modifiers (:zdr, :fast, :fallback), OmniRoute failover, Anti-StealC tool-call safety, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -103,6 +103,20 @@ export async function GET() {
           description:
             'Original Anthropic or client model slug when auto-mapped (e.g. claude-*haiku* -> wireseal/fast).',
           schema: { type: 'string' },
+        },
+        [WIRESEAL_HEADERS.ROUTE_TIER]: {
+          description:
+            'V3.2 transparent complexity routing tier selected by wireseal/auto or wireseal/auto-code.',
+          schema: { type: 'string', enum: ['trivial', 'standard', 'frontier'] },
+        },
+        [WIRESEAL_HEADERS.ROUTE_REASON]: {
+          description: 'Human-readable rationale explaining transparent complexity tier selection.',
+          schema: { type: 'string' },
+        },
+        [WIRESEAL_HEADERS.QUEUED_MS]: {
+          description:
+            'Optional smooth-queue delay in milliseconds applied before upstream dispatch when avoiding burst 429s.',
+          schema: { type: 'integer', minimum: 0 },
         },
       },
     },
@@ -237,6 +251,66 @@ export async function GET() {
             '200': {
               description: 'Estimated input token count (`{ input_tokens }`).',
             },
+          },
+        },
+      },
+      '/mcp': {
+        post: {
+          summary:
+            'Streamable HTTP Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for Claude Code, Cursor & agents',
+          security: [{ BearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['jsonrpc', 'method'],
+                  properties: {
+                    jsonrpc: { type: 'string', enum: ['2.0'] },
+                    id: { description: 'JSON-RPC request identifier.' },
+                    method: {
+                      type: 'string',
+                      description: 'MCP method (initialize, tools/list, tools/call, resources/list).',
+                    },
+                    params: { type: 'object' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description:
+                'JSON-RPC 2.0 MCP response exposing Wireseal catalog, status, receipt verification, and BYOK ask_model tools.',
+            },
+          },
+        },
+      },
+      '/api/combos': {
+        get: {
+          summary: 'List authenticated user custom failover combos (wireseal/combo/<slug>)',
+          responses: {
+            '200': { description: 'User custom routing presets.' },
+            '401': { description: 'Authentication required.' },
+          },
+        },
+        post: {
+          summary: 'Create a custom ordered failover combo (up to 8 steps, max 10 combos) and purge Edge KV',
+          responses: {
+            '201': { description: 'Created combo preset.' },
+          },
+        },
+        put: {
+          summary: 'Update an existing custom failover combo and purge Edge KV',
+          responses: {
+            '200': { description: 'Updated combo preset.' },
+          },
+        },
+        delete: {
+          summary: 'Delete a custom failover combo and purge Edge KV',
+          responses: {
+            '200': { description: 'Deleted combo preset.' },
           },
         },
       },

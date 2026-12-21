@@ -1,4 +1,5 @@
 import type { UpstreamProviderId } from '@wireseal/shared';
+import type { RateLimitHints } from '../rate-limit-headers.js';
 
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 
@@ -111,6 +112,7 @@ export type UpstreamInvocationResult =
       readonly upstreamModelRequested: string;
       readonly upstreamModelReturned: string | null;
       readonly silentSwapDetected: boolean;
+      readonly rateLimitHints?: RateLimitHints;
     }
   | {
       readonly stream: true;
@@ -120,6 +122,7 @@ export type UpstreamInvocationResult =
       readonly upstreamModelRequested: string;
       /** Populated by adapters that normalize SSE chunks (e.g. Gemini) so raw upstream modelVersion is preserved. */
       readonly rawModelPromise?: Promise<string | null>;
+      readonly rateLimitHints?: RateLimitHints;
     };
 
 export class UpstreamHttpError extends Error {

@@ -1,0 +1,429 @@
+'use client';
+
+import * as React from 'react';
+import { Calculator, Check, Link2, Sparkles, X } from 'lucide-react';
+import {
+  PROVIDER_LIST,
+  PROVIDER_METADATA,
+  UPSTREAM_PROVIDER_IDS,
+  type UpstreamProviderId,
+} from '@wireseal/shared/models';
+import { useWireseal } from './app-providers';
+import { useI18n } from '@/lib/i18n/context';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
+import { cn } from '@/lib/utils';
+
+type WorkloadPresetId = 'claude-code' | 'cursor' | 'rag' | 'research';
+
+interface WorkloadPreset {
+  readonly id: WorkloadPresetId;
+  readonly reqPerHour: number;
+  readonly tokensPerHour: number;
+  readonly paidPricePer1MTokens: number;
+}
+
+const WORKLOAD_PRESETS: readonly WorkloadPreset[] = [
+  { id: 'claude-code', reqPerHour: 45, tokensPerHour: 180_000, paidPricePer1MTokens: 6.0 },
+  { id: 'cursor', reqPerHour: 60, tokensPerHour: 120_000, paidPricePer1MTokens: 4.0 },
+  { id: 'rag', reqPerHour: 100, tokensPerHour: 200_000, paidPricePer1MTokens: 2.5 },
+  { id: 'research', reqPerHour: 25, tokensPerHour: 55_000, paidPricePer1MTokens: 5.0 },
+];
+
+const DEFAULT_FREE_STACK: readonly UpstreamProviderId[] = [
+  'openrouter',
+  'pollinations-byop',
+  'google-ai-studio',
+  'groq',
+];
+
+function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+export interface QuotaCalculatorProps {
+  readonly connectedProviders?: readonly string[];
+  readonly compact?: boolean;
+  readonly className?: string;
+}
+
+export function QuotaCalculator({
+  connectedProviders,
+  compact = false,
+  className,
+}: QuotaCalculatorProps) {
+  const { t } = useI18n();
+
+  const initialProviders = React.useMemo<UpstreamProviderId[]>(() => {
+    if (connectedProviders && connectedProviders.length > 0) {
+      const valid = connectedProviders.filter((id): id is UpstreamProviderId =>
+        (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id),
+      );
+      if (valid.length > 0) return Array.from(new Set(valid));
+    }
+    return [...DEFAULT_FREE_STACK];
+  }, [connectedProviders]);
+
+  const [selectedProviders, setSelectedProviders] =
+    React.useState<UpstreamProviderId[]>(initialProviders);
+  const [keysPerProvider, setKeysPerProvider] = React.useState<number>(1);
+  const [presetId, setPresetId] = React.useState<WorkloadPresetId>('cursor');
+  const [copiedLink, setCopiedLink] = React.useState(false);
+  const hydratedRef = React.useRef(false);
+
+  // Sync with connectedProviders when loaded on /keys (unless user explicitly hydrated from ?calc=)
+  React.useEffect(() => {
+    if (!hydratedRef.current && connectedProviders && connectedProviders.length > 0) {
+      const valid = connectedProviders.filter((id): id is UpstreamProviderId =>
+        (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id),
+      );
+      if (valid.length > 0) {
+        setSelectedProviders(Array.from(new Set(valid)));
+      }
+    }
+  }, [connectedProviders]);
+
+  // Hydrate `?calc=openrouter,groq&keys=2&preset=claude-code`
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || hydratedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const calcParam = params.get('calc')?.trim();
+    if (calcParam) {
+      const parsed = calcParam
+        .split(',')
+        .map((s) => s.trim())
+        .filter((id): id is UpstreamProviderId =>
+          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id),
+        );
+      if (parsed.length > 0) {
+        setSelectedProviders(Array.from(new Set(parsed)));
+      }
+      const keysParam = Number(params.get('keys'));
+      if (Number.isInteger(keysParam) && keysParam >= 1 && keysParam <= 3) {
+        setKeysPerProvider(keysParam);
+      }
+      const pParam = params.get('preset')?.trim() as WorkloadPresetId | undefined;
+      if (pParam && WORKLOAD_PRESETS.some((p) => p.id === pParam)) {
+        setPresetId(pParam);
+      }
+      hydratedRef.current = true;
+    }
+  }, []);
+
+  const toggleProvider = (id: UpstreamProviderId) => {
+    hydratedRef.current = true;
+    setSelectedProviders((prev) =>
+      prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id],
+    );
+  };
+
+  const preset = WORKLOAD_PRESETS.find((p) => p.id === presetId) ?? WORKLOAD_PRESETS[1]!;
+
+  const metrics = React.useMemo(() => {
+    let dailyRequests = 0;
+    let dailyTokens = 0;
+    for (const id of selectedProviders) {
+      const meta = PROVIDER_METADATA[id];
+      dailyRequests += meta.estimatedDailyRequests * keysPerProvider;
+      dailyTokens += meta.estimatedDailyTokens * keysPerProvider;
+    }
+    const hoursByReq = dailyRequests / preset.reqPerHour;
+    const hoursByTok = dailyTokens / preset.tokensPerHour;
+    const codingHoursPerDay = Math.min(24, Math.min(hoursByReq, hoursByTok));
+    const monthlyTokens = dailyTokens * 30;
+    const monthlyValueUsd = (monthlyTokens / 1_000_000) * preset.paidPricePer1MTokens;
+
+    return {
+      dailyRequests,
+      dailyTokens,
+      codingHoursPerDay,
+      monthlyValueUsd,
+    };
+  }, [selectedProviders, keysPerProvider, preset]);
+
+  const presetLabel = (id: WorkloadPresetId): string => {
+    switch (id) {
+      case 'claude-code':
+        return t.calculator.presetClaudeCode;
+      case 'cursor':
+        return t.calculator.presetCursor;
+      case 'rag':
+        return t.calculator.presetRag;
+      case 'research':
+        return t.calculator.presetResearch;
+    }
+  };
+
+  async function handleCopyShareLink() {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.origin);
+    url.searchParams.set('calc', selectedProviders.join(','));
+    url.searchParams.set('keys', String(keysPerProvider));
+    url.searchParams.set('preset', presetId);
+    try {
+      await navigator.clipboard?.writeText(url.toString());
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        'space-y-4',
+        !compact && 'rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl',
+        className,
+      )}
+    >
+      {!compact && (
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Calculator className="size-3.5 text-verified" />
+              <h2 className="text-xs font-semibold text-foreground">{t.calculator.title}</h2>
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.calculator.subtitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCopyShareLink()}
+            className={cn(
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium instrument-press',
+              copiedLink
+                ? 'border-verified-border bg-verified-bg text-verified'
+                : 'border-border-strong bg-inset text-foreground hover:bg-surface-hover',
+            )}
+          >
+            {copiedLink ? <Check className="size-3" /> : <Link2 className="size-3" />}
+            <span>{copiedLink ? t.common.copied : t.calculator.copyShareLink}</span>
+          </button>
+        </div>
+      )}
+
+      {/* 4 Live Computed KPI Tiles */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="rounded-xl border border-border bg-inset p-3">
+          <div className="text-[10.5px] text-muted-foreground">{t.calculator.estReqDay}</div>
+          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+            {formatCompact(metrics.dailyRequests)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border bg-inset p-3">
+          <div className="text-[10.5px] text-muted-foreground">{t.calculator.estTokDay}</div>
+          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+            {formatCompact(metrics.dailyTokens)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-verified-border bg-verified-bg p-3">
+          <div className="text-[10.5px] text-verified">{t.calculator.codingHoursDay}</div>
+          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+            {metrics.codingHoursPerDay >= 24
+              ? '24h+'
+              : `${metrics.codingHoursPerDay.toFixed(1)}h`}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-verified-border bg-verified-bg p-3">
+          <div className="text-[10.5px] text-verified">{t.calculator.monthlyValue}</div>
+          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+            ${Math.round(metrics.monthlyValueUsd)}/mo
+          </div>
+        </div>
+      </div>
+
+      {/* Workload Preset Pills */}
+      <div className="space-y-1.5">
+        <div className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+          {t.calculator.workloadLabel}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {WORKLOAD_PRESETS.map((item) => {
+            const active = presetId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  hydratedRef.current = true;
+                  setPresetId(item.id);
+                }}
+                className={cn(
+                  'cursor-pointer rounded-xl border px-2.5 py-2 text-start text-[11px] font-medium transition-colors instrument-press',
+                  active
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
+                )}
+              >
+                <div className="truncate font-semibold">{presetLabel(item.id)}</div>
+                <div
+                  dir="ltr"
+                  className={cn(
+                    'mt-0.5 font-mono text-[9.5px]',
+                    active ? 'opacity-80' : 'text-muted-foreground',
+                  )}
+                >
+                  {item.reqPerHour} req/h · {formatCompact(item.tokensPerHour)} tok/h
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Provider Toggles */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+          <span>
+            {t.calculator.providersLabel} ({selectedProviders.length}/{PROVIDER_LIST.length})
+          </span>
+          <span className="font-mono normal-case text-[10px]">Zero Credit Card</span>
+        </div>
+        <div className="grid gap-1.5 sm:grid-cols-2">
+          {PROVIDER_LIST.map((provider) => {
+            const checked = selectedProviders.includes(provider.id);
+            return (
+              <button
+                key={provider.id}
+                type="button"
+                aria-pressed={checked}
+                onClick={() => toggleProvider(provider.id)}
+                className={cn(
+                  'flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-start text-xs transition-colors instrument-press',
+                  checked
+                    ? 'border-verified-border bg-verified-bg text-foreground'
+                    : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'inline-flex size-4 shrink-0 items-center justify-center rounded border text-[10px]',
+                        checked
+                          ? 'border-verified bg-verified text-primary-foreground'
+                          : 'border-border-strong bg-surface',
+                      )}
+                    >
+                      {checked && <Check className="size-2.5" />}
+                    </span>
+                    <span className="truncate font-medium">{provider.shortName}</span>
+                    {provider.privacyPolicy === 'zdr' && (
+                      <span className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-verified">
+                        ZDR
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span dir="ltr" className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                  {formatCompact(provider.estimatedDailyRequests * keysPerProvider)} req ·{' '}
+                  {formatCompact(provider.estimatedDailyTokens * keysPerProvider)} tok
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Backup Keys Slider (1-3) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-inset px-3.5 py-2.5">
+        <label htmlFor="quota-backup-keys-slider" className="text-xs font-medium text-foreground">
+          {t.calculator.backupKeysLabel}:{' '}
+          <span dir="ltr" className="font-mono text-verified">
+            {keysPerProvider}x
+          </span>
+        </label>
+        <div className="flex items-center gap-3">
+          <input
+            id="quota-backup-keys-slider"
+            type="range"
+            min={1}
+            max={3}
+            step={1}
+            value={keysPerProvider}
+            onChange={(e) => {
+              hydratedRef.current = true;
+              setKeysPerProvider(Number(e.target.value));
+            }}
+            className="w-32 cursor-pointer accent-emerald-500"
+          />
+          {compact && (
+            <button
+              type="button"
+              onClick={() => void handleCopyShareLink()}
+              className={cn(
+                'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium instrument-press',
+                copiedLink
+                  ? 'border-verified-border bg-verified-bg text-verified'
+                  : 'border-border-strong bg-surface text-foreground hover:bg-surface-hover',
+              )}
+            >
+              {copiedLink ? <Check className="size-3" /> : <Link2 className="size-3" />}
+              <span>{copiedLink ? t.common.copied : t.calculator.copyShareLink}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Lazy-loaded accessible modal wrapper for opening the Free Quota Calculator from `/`.
+ */
+export function QuotaCalculatorModal() {
+  const { calculatorOpen, closeCalculator } = useWireseal();
+  const { t } = useI18n();
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+
+  useDialogFocusTrap(dialogRef, calculatorOpen);
+
+  if (!calculatorOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quota-calc-modal-title"
+    >
+      <div
+        onClick={closeCalculator}
+        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+      />
+      <div
+        ref={dialogRef}
+        onClick={(e) => e.stopPropagation()}
+        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
+      >
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-mono text-verified">
+              <Sparkles className="size-3.5" />
+              <span>ZERO-CARD FREE STACK</span>
+            </div>
+            <h2 id="quota-calc-modal-title" className="mt-0.5 text-base font-semibold tracking-tight">
+              {t.calculator.title}
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t.calculator.subtitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={closeCalculator}
+            aria-label={t.common.close}
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border text-muted-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <QuotaCalculator compact />
+      </div>
+    </div>
+  );
+}

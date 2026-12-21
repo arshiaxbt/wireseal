@@ -11,6 +11,7 @@ import {
   WiresealReceiptSchema,
   createEmptyPassiveModelMetrics,
   type Ed25519PublicJwk,
+  type HourlyMetricBucket,
   type IncidentRecord,
   type ModelStatusRecord,
   type PassiveModelMetrics,
@@ -73,6 +74,7 @@ export interface EnrichedModelEntry {
   readonly verificationState: VerificationState;
   readonly trustScore: TrustScoreBreakdown | null;
   readonly passive: PassiveModelMetrics;
+  readonly hourly24h: readonly HourlyMetricBucket[];
   readonly quantization: QuantizationSummary | null;
   readonly latestReceiptId: string | null;
   readonly latestReceiptAt: string | null;
@@ -443,13 +445,16 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     ? createReceiptStore({ driver: 'd1', d1: cfEnv.RECEIPTS_D1 })
     : null;
 
-  // Phase 1: Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, and Neon quarantine incidents!
+  const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  // Phase 1: Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, hourly buckets, and Neon quarantine incidents!
   const [
     rawStatusKv,
     jwks,
     d1Checkpoint,
     d1Incidents,
     d1RecentRows,
+    d1HourlyMap,
     quarantineIncidents,
   ] = await Promise.all([
     cfEnv?.GATEWAY_KV
@@ -471,6 +476,11 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
           .all<RawRecentReceiptRow>()
           .catch(() => ({ results: [] as RawRecentReceiptRow[] }))
       : Promise.resolve({ results: [] as RawRecentReceiptRow[] }),
+    d1Store && typeof d1Store.getHourlyMetrics24h === 'function'
+      ? d1Store
+          .getHourlyMetrics24h(since24hIso)
+          .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
+      : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
     fetchQuarantineIncidentsFromPostgres(50),
   ]);
 
@@ -618,9 +628,12 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const rec = statusByModel?.[model.id];
     const realReceipt = latestReceiptByModel.get(model.id) ?? null;
+    const fallbackHourly: readonly HourlyMetricBucket[] = d1HourlyMap[model.id] ?? [];
 
     if (rec) {
       const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model, rec.activeProvider);
+      const hourly24h: readonly HourlyMetricBucket[] =
+        rec.hourly24h && rec.hourly24h.length > 0 ? rec.hourly24h : fallbackHourly;
       return {
         id: model.id,
         modelId: model.id,
@@ -633,6 +646,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         verificationState: rec.verificationState,
         trustScore: rec.verificationState === 'challenge-verified' ? rec.trustScore : null,
         passive: rec.passive,
+        hourly24h,
         quantization: rec.quantization,
         latestReceiptId: rec.latestReceiptId ?? realReceipt?.receiptId ?? null,
         latestReceiptAt: rec.latestReceiptAt ?? realReceipt?.issuedAt ?? rec.passive.lastObservedAt,
@@ -663,6 +677,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         verificationState,
         trustScore: null,
         passive: createEmptyPassiveModelMetrics(),
+        hourly24h: fallbackHourly,
         quantization: evalState.quantization,
         latestReceiptId: realReceipt?.receiptId ?? null,
         latestReceiptAt: realReceipt?.issuedAt ?? null,
@@ -683,6 +698,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
       trustScore: null,
       passive: createEmptyPassiveModelMetrics(),
+      hourly24h: fallbackHourly,
       quantization: null,
       latestReceiptId: realReceipt?.receiptId ?? null,
       latestReceiptAt: realReceipt?.issuedAt ?? null,

@@ -8,6 +8,7 @@ import {
   type QuotaSource,
   type ReceiptStore,
   type UpstreamProviderId,
+  type UserRoutingPreset,
 } from '@wireseal/shared';
 import type { Context } from 'hono';
 
@@ -116,6 +117,10 @@ export type UserCredentialsListResolver = (
   readonly (ProviderCredentialEntry & { readonly provider: UpstreamProviderId })[]
 >;
 
+export type UserCombosResolver = (userId: string) => Promise<readonly UserRoutingPreset[]>;
+
+export type SleepFn = (ms: number) => Promise<void>;
+
 export type ApiKeyUsedHook = (info: {
   readonly apiKeyId: string;
   readonly userId: string;
@@ -127,6 +132,8 @@ export interface GatewayRuntimeDeps {
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;
+  readonly resolveUserCombos?: UserCombosResolver;
+  readonly sleepImpl: SleepFn;
   readonly onApiKeyUsed?: ApiKeyUsedHook;
   readonly now: () => number;
 }

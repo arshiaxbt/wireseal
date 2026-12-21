@@ -8,6 +8,7 @@ import {
   type ProofTier,
   type QuotaSource,
   type ReceiptStore,
+  type RouteComplexityTier,
   type ToolCallSafety,
   type WiresealReceipt,
   type WiresealReceiptPayload,
@@ -36,6 +37,9 @@ export interface ReceiptHeaderInput {
   readonly toolCallSafety?: ToolCallSafety | 'streaming';
   readonly silentSwapDetected?: boolean;
   readonly mappedFrom?: string;
+  readonly routeTier?: RouteComplexityTier;
+  readonly routeReason?: string;
+  readonly queuedMs?: number;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
 }
@@ -62,6 +66,15 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   }
   if (input.mappedFrom) {
     headers[HEADER_WIRESEAL_MAPPED_FROM] = input.mappedFrom;
+  }
+  if (input.routeTier) {
+    headers[WIRESEAL_HEADERS.ROUTE_TIER] = input.routeTier;
+  }
+  if (input.routeReason) {
+    headers[WIRESEAL_HEADERS.ROUTE_REASON] = input.routeReason;
+  }
+  if (typeof input.queuedMs === 'number' && input.queuedMs > 0) {
+    headers[WIRESEAL_HEADERS.QUEUED_MS] = String(Math.round(input.queuedMs));
   }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;
@@ -391,6 +404,10 @@ export interface CreateSignedReceiptInput {
   readonly privacyPolicy?: PrivacyPolicy;
   readonly failoverCount?: number;
   readonly attemptedProviders?: readonly string[];
+  /** V3.2 transparent routing & custom combo attestation fields */
+  readonly routeTier?: RouteComplexityTier;
+  readonly routeReason?: string;
+  readonly comboSlug?: string;
 }
 
 export async function createSignedWiresealReceipt(
@@ -432,6 +449,9 @@ export async function createSignedWiresealReceipt(
     ...(input.attemptedProviders && input.attemptedProviders.length > 0
       ? { attemptedProviders: [...input.attemptedProviders] }
       : {}),
+    ...(input.routeTier ? { routeTier: input.routeTier } : {}),
+    ...(input.routeReason ? { routeReason: input.routeReason.slice(0, 200) } : {}),
+    ...(input.comboSlug ? { comboSlug: input.comboSlug.slice(0, 64) } : {}),
   };
   return signReceipt(payload, signingKey.privateKey);
 }

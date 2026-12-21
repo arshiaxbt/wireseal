@@ -1,8 +1,11 @@
 import {
+  aggregateHourlyMetrics24h,
   aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
   extractIncidentsFromReceipts,
   WiresealReceiptSchema,
+  type HourlyMetricBucket,
+  type HourlyMetricSample,
   type IncidentRecord,
   type MerkleReceiptUpdate,
   type NewLogEntry,
@@ -148,6 +151,14 @@ interface PassiveMetricColumnRow {
   readonly silent_swap_detected: number | boolean | null;
   readonly tool_call_safety: string | null;
   readonly issued_at: string;
+}
+
+interface HourlyMetricColumnRow {
+  readonly model_id: string;
+  readonly hour_utc: string;
+  readonly ttft_ms: number | null;
+  readonly tok_per_sec: number | null;
+  readonly silent_swap_detected: number | boolean | null;
 }
 
 const D1_MAX_IN_PARAMS = 90;
@@ -417,6 +428,48 @@ export class D1ReceiptStore implements ReceiptStore {
       toolCallSafety: row.tool_call_safety ?? undefined,
     }));
     return aggregatePassiveMetrics24h(samples, sinceIso);
+  }
+
+  async getHourlyMetrics24h(
+    sinceIso: string,
+  ): Promise<Record<string, readonly HourlyMetricBucket[]>> {
+    const nowIso = new Date().toISOString();
+    const res = await this.db
+      .prepare(
+        `SELECT
+           model_served AS model_id,
+           substr(issued_at, 1, 13) || ':00:00Z' AS hour_utc,
+           ttft_ms,
+           CASE
+             WHEN completion_tokens > 0 AND latency_ms > 0 THEN
+               (CAST(completion_tokens AS REAL) /
+                 CASE
+                   WHEN ttft_ms IS NOT NULL AND latency_ms > ttft_ms THEN (latency_ms - ttft_ms)
+                   ELSE latency_ms
+                 END
+               ) * 1000.0
+             ELSE NULL
+           END AS tok_per_sec,
+           silent_swap_detected
+         FROM receipts
+         WHERE issued_at >= ? AND expires_at > ?
+         ORDER BY issued_at ASC`,
+      )
+      .bind(sinceIso, nowIso)
+      .all<HourlyMetricColumnRow>();
+
+    const samples: HourlyMetricSample[] = (res.results ?? []).map((row) => ({
+      modelId: row.model_id,
+      hourUtc: row.hour_utc,
+      ttftMs: row.ttft_ms === null || row.ttft_ms === undefined ? null : Number(row.ttft_ms),
+      tokPerSec:
+        row.tok_per_sec === null || row.tok_per_sec === undefined
+          ? null
+          : Number(row.tok_per_sec),
+      silentSwapDetected:
+        row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
+    }));
+    return aggregateHourlyMetrics24h(samples);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {

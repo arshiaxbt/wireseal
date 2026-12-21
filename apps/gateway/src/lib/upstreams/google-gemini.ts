@@ -1,3 +1,4 @@
+import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import {
   extractUpstreamRequestId,
@@ -886,9 +887,14 @@ export async function invokeGoogleGemini(
   }
 
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
+  const rateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
 
   if (!response.ok) {
-    const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'));
+    const retryAfter =
+      rateLimitHints.retryAfterSeconds ??
+      rateLimitHints.resetRequestsSeconds ??
+      rateLimitHints.resetTokensSeconds ??
+      parseRetryAfterSeconds(response.headers.get('retry-after'));
     let message = `Google Gemini returned HTTP ${response.status}`;
     try {
       const bodyText = await response.text();
@@ -941,6 +947,7 @@ export async function invokeGoogleGemini(
       upstreamOrigin,
       upstreamModelRequested: options.upstreamModelId,
       rawModelPromise,
+      rateLimitHints,
     };
   }
 
@@ -963,5 +970,6 @@ export async function invokeGoogleGemini(
     upstreamModelRequested: options.upstreamModelId,
     upstreamModelReturned,
     silentSwapDetected,
+    rateLimitHints,
   };
 }

@@ -43,7 +43,12 @@ const ALLOWED_RECEIPT_CORE_KEYS = new Set<string>([
   'privacyPolicy',
   'failoverCount',
   'attemptedProviders',
+  'routeTier',
+  'routeReason',
+  'comboSlug',
 ]);
+
+const ALLOWED_ROUTE_TIERS = new Set(['trivial', 'standard', 'frontier']);
 
 const ALLOWED_PROOF_TIERS = new Set(['T1-Audited', 'T2-Proven', 'T3-Attested']);
 const ALLOWED_QUOTA_SOURCES = new Set(['sandbox', 'byok', 'oauth-openrouter', 'oauth-pollinations']);
@@ -231,6 +236,24 @@ function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload 
     obj.attemptedProviders !== undefined &&
     (!Array.isArray(obj.attemptedProviders) ||
       !obj.attemptedProviders.every((p) => typeof p === 'string' && p.length >= 1 && p.length <= 100))
+  ) {
+    return false;
+  }
+  if (
+    obj.routeTier !== undefined &&
+    (typeof obj.routeTier !== 'string' || !ALLOWED_ROUTE_TIERS.has(obj.routeTier))
+  ) {
+    return false;
+  }
+  if (
+    obj.routeReason !== undefined &&
+    (typeof obj.routeReason !== 'string' || obj.routeReason.length < 1 || obj.routeReason.length > 200)
+  ) {
+    return false;
+  }
+  if (
+    obj.comboSlug !== undefined &&
+    (typeof obj.comboSlug !== 'string' || obj.comboSlug.length < 1 || obj.comboSlug.length > 64)
   ) {
     return false;
   }

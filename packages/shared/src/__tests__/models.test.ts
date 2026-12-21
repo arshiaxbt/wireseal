@@ -1,22 +1,34 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_MODELS,
+  COMBO_MODEL_PREFIX,
+  COMBO_SLUG_REGEX,
   CURATED_MODELS,
   ELITE_MODELS,
   estimateListPriceSavingsUsd,
+  extractComboSlug,
   FEATURED_TOP_MODELS,
   getModelById,
   getProviderMetadata,
   HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
   HEADER_WIRESEAL_FAILOVER_COUNT,
   HEADER_WIRESEAL_MAPPED_FROM,
+  HEADER_WIRESEAL_QUEUED_MS,
+  HEADER_WIRESEAL_ROUTE_REASON,
+  HEADER_WIRESEAL_ROUTE_TIER,
   HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_TOOL_SAFETY,
   HEADER_WIRESEAL_ZDR_ENFORCED,
   InMemoryReceiptStore,
+  isComboModelId,
   isValidReceiptModelMatch,
   listPublicModels,
+  MAX_COMBO_STEPS,
+  MAX_USER_ROUTING_PRESETS,
   OPTIONAL_BYOK_MODELS,
+  parseModelSlugModifiers,
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
   PROVIDER_METADATA,
@@ -266,8 +278,8 @@ describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases
     ]);
   });
 
-  it('resolves all 6 semantic aliases cleanly with valid targets & fallbacks and validates QuotaSource', () => {
-    expect(SEMANTIC_ALIASES).toHaveLength(6);
+  it('resolves all 7 semantic aliases cleanly with valid targets & fallbacks and validates QuotaSource', () => {
+    expect(SEMANTIC_ALIASES).toHaveLength(7);
     for (const alias of SEMANTIC_ALIASES) {
       expect(getModelById(alias.targetModelId)).toBeDefined();
       for (const fallbackId of alias.fallbackModelIds) {
@@ -278,6 +290,9 @@ describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases
     expect(resolveModelOrAlias('wireseal/auto')?.resolvedModelId).toBe(
       'prime-intellect/intellect-4:free',
     );
+    const autoCode = resolveModelOrAlias('wireseal/auto-code');
+    expect(autoCode?.resolvedModelId).toBe('z-ai/glm-5.3:free');
+    expect(autoCode?.alias?.category).toBe('coding');
     expect(resolveModelOrAlias('wireseal/flagship')?.resolvedModelId).toBe(
       'prime-intellect/intellect-4:free',
     );
@@ -472,5 +487,194 @@ describe('Live-Verified 26-Model / 7-Provider Ranked Catalog, Metadata & Aliases
         failoverCount: 0,
       }).ok,
     ).toBe(false);
+  });
+
+  it('parses V3.2 slug modifiers (:zdr/:fast/:fallback), combo slugs, and preserves :free suffixes', () => {
+    expect(COMBO_MODEL_PREFIX).toBe('wireseal/combo/');
+    expect(MAX_USER_ROUTING_PRESETS).toBe(10);
+    expect(MAX_COMBO_STEPS).toBe(8);
+    expect(COMBO_SLUG_REGEX.test('swe-daily')).toBe(true);
+    expect(COMBO_SLUG_REGEX.test('a')).toBe(false);
+    expect(COMBO_SLUG_REGEX.test('UPPER')).toBe(false);
+    expect(COMBO_SLUG_REGEX.test('-leading-dash')).toBe(false);
+
+    // Preserves :free while stripping :zdr
+    expect(parseModelSlugModifiers('z-ai/glm-5.3:free:zdr')).toEqual({
+      raw: 'z-ai/glm-5.3:free:zdr',
+      baseModelId: 'z-ai/glm-5.3:free',
+      comboSlug: null,
+      modifiers: { zdr: true, fast: false, fallback: false },
+      hasModifiers: true,
+    });
+
+    // Stacks multiple modifiers in any order & case-insensitively
+    expect(parseModelSlugModifiers('wireseal/auto:zdr:fast')).toEqual({
+      raw: 'wireseal/auto:zdr:fast',
+      baseModelId: 'wireseal/auto',
+      comboSlug: null,
+      modifiers: { zdr: true, fast: true, fallback: false },
+      hasModifiers: true,
+    });
+    expect(parseModelSlugModifiers('z-ai/glm-5.3:free:FALLBACK:ZDR:Fast')).toEqual({
+      raw: 'z-ai/glm-5.3:free:FALLBACK:ZDR:Fast',
+      baseModelId: 'z-ai/glm-5.3:free',
+      comboSlug: null,
+      modifiers: { zdr: true, fast: true, fallback: true },
+      hasModifiers: true,
+    });
+
+    // Standalone :fallback modifier
+    expect(parseModelSlugModifiers('openai/gpt-6.2-astra:fallback')).toEqual({
+      raw: 'openai/gpt-6.2-astra:fallback',
+      baseModelId: 'openai/gpt-6.2-astra',
+      comboSlug: null,
+      modifiers: { zdr: false, fast: false, fallback: true },
+      hasModifiers: true,
+    });
+
+    // Does NOT strip wireseal/fast (slash, not colon) or :free alone
+    expect(parseModelSlugModifiers('wireseal/fast')).toEqual({
+      raw: 'wireseal/fast',
+      baseModelId: 'wireseal/fast',
+      comboSlug: null,
+      modifiers: { zdr: false, fast: false, fallback: false },
+      hasModifiers: false,
+    });
+    expect(parseModelSlugModifiers('z-ai/glm-5.3:free')).toEqual({
+      raw: 'z-ai/glm-5.3:free',
+      baseModelId: 'z-ai/glm-5.3:free',
+      comboSlug: null,
+      modifiers: { zdr: false, fast: false, fallback: false },
+      hasModifiers: false,
+    });
+
+    // Combo slug extraction & validation with stacked modifiers
+    expect(parseModelSlugModifiers('wireseal/combo/swe-daily:zdr')).toEqual({
+      raw: 'wireseal/combo/swe-daily:zdr',
+      baseModelId: 'wireseal/combo/swe-daily',
+      comboSlug: 'swe-daily',
+      modifiers: { zdr: true, fast: false, fallback: false },
+      hasModifiers: true,
+    });
+    expect(isComboModelId('wireseal/combo/swe-daily')).toBe(true);
+    expect(isComboModelId('wireseal/combo/swe-daily:zdr')).toBe(true);
+    expect(extractComboSlug('wireseal/combo/swe-daily:zdr:fallback')).toBe('swe-daily');
+    expect(isComboModelId('wireseal/combo/INVALID')).toBe(false);
+    expect(extractComboSlug('wireseal/combo/a')).toBeNull();
+    expect(isComboModelId('z-ai/glm-5.3:free')).toBe(false);
+
+    // resolveModelOrAlias resolves models & aliases carrying trailing modifiers
+    const resolvedMod = resolveModelOrAlias('z-ai/glm-5.3:free:zdr:fast');
+    expect(resolvedMod?.resolvedModelId).toBe('z-ai/glm-5.3:free');
+    expect(resolvedMod?.modifiers).toEqual({ zdr: true, fast: true, fallback: false });
+
+    const resolvedAutoCode = resolveModelOrAlias('wireseal/auto-code:zdr');
+    expect(resolvedAutoCode?.resolvedModelId).toBe('z-ai/glm-5.3:free');
+    expect(resolvedAutoCode?.alias?.id).toBe('wireseal/auto-code');
+    expect(resolvedAutoCode?.modifiers).toEqual({ zdr: true, fast: false, fallback: false });
+
+    // isValidReceiptModelMatch handles combos, :fallback, :zdr, and wireseal/auto-code
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/combo/swe-daily:zdr',
+        modelServed: 'z-ai/glm-5.3:free',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/combo/swe-daily:zdr',
+        modelServed: 'cheap/spoofed-7b',
+      }).ok,
+    ).toBe(false);
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra:fallback',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free:zdr',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free:zdr',
+        modelServed: 'prime-intellect/intellect-4:free',
+        failoverCount: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/auto-code:zdr',
+        modelServed: 'deepseek/deepseek-v4.1-flash-1017',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/combo/swe-daily:zdr',
+        modelServed: 'z-ai/glm-5.3:free',
+        silentSwapDetected: true,
+      }),
+    ).toEqual({ ok: false, reason: 'Upstream silent model swap detected.' });
+  });
+
+  it('exposes V3.2 transparent response headers, structured PROVIDER_METADATA free quota estimates, and zero-Zod client modules', () => {
+    expect(WIRESEAL_HEADERS.ROUTE_TIER).toBe('X-Wireseal-Route-Tier');
+    expect(WIRESEAL_HEADERS.ROUTE_REASON).toBe('X-Wireseal-Route-Reason');
+    expect(WIRESEAL_HEADERS.QUEUED_MS).toBe('X-Wireseal-Queued-Ms');
+    expect(WIRESEAL_HEADERS.routeTier).toBe('X-Wireseal-Route-Tier');
+    expect(WIRESEAL_HEADERS.routeReason).toBe('X-Wireseal-Route-Reason');
+    expect(WIRESEAL_HEADERS.queuedMs).toBe('X-Wireseal-Queued-Ms');
+    expect(HEADER_WIRESEAL_ROUTE_TIER).toBe('X-Wireseal-Route-Tier');
+    expect(HEADER_WIRESEAL_ROUTE_REASON).toBe('X-Wireseal-Route-Reason');
+    expect(HEADER_WIRESEAL_QUEUED_MS).toBe('X-Wireseal-Queued-Ms');
+
+    expect(PROVIDER_METADATA.openrouter.estimatedDailyRequests).toBe(50);
+    expect(PROVIDER_METADATA.openrouter.estimatedDailyTokens).toBe(150_000);
+    expect(PROVIDER_METADATA.openrouter.resetScheduleType).toBe('utc-midnight');
+    expect(PROVIDER_METADATA.openrouter.tokenExpiryDays).toBeNull();
+
+    expect(PROVIDER_METADATA['pollinations-byop'].estimatedDailyRequests).toBe(250);
+    expect(PROVIDER_METADATA['pollinations-byop'].estimatedDailyTokens).toBe(600_000);
+    expect(PROVIDER_METADATA['pollinations-byop'].resetScheduleType).toBe('rolling-pollen');
+    expect(PROVIDER_METADATA['pollinations-byop'].tokenExpiryDays).toBe(30);
+
+    expect(PROVIDER_METADATA['nvidia-nim'].estimatedDailyRequests).toBe(400);
+    expect(PROVIDER_METADATA['nvidia-nim'].estimatedDailyTokens).toBe(800_000);
+    expect(PROVIDER_METADATA['nvidia-nim'].resetScheduleType).toBe('rolling-rpm');
+    expect(PROVIDER_METADATA['nvidia-nim'].tokenExpiryDays).toBeNull();
+
+    expect(PROVIDER_METADATA['google-ai-studio'].estimatedDailyRequests).toBe(1000);
+    expect(PROVIDER_METADATA['google-ai-studio'].estimatedDailyTokens).toBe(1_500_000);
+    expect(PROVIDER_METADATA['google-ai-studio'].resetScheduleType).toBe('pacific-midnight');
+    expect(PROVIDER_METADATA['google-ai-studio'].tokenExpiryDays).toBeNull();
+
+    expect(PROVIDER_METADATA.groq.estimatedDailyRequests).toBe(1000);
+    expect(PROVIDER_METADATA.groq.estimatedDailyTokens).toBe(200_000);
+    expect(PROVIDER_METADATA.groq.resetScheduleType).toBe('rolling-rpm');
+    expect(PROVIDER_METADATA.groq.tokenExpiryDays).toBeNull();
+
+    expect(PROVIDER_METADATA['kilo-gateway'].estimatedDailyRequests).toBe(150);
+    expect(PROVIDER_METADATA['kilo-gateway'].estimatedDailyTokens).toBe(350_000);
+    expect(PROVIDER_METADATA['kilo-gateway'].resetScheduleType).toBe('rolling-rpm');
+    expect(PROVIDER_METADATA['kilo-gateway'].tokenExpiryDays).toBeNull();
+
+    expect(PROVIDER_METADATA.sambanova.estimatedDailyRequests).toBe(200);
+    expect(PROVIDER_METADATA.sambanova.estimatedDailyTokens).toBe(500_000);
+    expect(PROVIDER_METADATA.sambanova.resetScheduleType).toBe('rolling-rpm');
+    expect(PROVIDER_METADATA.sambanova.tokenExpiryDays).toBeNull();
+
+    // Structural Zero-Zod invariant for client-safe @wireseal/web subpaths
+    const modelsSrc = readFileSync(resolve(import.meta.dirname, '../models.ts'), 'utf8');
+    const headerConstantsSrc = readFileSync(
+      resolve(import.meta.dirname, '../header-constants.ts'),
+      'utf8',
+    );
+    expect(modelsSrc).not.toMatch(/from\s+['"]zod['"]/);
+    expect(headerConstantsSrc).not.toMatch(/from\s+['"]zod['"]/);
   });
 });

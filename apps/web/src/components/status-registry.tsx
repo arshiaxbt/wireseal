@@ -16,8 +16,11 @@ import {
 import { PROVIDER_METADATA } from '@wireseal/shared/models';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
+import { Sparkline24h } from './sparkline-24h';
 import { Badge } from './ui/badge';
 import { SPRING_CONTROL } from '@/lib/motion';
+import { formatMessage } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 import {
   cn,
   formatContextLength,
@@ -37,6 +40,7 @@ const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string 
 
 export function StatusRegistry() {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
+  const { t } = useI18n();
   const reduceMotion = useReducedMotion();
 
   const [filter, setFilter] = React.useState<StatusFilter>('all');
@@ -92,15 +96,16 @@ export function StatusRegistry() {
         <div>
           <div className="flex items-center gap-2 text-[11px] font-mono text-verified">
             <Activity className="size-3.5" />
-            <span>LIVE EXECUTABLE FREE LLM REGISTRY</span>
+            <span>{t.status.kicker}</span>
           </div>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Live Free LLM Status
+            {t.status.title}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {directory.models.length} curated free frontier models · {directory.providers.length}{' '}
-            zero-card providers · real upstream availability, p50 latency, quantization &amp; exact
-            free limits.
+            {formatMessage(t.status.subtitleTemplate, {
+              models: directory.models.length,
+              providers: directory.providers.length,
+            })}
           </p>
         </div>
 
@@ -129,19 +134,21 @@ export function StatusRegistry() {
       {/* Summary Strip */}
       <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
-          <div className="text-[11px] text-muted-foreground">Live Models</div>
+          <div className="text-[11px] text-muted-foreground">{t.status.liveModels}</div>
           <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span className="text-verified">
               {summary.online}/{directory.models.length}
             </span>
             {summary.offline > 0 && (
-              <span className="text-xs font-normal text-failed">{summary.offline} offline</span>
+              <span className="text-xs font-normal text-failed">
+                {summary.offline} {t.common.offline}
+              </span>
             )}
           </div>
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
-          <div className="text-[11px] text-muted-foreground">ZDR-Capable Models</div>
+          <div className="text-[11px] text-muted-foreground">{t.status.zdrCapable}</div>
           <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
             {summary.zdr}
             <span className="ms-1.5 text-xs font-normal text-muted-foreground">no-training</span>
@@ -149,7 +156,7 @@ export function StatusRegistry() {
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
-          <div className="text-[11px] text-muted-foreground">1-Click OAuth Models</div>
+          <div className="text-[11px] text-muted-foreground">{t.status.oauthModels}</div>
           <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
             {summary.oauth}
             <span className="ms-1.5 text-xs font-normal text-muted-foreground">zero card</span>
@@ -157,7 +164,7 @@ export function StatusRegistry() {
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
-          <div className="text-[11px] text-muted-foreground">24h Observed Calls</div>
+          <div className="text-[11px] text-muted-foreground">{t.status.observedCalls}</div>
           <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span className="text-foreground">{summary.observedCalls}</span>
             <span className="text-xs font-normal text-verified">
@@ -173,6 +180,14 @@ export function StatusRegistry() {
           <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
             {FILTER_TABS.map((tab) => {
               const active = filter === tab.id;
+              const tabLabel =
+                tab.id === 'all'
+                  ? t.status.filterAll
+                  : tab.id === 'online'
+                    ? t.status.filterOnline
+                    : tab.id === 'zdr'
+                      ? t.status.filterZdr
+                      : t.status.filterOAuth;
               return (
                 <button
                   key={tab.id}
@@ -193,7 +208,7 @@ export function StatusRegistry() {
                       className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
                     />
                   )}
-                  <span className="relative z-10">{tab.label}</span>
+                  <span className="relative z-10">{tabLabel}</span>
                 </button>
               );
             })}
@@ -206,7 +221,7 @@ export function StatusRegistry() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search models, providers, limits..."
+            placeholder={t.status.searchPlaceholder}
             aria-label="Filter status registry"
             className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -226,19 +241,26 @@ export function StatusRegistry() {
       {/* Main 26-Model Live Registry Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[920px] border-collapse text-start text-xs">
+          <table className="w-full min-w-[1040px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                <th className="sticky left-0 z-10 border-r border-border/60 bg-surface-solid px-4 py-3 text-start font-medium lg:border-r-0">
-                  Model
+                <th className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 text-start font-medium lg:border-e-0">
+                  {t.status.colModel}
                 </th>
-                <th className="px-3 py-3 text-start font-medium">Status</th>
-                <th className="px-3 py-3 text-start font-medium">Verification</th>
-                <th className="whitespace-nowrap px-3 py-3 text-end font-medium">TTFT / Speed</th>
-                <th className="px-3 py-3 text-start font-medium">Quantization</th>
-                <th className="px-3 py-3 text-start font-medium">Privacy</th>
-                <th className="px-3 py-3 text-start font-medium">Free Limits &amp; Reset</th>
-                <th className="whitespace-nowrap px-4 py-3 text-end font-medium">Action</th>
+                <th className="px-3 py-3 text-start font-medium">{t.status.colStatus}</th>
+                <th className="px-3 py-3 text-start font-medium">{t.status.colVerification}</th>
+                <th className="whitespace-nowrap px-3 py-3 text-start font-medium">
+                  {t.status.colSparkline}
+                </th>
+                <th className="whitespace-nowrap px-3 py-3 text-end font-medium">
+                  {t.status.colLatency}
+                </th>
+                <th className="px-3 py-3 text-start font-medium">{t.status.colQuantization}</th>
+                <th className="px-3 py-3 text-start font-medium">{t.status.colPrivacy}</th>
+                <th className="px-3 py-3 text-start font-medium">{t.status.colLimits}</th>
+                <th className="whitespace-nowrap px-4 py-3 text-end font-medium">
+                  {t.status.colAction}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -250,7 +272,7 @@ export function StatusRegistry() {
                 return (
                   <tr key={entry.model.id} className="transition-colors hover:bg-surface-hover">
                     {/* Model + BrandIcon (sticky first column on horizontal scroll) */}
-                    <td className="sticky left-0 z-10 border-r border-border/60 bg-surface-solid px-4 py-3 lg:border-r-0">
+                    <td className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 lg:border-e-0">
                       <div className="flex items-center gap-2.5">
                         <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
                           <BrandIcon brandKey={brandKey} size={14} />
@@ -292,7 +314,7 @@ export function StatusRegistry() {
                       <button
                         type="button"
                         onClick={() => openProofForModel(entry.model.id)}
-                        className="inline-flex min-h-7 cursor-pointer items-center gap-1 py-1 text-left font-mono text-[10.5px] hover:underline underline-offset-4"
+                        className="inline-flex min-h-7 cursor-pointer items-center gap-1 py-1 text-start font-mono text-[10.5px] hover:underline underline-offset-4"
                       >
                         {entry.verificationState === 'challenge-verified' ? (
                           <span className="inline-flex items-center gap-1 text-verified">
@@ -310,6 +332,16 @@ export function StatusRegistry() {
                           <span className="text-muted-foreground">Catalog Live</span>
                         )}
                       </button>
+                    </td>
+
+                    {/* 24h Live Sparkline (B3) */}
+                    <td className="px-3 py-3">
+                      <Sparkline24h
+                        buckets={entry.hourly24h}
+                        modelName={entry.model.name}
+                        liveAvailable={entry.liveAvailable}
+                        variant="compact"
+                      />
                     </td>
 
                     {/* Real p50 TTFT & tok/s */}
@@ -393,7 +425,7 @@ export function StatusRegistry() {
 
               {filteredModels.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-5 py-8 text-center text-xs text-muted-foreground">
+                  <td colSpan={9} className="px-5 py-8 text-center text-xs text-muted-foreground">
                     No models match your filter criteria.
                   </td>
                 </tr>

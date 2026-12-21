@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  HourlyMetricBucketSchema,
   TrustScoreBreakdownSchema,
   type ModelHealthStatus,
   type ProofTier,
@@ -84,6 +85,7 @@ export const ModelStatusRecordSchema = z
     latestReceiptId: z.string().min(1).nullable(),
     latestReceiptAt: z.string().datetime({ offset: true }).nullable(),
     activeProvider: z.enum(UPSTREAM_PROVIDER_IDS),
+    hourly24h: z.array(HourlyMetricBucketSchema).max(24).readonly().optional(),
   })
   .strict();
 export type ModelStatusRecord = z.infer<typeof ModelStatusRecordSchema>;

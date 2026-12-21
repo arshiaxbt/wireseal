@@ -8,6 +8,8 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { BrandSvgGlyph, getModelBrandKey } from './brand-icon';
+import { RoutingSimulator } from './routing-simulator';
+import { useI18n } from '@/lib/i18n/context';
 import { cn, formatContextLength } from '@/lib/utils';
 
 export interface LiveSealResult {
@@ -435,9 +437,11 @@ export function SealVisualizer({
   onLiveVerified,
 }: SealVisualizerProps) {
   const { directory, theme, openProofForModel } = useWireseal();
+  const { t } = useI18n();
   const [checking, setChecking] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [surgeActive, setSurgeActive] = React.useState(false);
+  const [viewMode, setViewMode] = React.useState<'motion' | 'failover'>('motion');
 
   const signature = React.useMemo(() => getModelMotionSignature(entry.model), [entry.model]);
   const signatureTag = React.useMemo(
@@ -711,7 +715,14 @@ export function SealVisualizer({
         )}
       >
         {/* Dual Curved Animated SVG Routing Beams + Interactive Clickable SEAL Hub */}
-        <svg viewBox="0 0 360 74" className="h-auto w-full select-none" fill="none">
+        <div dir="ltr">
+          <svg
+            viewBox="0 0 360 74"
+            direction="ltr"
+            style={{ direction: 'ltr' }}
+            className="h-auto w-full select-none"
+            fill="none"
+          >
           <defs>
             <clipPath id="seal-right-node-clip">
               <rect x="297" y="21" width="58" height="32" rx="4" />
@@ -907,17 +918,40 @@ export function SealVisualizer({
             {shortModelLabel}
           </text>
         </svg>
+        </div>
 
-        {/* Per-Model 60fps Motion Signature Visualizer + Live Verification Status + Inspect Proof */}
+        {/* Per-Model 60fps Motion Signature Visualizer OR Interactive Failover Simulator */}
         <div className="border-t border-border pt-2.5">
-          <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 rounded border border-border bg-inset px-1.5 py-0.5 text-[9px] font-medium tracking-wider text-foreground/85">
-                {signatureTag}
-              </span>
-              {checking && <Loader2 className="size-3 shrink-0 animate-spin text-verified" />}
-              <span className="truncate">{statusText}</span>
-            </span>
+          <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-inset p-0.5">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'motion'}
+                onClick={() => setViewMode('motion')}
+                className={cn(
+                  'cursor-pointer rounded-md px-2 py-0.5 font-sans text-[10px] font-medium transition-colors',
+                  viewMode === 'motion'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t.simulator.tabMotion}
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'failover'}
+                onClick={() => setViewMode('failover')}
+                className={cn(
+                  'cursor-pointer rounded-md px-2 py-0.5 font-sans text-[10px] font-medium transition-colors',
+                  viewMode === 'failover'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t.simulator.tabFailover}
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => openProofForModel(entry.model.id, liveResult?.receipt)}
@@ -928,14 +962,28 @@ export function SealVisualizer({
             </button>
           </div>
 
-          <canvas
-            ref={motionCanvasRef}
-            aria-hidden="true"
-            className={cn(
-              'block h-[88px] w-full rounded-xl border border-border/60',
-              dark ? 'bg-black/35' : 'bg-zinc-50/90',
-            )}
-          />
+          {viewMode === 'failover' ? (
+            <RoutingSimulator entry={entry} compact />
+          ) : (
+            <>
+              <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                <span className="shrink-0 rounded border border-border bg-inset px-1.5 py-0.5 text-[9px] font-medium tracking-wider text-foreground/85">
+                  {signatureTag}
+                </span>
+                {checking && <Loader2 className="size-3 shrink-0 animate-spin text-verified" />}
+                <span className="truncate">{statusText}</span>
+              </div>
+
+              <canvas
+                ref={motionCanvasRef}
+                aria-hidden="true"
+                className={cn(
+                  'block h-[88px] w-full rounded-xl border border-border/60',
+                  dark ? 'bg-black/35' : 'bg-zinc-50/90',
+                )}
+              />
+            </>
+          )}
 
           {errorMsg && <p className="mt-1.5 text-[11px] text-failed">{errorMsg}</p>}
         </div>

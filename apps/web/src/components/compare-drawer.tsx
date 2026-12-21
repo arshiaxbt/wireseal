@@ -19,6 +19,7 @@ import { TrustRing } from './trust-ring';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_OUT } from '@/lib/motion';
+import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import {
   cn,
@@ -49,6 +50,7 @@ export function CompareDrawer({
   onAddPin,
 }: CompareDrawerProps) {
   const { directory, theme, openKeyModal, openProofForModel } = useWireseal();
+  const { isRtl } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const [mounted, setMounted] = React.useState(false);
@@ -131,7 +133,11 @@ export function CompareDrawer({
 
           <motion.aside
             ref={drawerRef}
-            initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)' }
+            }
             animate={
               reduceMotion
                 ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
@@ -144,7 +150,7 @@ export function CompareDrawer({
               reduceMotion
                 ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
                 : {
-                    transform: 'translateX(100%)',
+                    transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
                     transition: { duration: 0.17, ease: EASE_OUT },
                   }
             }

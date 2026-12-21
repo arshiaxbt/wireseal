@@ -32,6 +32,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
 import { EASE_OUT } from '@/lib/motion';
+import { useI18n } from '@/lib/i18n/context';
 import {
   cn,
   formatProviderName,
@@ -67,6 +68,7 @@ function formatVerificationStateLabel(state: string): string {
 
 export function ProofDrawer() {
   const { proofTarget, closeProof, directory, onReceiptMinted } = useWireseal();
+  const { isRtl } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
 
@@ -212,7 +214,11 @@ export function ProofDrawer() {
 
           <motion.aside
             ref={drawerRef}
-            initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)' }
+            }
             animate={
               reduceMotion
                 ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
@@ -225,7 +231,7 @@ export function ProofDrawer() {
               reduceMotion
                 ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
                 : {
-                    transform: 'translateX(100%)',
+                    transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
                     transition: { duration: 0.17, ease: EASE_OUT },
                   }
             }

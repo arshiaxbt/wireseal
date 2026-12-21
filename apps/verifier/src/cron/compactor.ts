@@ -5,6 +5,7 @@ import {
   createEmptyPassiveModelMetrics,
   ModelStatusRecordSchema,
   QuantizationSummarySchema,
+  type HourlyMetricBucket,
   type ModelStatusRecord,
   type QuantizationSummary,
   type ReceiptStore,
@@ -603,11 +604,16 @@ export async function runBatchCompaction(
   const retentionCutoffIso = new Date(nowMs - retentionDays * DAY_MS).toISOString();
   const receiptsPruned = await store.pruneExpiredReceipts(retentionCutoffIso);
 
-  // 4. Aggregate real 24h passive telemetry & real incidents from D1 + read KV catalog/existing status
+  // 4. Aggregate real 24h passive telemetry, 24h hourly sparkline buckets & real incidents from D1 + read KV catalog/existing status
   const since24hIso = new Date(nowMs - DAY_MS).toISOString();
-  const [passiveByModel, incidents, existingRecords, rawCatalogJson, latestFromD1] =
+  const [passiveByModel, hourlyByModel, incidents, existingRecords, rawCatalogJson, latestFromD1] =
     await Promise.all([
       store.getPassiveMetrics24h(since24hIso),
+      store.getHourlyMetrics24h
+        ? store
+            .getHourlyMetrics24h(since24hIso)
+            .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
+        : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
       store.listIncidents(50),
       loadModelStatusRecords(options.env.GATEWAY_KV),
       options.env.GATEWAY_KV
@@ -801,6 +807,8 @@ export async function runBatchCompaction(
       latestReceiptAt = passive.lastObservedAt;
     }
 
+    const hourly24h = (hourlyByModel[model.id] ?? []).slice(-24);
+
     const record = ModelStatusRecordSchema.parse({
       modelId: model.id,
       liveAvailable,
@@ -811,6 +819,7 @@ export async function runBatchCompaction(
       latestReceiptId,
       latestReceiptAt,
       activeProvider,
+      hourly24h,
     });
 
     records[model.id] = record;

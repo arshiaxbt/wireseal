@@ -1,8 +1,10 @@
 import {
+  aggregateHourlyMetricsFromReceipts,
   aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
   extractIncidentsFromReceipts,
   WiresealReceiptSchema,
+  type HourlyMetricBucket,
   type IncidentRecord,
   type MerkleReceiptUpdate,
   type NewLogEntry,
@@ -310,6 +312,17 @@ export class R2ReceiptStore implements ReceiptStore {
       .filter((e) => e.envelope.expiresAt > nowIso)
       .map((e) => WiresealReceiptSchema.parse(e.envelope.receipt));
     return aggregatePassiveMetrics24h(active, sinceIso);
+  }
+
+  async getHourlyMetrics24h(
+    sinceIso: string,
+  ): Promise<Record<string, readonly HourlyMetricBucket[]>> {
+    const nowIso = new Date().toISOString();
+    const entries = await this.listAllReceiptEnvelopes();
+    const active = entries
+      .filter((e) => e.envelope.expiresAt > nowIso)
+      .map((e) => WiresealReceiptSchema.parse(e.envelope.receipt));
+    return aggregateHourlyMetricsFromReceipts(active, sinceIso);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {

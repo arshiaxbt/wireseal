@@ -113,6 +113,7 @@ export function TrustRing({
           {isOffline ? 'OFF' : hasScore ? `${clamped}` : 'LIVE'}
         </span>
         <span
+          dir="ltr"
           className={cn(
             'mt-0.5 truncate font-mono leading-none tracking-tight opacity-65 tabular-nums',
             score === null ? 'max-w-[32px] text-[7px]' : 'max-w-[36px] text-[7.5px]',

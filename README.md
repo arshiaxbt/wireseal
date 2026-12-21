@@ -1,151 +1,129 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png">
-  <img alt="Wireseal — Cryptographically Verified Free AI API Gateway with Ed25519 receipts, C2SP Merkle anti-swap proofs, and Anti-StealC firewall" src="docs/assets/hero-dark.png" width="1200" height="330">
-</picture>
-
-<br />
-
-<picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/wireseal-logo-static.png">
   <source srcset="docs/assets/wireseal-logo-animated.gif" type="image/gif">
-  <img alt="Wireseal Emerald-Core Seal Prism emblem" src="docs/assets/wireseal-logo-static.png" width="56" height="56">
+  <img alt="Wireseal Emerald-Core Seal Prism emblem" src="docs/assets/wireseal-logo-static.png" width="52">
 </picture>
 
-### Free AI APIs. Cryptographically proven.
-
-Open-source, dual-protocol (**OpenAI `/v1/chat/completions`** + **Anthropic `/v1/messages`** + **MCP**) AI gateway that seals every response with **Ed25519 receipts**, commits digests to an **RFC 6962 / C2SP Merkle transparency log**, and routes your own **1-click OAuth / BYOK** keys across **12 zero-card providers** at **`0%` markup forever**.
+<h1>Wireseal</h1>
 
 <p>
-  <a href="LICENSE"><img alt="Server License: AGPL-3.0-only" src="https://img.shields.io/badge/Server-AGPL--3.0--only-0F172A?style=flat-square&logo=gnu&logoColor=white"></a>
-  <a href="LICENSE-APACHE-2.0"><img alt="SDK & CLI License: Apache-2.0" src="https://img.shields.io/badge/SDK%20%26%20CLI-Apache--2.0-10B981?style=flat-square&logo=apache&logoColor=white"></a>
+  <strong>Free AI APIs. Cryptographically proven.</strong><br />
+  Open-source OpenAI, Anthropic, and MCP gateway with Ed25519 receipts, C2SP Merkle logs, Anti-StealC tool firewall, and 0%-markup BYOK routing across 12 zero-card providers.
+</p>
+
+<p>
+  <a href="LICENSE"><img alt="Server License: AGPL-3.0-only" src="https://img.shields.io/badge/Server-AGPL--3.0--only-18181B?style=flat-square"></a>
+  <a href="LICENSE-APACHE-2.0"><img alt="SDK & CLI License: Apache-2.0" src="https://img.shields.io/badge/SDK%20%26%20CLI-Apache--2.0-10B981?style=flat-square"></a>
   <a href="#why-wireseal"><img alt="BYOK Markup: 0% Forever" src="https://img.shields.io/badge/BYOK%20Markup-0%25%20Forever-059669?style=flat-square"></a>
-  <a href="#architecture"><img alt="Operator AI Spend: $0" src="https://img.shields.io/badge/Operator%20AI%20Spend-%240-0F172A?style=flat-square"></a>
 </p>
 
 <p>
-  <a href="#30-second-quickstart"><strong>Quickstart</strong></a> ·
-  <a href="#why-wireseal"><strong>Why Wireseal</strong></a> ·
-  <a href="#core-capabilities"><strong>Capabilities</strong></a> ·
-  <a href="#architecture"><strong>Architecture</strong></a> ·
-  <a href="#licensing"><strong>Licensing</strong></a> ·
-  <a href="#self-hosting--local-development"><strong>Self-Host</strong></a>
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#why-wireseal">Why Wireseal</a> ·
+  <a href="#portal--capabilities">Capabilities</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#licensing">Licensing</a> ·
+  <a href="#self-hosting">Self-Host</a>
 </p>
 
-> **Project Status (`v3.5`):** Actively maintained. Gateway, Verifier, Next.js 16 Portal, and zero-dependency `wireseal-verify` CLI pass `231` automated tests and run live on Cloudflare Workers + Neon Postgres staging (`production` custom domain & public npm release pending).
-
 </div>
 
-<br />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png">
+  <img alt="Wireseal — Cryptographically Verified Free AI API Gateway" src="docs/assets/hero-dark.png" width="100%">
+</picture>
 
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-light.png">
-    <img alt="Wireseal Portal — Curated 33 verified free models catalog with live signature waveform and cryptographic receipt proof inspector" src="docs/assets/preview-dark.png" width="1280" height="760">
-  </picture>
-</div>
+> [!NOTE]
+> **Status (`v3.5`):** Gateway, Verifier, Next.js 16 Portal, and zero-dependency `wireseal-verify` CLI pass `231` automated tests and run live on Cloudflare Workers + Neon Postgres staging (production custom domain & public npm publish pending).
 
 ---
 
-## 30-Second Quickstart
+## Quickstart
 
-Verify receipts, check the C2SP Merkle log for split-view tampering, or audit an upstream endpoint for silent model swaps — **no signup required** and **zero runtime npm dependencies**:
+Verify receipts offline, inspect the C2SP Merkle log for split-view tampering, or audit an upstream model for silent swaps — no signup and zero runtime npm dependencies:
 
 ```bash
-# 1. Verify the live C2SP Merkle transparency log & detect split-view equivocation
+# 1. Verify the C2SP Merkle transparency log & detect split-view equivocation
 npx wireseal-verify log-verify
 
-# 2. Cryptographically verify any Ed25519 receipt offline against published JWKS
+# 2. Verify any Ed25519 receipt offline against published JWKS
 npx wireseal-verify receipt rcpt_01JWG8K4Q9 --api https://api.wireseal.dev
 
-# 3. Blind differential audit (detect silent model swaps; --byok stays strictly local)
+# 3. Blind differential audit (--byok stays strictly local)
 npx wireseal-verify diff openai/gpt-oss-120b --provider groq --byok "$GROQ_API_KEY"
 
-# 4. Auto-configure Claude Code, OpenCode, Cursor, Cline, or .env in one command
+# 4. Auto-configure Claude Code, OpenCode, Cursor, Cline, or .env
 npx wireseal init --client claude-code
 
-# 5. Start the local stdio MCP verification bridge for AI coding agents
+# 5. Start the local stdio MCP verification bridge for coding agents
 npx wireseal mcp
 ```
 
-<div align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-dark-static.png">
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-verify-dark.gif" type="image/gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/terminal-verify-light.gif" type="image/gif">
-    <img alt="Terminal demo of npx wireseal-verify receipt verifying Ed25519 signature, exact model route, ZDR header, C2SP Merkle proof, and Anti-StealC firewall" src="docs/assets/terminal-verify-dark-static.png" width="920" height="368">
-  </picture>
-</div>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-dark-static.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-verify-dark.gif" type="image/gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/terminal-verify-light.gif" type="image/gif">
+  <img alt="Terminal verification of a Wireseal Ed25519 receipt, C2SP Merkle proof, and Anti-StealC check" src="docs/assets/terminal-verify-dark-static.png" width="100%">
+</picture>
 
 ---
 
-## Why Wireseal?
+## Why Wireseal
 
-Free AI proxies and multi-model aggregators have a trust problem: opaque routing makes silent model downgrades, stealth quantization, and unverified Zero-Data-Retention (ZDR) claims impossible for callers to catch — while commercial routers tax your own BYOK keys.
+Most free AI proxies and multi-model routers are opaque black boxes: silent model downgrades, stealth quantization, and unverified Zero-Data-Retention claims are impossible to prove, while commercial gateways charge a markup on your own BYOK keys.
 
-| Capability | **Wireseal** | OpenRouter | LiteLLM | One-API / New-API |
+| Capability | **Wireseal** | OpenRouter | LiteLLM | One-API |
 | :--- | :---: | :---: | :---: | :---: |
-| **Per-response Ed25519 cryptographic receipts** | **Yes** (header + SSE trailer) | No | No | No |
-| **Public RFC 6962 / C2SP Merkle transparency log** | **Yes** (`tlog-tiles`) | No | No | No |
-| **Offline independent verifier CLI (`0` runtime deps)** | **Yes** (`Apache-2.0`) | No | No | No |
-| **Anti-StealC tool-call schema firewall** | **Yes** (built-in) | No | Plugin / EE | No |
-| **BYOK markup / overage fee** | **`0%` forever** | `5%` overage | `0%` (self-host) | `0%` (self-host) |
-| **Zero-card free pooling + `402`/`429` failover** | **12 providers / 33 models** | Single hub | Manual config | Manual config |
-| **Runs on Cloudflare Free + Neon Free (`$0/mo`)** | **Yes** (up to ~`48K req/d`) | SaaS only | Needs VPS/Docker | Needs VPS/Docker |
+| Per-response Ed25519 receipts | **Yes** (header + SSE) | No | No | No |
+| RFC 6962 / C2SP Merkle log | **Yes** (`tlog-tiles`) | No | No | No |
+| Offline verifier CLI (`0` deps) | **Yes** (`Apache-2.0`) | No | No | No |
+| Anti-StealC tool-call firewall | **Yes** (built-in) | No | Plugin / EE | No |
+| BYOK markup / overage fee | **`0%` forever** | `5%` overage | `0%` (self-host) | `0%` (self-host) |
+| Zero-card pooling + `402`/`429` failover | **12 providers / 33 models** | Single hub | Manual | Manual |
+| Runs on Cloudflare + Neon Free (`$0/mo`) | **Yes** (~`48K req/d`) | SaaS only | VPS / Docker | VPS / Docker |
 
-> **What Wireseal deliberately does *not* do:** Wireseal is **not** a paid credit reseller and **never** pools operator-funded AI keys (`$0` operator AI spend). You connect your own free-tier OAuth PKCE or BYOK keys in an AES-256-GCM encrypted vault, and all upstream free-tier rate limits and terms belong strictly to your connected accounts.
+> [!IMPORTANT]
+> **Zero Operator AI Spend:** Wireseal is not a credit reseller and never pools operator-funded keys. You connect your own free-tier OAuth PKCE or BYOK credentials inside an AES-256-GCM encrypted vault, and all upstream free-tier limits remain strictly yours.
 
 ---
 
-## Core Capabilities
+## Portal & Capabilities
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>Ed25519 Cryptographic Receipts</h3>
-      Every response (sync header or SSE trailer) is sealed with a canonical Ed25519 signature binding requested model, served model, upstream provider, token counts, latency, and SHA-256 request/response digests — verifiable offline via <code>/.well-known/wireseal-jwks.json</code> with zero plaintext prompt storage.
-    </td>
-    <td width="50%" valign="top">
-      <h3>C2SP Merkle Transparency Log</h3>
-      Receipt digests compact into an append-only RFC 6962 <code>tlog-tiles</code> Merkle tree with signed checkpoints, enabling independent inclusion proofs and split-view equivocation checks via <code>wireseal-verify log-verify</code>.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>Anti-StealC Firewall &amp; ZDR Guard</h3>
-      Validates emitted agent tool calls against declared schemas to block undeclared or injected tool invocations, guards against SSRF egress, and enforces <code>X-Wireseal-Zdr-Only: true</code> routing for private repositories.
-    </td>
-    <td width="50%" valign="top">
-      <h3>12 Zero-Card Providers · 402/429 Failover</h3>
-      Unified routing across 33 live-verified free models with multi-key rotation, proactive rate-limit steering, automatic <code>HTTP 402/429</code> failover cooldowns, custom routing combos (<code>wireseal/combo/*</code>), and native OpenAI, Anthropic, Responses &amp; MCP parity.
-    </td>
-  </tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-light.png">
+  <img alt="Wireseal Portal — Curated 33 verified free models catalog with signature inspector" src="docs/assets/preview-dark.png" width="100%">
+</picture>
+
+- **Ed25519 Cryptographic Receipts:** Every response (sync header or SSE trailer) is sealed with a canonical Ed25519 signature binding requested model, served model, upstream provider, token counts, latency, and SHA-256 request/response digests — verifiable offline via `/.well-known/wireseal-jwks.json` with zero plaintext prompt storage.
+- **C2SP Merkle Transparency Log:** Receipt digests compact every 15 minutes into an append-only RFC 6962 `tlog-tiles` Merkle tree with signed checkpoints for independent inclusion proofs and equivocation checks.
+- **Anti-StealC Firewall & ZDR Guard:** Validates emitted agent tool calls against declared JSON schemas to block undeclared or injected invocations, blocks SSRF egress, and enforces `X-Wireseal-Zdr-Only: true` routing.
+- **12 Zero-Card Providers & Auto-Failover:** Unified OpenAI, Anthropic, Responses, and MCP routing across 33 live-verified free models with multi-key rotation, proactive rate-limit steering, `HTTP 402/429` failover cooldowns, and custom combos (`wireseal/combo/*`).
 
 <details>
-<summary><strong>View all 12 supported zero-card providers &amp; routing primitives</strong></summary>
+<summary><strong>Supported zero-card providers &amp; virtual routes (12 providers)</strong></summary>
 
 <br />
 
 | Provider | Auth Mode | Highlights |
 | :--- | :--- | :--- |
-| **OpenRouter** | 1-Click OAuth PKCE or BYOK | Broad curated `:free` flagship & coding catalog |
-| **Pollinations BYOP** | 1-Click OAuth BYOP or BYOK | Zero-card free frontier models + HTTP `402` auto-failover |
-| **NVIDIA NIM** | Free Developer Key (BYOK) | High-speed open-weight frontier models (Nemotron, DeepSeek, Qwen) |
+| **OpenRouter** | 1-Click OAuth PKCE / BYOK | Curated `:free` flagship & coding catalog |
+| **Pollinations BYOP** | 1-Click OAuth BYOP / BYOK | Zero-card frontier models + `402` auto-failover |
+| **NVIDIA NIM** | Free Developer Key (BYOK) | High-speed open-weight models (Nemotron, DeepSeek, Qwen) |
 | **Google AI Studio** | Free API Key (BYOK) | Gemini & Gemma 1M-context multimodal models |
 | **Groq** | Free API Key (BYOK) | Ultra-low-latency LPU inference (`gpt-oss-120b`, Llama, Qwen) |
 | **Kilo Gateway** | Free API Key (BYOK) | Curated zero-cost coding & reasoning endpoints |
 | **SambaNova** | Free API Key (BYOK) | Fast RDU inference for open-weight models |
-| **Cloudflare Workers AI** | User-Owned BYOK (`accountId:token`) | Strictly user-scoped SSRF-guarded BYOK (zero operator `[ai]` bindings) |
+| **Cloudflare Workers AI** | User BYOK (`accountId:token`) | Strictly user-scoped SSRF-guarded BYOK (zero operator `[ai]`) |
 | **Requesty** | Free API Key (BYOK) | Multi-model zero-cost fallback pool |
-| **Z.ai International** | Free API Key (BYOK) | GLM flagship & flash models with `1302`/`1305` → `429` failover mapping |
+| **Z.ai International** | Free API Key (BYOK) | GLM flagship & flash models (`1302`/`1305` → `429` failover) |
 | **Cohere Trial** | Free Trial Key (BYOK) | Command-A multilingual & tool-use fallback |
-| **ModelScope** *(opt-in)* | Free Token (BYOK) | Opt-in regional access for newly released DeepSeek / Qwen checkpoints |
+| **ModelScope** *(opt-in)* | Free Token (BYOK) | Opt-in regional access for new DeepSeek / Qwen checkpoints |
 
-**Built-in virtual routes & modifiers:** `wireseal/auto`, `wireseal/auto-code`, `wireseal/fast`, `wireseal/combo/<slug>`, plus `:zdr`, `:fast`, and `:fallback` slug modifiers.
+**Virtual routes & modifiers:** `wireseal/auto`, `wireseal/auto-code`, `wireseal/fast`, `wireseal/combo/<slug>`, plus `:zdr`, `:fast`, and `:fallback`.
 
 </details>
 
@@ -155,39 +133,39 @@ Free AI proxies and multi-model aggregators have a trust problem: opaque routing
 
 ```mermaid
 flowchart LR
-    Client["Client / IDE / Agent\n(Claude Code, OpenCode, Cursor, SDK)"] -->|"OpenAI /v1/chat/completions\nAnthropic /v1/messages\nStreamable HTTP /mcp"| Gateway["Wireseal Gateway\n(Cloudflare Worker + Hono)\n• Anti-StealC Firewall\n• RAM-Batched SQLite DO Limiter\n• AES-256-GCM BYOK Vault\n• Ed25519 Receipt Signer"]
-    Gateway -->|"Zero-Card User BYOK / PKCE\n(0% Markup, $0 Operator Spend)"| Upstreams["12 Zero-Card Providers\n(33 Live-Verified Free Models)"]
-    Gateway -->|"Incidents + 1% Sample + Opt-In"| Store["Cloudflare D1 + Neon Postgres\nReceipt & C2SP tlog-tiles Store"]
-    Verifier["Wireseal Verifier\n(Cloudflare Worker)\n• 15m C2SP Merkle Compaction\n• Passive Trust Score Telemetry"] <-->|"RPC & Compaction"| Store
+    Client["Client / Agent<br/>Claude Code · Cursor · SDK"] -->|"OpenAI / Anthropic / MCP"| Gateway["Wireseal Gateway<br/>Hono Worker · DO Limiter<br/>Anti-StealC · Ed25519"]
+    Gateway -->|"User BYOK / PKCE<br/>0% Markup"| Upstreams["12 Zero-Card Providers<br/>33 Verified Free Models"]
+    Gateway -->|"Receipts + Telemetry"| Store["D1 + Neon Postgres<br/>C2SP tlog-tiles"]
+    Verifier["Wireseal Verifier<br/>15m Merkle Compactor"] <-->|"RPC"| Store
     Gateway <-->|"Service Binding"| Verifier
-    Web["Wireseal Portal\n(Next.js 16 + Better Auth)\n• Catalog, /verify & /status\n• BYOK Vault & API Keys"] <--> Store
-    CLI["wireseal-verify CLI\n(Apache-2.0 · 0 Runtime Deps)"] -->|"Offline Ed25519 + RFC 6962\nJWKS & tlog-tiles Check"| Gateway
+    Web["Next.js 16 Portal<br/>Catalog · Keys · Verify"] <--> Store
+    CLI["wireseal-verify CLI<br/>Apache-2.0 · 0 Deps"] -->|"Offline JWKS + Merkle"| Gateway
 ```
 
 ---
 
 ## Licensing
 
-Wireseal uses an explicit, Day-1 **Hybrid Open-Core** split so developers and enterprises can embed the verifier & cryptographic SDK anywhere with zero copyleft risk, while the hosted gateway and web portal remain transparent OSI-approved copyleft:
+Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed the verifier and cryptographic SDK anywhere under Apache-2.0 without copyleft obligations, while the hosted gateway and web portal remain transparent AGPL-3.0:
 
 | Path | Package | License | Role |
 | :--- | :--- | :--- | :--- |
-| `packages/shared` | `@wireseal/shared` | [**Apache-2.0**](packages/shared/LICENSE) | Model catalog, Ed25519 receipts, C2SP Merkle proofs, Trust Score |
-| `packages/verify-cli` | `wireseal-verify` | [**Apache-2.0**](packages/verify-cli/LICENSE) | Zero-dependency standalone verifier, `init`, `diff`, and `mcp` CLI |
-| `packages/db` | `@wireseal/db` | [**AGPL-3.0-only**](packages/db/LICENSE) | Drizzle ORM schemas for Neon Postgres, Cloudflare D1 & R2 shards |
-| `apps/gateway` | `@wireseal/gateway` | [**AGPL-3.0-only**](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP proxy, DO limiter, signer |
-| `apps/verifier` | `@wireseal/verifier` | [**AGPL-3.0-only**](apps/verifier/LICENSE) | C2SP Merkle compactor, authenticity probes, Trust Score publisher |
-| `apps/web` | `@wireseal/web` | [**AGPL-3.0-only**](apps/web/LICENSE) | Next.js 16 developer portal, BYOK vault UI, Better Auth (`EN/FA/ZH/ES`) |
+| `packages/shared` | `@wireseal/shared` | [Apache-2.0](packages/shared/LICENSE) | Model catalog, Ed25519 receipts, C2SP Merkle proofs, Trust Score |
+| `packages/verify-cli` | `wireseal-verify` | [Apache-2.0](packages/verify-cli/LICENSE) | Zero-dependency standalone verifier, `init`, `diff`, and `mcp` CLI |
+| `packages/db` | `@wireseal/db` | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, Cloudflare D1 & R2 shards |
+| `apps/gateway` | `@wireseal/gateway` | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP proxy, DO limiter, signer |
+| `apps/verifier` | `@wireseal/verifier` | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor, authenticity probes, Trust Score publisher |
+| `apps/web` | `@wireseal/web` | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 developer portal, BYOK vault UI, Better Auth (`EN/FA/ZH/ES`) |
 
-- **No-Core-Gutting Pledge:** All core gateway, Ed25519 receipt signing, C2SP Merkle logging, `0%`-markup BYOK vault, Anti-StealC firewall, and portal features remain open source forever ([CONTRIBUTING.md](CONTRIBUTING.md#no-core-gutting-pledge)).
+- **No-Core-Gutting Pledge:** All core gateway, Ed25519 signing, C2SP Merkle logging, `0%`-markup BYOK vault, Anti-StealC firewall, and portal features remain open source forever ([CONTRIBUTING.md](CONTRIBUTING.md#no-core-gutting-pledge)).
 - **Trademarks:** Forks and third-party hosted deployments must rename and remove official Wireseal branding per [TRADEMARK.md](TRADEMARK.md).
-- **Contributions & Security:** Contributors retain copyright under our Harmony-1.0 CLA ([CLA.md](CLA.md)). Report security vulnerabilities privately via [SECURITY.md](SECURITY.md) (48h triage SLA).
+- **Contributions & Security:** Contributors retain copyright under Harmony-1.0 ([CLA.md](CLA.md)). Report vulnerabilities privately via [SECURITY.md](SECURITY.md) (48h triage SLA).
 
 ---
 
-## Self-Hosting & Local Development
+## Self-Hosting
 
-Wireseal's V3.5 cost-hardened architecture runs entirely on **Cloudflare Free + Neon Free (`$0/mo` up to ~`48K req/day`)**.
+The cost-hardened V3.5 architecture runs on **Cloudflare Free + Neon Free (`$0/mo` up to ~`48K req/day`)**.
 
 ```bash
 git clone https://github.com/wireseal/wireseal.git
@@ -195,20 +173,20 @@ cd wireseal
 pnpm install
 cp .env.example .env.local
 
-# Verify OSS license boundaries, types, all 231 tests, and production builds
+# Verify OSS boundaries, types, all 231 tests, and production builds
 pnpm run check:oss && pnpm typecheck && pnpm test && pnpm build
 
-# Run the full monorepo locally (Node >= 20, pnpm 12.x)
+# Start local development (Node >= 20, pnpm 12.x)
 pnpm dev
 ```
 
 <details>
-<summary><strong>Zero-Card Cloudflare Workers + Neon Postgres deployment steps</strong></summary>
+<summary><strong>Cloudflare Workers + Neon Postgres deployment steps</strong></summary>
 
 <br />
 
-1. **Provision Cloudflare Free resources:** Create a D1 database (`wireseal-receipts`), KV namespace (`GATEWAY_KV`), SQLite Durable Object (`QuotaCoordinatorDO`), Hyperdrive config (`NEON_HD`), Analytics Engine dataset, and Turnstile widget.
-2. **Provision Neon Serverless Postgres Free:** Create `main` (and optional `staging`) branches and set `DATABASE_URL` / `DATABASE_URL_UNPOOLED`.
+1. **Provision Cloudflare Free resources:** Create D1 (`wireseal-receipts`), KV (`GATEWAY_KV`), SQLite Durable Object (`QuotaCoordinatorDO`), Hyperdrive (`NEON_HD`), Analytics Engine dataset, and Turnstile widget.
+2. **Provision Neon Postgres Free:** Create `main` (and optional `staging`) branches and set `DATABASE_URL` / `DATABASE_URL_UNPOOLED`.
 3. **Create gitignored local environment configs** (keeps tracked `wrangler.jsonc` clean of account IDs):
    ```bash
    cp apps/gateway/wrangler.jsonc apps/gateway/wrangler.staging.local.jsonc
@@ -216,19 +194,14 @@ pnpm dev
    cp apps/web/wrangler.jsonc apps/web/wrangler.staging.local.jsonc
    ```
    `pnpm deploy:staging` automatically detects and deploys `wrangler.staging.local.jsonc` when present.
-4. **Set Worker secrets via `wrangler secret put`:** `WIRESEAL_ED25519_PRIVATE_KEY`, `WIRESEAL_BYOK_MASTER_KEY`, `WIRESEAL_INTERNAL_SECRET`, `INTERNAL_VERIFIER_SECRET`, `BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY`.
-5. **Deploy:**
-   ```bash
-   pnpm deploy:staging
-   # or for production:
-   pnpm deploy:prod
-   ```
+4. **Set Worker secrets (`wrangler secret put`):** `WIRESEAL_ED25519_PRIVATE_KEY`, `WIRESEAL_BYOK_MASTER_KEY`, `WIRESEAL_INTERNAL_SECRET`, `INTERNAL_VERIFIER_SECRET`, `BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY`.
+5. **Deploy:** `pnpm deploy:staging` or `pnpm deploy:prod`.
 6. Optional static-token MCP client template: [docs/mcp-config.example.json](docs/mcp-config.example.json).
 
 </details>
 
 <details>
-<summary><strong>Monorepo layout & verification scripts</strong></summary>
+<summary><strong>Monorepo layout</strong></summary>
 
 <br />
 
@@ -242,7 +215,7 @@ wireseal/
 │   ├── shared/         # Apache-2.0: catalog, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM, Trust Score
 │   ├── verify-cli/     # Apache-2.0: standalone zero-dep `wireseal` & `wireseal-verify` CLI
 │   └── db/             # AGPL-3.0: Drizzle Neon Postgres, D1 receipt store & R2 NDJSON shard archive
-├── docs/assets/        # Adaptive dark/light banners, animated Emerald-Core Seal Prism logo stack, terminal demos & OG card
+├── docs/assets/        # Adaptive dark/light banners, animated Emerald-Core Seal Prism logo, demos & OG card
 └── scripts/            # SPDX linter, OSS boundary guard & deterministic asset renderer
 ```
 

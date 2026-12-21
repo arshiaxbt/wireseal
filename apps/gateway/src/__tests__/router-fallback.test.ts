@@ -11,7 +11,6 @@ import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import {
   createBaseTestEnv,
   createMockExecutionContext,
-  createMockWorkersAi,
   createTestSigningEnv,
   MockKVNamespace,
   seedApiKeyInKv,
@@ -29,44 +28,61 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    let groqCalls = 0;
-    const ai = createMockWorkersAi(async () => {
-      throw new Error('HTTP 429 Workers AI neurons daily rate limit exceeded');
-    });
+    const calledModels: string[] = [];
+    const mockFetch: typeof globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      calledModels.push(body.model);
 
-    const mockFetch: typeof globalThis.fetch = async () => {
-      groqCalls++;
+      if (body.model === 'z-ai/glm-5.3:free') {
+        return new Response(
+          JSON.stringify({ error: { message: 'OpenRouter rate limit exceeded' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '45' } },
+        );
+      }
+
       return new Response(
         JSON.stringify({
-          id: 'chatcmpl_groq_backup',
+          id: 'chatcmpl_or_backup',
           object: 'chat.completion',
-          created: 1766270000,
-          model: 'openai/gpt-oss-120b',
-          choices: [{ index: 0, message: { role: 'assistant', content: 'from groq backup' }, finish_reason: 'stop' }],
+          created: 1766275200,
+          model: body.model,
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'from flint fallback' },
+              finish_reason: 'stop',
+            },
+          ],
           usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
         }),
-        { status: 200, headers: { 'Content-Type': 'application/json', 'x-groq-id': 'groq_fb_1' } },
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'x-openrouter-request-id': 'or_fb_1' },
+        },
       );
     };
 
     const app = createGatewayApp({ fetchImpl: mockFetch });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
-      AI: ai,
-      GROQ_API_KEY: 'gsk_backup_key',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Default strict Zero-Silent-Fallback -> 429 + Retry-After, backup NEVER called
+    // 1. Default strict Zero-Silent-Fallback -> 429 + Retry-After, fallback NEVER called
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+        },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'wireseal/coding',
           messages: [{ role: 'user', content: 'test' }],
         }),
       },
@@ -74,11 +90,11 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       ctx1.executionCtx,
     );
     expect(res1.status).toBe(429);
-    expect(res1.headers.get('retry-after')).toBeTruthy();
-    expect(groqCalls).toBe(0);
+    expect(res1.headers.get('retry-after')).toBe('45');
+    expect(calledModels).toEqual(['z-ai/glm-5.3:free']);
     await ctx1.flushWaitUntil();
 
-    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to Groq cleanly
+    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to Flint 1.1 cleanly
     const ctx2 = createMockExecutionContext();
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -87,10 +103,12 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
           [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'wireseal/coding',
           messages: [{ role: 'user', content: 'test' }],
         }),
       },
@@ -98,9 +116,8 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       ctx2.executionCtx,
     );
     expect(res2.status).toBe(200);
-    expect(groqCalls).toBe(1);
-    expect(res2.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
-    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-120b');
+    expect(res2.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
+    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('recursive/flint-v1.1:free');
     await ctx2.flushWaitUntil();
   });
 
@@ -123,43 +140,62 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     });
 
     const quarantinedSnapshot: ModelStatusSnapshot = {
-      modelId: 'deepseek-v4.1-flash',
+      modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
       proofTier: 'T1-Audited',
       status: 'quarantined',
       trustScore: quarantinedScore,
-      lastProbedAt: '2026-12-20T22:00:00.000Z',
+      lastProbedAt: '2026-12-21T00:00:00.000Z',
       passRate24h: 0,
       passRate7d: 0.4,
       consecutiveFailures: 2,
-      quarantinedProviders: ['openrouter', 'pollinations'],
+      quarantinedProviders: ['openrouter', 'nvidia-nim'],
       medianTtftMs: null,
       medianTokensPerSec: null,
     };
-    kv.seed(KV_MODELS_STATUS_KEY, { 'deepseek-v4.1-flash': quarantinedSnapshot });
-
-    const ai = createMockWorkersAi(async (model) => {
-      expect(model).toBe('@cf/nvidia/nemotron-3-120b-a12b');
-      return {
-        response: 'served by nemotron fallback',
-        usage: { prompt_tokens: 6, completion_tokens: 4, total_tokens: 10 },
-      };
+    kv.seed(KV_MODELS_STATUS_KEY, {
+      'nvidia/nemotron-3-ultra-550b-a55b:free': quarantinedSnapshot,
     });
 
-    const app = createGatewayApp();
+    const mockFetch: typeof globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      expect(body.model).toBe('prime-intellect/intellect-4:free');
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl_intellect4_fb',
+          object: 'chat.completion',
+          created: 1766275200,
+          model: 'prime-intellect/intellect-4:free',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'served by intellect-4 fallback' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 6, completion_tokens: 4, total_tokens: 10 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const app = createGatewayApp({ fetchImpl: mockFetch });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
-      AI: ai,
-      OPENROUTER_API_KEY: 'sk-or-test',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // Without fallback header: wireseal/reasoning -> deepseek-v4.1-flash (quarantined) -> 503!
+    // Without fallback header: wireseal/reasoning -> nemotron-3-ultra (quarantined) -> 503!
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+        },
         body: JSON.stringify({
           model: 'wireseal/reasoning',
           messages: [{ role: 'user', content: 'solve 2+2' }],
@@ -170,7 +206,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(res1.status).toBe(503);
     expect(res1.headers.get('retry-after')).toBeTruthy();
 
-    // With X-Wireseal-Allow-Fallback: true -> falls back to nvidia/nemotron-3-120b-a12b cleanly & honestly!
+    // With X-Wireseal-Allow-Fallback: true -> falls back to prime-intellect/intellect-4:free cleanly & honestly!
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -178,6 +214,8 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
           [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
         },
         body: JSON.stringify({
@@ -189,7 +227,9 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     );
     expect(res2.status).toBe(200);
     expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED)).toBe('wireseal/reasoning');
-    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('nvidia/nemotron-3-120b-a12b');
+    expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
+      'prime-intellect/intellect-4:free',
+    );
   });
 
   it('enforces No-Training Only (ZDR) header/workspace filter against upstream-trains models', async () => {
@@ -215,7 +255,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'AIza_test_byok',
         },
         body: JSON.stringify({
-          model: 'gemini-4-hydrogen',
+          model: 'google/gemini-4-hydrogen',
           messages: [{ role: 'user', content: 'private prompt' }],
         }),
       },
@@ -227,7 +267,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(body.error.code).toBe('zdr_policy_violation');
   });
 
-  it('skips a single quarantined provider pre-flight and routes cleanly to a healthy provider for the exact same model', async () => {
+  it('skips a single quarantined provider pre-flight and routes cleanly to a healthy preferred BYOK provider for the exact same model', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_single_quarantine_4';
     await seedApiKeyInKv(kv, rawKey);
@@ -245,47 +285,49 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     });
 
     kv.seed(KV_MODELS_STATUS_KEY, {
-      'openai/gpt-oss-120b': {
-        modelId: 'openai/gpt-oss-120b',
+      'nvidia/nemotron-3-ultra-550b-a55b:free': {
+        modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
         proofTier: 'T1-Audited',
         status: 'degraded',
         trustScore: degradedScore,
-        lastProbedAt: '2026-12-20T22:00:00.000Z',
+        lastProbedAt: '2026-12-21T00:00:00.000Z',
         passRate24h: 0.9,
         passRate7d: 0.9,
         consecutiveFailures: 0,
-        quarantinedProviders: ['cloudflare-workers-ai'],
-        medianTtftMs: 120,
-        medianTokensPerSec: 450,
+        quarantinedProviders: ['openrouter'],
+        medianTtftMs: 280,
+        medianTokensPerSec: 68,
       } satisfies ModelStatusSnapshot,
     });
 
-    let cfCalled = false;
-    const ai = createMockWorkersAi(async () => {
-      cfCalled = true;
-      return { response: 'should not be called' };
-    });
-
-    const mockFetch: typeof globalThis.fetch = async () =>
-      new Response(
+    let openRouterCalled = false;
+    const mockFetch: typeof globalThis.fetch = async (input) => {
+      if (String(input).includes('openrouter.ai')) {
+        openRouterCalled = true;
+      }
+      expect(String(input)).toBe('https://integrate.api.nvidia.com/v1/chat/completions');
+      return new Response(
         JSON.stringify({
-          id: 'chatcmpl_groq_healthy',
+          id: 'chatcmpl_nim_healthy',
           object: 'chat.completion',
-          created: 1766270000,
-          model: 'openai/gpt-oss-120b',
+          created: 1766275200,
+          model: 'nvidia/nemotron-3-ultra-550b-a55b',
           choices: [
-            { index: 0, message: { role: 'assistant', content: 'from healthy groq' }, finish_reason: 'stop' },
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'from healthy nvidia-nim' },
+              finish_reason: 'stop',
+            },
           ],
           usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
+    };
 
     const app = createGatewayApp({ fetchImpl: mockFetch });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
-      AI: ai,
-      GROQ_API_KEY: 'gsk_healthy',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
@@ -294,9 +336,14 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'nvapi-user-nim-key',
+          'X-Wireseal-Provider': 'nvidia-nim',
+        },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
           messages: [{ role: 'user', content: 'hello' }],
         }),
       },
@@ -304,8 +351,10 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     );
 
     expect(res.status).toBe(200);
-    expect(cfCalled).toBe(false);
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
-    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-120b');
+    expect(openRouterCalled).toBe(false);
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    );
   });
 });

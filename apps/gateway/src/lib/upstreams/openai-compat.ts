@@ -8,16 +8,13 @@ import {
   type UpstreamInvocationResult,
 } from './types.js';
 
-export type OpenAiCompatProviderId = Exclude<
-  UpstreamProviderId,
-  'cloudflare-workers-ai' | 'google-ai-studio'
->;
+export type OpenAiCompatProviderId = Exclude<UpstreamProviderId, 'google-ai-studio'>;
 
 const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
-  groq: 'https://api.groq.com/openai/v1/chat/completions',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-  pollinations: 'https://text.pollinations.ai/openai',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
+  'opencode-zen': 'https://opencode.ai/zen/v1/chat/completions',
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
 };
 
 export interface InvokeOpenAiCompatOptions {
@@ -29,6 +26,18 @@ export interface InvokeOpenAiCompatOptions {
   readonly baseUrlOverride?: string;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+}
+
+export function resolveOpenAiCompatEndpoint(
+  provider: OpenAiCompatProviderId,
+  baseUrlOverride?: string,
+): string {
+  const trimmed = baseUrlOverride?.trim();
+  if (!trimmed) {
+    return DEFAULT_ENDPOINTS[provider];
+  }
+  const cleaned = trimmed.replace(/\/+$/, '');
+  return cleaned.endsWith('/chat/completions') ? cleaned : `${cleaned}/chat/completions`;
 }
 
 function buildPayload(
@@ -54,10 +63,11 @@ function buildPayload(
   if (request.reasoning_effort !== undefined) {
     payload.reasoning_effort = request.reasoning_effort;
   }
-  if (request.logprobs !== undefined && provider !== 'groq') {
+  const providerAllowsLogprobs = provider !== 'groq' && provider !== 'opencode-zen';
+  if (request.logprobs !== undefined && providerAllowsLogprobs) {
     payload.logprobs = request.logprobs;
   }
-  if (request.top_logprobs !== undefined && provider !== 'groq') {
+  if (request.top_logprobs !== undefined && providerAllowsLogprobs) {
     payload.top_logprobs = request.top_logprobs;
   }
   if (request.seed !== undefined) payload.seed = request.seed;
@@ -70,24 +80,23 @@ function buildPayload(
 export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
 ): Promise<UpstreamInvocationResult> {
-  const endpoint = options.baseUrlOverride?.trim() || DEFAULT_ENDPOINTS[options.provider];
+  const endpoint = resolveOpenAiCompatEndpoint(options.provider, options.baseUrlOverride);
+  const trimmedKey = options.apiKey?.trim();
+
+  if (!trimmedKey) {
+    throw new UpstreamHttpError({
+      status: 401,
+      message: `Missing user-owned API credential for provider "${options.provider}". Wireseal never uses operator API keys.`,
+      provider: options.provider,
+      code: 'missing_user_credential',
+    });
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: options.request.stream ? 'text/event-stream' : 'application/json',
+    Authorization: `Bearer ${trimmedKey}`,
   };
-
-  if (options.apiKey && options.apiKey.trim().length > 0) {
-    headers.Authorization = `Bearer ${options.apiKey.trim()}`;
-  } else if (options.provider !== 'pollinations') {
-    throw new UpstreamHttpError({
-      status: 503,
-      message: `Missing upstream API credential for provider "${options.provider}"`,
-      provider: options.provider,
-      retryAfterSeconds: 60,
-      code: 'missing_upstream_credential',
-    });
-  }
 
   if (options.provider === 'openrouter') {
     headers['HTTP-Referer'] = 'https://wireseal.dev';

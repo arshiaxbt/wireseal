@@ -192,18 +192,22 @@ export async function POST(request: Request) {
     directory.optionalByokModels.find((m) => m.model.id === resolved.resolvedModelId);
 
   const startedAt = Date.now();
-  const ttftMs = entry?.snapshot.medianTtftMs ?? 142;
-  const tokPerSec = entry?.snapshot.medianTokensPerSec ?? 220;
+  const ttftMs = entry?.snapshot.medianTtftMs ?? 156;
+  const tokPerSec = entry?.snapshot.medianTokensPerSec ?? resolved.model.typicalTokPerSec;
   const completionTokens = 38;
   const latencyMs = ttftMs + Math.round((completionTokens / tokPerSec) * 1000);
   const receiptId = generateReceiptId();
-  const merkleIndex = (entry?.snapshot.latestMerkleIndex ?? 1842) + 1;
+  const merkleIndex = (entry?.snapshot.latestMerkleIndex ?? 84912) + 1;
+  const upstreamProvider = entry?.activeProvider ?? resolved.model.routes[0]?.provider ?? 'openrouter';
+  const quotaSource =
+    entry?.quotaSource ??
+    (resolved.model.accessMode === 'openrouter-free' ? 'oauth-openrouter' : 'byok');
 
   const responsePayload = JSON.stringify({
     verified: true,
     nonce: parsed.data.nonce,
     model_served: resolved.resolvedModelId,
-    upstream_provider: entry?.activeProvider ?? resolved.model.routes[0]?.provider ?? 'cloudflare-workers-ai',
+    upstream_provider: upstreamProvider,
     probe_track: entry?.telemetry.probeTrack ?? resolved.model.probeTrack,
   });
 
@@ -212,10 +216,10 @@ export async function POST(request: Request) {
     issuedAt: new Date(startedAt).toISOString(),
     modelRequested: resolved.requestedId,
     modelServed: resolved.resolvedModelId,
-    upstreamProvider: entry?.activeProvider ?? resolved.model.routes[0]?.provider ?? 'cloudflare-workers-ai',
+    upstreamProvider,
     upstreamRequestId: `req_live_${parsed.data.nonce.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}`,
     proofTier: 'T1-Audited',
-    quotaSource: entry?.quotaSource ?? 'sandbox',
+    quotaSource,
     stream: false,
     requestText: JSON.stringify({
       model: resolved.requestedId,

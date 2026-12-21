@@ -1,4 +1,4 @@
-import { ELITE_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared';
+import { ALL_MODELS, ELITE_MODELS, OPTIONAL_BYOK_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
 export async function GET() {
@@ -6,12 +6,13 @@ export async function GET() {
   const appUrl = getPublicAppUrl();
 
   const lines = [
-    '# Wireseal — Verified Curated Free AI API Gateway',
+    '# Wireseal V2 — Verified Curated Free AI API Gateway',
     '',
-    '> Dual-protocol (OpenAI `/v1/chat/completions` + Anthropic `/v1/messages`) Zero-KYC AI API gateway with continuous `T1 Audited` verification, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
+    '> Dual-protocol (OpenAI `/v1/chat/completions` + Anthropic `/v1/messages`) Zero-KYC, Zero-Operator-AI-Spend gateway with continuous `T1 Audited` verification, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
     '',
     '## Base Endpoints',
     `- Portal: ${appUrl}`,
+    `- Connect Guide: ${appUrl}/connect`,
     `- OpenAI-compatible Base URL: ${apiBase}/v1`,
     `- Chat Completions (OpenAI): POST ${apiBase}/v1/chat/completions`,
     `- Messages API (Anthropic / Claude Code): POST ${apiBase}/v1/messages`,
@@ -24,6 +25,7 @@ export async function GET() {
     '## Authentication & Headers',
     '- OpenAI SDKs: `Authorization: Bearer wsl_live_...`',
     '- Anthropic SDKs / Claude Code: `x-api-key: wsl_live_...` + `anthropic-version: 2023-06-01`',
+    '- Zero-Operator-AI-Spend: Every request runs on your own 1-Click OpenRouter Free PKCE token or optional Free BYOK key (`nvidia-nim`, `opencode-zen`, `google-ai-studio`, `groq`).',
     '- Optional Request Headers:',
     '  - `X-Wireseal-Allow-Fallback: true` (default is strict Zero-Silent-Fallback returning honest 429/503)',
     '  - `X-Wireseal-Persist-Receipt: true` (persist signed Ed25519 receipt for GET /v1/receipts/:id)',
@@ -32,7 +34,7 @@ export async function GET() {
     '  - `X-Wireseal-Receipt-Id`, `X-Wireseal-Model-Requested`, `X-Wireseal-Model-Served`',
     '  - `X-Wireseal-Upstream-Provider`, `X-Wireseal-Upstream-Request-Id`',
     '  - `X-Wireseal-Proof-Tier` (`T1-Audited` | `T2-Proven` | `T3-Attested`)',
-    '  - `X-Wireseal-Quota-Source` (`sandbox` | `byok` | `oauth-openrouter`)',
+    '  - `X-Wireseal-Quota-Source` (`oauth-openrouter` | `byok`)',
     '  - `X-Wireseal-Signature` (emitted in HTTP header only on `stream: false`)',
     '',
     '## Semantic Aliases',
@@ -40,17 +42,25 @@ export async function GET() {
       (a) => `- \`${a.id}\` -> \`${a.targetModelId}\` (${a.description})`,
     ),
     '',
-    '## Curated Elite 8 Models (One-In / One-Out Policy)',
+    `## Core 1-Click OpenRouter Free Models (${ELITE_MODELS.length})`,
     ...ELITE_MODELS.map(
       (m) =>
-        `- \`${m.id}\` (${m.name}) | category=${m.category} | context=${m.contextLength} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
+        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | category=${m.category} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
     ),
+    '',
+    `## Optional Free BYOK Superchargers (${OPTIONAL_BYOK_MODELS.length})`,
+    ...OPTIONAL_BYOK_MODELS.map(
+      (m) =>
+        `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | provider=${m.routes[0]?.provider ?? 'byok'} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | privacy=${m.privacyPolicy}`,
+    ),
+    '',
+    `## Total Curated Models: ${ALL_MODELS.length}`,
     '',
     '## Independent Verification CLI',
     '- Verify a receipt offline: `npx wireseal-verify receipt <receipt_id>`',
     '- Verify append-only Merkle log: `npx wireseal-verify log-verify`',
-    '- Run blind probe from your own IP: `npx wireseal-verify probe openai/gpt-oss-120b`',
-    '- Blind A/B diff against official BYOK key: `npx wireseal-verify diff openai/gpt-oss-120b --byok $OFFICIAL_KEY`',
+    '- Run blind probe from your own IP: `npx wireseal-verify probe prime-intellect/intellect-4:free`',
+    '- Blind A/B diff against official BYOK key: `npx wireseal-verify diff prime-intellect/intellect-4:free --byok $OFFICIAL_KEY`',
     '',
   ];
 

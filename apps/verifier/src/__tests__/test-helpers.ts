@@ -157,7 +157,7 @@ export function makeMockResponse(
   const text = overrides.text ?? 'ok';
   return {
     text,
-    modelServed: overrides.modelServed ?? '@cf/openai/gpt-oss-120b',
+    modelServed: overrides.modelServed ?? 'prime-intellect/intellect-4:free',
     finishReason: overrides.finishReason ?? 'stop',
     upstreamRequestId: overrides.upstreamRequestId ?? 'req_mock_123',
     toolCalls: overrides.toolCalls ?? [],

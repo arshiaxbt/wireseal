@@ -45,7 +45,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
         return makeMockResponse({
           text: secretCompletion,
           modelServed: req.upstreamModelId,
-          upstreamRequestId: 'cf_live_req_01',
+          upstreamRequestId: 'or_live_req_01',
           logprobs: req.logprobs
             ? [
                 {
@@ -77,24 +77,24 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
     entrypoint.configureDependenciesForTest({ invoker, store });
 
-    // Call 1 via Service Binding RPC using semantic alias `wireseal/coding`
+    // Call 1 via Service Binding RPC using semantic alias `wireseal/flagship` -> prime-intellect/intellect-4:free (Track A!)
     const res1 = await entrypoint.runLiveProof({
-      modelId: 'wireseal/coding',
+      modelId: 'wireseal/flagship',
       prompt: secretPrompt,
       nonce: 'client-nonce-aaaa1111',
     });
 
     // Call 2 with identical prompt but DIFFERENT nonce -> must produce distinct binding & signature
     const res2 = await entrypoint.runLiveProof({
-      modelId: 'wireseal/coding',
+      modelId: 'wireseal/flagship',
       prompt: secretPrompt,
       nonce: 'client-nonce-bbbb2222',
     });
 
     expect(res1.ok).toBe(true);
     expect(res1.nonce).toBe('client-nonce-aaaa1111');
-    expect(res1.telemetry.modelRequested).toBe('wireseal/coding');
-    expect(res1.telemetry.modelServed).toBe('openai/gpt-oss-120b');
+    expect(res1.telemetry.modelRequested).toBe('wireseal/flagship');
+    expect(res1.telemetry.modelServed).toBe('prime-intellect/intellect-4:free');
     expect(res1.telemetry.probeTrack).toBe('track-a-logprob');
     expect(res1.telemetry.logprobsAvailable).toBe(true);
     expect(res1.telemetry.topTokenLogprob).toBeCloseTo(-0.19, 3);
@@ -104,7 +104,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(res1.receipt.requestSha256).not.toBe(res2.receipt.requestSha256);
     expect(res1.receipt.signature).not.toBe(res2.receipt.signature);
 
-    // Verify Ed25519 receipt signature using returned public JWK (just like browser Proof Drawer!)
+    // Verify Ed25519 receipt signature using returned public JWK
     const importedPubKey = await importPublicKeyFromJwk(res1.publicJwk);
     expect(await verifyReceipt(res1.receipt, importedPubKey)).toBe(true);
     expect(await verifyReceipt(res2.receipt, importedPubKey)).toBe(true);
@@ -123,7 +123,6 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(cpVerified.valid).toBe(true);
     expect(cpVerified.treeSize).toBe(2);
 
-    // Recompute leaf hash locally from Ed25519-verified receipt (100% parity with `wireseal-verify receipt`)
     const { signature: _sig2, merkleIndex: _idx2, merkleRoot: _root2, ...core2 } = res2.receipt;
     const expectedLeafHash2 = await hashLeaf(canonicalReceiptPayload(core2));
     expect(bytesToHex(expectedLeafHash2)).toBe(res2.merkleProof.leafHashHex);
@@ -151,17 +150,17 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(kv.totalPuts()).toBe(0);
   });
 
-  it('respects upstreamOverride="groq" by switching dynamically to Track B without sending logprobs', async () => {
+  it('respects upstreamOverride="opencode-zen" on Flint 1.1 by switching dynamically to Track B without sending logprobs', async () => {
     const { d1, store } = createTestD1ReceiptStore();
-    const keyFixture = await createTestEd25519Fixture('wireseal-groq-live');
+    const keyFixture = await createTestEd25519Fixture('wireseal-zen-live');
     let observedReq: UpstreamCompletionRequest | null = null;
 
     const invoker: UpstreamInvoker = {
       async invoke(req) {
         observedReq = req;
         return makeMockResponse({
-          text: 'Groq behavioral reply',
-          modelServed: 'openai/gpt-oss-120b',
+          text: 'OpenCode Zen behavioral reply',
+          modelServed: 'flint-v1.1-free',
           logprobs: null,
         });
       },
@@ -179,15 +178,15 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     entrypoint.configureDependenciesForTest({ invoker, store });
 
     const res = await entrypoint.runLiveProof({
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'recursive/flint-v1.1:free',
       prompt: 'Explain Ed25519 signatures in one sentence.',
-      nonce: 'groq-nonce-12345678',
-      upstreamOverride: 'groq',
+      nonce: 'zen-nonce-12345678',
+      upstreamOverride: 'opencode-zen',
     });
 
-    expect(observedReq!.provider).toBe('groq');
+    expect(observedReq!.provider).toBe('opencode-zen');
     expect(observedReq!.logprobs).toBe(false);
-    expect(res.telemetry.upstreamProvider).toBe('groq');
+    expect(res.telemetry.upstreamProvider).toBe('opencode-zen');
     expect(res.telemetry.probeTrack).toBe('track-b-behavioral');
     expect(res.telemetry.logprobsAvailable).toBe(false);
     expect(res.telemetry.logprobDrift).toBeNull();
@@ -220,7 +219,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          modelId: 'openai/gpt-oss-20b',
+          modelId: 'nvidia/nemotron-3.5-lightning:free',
           prompt: 'Hello',
           nonce: 'nonce-12345678',
         }),
@@ -247,7 +246,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
           authorization: 'Bearer wrong-token',
         },
         body: JSON.stringify({
-          modelId: 'openai/gpt-oss-20b',
+          modelId: 'nvidia/nemotron-3.5-lightning:free',
           prompt: 'Hello',
           nonce: 'nonce-12345678',
         }),
@@ -263,7 +262,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
           authorization: 'Bearer super-secret-internal-token-xyz',
         },
         body: JSON.stringify({
-          modelId: 'openai/gpt-oss-20b',
+          modelId: 'nvidia/nemotron-3.5-lightning:free',
           prompt: 'Verify live via Vercel Hobby fallback',
           nonce: 'vercel-hobby-nonce-01',
         }),
@@ -284,23 +283,17 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     expect(healthJson.service).toBe('wireseal-verifier');
   });
 
-  it('enforces Zero-KYC security invariants: card-free CF slugs, Google x-goog-api-key header-only, and fail-closed prod signing key', async () => {
-    // 1. Refuse paid-gated Cloudflare Workers AI slugs on card-free accounts
-    const cfInvoker = createUpstreamInvoker({
-      AI: {
-        async run() {
-          return { response: 'should never be called' };
-        },
-      },
-    });
+  it('enforces Zero-Operator-AI-Spend, Google x-goog-api-key header-only, and fail-closed prod signing key', async () => {
+    // 1. Refuse calling any upstream without a caller-provided key (zero operator AI keys!)
+    const keylessInvoker = createUpstreamInvoker({});
     await expect(
-      cfInvoker.invoke({
-        provider: 'cloudflare-workers-ai',
-        upstreamModelId: '@cf/deepseek/deepseek-v4.1-flash',
+      keylessInvoker.invoke({
+        provider: 'openrouter',
+        upstreamModelId: 'prime-intellect/intellect-4:free',
         messages: [{ role: 'user', content: 'hi' }],
         maxTokens: 8,
       }),
-    ).rejects.toThrow(/card-free/i);
+    ).rejects.toThrow(/Caller-owned credential required/i);
 
     // 2. Google AI Studio: fail-closed on ?key= query URL, exclusively send x-goog-api-key header
     expect(() =>
@@ -312,7 +305,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     let capturedGoogleUrl = '';
     let capturedGoogleHeaders: Headers | null = null;
     const googleInvoker = createUpstreamInvoker(
-      { GOOGLE_AI_STUDIO_API_KEY: 'AIzaTestHeaderOnlyKey' },
+      {},
       async (input, init) => {
         capturedGoogleUrl = String(input);
         capturedGoogleHeaders = new Headers(init?.headers);
@@ -326,6 +319,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
           { status: 200 },
         );
       },
+      { 'google-ai-studio': 'AIzaTestHeaderOnlyKey' },
     );
 
     const gRes = await googleInvoker.invoke({
@@ -363,7 +357,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
       WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
     };
 
-    // Silent substitution: requested openai/gpt-oss-120b on Groq, upstream secretly served cheap-7b-model!
+    // Silent substitution: requested z-ai/glm-5.3:free on OpenRouter, upstream secretly served cheap-7b-model!
     const sneakyInvoker: UpstreamInvoker = {
       async invoke(req) {
         const userText = req.messages.find((m) => m.role === 'user')?.content ?? '';
@@ -380,8 +374,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     };
 
     const exec = await runModelProbe({
-      modelId: 'openai/gpt-oss-120b',
-      upstreamOverride: 'groq',
+      modelId: 'z-ai/glm-5.3:free',
       env,
       invoker: sneakyInvoker,
       includeToolProbe: false,
@@ -452,24 +445,26 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
 
   it('prevents truncated family-prefix model downgrade bypasses in detectSilentModelFallback while allowing valid snapshot/instruct suffixes', () => {
     // Truncated family prefixes & parameter downgrades MUST be flagged as silent fallback (true)
-    expect(detectSilentModelFallback('nvidia/nemotron-3-ultra-550b-a55b', 'nemotron-3')).toBe(true);
-    expect(detectSilentModelFallback('deepseek-v4.1-flash', 'deepseek')).toBe(true);
-    expect(detectSilentModelFallback('gemma-4-26b-a4b-it', 'gemma-4')).toBe(true);
-    expect(detectSilentModelFallback('openai/gpt-oss-120b', 'gpt-oss')).toBe(true);
-    expect(detectSilentModelFallback('openai/gpt-oss-120b', 'openai/gpt-oss-20b')).toBe(true);
-    expect(detectSilentModelFallback('openai/gpt-oss-120b', 'openai/gpt-oss-120b-20b')).toBe(true);
+    expect(detectSilentModelFallback('nvidia/nemotron-3-ultra-550b-a55b:free', 'nemotron-3')).toBe(
+      true,
+    );
+    expect(detectSilentModelFallback('deepseek-v4.1-flash-free', 'deepseek')).toBe(true);
+    expect(detectSilentModelFallback('google/gemma-4-31b-it:free', 'gemma-4')).toBe(true);
+    expect(detectSilentModelFallback('prime-intellect/intellect-4:free', 'intellect')).toBe(true);
+    expect(detectSilentModelFallback('qwen/qwen4-35b-a3b', 'qwen/qwen4-7b')).toBe(true);
+    expect(detectSilentModelFallback('qwen/qwen4-35b-a3b', 'qwen/qwen4-35b-7b')).toBe(true);
 
-    // Valid snapshot / full instruct tags MUST NOT false-flag (false)
+    // Valid snapshot / full instruct / -free tags MUST NOT false-flag (false)
     expect(detectSilentModelFallback('gemini-4-hydrogen', 'gemini-4-hydrogen-001')).toBe(false);
     expect(
+      detectSilentModelFallback('deepseek-v4.1-flash-free', 'deepseek-v4.1-flash-1214'),
+    ).toBe(false);
+    expect(
       detectSilentModelFallback(
-        'meta-llama/llama-4-scout:free',
-        'meta-llama/llama-4-scout-17b-16e-instruct',
+        'prime-intellect/intellect-4:free',
+        'prime-intellect/intellect-4-20261219',
       ),
     ).toBe(false);
-    expect(detectSilentModelFallback('@cf/openai/gpt-oss-120b', 'openai/gpt-oss-120b-001')).toBe(
-      false,
-    );
   });
 
   it('accepts PEM-armored Ed25519 private keys and aligns default keyId & C2SP origin with apps/gateway', async () => {
@@ -503,7 +498,7 @@ describe('On-Demand Live Proof RPC (VerifierEntrypoint) & Authenticated HTTP Fal
     });
 
     const proof = await entrypoint.runLiveProof({
-      modelId: 'openai/gpt-oss-20b',
+      modelId: 'nvidia/nemotron-3.5-lightning:free',
       prompt: 'Check PEM signing',
       nonce: 'pem-nonce-12345678',
     });

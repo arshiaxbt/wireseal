@@ -199,7 +199,7 @@ describe('Google Gemini adapter fail-closed x-goog-api-key security', () => {
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'gemini-4-hydrogen',
+          model: 'google/gemini-4-hydrogen',
           messages: [{ role: 'user', content: 'ping' }],
         }),
       },

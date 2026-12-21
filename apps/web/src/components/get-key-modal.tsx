@@ -1,0 +1,293 @@
+'use client';
+
+import * as React from 'react';
+import Link from 'next/link';
+import { ArrowRight, KeyRound, Loader2, Plus, X } from 'lucide-react';
+import { useSession } from '@/lib/auth-client';
+import { useWireseal } from './app-providers';
+import { TrustRing } from './trust-ring';
+import { CopyButton } from './copy-button';
+import {
+  formatContextLength,
+  formatProviderName,
+  getPublicApiBaseUrl,
+} from '@/lib/utils';
+
+interface ModalKeySummary {
+  readonly id: string;
+  readonly name: string;
+  readonly start: string;
+}
+
+export function GetKeyModal() {
+  const { keyModalModel, closeKeyModal } = useWireseal();
+  const { data: session } = useSession();
+
+  const [existingKeys, setExistingKeys] = React.useState<ModalKeySummary[]>([]);
+  const [loadingKeys, setLoadingKeys] = React.useState(false);
+  const [creating, setCreating] = React.useState(false);
+  const [mintedKey, setMintedKey] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const isSignedIn = Boolean(session?.user);
+  const baseUrl = `${getPublicApiBaseUrl()}/v1`;
+
+  React.useEffect(() => {
+    if (!keyModalModel) {
+      setMintedKey(null);
+      setError(null);
+      return;
+    }
+    if (!isSignedIn) {
+      setExistingKeys([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingKeys(true);
+    void fetch('/api/keys')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { keys?: ModalKeySummary[] };
+        if (!cancelled && Array.isArray(data.keys)) {
+          setExistingKeys(data.keys);
+        }
+      })
+      .catch(() => {
+        // Ignore silent load errors
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingKeys(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [keyModalModel, isSignedIn]);
+
+  if (!keyModalModel) return null;
+
+  const { model, snapshot, activeProvider } = keyModalModel;
+  const ctxLabel = formatContextLength(model.contextLength);
+  const latencyDisplay = `${snapshot.trustScore.total}/100`;
+
+  async function handleInstantMint() {
+    setCreating(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create',
+          name: `${model.name.slice(0, 28)} Key`,
+        }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(data.error ?? 'Could not create API key right now.');
+        return;
+      }
+      const created = (await res.json()) as {
+        id: string;
+        name: string;
+        start: string;
+        plaintextKey: string;
+      };
+      setMintedKey(created.plaintextKey);
+      setExistingKeys((prev) => [
+        { id: created.id, name: created.name, start: created.start },
+        ...prev,
+      ]);
+    } catch {
+      setError('Network error while minting API key.');
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="get-key-modal-title"
+      onClick={closeKeyModal}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="modal-enter w-full max-w-md space-y-4 rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <TrustRing score={snapshot.trustScore.total} subLabel={latencyDisplay} />
+            <div className="min-w-0">
+              <h2 id="get-key-modal-title" className="truncate text-sm font-semibold">
+                {model.name}
+              </h2>
+              <p className="truncate text-xs text-muted-foreground">
+                {model.bestFor} · {ctxLabel} · $0
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeKeyModal}
+            aria-label="Close modal"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        {/* Credentials & Connection Rows */}
+        <div className="space-y-2.5 text-xs">
+          {/* Free API Key Block */}
+          <div className="rounded-xl border border-border bg-inset p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Free API Key
+              </span>
+              {isSignedIn && (
+                <button
+                  type="button"
+                  onClick={handleInstantMint}
+                  disabled={creating}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                >
+                  {creating ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}
+                  {mintedKey ? 'Mint Another' : 'Create Key'}
+                </button>
+              )}
+            </div>
+
+            {mintedKey ? (
+              <div className="mt-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <code
+                    dir="ltr"
+                    className="truncate font-mono text-xs text-verified select-all"
+                  >
+                    {mintedKey}
+                  </code>
+                  <CopyButton
+                    value={mintedKey}
+                    label="Copy"
+                    copiedLabel="Copied"
+                    className="shrink-0 bg-primary text-primary-foreground border-transparent hover:opacity-90"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Shown once. Stored as SHA-256 only.
+                </p>
+              </div>
+            ) : isSignedIn ? (
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="min-w-0 font-mono text-xs text-secondary-foreground">
+                  {loadingKeys ? (
+                    <span className="text-muted-foreground">Loading keys...</span>
+                  ) : existingKeys[0] ? (
+                    <span dir="ltr" className="truncate">
+                      {existingKeys[0].start}••••••••
+                    </span>
+                  ) : (
+                    <span className="font-sans text-muted-foreground">
+                      Click Create Key to mint instantly.
+                    </span>
+                  )}
+                </div>
+                <Link
+                  href="/keys"
+                  onClick={closeKeyModal}
+                  className="shrink-0 text-[11px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                >
+                  Manage Vault
+                </Link>
+              </div>
+            ) : (
+              <div className="mt-2 flex flex-col gap-2.5">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  Sign in with Email Magic Link or GitHub to mint your{' '}
+                  <code className="text-foreground">wsl_live_</code> key and connect 1-Click
+                  OpenRouter Free.
+                </p>
+                <Link
+                  href="/keys"
+                  onClick={closeKeyModal}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  <KeyRound className="size-3.5" />
+                  Get Free API Key
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
+            )}
+
+            {error && (
+              <p className="mt-2 text-[11px] text-failed">{error}</p>
+            )}
+          </div>
+
+          {/* Model ID */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-inset p-3">
+            <div className="min-w-0">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Model ID
+              </div>
+              <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
+                {model.id}
+              </div>
+            </div>
+            <CopyButton value={model.id} label="Copy" copiedLabel="Copied" className="shrink-0" />
+          </div>
+
+          {/* Base URL */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-inset p-3">
+            <div className="min-w-0">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Base URL
+              </div>
+              <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
+                {baseUrl}
+              </div>
+            </div>
+            <CopyButton value={baseUrl} label="Copy" copiedLabel="Copied" className="shrink-0" />
+          </div>
+
+          {model.accessMode === 'free-byok' && (
+            <div className="rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
+              Free BYOK model: add your own{' '}
+              <span className="font-medium text-foreground">
+                {formatProviderName(activeProvider)}
+              </span>{' '}
+              free key in{' '}
+              <Link
+                href="/keys"
+                onClick={closeKeyModal}
+                className="text-foreground underline underline-offset-4"
+              >
+                API Keys
+              </Link>{' '}
+              or pass <code className="text-foreground">X-Provider-Key</code>.
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between gap-3 pt-1 text-xs">
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-verified">
+            Ed25519 Sealed · 0% Swap
+          </span>
+          <Link
+            href={`/connect?model=${encodeURIComponent(model.id)}`}
+            onClick={closeKeyModal}
+            className="shrink-0 whitespace-nowrap text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            {'Python · Cursor · Claude Guide\u00A0→'}
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

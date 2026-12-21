@@ -17,6 +17,11 @@ interface WiresealContextValue {
   readonly toggleTheme: () => void;
   readonly zdrOnly: boolean;
   readonly setZdrOnly: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly activeModelId: string;
+  readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
+  readonly keyModalModel: EnrichedModelEntry | null;
+  readonly openKeyModal: (modelId?: string) => void;
+  readonly closeKeyModal: () => void;
   readonly proofTarget: ProofDrawerTarget | null;
   readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
   readonly closeProof: () => void;
@@ -33,8 +38,11 @@ export function AppProviders({
   readonly directory: WiresealDirectoryPayload;
   readonly children: React.ReactNode;
 }) {
+  const defaultModelId = directory.models[0]?.model.id ?? directory.eliteModels[0]?.model.id ?? '';
   const [theme, setTheme] = React.useState<ThemeMode>('dark');
   const [zdrOnly, setZdrOnly] = React.useState(false);
+  const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
+  const [keyModalModel, setKeyModalModel] = React.useState<EnrichedModelEntry | null>(null);
   const [proofTarget, setProofTarget] = React.useState<ProofDrawerTarget | null>(null);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
 
@@ -59,23 +67,46 @@ export function AppProviders({
   }, []);
 
   const allModels = React.useMemo(
-    () => [...directory.eliteModels, ...directory.optionalByokModels],
-    [directory.eliteModels, directory.optionalByokModels],
+    () => (directory.models.length > 0 ? directory.models : [...directory.eliteModels, ...directory.optionalByokModels]),
+    [directory.models, directory.eliteModels, directory.optionalByokModels],
   );
+
+  const resolveEntry = React.useCallback(
+    (modelId?: string): EnrichedModelEntry | undefined => {
+      const targetId = modelId ?? activeModelId;
+      return (
+        allModels.find((m) => m.model.id === targetId) ??
+        allModels.find((m) => m.aliasIds.includes(targetId)) ??
+        allModels[0]
+      );
+    },
+    [allModels, activeModelId],
+  );
+
+  const openKeyModal = React.useCallback(
+    (modelId?: string) => {
+      const found = resolveEntry(modelId);
+      if (found) {
+        setKeyModalModel(found);
+      }
+    },
+    [resolveEntry],
+  );
+
+  const closeKeyModal = React.useCallback(() => {
+    setKeyModalModel(null);
+  }, []);
 
   const openProofForModel = React.useCallback(
     (modelId: string, overrideReceipt?: WiresealReceipt) => {
-      const found =
-        allModels.find((m) => m.model.id === modelId) ??
-        allModels.find((m) => m.aliasIds.includes(modelId)) ??
-        directory.eliteModels[0];
+      const found = resolveEntry(modelId);
       if (!found) return;
       setProofTarget({
         modelEntry: found,
         ...(overrideReceipt ? { overrideReceipt } : {}),
       });
     },
-    [allModels, directory.eliteModels],
+    [resolveEntry],
   );
 
   const closeProof = React.useCallback(() => {
@@ -90,6 +121,8 @@ export function AppProviders({
       } else if (event.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
+        } else if (keyModalModel) {
+          setKeyModalModel(null);
         } else if (proofTarget) {
           setProofTarget(null);
         }
@@ -98,7 +131,7 @@ export function AppProviders({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [paletteOpen, proofTarget]);
+  }, [paletteOpen, keyModalModel, proofTarget]);
 
   const value = React.useMemo<WiresealContextValue>(
     () => ({
@@ -107,6 +140,11 @@ export function AppProviders({
       toggleTheme,
       zdrOnly,
       setZdrOnly,
+      activeModelId,
+      setActiveModelId,
+      keyModalModel,
+      openKeyModal,
+      closeKeyModal,
       proofTarget,
       openProofForModel,
       closeProof,
@@ -118,6 +156,10 @@ export function AppProviders({
       theme,
       toggleTheme,
       zdrOnly,
+      activeModelId,
+      keyModalModel,
+      openKeyModal,
+      closeKeyModal,
       proofTarget,
       openProofForModel,
       closeProof,

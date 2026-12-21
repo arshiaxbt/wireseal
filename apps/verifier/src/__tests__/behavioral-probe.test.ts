@@ -152,8 +152,8 @@ describe('Track B — Behavioral Probe (LLMmap, Stability Gap, Long-Context Need
 
   it('catches silent context-window truncation via long-context needle recall failure', async () => {
     const needle = await runNeedleRecallProbe({
-      provider: 'groq',
-      upstreamModelId: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      provider: 'openrouter',
+      upstreamModelId: 'nvidia/nemotron-3.5-super-vl:free',
       invoker: createAuthenticBehavioralInvoker({ truncateContext: true }),
       haystackChars: 3000,
       depthRatio: 0.2,
@@ -163,8 +163,8 @@ describe('Track B — Behavioral Probe (LLMmap, Stability Gap, Long-Context Need
     expect(needle.score).toBe(0);
 
     const fullOutcome = await runBehavioralProbe({
-      provider: 'groq',
-      upstreamModelId: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      provider: 'openrouter',
+      upstreamModelId: 'nvidia/nemotron-3.5-super-vl:free',
       invoker: createAuthenticBehavioralInvoker({ truncateContext: true }),
       includeNeedleProbe: true,
       needleHaystackChars: 2400,

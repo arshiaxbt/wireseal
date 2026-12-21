@@ -1,5 +1,5 @@
-import { ModelDirectory } from '@/components/model-directory';
+import { BeamSplitModels } from '@/components/beam-split-models';
 
 export default function HomePage() {
-  return <ModelDirectory />;
+  return <BeamSplitModels />;
 }

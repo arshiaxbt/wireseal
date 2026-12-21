@@ -1,7 +1,6 @@
 import {
   computeTrustScore,
   generateReceiptId,
-  isCardFreeCloudflareSlug,
   ProbeResultSchema,
   resolveModelOrAlias,
   sha256Hex,
@@ -18,6 +17,7 @@ import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../l
 import { createUpstreamInvoker, isProviderConfigured } from '../lib/upstream-client.js';
 import type {
   BehavioralProbeOutcome,
+  CallerProviderKeys,
   LogprobProbeOutcome,
   ModelProbeExecution,
   ProbeHistoryEntry,
@@ -33,11 +33,9 @@ import { runToolVerifier } from './tool-verifier.js';
 
 export interface SelectRouteOptions {
   readonly upstreamOverride?: UpstreamProviderId;
-  readonly env?: VerifierEnv;
-  /** When true, only considers routes whose provider has credentials/bindings present in env. */
+  readonly providerKeys?: CallerProviderKeys;
+  /** When true, only considers routes whose provider has a caller-supplied key in `providerKeys`. */
   readonly requireConfigured?: boolean;
-  /** When true (default), prefers zero-KYC routes that do not require user credentials. */
-  readonly zeroKycInstantOnly?: boolean;
 }
 
 export interface RunModelProbeOptions {
@@ -45,6 +43,7 @@ export interface RunModelProbeOptions {
   readonly env: VerifierEnv;
   readonly upstreamOverride?: UpstreamProviderId;
   readonly routeOverride?: UpstreamRoute;
+  readonly providerKeys?: CallerProviderKeys;
   readonly invoker?: UpstreamInvoker;
   readonly signingKeys?: VerifierSigningKeyMaterial;
   readonly includeToolProbe?: boolean;
@@ -56,8 +55,8 @@ export interface RunModelProbeOptions {
 }
 
 /**
- * Selects the best executable route for a Wireseal model according to Zero-KYC rules,
- * card-free Cloudflare Workers AI slug enforcement, and provider credential availability.
+ * Selects the best executable route for a Wireseal model according to Zero-KYC priority
+ * (1-Click OpenRouter :free first) and caller-provided credential availability.
  */
 export function selectProbeRoute(
   model: WiresealModel,
@@ -66,13 +65,7 @@ export function selectProbeRoute(
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
   const isRouteAllowed = (route: UpstreamRoute): boolean => {
-    if (
-      route.provider === 'cloudflare-workers-ai' &&
-      !isCardFreeCloudflareSlug(route.upstreamModelId)
-    ) {
-      return false;
-    }
-    if (options.requireConfigured && options.env && !isProviderConfigured(options.env, route.provider)) {
+    if (options.requireConfigured && !isProviderConfigured(options.providerKeys, route.provider)) {
       return false;
     }
     return true;
@@ -85,22 +78,10 @@ export function selectProbeRoute(
     return exact ?? null;
   }
 
-  // First prefer Zero-KYC instant pool routes (no user credential required)
-  const instant = sortedRoutes.find(
-    (r) => r.zeroKyc && !r.requiresUserCredential && isRouteAllowed(r),
-  );
-  if (instant) {
-    return instant;
-  }
-
-  if (options.zeroKycInstantOnly) {
-    return null;
-  }
-
-  // Otherwise fall back to any configured Zero-KYC route (e.g., operator OpenRouter key)
-  const zeroKycConfigured = sortedRoutes.find((r) => r.zeroKyc && isRouteAllowed(r));
-  if (zeroKycConfigured) {
-    return zeroKycConfigured;
+  // Prefer 1-Click OpenRouter :free Zero-KYC routes first
+  const zeroKycRoute = sortedRoutes.find((r) => r.zeroKyc && isRouteAllowed(r));
+  if (zeroKycRoute) {
+    return zeroKycRoute;
   }
 
   return sortedRoutes.find(isRouteAllowed) ?? null;
@@ -109,6 +90,8 @@ export function selectProbeRoute(
 /**
  * Dynamically selects Track A (Logprob Tracking + API-TAIL) vs Track B (LLMmap +
  * Stability Gap + Needle Recall) from @wireseal/shared route capability metadata.
+ * In Dec-2026 roster: `prime-intellect/intellect-4:free` & `recursive/flint-v1.1:free` run Track A;
+ * all other routes run Track B behavioral + stability probes.
  */
 export function resolveAdaptiveProbeTrack(
   model: WiresealModel,
@@ -228,7 +211,7 @@ export async function runModelProbe(
     options.routeOverride ??
     selectProbeRoute(model, {
       upstreamOverride: options.upstreamOverride,
-      env: options.env,
+      providerKeys: options.providerKeys,
       requireConfigured: !options.invoker,
     });
   if (!route) {
@@ -240,7 +223,8 @@ export async function runModelProbe(
   }
 
   const probeTrack = resolveAdaptiveProbeTrack(model, route);
-  const invoker = options.invoker ?? createUpstreamInvoker(options.env);
+  const invoker =
+    options.invoker ?? createUpstreamInvoker(options.env, undefined, options.providerKeys);
   const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
   const checkedAt = options.checkedAt ?? new Date().toISOString();
   const probeId = generateProbeId();
@@ -386,7 +370,7 @@ export async function runModelProbe(
       upstreamProvider: route.provider,
       upstreamRequestId: representativeResponse?.upstreamRequestId ?? null,
       proofTier: 'T1-Audited',
-      quotaSource: 'sandbox',
+      quotaSource: route.provider === 'openrouter' ? 'oauth-openrouter' : 'byok',
       stream: false,
       requestSha256,
       responseSha256,

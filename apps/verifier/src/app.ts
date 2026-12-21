@@ -104,9 +104,15 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
     }
 
     try {
+      const headerProviderKey = c.req.header('X-Provider-Key')?.trim() || undefined;
       const result = await executeLiveProof({
         env: c.env,
-        request: parsed.data,
+        request: {
+          ...parsed.data,
+          ...(headerProviderKey && !parsed.data.providerApiKey
+            ? { providerApiKey: headerProviderKey }
+            : {}),
+        },
         invoker: deps.invoker,
         store: deps.store,
         fetchFn: deps.fetchFn,

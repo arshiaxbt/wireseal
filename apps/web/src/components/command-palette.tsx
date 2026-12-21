@@ -4,10 +4,10 @@ import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
+  Code2,
   Copy,
   KeyRound,
   Moon,
-  Play,
   Search,
   ShieldCheck,
   Sun,
@@ -18,7 +18,7 @@ import { cn, getPublicApiBaseUrl } from '@/lib/utils';
 
 interface PaletteAction {
   readonly id: string;
-  readonly group: 'Navigate' | 'Inspect Proof' | 'Quick Actions';
+  readonly group: 'Navigate' | 'Get Key' | 'Inspect Proof' | 'Quick Actions';
   readonly label: string;
   readonly hint?: string;
   readonly keywords: string;
@@ -32,11 +32,11 @@ export function CommandPalette() {
     directory,
     paletteOpen,
     setPaletteOpen,
+    openKeyModal,
     openProofForModel,
+    setActiveModelId,
     theme,
     toggleTheme,
-    zdrOnly,
-    setZdrOnly,
   } = useWireseal();
 
   const [query, setQuery] = React.useState('');
@@ -57,43 +57,43 @@ export function CommandPalette() {
       {
         id: 'nav-models',
         group: 'Navigate',
-        label: 'Models Directory (Elite 8)',
+        label: 'Models Compare (Top 12 Curated)',
         hint: '/',
-        keywords: 'home directory models table elite',
+        keywords: 'home directory models compare beam split free',
         icon: ArrowRight,
         run: () => router.push('/'),
       },
       {
-        id: 'nav-playground',
-        group: 'Navigate',
-        label: 'Live Playground & Side-by-Side',
-        hint: '/playground',
-        keywords: 'playground test stream openai anthropic compare',
-        icon: Play,
-        run: () => router.push('/playground'),
-      },
-      {
         id: 'nav-keys',
         group: 'Navigate',
-        label: 'API Keys, OpenRouter PKCE & BYOK',
+        label: 'API Keys, OpenRouter PKCE & Free BYOK Vault',
         hint: '/keys',
-        keywords: 'api keys wsl_live auth github magic link byok openrouter',
+        keywords: 'api keys wsl_live auth github magic link byok openrouter nim zen',
         icon: KeyRound,
         run: () => router.push('/keys'),
       },
       {
         id: 'nav-verify',
         group: 'Navigate',
-        label: 'Public Audit Ledger & Methodology',
+        label: 'Live Authenticity Proof & C2SP Merkle Ledger',
         hint: '/verify',
-        keywords: 'verify merkle audit jwks trust score cli',
+        keywords: 'verify merkle audit jwks trust score ed25519 cli',
         icon: ShieldCheck,
         run: () => router.push('/verify'),
       },
       {
+        id: 'nav-connect',
+        group: 'Navigate',
+        label: 'Connect Guide (Python, JS, Cursor, Claude Code, cURL)',
+        hint: '/connect',
+        keywords: 'connect setup python javascript cursor claude code anthropic curl',
+        icon: Code2,
+        run: () => router.push('/connect'),
+      },
+      {
         id: 'action-copy-base',
         group: 'Quick Actions',
-        label: `Copy API Base URL (${baseUrl})`,
+        label: `Copy Base URL (${baseUrl})`,
         hint: 'Clipboard',
         keywords: 'copy endpoint url base openai',
         icon: Copy,
@@ -102,30 +102,18 @@ export function CommandPalette() {
         },
       },
       {
-        id: 'action-toggle-zdr',
-        group: 'Quick Actions',
-        label: zdrOnly ? 'Disable No-Training Only (ZDR) Filter' : 'Enable No-Training Only (ZDR) Filter',
-        hint: zdrOnly ? 'Active' : 'Off',
-        keywords: 'privacy zdr no training filter toggle',
-        icon: ShieldCheck,
-        run: () => {
-          setZdrOnly((prev) => !prev);
-          router.push('/');
-        },
-      },
-      {
         id: 'action-toggle-theme',
         group: 'Quick Actions',
         label: theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
         hint: theme === 'dark' ? 'Dark → Light' : 'Light → Dark',
-        keywords: 'theme dark light appearance color',
+        keywords: 'theme dark light appearance',
         icon: theme === 'dark' ? Sun : Moon,
         run: () => toggleTheme(),
       },
       {
         id: 'action-copy-cli',
         group: 'Quick Actions',
-        label: 'Copy Independent Verifier CLI (npx wireseal-verify)',
+        label: 'Copy Verifier CLI (npx wireseal-verify log-verify)',
         hint: 'CLI',
         keywords: 'cli terminal verify receipt offline',
         icon: Terminal,
@@ -135,20 +123,35 @@ export function CommandPalette() {
       },
     ];
 
-    for (const entry of directory.eliteModels) {
+    for (const entry of directory.models) {
+      list.push({
+        id: `key-${entry.model.id}`,
+        group: 'Get Key',
+        label: `Get Key — ${entry.model.name}`,
+        hint: entry.model.bestFor,
+        keywords: `${entry.model.id} ${entry.model.name} ${entry.model.bestFor} ${entry.model.category} key`,
+        icon: KeyRound,
+        run: () => {
+          setActiveModelId(entry.model.id);
+          openKeyModal(entry.model.id);
+        },
+      });
+    }
+
+    for (const entry of directory.models) {
       list.push({
         id: `proof-${entry.model.id}`,
         group: 'Inspect Proof',
         label: `Inspect Proof — ${entry.model.name}`,
         hint: `${entry.snapshot.trustScore.total}/100`,
-        keywords: `${entry.model.id} ${entry.model.name} ${entry.aliasIds.join(' ')} ${entry.activeProvider} proof receipt`,
+        keywords: `${entry.model.id} ${entry.model.name} ${entry.activeProvider} proof receipt ed25519`,
         icon: ShieldCheck,
         run: () => openProofForModel(entry.model.id),
       });
     }
 
     return list;
-  }, [directory.eliteModels, openProofForModel, router, setZdrOnly, theme, toggleTheme, zdrOnly]);
+  }, [directory.models, openKeyModal, openProofForModel, router, setActiveModelId, theme, toggleTheme]);
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -191,10 +194,10 @@ export function CommandPalette() {
     }
   }
 
-  // Zero open/close animation by design (instant keyboard-initiated response)
+  // Zero open/close animation by design (0ms instant keyboard response)
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[14vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[14vh] backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Wireseal Command Palette"
@@ -202,9 +205,9 @@ export function CommandPalette() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-lg border border-border-strong bg-background"
+        className="w-full max-w-lg overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-border px-3.5 py-2.5">
+        <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
@@ -212,10 +215,10 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Jump to view, inspect model proof, copy ID, or toggle ZDR..."
+            placeholder="Jump to route, get key for a model, or inspect Ed25519 proof..."
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
-          <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
             ESC
           </kbd>
         </div>
@@ -236,8 +239,8 @@ export function CommandPalette() {
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => executeItem(item)}
                   className={cn(
-                    'flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2 text-start text-xs',
-                    isSelected ? 'bg-surface text-foreground' : 'text-secondary-foreground',
+                    'flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-start text-xs',
+                    isSelected ? 'bg-surface-hover text-foreground' : 'text-secondary-foreground',
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
@@ -255,7 +258,7 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border bg-surface px-3.5 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
           <span>↑↓ Navigate · ↵ Select</span>
           <span className="font-mono">Wireseal Command</span>
         </div>

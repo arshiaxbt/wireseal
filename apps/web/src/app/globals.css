@@ -3,66 +3,80 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-canvas: oklch(0.12 0.005 260);
-  --bg-surface: oklch(0.16 0.006 260);
-  --bg-surface-hover: oklch(0.195 0.007 260);
-  --bg-inset: oklch(0.105 0.005 260);
-  --border-hairline: oklch(1 0 0 / 0.08);
-  --border-strong: oklch(1 0 0 / 0.16);
-  --text-primary: oklch(0.96 0 0);
-  --text-secondary: oklch(0.81 0.006 260);
-  --text-muted: oklch(0.65 0.01 260);
-  --cta-primary: oklch(0.98 0 0);
-  --cta-primary-ink: oklch(0.12 0.005 260);
 
-  /* Strict Semantic Chroma — Authenticity, ZDR, Drift, Quarantine ONLY */
-  --status-verified: oklch(0.74 0.17 155);
-  --status-verified-bg: oklch(0.74 0.17 155 / 0.11);
-  --status-verified-border: oklch(0.74 0.17 155 / 0.28);
-  --status-degraded: oklch(0.78 0.16 75);
-  --status-degraded-bg: oklch(0.78 0.16 75 / 0.11);
-  --status-degraded-border: oklch(0.78 0.16 75 / 0.28);
-  --status-failed: oklch(0.65 0.21 25);
-  --status-failed-bg: oklch(0.65 0.21 25 / 0.12);
-  --status-failed-border: oklch(0.65 0.21 25 / 0.30);
+  /* Design B — Restrained Architectural Neutrals (92%+) */
+  --bg-canvas: #08090c;
+  --bg-rail: rgba(11, 12, 16, 0.78);
+  --bg-surface: rgba(16, 17, 22, 0.75);
+  --bg-surface-solid: #101116;
+  --bg-surface-hover: rgba(255, 255, 255, 0.055);
+  --bg-inset: rgba(0, 0, 0, 0.42);
+  --bg-tooltip: #121319;
+  --border-hairline: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --text-primary: #f4f4f6;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+  --cta-primary: #ffffff;
+  --cta-primary-ink: #08090c;
+  --spot-color: rgba(255, 255, 255, 0.075);
 
-  --ease-instrument: cubic-bezier(0.16, 1, 0.3, 1);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* ONE Surgical Accent: Emerald exclusively for authentic verification states */
+  --status-verified: #10b981;
+  --status-verified-bg: rgba(16, 185, 129, 0.11);
+  --status-verified-border: rgba(16, 185, 129, 0.28);
+  --status-degraded: #eab308;
+  --status-degraded-bg: rgba(234, 179, 8, 0.11);
+  --status-degraded-border: rgba(234, 179, 8, 0.28);
+  --status-failed: #ef4444;
+  --status-failed-bg: rgba(239, 68, 68, 0.12);
+  --status-failed-border: rgba(239, 68, 68, 0.30);
+
+  /* Motion Craft Curves (Emil Kowalski / Design B) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --ease-instrument: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg-canvas: oklch(0.99 0.002 260);
-  --bg-surface: oklch(0.965 0.003 260);
-  --bg-surface-hover: oklch(0.938 0.004 260);
-  --bg-inset: oklch(0.955 0.003 260);
-  --border-hairline: oklch(0.15 0 0 / 0.09);
-  --border-strong: oklch(0.15 0 0 / 0.18);
-  --text-primary: oklch(0.15 0 0);
-  --text-secondary: oklch(0.32 0.008 260);
-  --text-muted: oklch(0.48 0.01 260);
-  --cta-primary: oklch(0.15 0 0);
-  --cta-primary-ink: oklch(0.99 0.002 260);
 
-  --status-verified: oklch(0.55 0.17 155);
-  --status-verified-bg: oklch(0.55 0.17 155 / 0.10);
-  --status-verified-border: oklch(0.55 0.17 155 / 0.28);
-  --status-degraded: oklch(0.62 0.16 75);
-  --status-degraded-bg: oklch(0.62 0.16 75 / 0.10);
-  --status-degraded-border: oklch(0.62 0.16 75 / 0.28);
-  --status-failed: oklch(0.55 0.22 25);
-  --status-failed-bg: oklch(0.55 0.22 25 / 0.10);
-  --status-failed-border: oklch(0.55 0.22 25 / 0.28);
+  --bg-canvas: #f6f7fa;
+  --bg-rail: rgba(255, 255, 255, 0.84);
+  --bg-surface: rgba(255, 255, 255, 0.80);
+  --bg-surface-solid: #ffffff;
+  --bg-surface-hover: rgba(17, 18, 22, 0.045);
+  --bg-inset: rgba(244, 245, 248, 0.92);
+  --bg-tooltip: #ffffff;
+  --border-hairline: rgba(17, 18, 22, 0.085);
+  --border-strong: rgba(17, 18, 22, 0.17);
+  --text-primary: #111216;
+  --text-secondary: #3f3f46;
+  --text-muted: #71717a;
+  --cta-primary: #111216;
+  --cta-primary-ink: #ffffff;
+  --spot-color: rgba(15, 23, 42, 0.055);
+
+  --status-verified: #059669;
+  --status-verified-bg: rgba(16, 185, 129, 0.10);
+  --status-verified-border: rgba(16, 185, 129, 0.26);
+  --status-degraded: #b45309;
+  --status-degraded-bg: rgba(217, 119, 6, 0.10);
+  --status-degraded-border: rgba(217, 119, 6, 0.28);
+  --status-failed: #dc2626;
+  --status-failed-bg: rgba(220, 38, 38, 0.10);
+  --status-failed-border: rgba(220, 38, 38, 0.28);
 }
 
 @theme inline {
   --color-background: var(--bg-canvas);
   --color-foreground: var(--text-primary);
+  --color-rail: var(--bg-rail);
   --color-surface: var(--bg-surface);
+  --color-surface-solid: var(--bg-surface-solid);
   --color-surface-hover: var(--bg-surface-hover);
   --color-inset: var(--bg-inset);
+  --color-tooltip: var(--bg-tooltip);
   --color-border: var(--border-hairline);
   --color-border-strong: var(--border-strong);
   --color-primary: var(--cta-primary);
@@ -123,21 +137,282 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Tactile Press Feedback — explicit properties only (never transition: all) */
 .instrument-press {
-  transition: transform 150ms var(--ease-instrument), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
 }
 
 .instrument-press:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
+}
+
+/* 1px Restrained Platinum Border-Beam around the Interactive Seal Visualizer */
+@keyframes beamOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.platinum-beam {
+  position: relative;
+  overflow: hidden;
+}
+
+.platinum-beam::before {
+  content: "";
+  position: absolute;
+  inset: -165%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 300deg,
+    rgba(255, 255, 255, 0.46) 334deg,
+    rgba(16, 185, 129, 0.52) 350deg,
+    transparent 360deg
+  );
+  animation: beamOrbit 6s linear infinite;
+  pointer-events: none;
+}
+
+[data-theme="light"] .platinum-beam::before {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 300deg,
+    rgba(17, 19, 24, 0.25) 334deg,
+    rgba(16, 185, 129, 0.48) 350deg,
+    transparent 360deg
+  );
+}
+
+.platinum-beam > .beam-content {
+  position: relative;
+  z-index: 1;
+}
+
+/* Optical SVG Routing Packets & Rotating Seal Halo */
+@keyframes packetFlow {
+  from {
+    stroke-dashoffset: 180;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.packet-fast {
+  stroke-dasharray: 22 158;
+  animation: packetFlow 1.7s linear infinite;
+}
+
+.packet-med {
+  stroke-dasharray: 18 162;
+  animation: packetFlow 2.35s linear infinite;
+}
+
+.packet-surge {
+  stroke-dasharray: 44 136;
+  animation: packetFlow 0.7s linear infinite;
+}
+
+@keyframes slowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-halo {
+  animation: slowSpin 16s linear infinite;
+}
+
+/* Brand Logo Draw & Living Emerald Seal Dot */
+@keyframes wireDraw {
+  from {
+    stroke-dashoffset: 90;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.logo-wire {
+  stroke-dasharray: 90;
+  animation: wireDraw 850ms var(--ease-out) both;
+}
+
+@keyframes sealBreathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.seal-breathe {
+  transform-origin: 20px 11px;
+  animation: sealBreathe 2.3s var(--ease-out) infinite;
+}
+
+/* Crisp Entrances — never scale(0), always GPU-composited */
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.modal-enter {
+  animation: modalEnter 200ms var(--ease-out) both;
+}
+
+@keyframes panelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.panel-enter {
+  animation: panelEnter 200ms var(--ease-out) both;
+}
+
+/* Magnetic Cursor Row Spotlight (pointer-fine hover-gated) */
+.spot-row {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.spot-row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    300px circle at var(--rx, 50%) var(--ry, 50%),
+    var(--spot-color),
+    transparent 68%
+  );
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spot-row:hover::after {
+    opacity: 1;
+  }
+}
+
+/* Slim Rail Instant-Feel Floating Tooltip (140ms ease-out, hover-gated) */
+.rail-tip {
+  opacity: 0;
+  transform: translateX(-4px) scale(0.96);
+  pointer-events: none;
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail-item:hover .rail-tip,
+  .rail-item:focus-within .rail-tip {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+/* Radial Trust Ring, Score Bars, Spring Rail Marker, Measured Sliding Pill */
+.ring-progress {
+  transition: stroke-dashoffset 480ms var(--ease-out);
+}
+
+.bar-fill-scale {
+  transform-origin: left center;
+  transition: transform 380ms var(--ease-out);
+}
+
+.rail-marker-spring {
+  transition: transform 280ms var(--ease-spring);
+}
+
+.slide-pill {
+  transition:
+    transform 270ms var(--ease-spring),
+    width 270ms var(--ease-spring);
+}
+
+/* Restrained custom scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 99px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+  .platinum-beam::before,
+  .packet-fast,
+  .packet-med,
+  .packet-surge,
+  .spin-halo,
+  .logo-wire,
+  .seal-breathe {
+    animation: none !important;
+  }
+
+  .modal-enter,
+  .panel-enter {
+    animation-name: reducedFade !important;
+    animation-duration: 140ms !important;
+  }
+
+  .slide-pill,
+  .rail-marker-spring,
+  .bar-fill-scale,
+  .ring-progress,
+  .rail-tip {
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes reducedFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

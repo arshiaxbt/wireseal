@@ -1,7 +1,6 @@
 import { createReceiptStore } from '@wireseal/db';
 import {
   ELITE_MODELS,
-  isCardFreeCloudflareSlug,
   type ReceiptStore,
   type UpstreamRoute,
   type WiresealModel,
@@ -14,7 +13,12 @@ import {
 } from './lib/upstream-client.js';
 import { MerkleAuditPublisher, type TelemetryDbWriter } from './merkle-publisher.js';
 import { runModelProbe } from './probes/runner.js';
-import type { CronRunSummary, UpstreamInvoker, VerifierEnv } from './types.js';
+import type {
+  CallerProviderKeys,
+  CronRunSummary,
+  UpstreamInvoker,
+  VerifierEnv,
+} from './types.js';
 
 export const CRON_PRUNE_RECEIPTS = '0 3 * * *';
 export const DEFAULT_PROBE_BATCH_SIZE = 2;
@@ -28,6 +32,7 @@ export interface RunScheduledTaskOptions {
   readonly cron: string;
   readonly env: VerifierEnv;
   readonly invoker?: UpstreamInvoker;
+  readonly providerKeys?: CallerProviderKeys;
   readonly store?: ReceiptStore;
   readonly signingKeys?: VerifierSigningKeyMaterial;
   readonly dbWriter?: TelemetryDbWriter | null;
@@ -47,11 +52,12 @@ function parseBatchSize(raw: string | undefined): number {
 }
 
 /**
- * Builds the deterministic staggered probe queue across the Elite 8 models,
- * picking eligible Zero-KYC routes (never paid-gated Cloudflare Workers AI slugs).
+ * Builds the deterministic staggered probe queue across the 8 curated 1-Click OpenRouter `:free` models.
+ * Enforces Zero-Operator-AI-Spend: never reads operator env API keys — requires either a mock invoker
+ * (`requireConfigured === false`) or explicit caller-provided `providerKeys`.
  */
 export function buildProbeTargets(
-  env: VerifierEnv,
+  providerKeys: CallerProviderKeys | undefined,
   requireConfigured: boolean,
 ): ProbeTarget[] {
   const targets: ProbeTarget[] = [];
@@ -60,20 +66,10 @@ export function buildProbeTargets(
     const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
     for (const route of sortedRoutes) {
-      if (
-        route.provider === 'cloudflare-workers-ai' &&
-        !isCardFreeCloudflareSlug(route.upstreamModelId)
-      ) {
-        continue;
-      }
       if (!route.zeroKyc) {
         continue;
       }
-      // Prefer instant-pool routes, or user-credential routes only if operator explicitly configured a key
-      if (route.requiresUserCredential && !isProviderConfigured(env, route.provider)) {
-        continue;
-      }
-      if (requireConfigured && !isProviderConfigured(env, route.provider)) {
+      if (requireConfigured && !isProviderConfigured(providerKeys, route.provider)) {
         continue;
       }
 
@@ -125,7 +121,7 @@ export async function runScheduledTask(
 
   const batchSize = parseBatchSize(options.env.PROBE_BATCH_SIZE);
   const targets =
-    options.targetsOverride ?? buildProbeTargets(options.env, !options.invoker);
+    options.targetsOverride ?? buildProbeTargets(options.providerKeys, !options.invoker);
 
   const signingKeys =
     options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
@@ -153,7 +149,8 @@ export async function runScheduledTask(
     };
   }
 
-  const invoker = options.invoker ?? createUpstreamInvoker(options.env, options.fetchFn);
+  const invoker =
+    options.invoker ?? createUpstreamInvoker(options.env, options.fetchFn, options.providerKeys);
   const startCursor = publisher.getCursor() % targets.length;
   const count = Math.min(batchSize, targets.length);
 
@@ -168,6 +165,7 @@ export async function runScheduledTask(
       modelId: target.model.id,
       routeOverride: target.route,
       env: options.env,
+      providerKeys: options.providerKeys,
       invoker,
       signingKeys,
       maxLogprobProbes: options.maxLogprobProbes ?? 4,

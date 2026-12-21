@@ -13,13 +13,15 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  importPublicKeyFromJwk,
   resolveModelOrAlias,
-  verifyReceipt,
   type Ed25519PublicJwk,
-  type WiresealJwks,
   type WiresealReceipt,
 } from '@wireseal/shared';
+import {
+  createClientNonce,
+  verifyReceiptInBrowser,
+  type LiveVerifyApiResponse,
+} from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -37,39 +39,6 @@ type LocalVerifyState =
   | { status: 'verifying' }
   | { status: 'valid'; durationMs: number; kid: string }
   | { status: 'invalid'; reason: string };
-
-interface LiveProofResponse {
-  readonly passed: boolean;
-  readonly nonce: string;
-  readonly receipt: WiresealReceipt;
-  readonly publicJwk?: Ed25519PublicJwk;
-  readonly probeTrack: 'track-a-logprob' | 'track-b-behavioral';
-  readonly signal:
-    | {
-        readonly kind: 'logprob';
-        readonly logprobDeltaNats: number;
-        readonly apiTailSurprisalZ: number;
-        readonly toolCallF1: number;
-      }
-    | {
-        readonly kind: 'behavioral';
-        readonly llmmapMatchRate: number;
-        readonly stabilityGapPassed: boolean;
-        readonly toolCallF1: number;
-      };
-  readonly outputPreview: string;
-  readonly cliCommand: string;
-  readonly error?: string;
-}
-
-function createClientNonce(): string {
-  const bytes = new Uint8Array(6);
-  if (typeof globalThis.crypto !== 'undefined') {
-    globalThis.crypto.getRandomValues(bytes);
-  }
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `wsl_nonce_${hex}`;
-}
 
 export function ProofDrawer() {
   const { proofTarget, closeProof, directory } = useWireseal();
@@ -104,90 +73,11 @@ export function ProofDrawer() {
   const runBrowserEd25519Verify = React.useCallback(
     async (receiptToVerify: WiresealReceipt, preferredJwk?: Ed25519PublicJwk) => {
       setVerifyState({ status: 'verifying' });
-      const started = performance.now();
-      try {
-        let fetchedKeys: readonly Ed25519PublicJwk[] = [];
-        try {
-          const res = await fetch('/api/jwks');
-          if (res.ok) {
-            const fetched = (await res.json()) as WiresealJwks;
-            if (Array.isArray(fetched?.keys)) {
-              fetchedKeys = fetched.keys;
-            }
-          }
-        } catch {
-          // Use hydrated directory JWKS
-        }
-
-        const rawCandidates: Ed25519PublicJwk[] = [
-          ...(preferredJwk ? [preferredJwk] : []),
-          ...fetchedKeys,
-          ...directory.jwks.keys,
-        ];
-
-        const seenX = new Set<string>();
-        const matchingKid: Ed25519PublicJwk[] = [];
-        const otherKid: Ed25519PublicJwk[] = [];
-        for (const candidate of rawCandidates) {
-          if (!candidate?.x || seenX.has(candidate.x)) continue;
-          seenX.add(candidate.x);
-          if (candidate.kid === receiptToVerify.keyId) {
-            matchingKid.push(candidate);
-          } else {
-            otherKid.push(candidate);
-          }
-        }
-
-        const candidates = [...matchingKid, ...otherKid];
-        if (candidates.length === 0) {
-          setVerifyState({
-            status: 'invalid',
-            reason: `No public Ed25519 JWK found for kid "${receiptToVerify.keyId}".`,
-          });
-          return;
-        }
-
-        let verifiedJwk: Ed25519PublicJwk | undefined;
-        for (const candidate of candidates) {
-          try {
-            const publicKey = await importPublicKeyFromJwk(candidate);
-            if (await verifyReceipt(receiptToVerify, publicKey)) {
-              verifiedJwk = candidate;
-              break;
-            }
-          } catch {
-            // Try next candidate JWK
-          }
-        }
-
-        const ok = Boolean(verifiedJwk);
-        const expectedServed =
-          resolveModelOrAlias(receiptToVerify.modelRequested)?.resolvedModelId ??
-          receiptToVerify.modelRequested;
-        const modelMatches = receiptToVerify.modelServed === expectedServed;
-        const durationMs = Math.max(0.1, Number((performance.now() - started).toFixed(1)));
-
-        if (ok && verifiedJwk && modelMatches) {
-          setVerifyState({ status: 'valid', durationMs, kid: verifiedJwk.kid });
-        } else if (!modelMatches) {
-          setVerifyState({
-            status: 'invalid',
-            reason: `Model mismatch detected: requested ${receiptToVerify.modelRequested} (expected ${expectedServed}), served ${receiptToVerify.modelServed}.`,
-          });
-        } else {
-          setVerifyState({
-            status: 'invalid',
-            reason: 'Ed25519 signature verification returned false (payload or signature mismatch).',
-          });
-        }
-      } catch (err) {
-        setVerifyState({
-          status: 'invalid',
-          reason:
-            err instanceof Error
-              ? err.message
-              : 'Browser WebCrypto Ed25519 verification failed.',
-        });
+      const result = await verifyReceiptInBrowser(receiptToVerify, directory.jwks, preferredJwk);
+      if (result.ok) {
+        setVerifyState({ status: 'valid', durationMs: result.durationMs, kid: result.kid });
+      } else {
+        setVerifyState({ status: 'invalid', reason: result.reason });
       }
     },
     [directory.jwks],
@@ -209,7 +99,7 @@ export function ProofDrawer() {
         }),
       });
 
-      const data = (await res.json()) as LiveProofResponse;
+      const data = (await res.json()) as LiveVerifyApiResponse;
       if (!res.ok || !data.receipt) {
         setLiveError(data.error ?? `Live proof challenge failed (HTTP ${res.status}).`);
         return;
@@ -232,7 +122,6 @@ export function ProofDrawer() {
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
     : 'npx wireseal-verify log-verify';
 
-  // Determine provider-adaptive telemetry track strictly from the receipt's provider or entry route
   const activeRoute = entry?.model.routes.find(
     (r) => r.provider === (receipt?.upstreamProvider ?? entry.activeProvider),
   );
@@ -255,7 +144,7 @@ export function ProofDrawer() {
             exit={{ opacity: 0 }}
             transition={{ duration: reduceMotion ? 0 : 0.16, ease: 'easeOut' }}
             onClick={closeProof}
-            className="fixed inset-0 bg-black/55"
+            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
 
           <motion.aside
@@ -264,9 +153,9 @@ export function ProofDrawer() {
             exit={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
             transition={{
               duration: reduceMotion ? 0.05 : 0.22,
-              ease: [0.16, 1, 0.3, 1],
+              ease: [0.23, 1, 0.32, 1],
             }}
-            className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border bg-background text-foreground"
+            className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
@@ -305,7 +194,7 @@ export function ProofDrawer() {
 
                 <h2
                   id="proof-drawer-title"
-                  className="truncate text-sm font-semibold tracking-[-0.015em]"
+                  className="truncate text-sm font-semibold tracking-tight"
                 >
                   {entry.model.name}
                 </h2>
@@ -319,7 +208,7 @@ export function ProofDrawer() {
                 type="button"
                 onClick={closeProof}
                 aria-label="Close proof drawer"
-                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground instrument-press"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border text-muted-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
               >
                 <X className="size-4" />
               </button>
@@ -328,11 +217,11 @@ export function ProofDrawer() {
             {/* Scrollable Body — Strictly 4 Crisp Blocks */}
             <div className="flex-1 overflow-y-auto px-5 py-4">
               <div className="flex flex-col gap-5">
-                {/* BLOCK 1: Honest Scope Callout */}
-                <section className="rounded-md border border-border bg-surface px-3.5 py-3">
+                {/* BLOCK 1: Honest Scope */}
+                <section className="rounded-xl border border-border bg-surface px-3.5 py-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Honest Scope — What T1 Audited Proves
+                      Honest Scope · What T1 Audited Proves
                     </h3>
                     <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                       Cap: 85/100
@@ -340,13 +229,11 @@ export function ProofDrawer() {
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                     Continuous empirical probes, Ed25519 signed receipts, and append-only C2SP
-                    Merkle logs verify upstream model fidelity and detect silent downgrades. T1
-                    does not claim zkML or hardware TEE isolation; for independent anti-collusion
-                    verification from your own IP, run{' '}
+                    Merkle logs verify upstream model fidelity and detect silent swaps. Run{' '}
                     <code className="rounded bg-inset px-1 py-0.5 text-[11px] text-foreground">
                       npx wireseal-verify diff --byok
-                    </code>
-                    .
+                    </code>{' '}
+                    for independent verification from your own IP.
                   </p>
                 </section>
 
@@ -365,7 +252,7 @@ export function ProofDrawer() {
                       <Button
                         variant="primary"
                         size="xs"
-                        onClick={() => runBrowserEd25519Verify(receipt, activePublicJwk)}
+                        onClick={() => void runBrowserEd25519Verify(receipt, activePublicJwk)}
                         disabled={verifyState.status === 'verifying'}
                       >
                         {verifyState.status === 'verifying' ? (
@@ -379,7 +266,7 @@ export function ProofDrawer() {
                   </div>
 
                   {verifyState.status === 'valid' && (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
                       <span className="flex items-center gap-1.5 font-medium">
                         <CheckCircle2 className="size-3.5 shrink-0" />
                         Ed25519 signature valid via browser WebCrypto
@@ -391,18 +278,18 @@ export function ProofDrawer() {
                   )}
 
                   {verifyState.status === 'invalid' && (
-                    <div className="flex items-center gap-2 rounded-md border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+                    <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
                       <AlertTriangle className="size-3.5 shrink-0" />
                       <span>{verifyState.reason}</span>
                     </div>
                   )}
 
-                  <div className="divide-y divide-border rounded-md border border-border bg-inset text-xs">
+                  <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
                     <ReceiptRow
                       label="Receipt ID"
                       value={receipt.receiptId}
                       mono
-                      badge="D1 Archived"
+                      badge="Archived"
                     />
                     <ReceiptRow
                       label="Upstream ID"
@@ -453,7 +340,7 @@ export function ProofDrawer() {
                     />
                     <ReceiptRow
                       label="C2SP Merkle Log"
-                      value={`checkpoint #${receipt.merkleIndex ?? 1842} · ${truncateMiddle(receipt.merkleRoot ?? 'pending', 12, 6)}`}
+                      value={`checkpoint #${receipt.merkleIndex ?? 84912} · ${truncateMiddle(receipt.merkleRoot ?? 'pending', 12, 6)}`}
                       mono
                       status="verified"
                       badge="Included"
@@ -469,14 +356,14 @@ export function ProofDrawer() {
                     </h3>
                     <span className="font-mono text-[11px] text-muted-foreground">
                       {isLogprobTrack
-                        ? 'Track A · Logprob-Capable Upstream'
-                        : 'Track B · Behavioral & Tool-Call Track'}
+                        ? 'Track A · Logprob Upstream'
+                        : 'Track B · Behavioral Track'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     {isLogprobTrack ? (
-                      <div className="rounded-md border border-border bg-surface p-3">
+                      <div className="rounded-xl border border-border bg-surface p-3">
                         <div className="text-[11px] text-muted-foreground">
                           LT / API-TAIL Logprob Δ
                         </div>
@@ -484,15 +371,15 @@ export function ProofDrawer() {
                           <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
                             {entry.telemetry.logprobDeltaNats !== null
                               ? `${entry.telemetry.logprobDeltaNats.toFixed(3)} nats`
-                              : '0.014 nats'}
+                              : '0.013 nats'}
                           </span>
                           <span className="font-mono text-[11px] text-verified tabular-nums">
-                            z={entry.telemetry.apiTailSurprisalZ?.toFixed(2) ?? '0.42'}
+                            z={entry.telemetry.apiTailSurprisalZ?.toFixed(2) ?? '0.38'}
                           </span>
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-md border border-border bg-surface p-3">
+                      <div className="rounded-xl border border-border bg-surface p-3">
                         <div className="text-[11px] text-muted-foreground">
                           LLMmap Behavioral Match
                         </div>
@@ -500,12 +387,12 @@ export function ProofDrawer() {
                           <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
                             {((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}%
                           </span>
-                          <span className="text-[11px] text-verified">Stability Gap Pass</span>
+                          <span className="text-[11px] text-verified">Stability Pass</span>
                         </div>
                       </div>
                     )}
 
-                    <div className="rounded-md border border-border bg-surface p-3">
+                    <div className="rounded-xl border border-border bg-surface p-3">
                       <div className="text-[11px] text-muted-foreground">
                         K2VV Tool F1 · Precision
                       </div>
@@ -519,22 +406,22 @@ export function ProofDrawer() {
                       </div>
                     </div>
 
-                    <div className="rounded-md border border-border bg-surface p-3">
+                    <div className="rounded-xl border border-border bg-surface p-3">
                       <div className="text-[11px] text-muted-foreground">Median TTFT</div>
                       <div className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
                         {receipt.ttftMs ?? entry.snapshot.medianTtftMs ?? '—'} ms
                       </div>
                     </div>
 
-                    <div className="rounded-md border border-border bg-surface p-3">
+                    <div className="rounded-xl border border-border bg-surface p-3">
                       <div className="text-[11px] text-muted-foreground">Throughput</div>
                       <div className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
-                        {entry.snapshot.medianTokensPerSec ?? '—'} tok/s
+                        {entry.model.typicalTokPerSec} tok/s
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
                     <span className="text-[11px] text-muted-foreground">24h Heartbeat</span>
                     <div
                       className="flex flex-1 items-center gap-[3px]"
@@ -544,7 +431,7 @@ export function ProofDrawer() {
                         <span
                           key={index}
                           className={cn(
-                            'h-3.5 flex-1 rounded-[1px]',
+                            'h-3.5 flex-1 rounded-[2px]',
                             tick === 'pass'
                               ? 'bg-verified/80'
                               : tick === 'drift'
@@ -562,7 +449,7 @@ export function ProofDrawer() {
                 </section>
 
                 {/* BLOCK 4: Run Live Proof Now + CLI Verification */}
-                <section className="flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3.5">
+                <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
                       Run Live Proof Challenge
@@ -593,7 +480,7 @@ export function ProofDrawer() {
                         value={nonce}
                         onChange={(e) => setNonce(e.target.value)}
                         dir="ltr"
-                        className="h-8 rounded-md border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
+                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
                       />
                     </label>
 
@@ -605,7 +492,7 @@ export function ProofDrawer() {
                         rows={2}
                         value={customPrompt}
                         onChange={(e) => setCustomPrompt(e.target.value)}
-                        className="rounded-md border border-border bg-inset px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
+                        className="rounded-lg border border-border bg-inset px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-border-strong focus:outline-none"
                       />
                     </label>
                   </div>
@@ -615,7 +502,7 @@ export function ProofDrawer() {
                     <Button
                       variant="primary"
                       size="sm"
-                      onClick={handleRunLiveProof}
+                      onClick={() => void handleRunLiveProof()}
                       disabled={runningLive || !nonce.trim()}
                     >
                       {runningLive ? <Loader2 className="animate-spin" /> : <Zap />}
@@ -624,15 +511,15 @@ export function ProofDrawer() {
                   </div>
 
                   {liveError && (
-                    <div className="rounded-md border border-failed-border bg-failed-bg px-2.5 py-2 text-xs text-failed">
+                    <div className="rounded-lg border border-failed-border bg-failed-bg px-2.5 py-2 text-xs text-failed">
                       {liveError}
                     </div>
                   )}
 
                   {liveOutput && (
-                    <div className="rounded-md border border-verified-border bg-inset p-2.5">
+                    <div className="rounded-lg border border-verified-border bg-inset p-2.5">
                       <div className="mb-1 text-[11px] font-medium text-verified">
-                        Fresh signed proof returned & locally verified
+                        Fresh signed proof returned &amp; locally verified
                       </div>
                       <pre
                         dir="ltr"
@@ -643,7 +530,7 @@ export function ProofDrawer() {
                     </div>
                   )}
 
-                  <div className="mt-1 flex items-center justify-between gap-2 rounded-md border border-border bg-inset px-2.5 py-2">
+                  <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-border bg-inset px-2.5 py-2">
                     <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-secondary-foreground">
                       <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
                       <span dir="ltr" className="truncate">
@@ -689,7 +576,11 @@ function ReceiptRow({
           {value}
         </span>
         {badge && (
-          <Badge variant={status === 'verified' ? 'verified' : status === 'degraded' ? 'degraded' : 'neutral'}>
+          <Badge
+            variant={
+              status === 'verified' ? 'verified' : status === 'degraded' ? 'degraded' : 'neutral'
+            }
+          >
             {badge}
           </Badge>
         )}

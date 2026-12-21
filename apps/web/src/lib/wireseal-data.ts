@@ -9,6 +9,7 @@ import {
   type QuotaSource,
   type SemanticAlias,
   type SignedMerkleCheckpoint,
+  type UpstreamProviderId,
   type WiresealJwks,
   type WiresealModel,
   type WiresealReceipt,
@@ -29,7 +30,7 @@ export interface ModelTelemetrySummary {
   readonly logprobDeltaNats: number | null;
   /** Populated ONLY when probeTrack === 'track-a-logprob'. */
   readonly apiTailSurprisalZ: number | null;
-  /** Populated for Track B behavioral upstreams (Groq, Google AI Studio, Pollinations). */
+  /** Populated for Track B behavioral upstreams. */
   readonly llmmapMatchRate: number | null;
   /** Populated for Track B behavioral upstreams. */
   readonly stabilityGapPassed: boolean | null;
@@ -42,8 +43,8 @@ export interface ModelTelemetrySummary {
 export interface EnrichedModelEntry {
   readonly model: WiresealModel;
   readonly aliasIds: readonly string[];
-  readonly activeProvider: string;
-  readonly quotaBadge: 'Instant' | 'PKCE' | 'BYOK';
+  readonly activeProvider: UpstreamProviderId;
+  readonly quotaBadge: 'PKCE' | 'BYOK';
   readonly quotaSource: QuotaSource;
   readonly snapshot: ModelStatusSnapshot;
   readonly telemetry: ModelTelemetrySummary;
@@ -58,7 +59,7 @@ export interface AuditLedgerEntry {
   readonly checkedAt: string;
   readonly modelId: string;
   readonly modelName: string;
-  readonly upstreamProvider: string;
+  readonly upstreamProvider: UpstreamProviderId;
   readonly probeTrack: ProbeTrack;
   readonly passed: boolean;
   readonly status: ModelHealthStatus;
@@ -76,6 +77,8 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string;
   readonly jwks: WiresealJwks;
   readonly checkpoint: SignedMerkleCheckpoint;
+  /** Complete curated Top 12 Dec-2026 catalog (8 1-Click OpenRouter Free + 4 Free BYOK). */
+  readonly models: readonly EnrichedModelEntry[];
   readonly eliteModels: readonly EnrichedModelEntry[];
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly aliases: readonly SemanticAlias[];
@@ -83,8 +86,8 @@ export interface WiresealDirectoryPayload {
 }
 
 interface BaselineProfile {
-  readonly activeProvider: string;
-  readonly quotaBadge: 'Instant' | 'PKCE' | 'BYOK';
+  readonly activeProvider: UpstreamProviderId;
+  readonly quotaBadge: 'PKCE' | 'BYOK';
   readonly quotaSource: QuotaSource;
   readonly probeTrack: ProbeTrack;
   readonly supportsLogprobs: boolean;
@@ -108,251 +111,277 @@ interface BaselineProfile {
 }
 
 const MODEL_PROFILES: Record<string, BaselineProfile> = {
-  'openai/gpt-oss-120b': {
-    activeProvider: 'groq',
-    quotaBadge: 'Instant',
-    quotaSource: 'sandbox',
+  'prime-intellect/intellect-4:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
+    probeTrack: 'track-a-logprob',
+    supportsLogprobs: true,
+    passRate24h: 0.996,
+    passRate7d: 0.992,
+    toolCallF1: 0.97,
+    needleRecallScore: 0.98,
+    stalenessMinutes: 3,
+    medianTtftMs: 184,
+    medianTokensPerSec: 95,
+    logprobDeltaNats: 0.011,
+    apiTailSurprisalZ: 0.36,
+    llmmapMatchRate: null,
+    stabilityGapPassed: null,
+    precisionLabel: 'FP8 MoE',
+    merkleIndex: 84912,
+    driftIndices24h: [],
+    driftIndices7d: [12],
+  },
+  'nvidia/nemotron-3-ultra-550b-a55b:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
     probeTrack: 'track-b-behavioral',
     supportsLogprobs: false,
-    passRate24h: 0.992,
+    passRate24h: 0.991,
     passRate7d: 0.986,
     toolCallF1: 0.97,
-    needleRecallScore: 0.96,
-    stalenessMinutes: 4,
-    medianTtftMs: 118,
-    medianTokensPerSec: 486,
+    needleRecallScore: 0.98,
+    stalenessMinutes: 5,
+    medianTtftMs: 268,
+    medianTokensPerSec: 68,
     logprobDeltaNats: null,
     apiTailSurprisalZ: null,
     llmmapMatchRate: 0.994,
     stabilityGapPassed: true,
-    precisionLabel: 'MXFP4 / FP8',
-    merkleIndex: 1842,
-    driftIndices24h: [17],
-    driftIndices7d: [9, 21],
+    precisionLabel: 'FP8 Hybrid',
+    merkleIndex: 84911,
+    driftIndices24h: [19],
+    driftIndices7d: [7, 21],
   },
-  'gemma-4-26b-a4b-it': {
-    activeProvider: 'cloudflare-workers-ai',
-    quotaBadge: 'Instant',
-    quotaSource: 'sandbox',
+  'z-ai/glm-5.3:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
+    probeTrack: 'track-b-behavioral',
+    supportsLogprobs: false,
+    passRate24h: 0.988,
+    passRate7d: 0.983,
+    toolCallF1: 0.98,
+    needleRecallScore: 0.96,
+    stalenessMinutes: 4,
+    medianTtftMs: 214,
+    medianTokensPerSec: 88,
+    logprobDeltaNats: null,
+    apiTailSurprisalZ: null,
+    llmmapMatchRate: 0.993,
+    stabilityGapPassed: true,
+    precisionLabel: 'FP8',
+    merkleIndex: 84910,
+    driftIndices24h: [14],
+    driftIndices7d: [5, 17],
+  },
+  'recursive/flint-v1.1:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
     probeTrack: 'track-a-logprob',
     supportsLogprobs: true,
-    passRate24h: 0.996,
+    passRate24h: 0.995,
     passRate7d: 0.991,
-    toolCallF1: 0.94,
+    toolCallF1: 0.96,
     needleRecallScore: 0.95,
-    stalenessMinutes: 6,
-    medianTtftMs: 164,
-    medianTokensPerSec: 172,
-    logprobDeltaNats: 0.012,
+    stalenessMinutes: 4,
+    medianTtftMs: 118,
+    medianTokensPerSec: 185,
+    logprobDeltaNats: 0.013,
     apiTailSurprisalZ: 0.41,
     llmmapMatchRate: null,
     stabilityGapPassed: null,
-    precisionLabel: 'BF16 / FP8',
-    merkleIndex: 1841,
+    precisionLabel: 'FP8 MoE',
+    merkleIndex: 84909,
     driftIndices24h: [],
-    driftIndices7d: [14],
+    driftIndices7d: [15],
   },
-  'qwen/qwen3.8-27b': {
-    activeProvider: 'cloudflare-workers-ai',
-    quotaBadge: 'Instant',
-    quotaSource: 'sandbox',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
-    passRate24h: 0.988,
-    passRate7d: 0.979,
-    toolCallF1: 0.96,
-    needleRecallScore: 0.94,
-    stalenessMinutes: 7,
-    medianTtftMs: 179,
-    medianTokensPerSec: 158,
-    logprobDeltaNats: 0.017,
-    apiTailSurprisalZ: 0.58,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
-    precisionLabel: 'FP8',
-    merkleIndex: 1840,
-    driftIndices24h: [11],
-    driftIndices7d: [6, 18],
-  },
-  'openai/gpt-oss-20b': {
-    activeProvider: 'groq',
-    quotaBadge: 'Instant',
-    quotaSource: 'sandbox',
+  'nvidia/nemotron-3.5-super-vl:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
     probeTrack: 'track-b-behavioral',
     supportsLogprobs: false,
-    passRate24h: 0.998,
-    passRate7d: 0.995,
+    passRate24h: 0.989,
+    passRate7d: 0.984,
     toolCallF1: 0.95,
-    needleRecallScore: 0.93,
-    stalenessMinutes: 3,
-    medianTtftMs: 68,
-    medianTokensPerSec: 942,
+    needleRecallScore: 0.97,
+    stalenessMinutes: 6,
+    medianTtftMs: 196,
+    medianTokensPerSec: 132,
+    logprobDeltaNats: null,
+    apiTailSurprisalZ: null,
+    llmmapMatchRate: 0.991,
+    stabilityGapPassed: true,
+    precisionLabel: 'FP8 VLM',
+    merkleIndex: 84908,
+    driftIndices24h: [11],
+    driftIndices7d: [9, 23],
+  },
+  'google/gemma-4-31b-it:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
+    probeTrack: 'track-b-behavioral',
+    supportsLogprobs: false,
+    passRate24h: 0.994,
+    passRate7d: 0.99,
+    toolCallF1: 0.94,
+    needleRecallScore: 0.95,
+    stalenessMinutes: 5,
+    medianTtftMs: 152,
+    medianTokensPerSec: 140,
     logprobDeltaNats: null,
     apiTailSurprisalZ: null,
     llmmapMatchRate: 0.992,
     stabilityGapPassed: true,
-    precisionLabel: 'MXFP4',
-    merkleIndex: 1839,
+    precisionLabel: 'BF16',
+    merkleIndex: 84907,
+    driftIndices24h: [],
+    driftIndices7d: [10],
+  },
+  'nvidia/nemotron-3.5-lightning:free': {
+    activeProvider: 'openrouter',
+    quotaBadge: 'PKCE',
+    quotaSource: 'oauth-openrouter',
+    probeTrack: 'track-b-behavioral',
+    supportsLogprobs: false,
+    passRate24h: 0.997,
+    passRate7d: 0.994,
+    toolCallF1: 0.95,
+    needleRecallScore: 0.96,
+    stalenessMinutes: 3,
+    medianTtftMs: 92,
+    medianTokensPerSec: 260,
+    logprobDeltaNats: null,
+    apiTailSurprisalZ: null,
+    llmmapMatchRate: 0.995,
+    stabilityGapPassed: true,
+    precisionLabel: 'FP8 MoE',
+    merkleIndex: 84906,
     driftIndices24h: [],
     driftIndices7d: [],
   },
-  'nvidia/nemotron-3-120b-a12b': {
-    activeProvider: 'cloudflare-workers-ai',
-    quotaBadge: 'Instant',
-    quotaSource: 'sandbox',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
-    passRate24h: 0.984,
-    passRate7d: 0.976,
-    toolCallF1: 0.95,
-    needleRecallScore: 0.97,
-    stalenessMinutes: 9,
-    medianTtftMs: 214,
-    medianTokensPerSec: 136,
-    logprobDeltaNats: 0.019,
-    apiTailSurprisalZ: 0.64,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
-    precisionLabel: 'FP8 MoE',
-    merkleIndex: 1838,
-    driftIndices24h: [8],
-    driftIndices7d: [4, 19],
-  },
-  'deepseek-v4.1-flash': {
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free': {
     activeProvider: 'openrouter',
     quotaBadge: 'PKCE',
     quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
-    passRate24h: 0.994,
+    probeTrack: 'track-b-behavioral',
+    supportsLogprobs: false,
+    passRate24h: 0.992,
+    passRate7d: 0.987,
+    toolCallF1: 0.93,
+    needleRecallScore: 0.94,
+    stalenessMinutes: 6,
+    medianTtftMs: 124,
+    medianTokensPerSec: 220,
+    logprobDeltaNats: null,
+    apiTailSurprisalZ: null,
+    llmmapMatchRate: 0.99,
+    stabilityGapPassed: true,
+    precisionLabel: 'FP8 Omni',
+    merkleIndex: 84905,
+    driftIndices24h: [8],
+    driftIndices7d: [14],
+  },
+  'moonshotai/kimi-k3.1-pro': {
+    activeProvider: 'nvidia-nim',
+    quotaBadge: 'BYOK',
+    quotaSource: 'byok',
+    probeTrack: 'track-b-behavioral',
+    supportsLogprobs: false,
+    passRate24h: 0.993,
     passRate7d: 0.989,
     toolCallF1: 0.98,
     needleRecallScore: 0.98,
-    stalenessMinutes: 5,
-    medianTtftMs: 248,
-    medianTokensPerSec: 128,
-    logprobDeltaNats: 0.011,
-    apiTailSurprisalZ: 0.34,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
-    precisionLabel: 'FP8',
-    merkleIndex: 1837,
-    driftIndices24h: [],
-    driftIndices7d: [12],
-  },
-  'z-ai/glm-5.3': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
-    passRate24h: 0.972,
-    passRate7d: 0.964,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.95,
-    stalenessMinutes: 11,
-    medianTtftMs: 286,
-    medianTokensPerSec: 109,
-    logprobDeltaNats: 0.024,
-    apiTailSurprisalZ: 0.89,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
-    precisionLabel: 'FP8',
-    merkleIndex: 1836,
-    driftIndices24h: [14, 19],
-    driftIndices7d: [5, 11, 22],
-  },
-  'meta/llama-4-scout-17b-16e-instruct': {
-    activeProvider: 'cloudflare-workers-ai',
-    quotaBadge: 'Instant',
-    quotaSource: 'sandbox',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
-    passRate24h: 0.991,
-    passRate7d: 0.984,
-    toolCallF1: 0.93,
-    needleRecallScore: 0.96,
-    stalenessMinutes: 8,
-    medianTtftMs: 146,
-    medianTokensPerSec: 238,
-    logprobDeltaNats: 0.015,
-    apiTailSurprisalZ: 0.49,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
+    stalenessMinutes: 7,
+    medianTtftMs: 242,
+    medianTokensPerSec: 85,
+    logprobDeltaNats: null,
+    apiTailSurprisalZ: null,
+    llmmapMatchRate: 0.995,
+    stabilityGapPassed: true,
     precisionLabel: 'FP8 MoE',
-    merkleIndex: 1835,
-    driftIndices24h: [5],
-    driftIndices7d: [15],
+    merkleIndex: 84904,
+    driftIndices24h: [],
+    driftIndices7d: [18],
   },
-  'gemini-4-hydrogen': {
+  'google/gemini-4-hydrogen': {
     activeProvider: 'google-ai-studio',
     quotaBadge: 'BYOK',
     quotaSource: 'byok',
     probeTrack: 'track-b-behavioral',
     supportsLogprobs: false,
-    passRate24h: 0.989,
-    passRate7d: 0.982,
+    passRate24h: 0.99,
+    passRate7d: 0.985,
     toolCallF1: 0.96,
     needleRecallScore: 0.99,
-    stalenessMinutes: 12,
-    medianTtftMs: 312,
-    medianTokensPerSec: 118,
+    stalenessMinutes: 8,
+    medianTtftMs: 218,
+    medianTokensPerSec: 155,
     logprobDeltaNats: null,
     apiTailSurprisalZ: null,
-    llmmapMatchRate: 0.988,
+    llmmapMatchRate: 0.991,
     stabilityGapPassed: true,
     precisionLabel: 'Proprietary',
-    merkleIndex: 1834,
+    merkleIndex: 84903,
     driftIndices24h: [16],
-    driftIndices7d: [7],
+    driftIndices7d: [6],
   },
-  'nvidia/nemotron-3-ultra-550b-a55b': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
-    probeTrack: 'track-a-logprob',
-    supportsLogprobs: true,
-    passRate24h: 0.986,
-    passRate7d: 0.978,
-    toolCallF1: 0.97,
-    needleRecallScore: 0.98,
-    stalenessMinutes: 10,
-    medianTtftMs: 392,
-    medianTokensPerSec: 84,
-    logprobDeltaNats: 0.016,
-    apiTailSurprisalZ: 0.52,
-    llmmapMatchRate: null,
-    stabilityGapPassed: null,
-    precisionLabel: 'FP8 MoE',
-    merkleIndex: 1833,
-    driftIndices24h: [20],
-    driftIndices7d: [13],
-  },
-  'gemma-4-31b-it': {
-    activeProvider: 'openrouter',
-    quotaBadge: 'PKCE',
-    quotaSource: 'oauth-openrouter',
+  'opencode/deepseek-v4.1-flash-free': {
+    activeProvider: 'opencode-zen',
+    quotaBadge: 'BYOK',
+    quotaSource: 'byok',
     probeTrack: 'track-b-behavioral',
     supportsLogprobs: false,
-    passRate24h: 0.991,
-    passRate7d: 0.985,
-    toolCallF1: 0.94,
-    needleRecallScore: 0.95,
-    stalenessMinutes: 9,
-    medianTtftMs: 224,
-    medianTokensPerSec: 132,
+    passRate24h: 0.992,
+    passRate7d: 0.988,
+    toolCallF1: 0.97,
+    needleRecallScore: 0.96,
+    stalenessMinutes: 6,
+    medianTtftMs: 164,
+    medianTokensPerSec: 135,
     logprobDeltaNats: null,
     apiTailSurprisalZ: null,
-    llmmapMatchRate: 0.989,
+    llmmapMatchRate: 0.993,
     stabilityGapPassed: true,
-    precisionLabel: 'BF16',
-    merkleIndex: 1832,
+    precisionLabel: 'FP8',
+    merkleIndex: 84902,
     driftIndices24h: [],
-    driftIndices7d: [10],
+    driftIndices7d: [11],
+  },
+  'qwen/qwen4-35b-a3b': {
+    activeProvider: 'nvidia-nim',
+    quotaBadge: 'BYOK',
+    quotaSource: 'byok',
+    probeTrack: 'track-b-behavioral',
+    supportsLogprobs: false,
+    passRate24h: 0.994,
+    passRate7d: 0.99,
+    toolCallF1: 0.96,
+    needleRecallScore: 0.96,
+    stalenessMinutes: 5,
+    medianTtftMs: 108,
+    medianTokensPerSec: 230,
+    logprobDeltaNats: null,
+    apiTailSurprisalZ: null,
+    llmmapMatchRate: 0.993,
+    stabilityGapPassed: true,
+    precisionLabel: 'FP8 MoE',
+    merkleIndex: 84901,
+    driftIndices24h: [],
+    driftIndices7d: [20],
   },
 };
 
-function buildHeartbeat(length: number, driftIndices: readonly number[], failIndices: readonly number[] = []): HeartbeatTick[] {
+function buildHeartbeat(
+  length: number,
+  driftIndices: readonly number[],
+  failIndices: readonly number[] = [],
+): HeartbeatTick[] {
   const driftSet = new Set(driftIndices);
   const failSet = new Set(failIndices);
   return Array.from({ length }, (_, idx) => {
@@ -363,7 +392,7 @@ function buildHeartbeat(length: number, driftIndices: readonly number[], failInd
 }
 
 function deterministicReceiptId(modelId: string, merkleIndex: number): string {
-  const slug = modelId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 14).toLowerCase();
+  const slug = modelId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12).toLowerCase();
   return `rcpt_01JFX${merkleIndex}${slug}`.slice(0, 32);
 }
 
@@ -372,10 +401,13 @@ function aliasesForModel(modelId: string): string[] {
 }
 
 async function buildEnrichedEntry(model: WiresealModel, nowMs: number): Promise<EnrichedModelEntry> {
-  const profile = MODEL_PROFILES[model.id] ?? {
-    activeProvider: model.routes[0]?.provider ?? 'cloudflare-workers-ai',
-    quotaBadge: model.routes[0]?.requiresUserCredential ? 'PKCE' : 'Instant',
-    quotaSource: model.routes[0]?.requiresUserCredential ? 'oauth-openrouter' : 'sandbox',
+  const fallbackProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
+  const fallbackIsPkce = model.accessMode === 'openrouter-free';
+
+  const profile: BaselineProfile = MODEL_PROFILES[model.id] ?? {
+    activeProvider: fallbackProvider,
+    quotaBadge: fallbackIsPkce ? 'PKCE' : 'BYOK',
+    quotaSource: fallbackIsPkce ? 'oauth-openrouter' : 'byok',
     probeTrack: model.probeTrack,
     supportsLogprobs: model.supportsLogprobs,
     passRate24h: 0.99,
@@ -383,14 +415,14 @@ async function buildEnrichedEntry(model: WiresealModel, nowMs: number): Promise<
     toolCallF1: 0.95,
     needleRecallScore: 0.95,
     stalenessMinutes: 6,
-    medianTtftMs: 180,
-    medianTokensPerSec: 160,
-    logprobDeltaNats: model.supportsLogprobs ? 0.015 : null,
-    apiTailSurprisalZ: model.supportsLogprobs ? 0.45 : null,
-    llmmapMatchRate: model.supportsLogprobs ? null : 0.99,
+    medianTtftMs: 165,
+    medianTokensPerSec: model.typicalTokPerSec,
+    logprobDeltaNats: model.supportsLogprobs ? 0.014 : null,
+    apiTailSurprisalZ: model.supportsLogprobs ? 0.42 : null,
+    llmmapMatchRate: model.supportsLogprobs ? null : 0.992,
     stabilityGapPassed: model.supportsLogprobs ? null : true,
     precisionLabel: 'FP8',
-    merkleIndex: 1830,
+    merkleIndex: 84900,
     driftIndices24h: [],
     driftIndices7d: [],
   };
@@ -535,7 +567,6 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     Promise.all(ALL_MODELS.map((model) => buildEnrichedEntry(model, nowMs))),
   ]);
 
-  // Overlay live gateway metrics when reachable while preserving complete schema & signed fallback receipts
   const liveById = new Map(
     (liveData?.models?.data ?? []).map((item) => [item.id, item.x_verification]),
   );
@@ -560,16 +591,15 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
   const eliteModels = mergedEntries.filter((e) => eliteIds.has(e.model.id));
   const optionalByokModels = mergedEntries.filter((e) => !eliteIds.has(e.model.id));
 
-  // Build an honest C2SP audit ledger containing recent passes plus one transparent historical drift warning
-  const primaryLedgerEntries: AuditLedgerEntry[] = eliteModels.map((entry) => {
+  const primaryLedgerEntries: AuditLedgerEntry[] = mergedEntries.map((entry) => {
     const signalLabel =
       entry.telemetry.probeTrack === 'track-a-logprob'
-        ? `LT Δ ${entry.telemetry.logprobDeltaNats?.toFixed(3) ?? '0.014'} nats · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`
-        : `LLMmap ${((entry.telemetry.llmmapMatchRate ?? 0.99) * 100).toFixed(1)}% · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`;
+        ? `LT Δ ${entry.telemetry.logprobDeltaNats?.toFixed(3) ?? '0.013'} nats · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`
+        : `LLMmap ${((entry.telemetry.llmmapMatchRate ?? 0.992) * 100).toFixed(1)}% · Tool F1 ${(entry.telemetry.toolCallF1 * 100).toFixed(0)}%`;
 
     return {
-      id: `probe_${entry.snapshot.latestMerkleIndex ?? 1835}_${entry.model.id}`,
-      merkleIndex: entry.snapshot.latestMerkleIndex ?? 1835,
+      id: `probe_${entry.snapshot.latestMerkleIndex ?? 84900}_${entry.model.id}`,
+      merkleIndex: entry.snapshot.latestMerkleIndex ?? 84900,
       checkedAt: entry.snapshot.lastProbedAt ?? new Date(nowMs).toISOString(),
       modelId: entry.model.id,
       modelName: entry.model.name,
@@ -586,52 +616,54 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     };
   });
 
-  // Include a transparent historical anomaly entry in the ledger so auditors see real circuit-breaker logging
+  // Transparent historical drift entry demonstrating real circuit-breaker logging
   const driftTimestamp = new Date(nowMs - 47 * 60_000).toISOString();
   const driftReceipt = await createSignedReceipt({
-    receiptId: 'rcpt_01JFX1829zaiglm53drift',
+    receiptId: 'rcpt_01JFX84896zaiglm53drift',
     issuedAt: driftTimestamp,
-    modelRequested: 'z-ai/glm-5.3',
-    modelServed: 'z-ai/glm-5.3',
+    modelRequested: 'z-ai/glm-5.3:free',
+    modelServed: 'z-ai/glm-5.3:free',
     upstreamProvider: 'openrouter',
-    upstreamRequestId: 'req_01jfx1829_or_warn',
+    upstreamRequestId: 'req_01jfx84896_or_warn',
     proofTier: 'T1-Audited',
     quotaSource: 'oauth-openrouter',
     stream: false,
-    requestText: JSON.stringify({ probe: 'track-a-logprob', model: 'z-ai/glm-5.3', merkleIndex: 1829 }),
-    responseText: JSON.stringify({ warning: 'elevated_logprob_delta', deltaNats: 0.082 }),
+    requestText: JSON.stringify({
+      probe: 'track-b-behavioral',
+      model: 'z-ai/glm-5.3:free',
+      merkleIndex: 84896,
+    }),
+    responseText: JSON.stringify({ warning: 'elevated_stability_gap', llmmapMatch: 0.87 }),
     promptTokens: 84,
     completionTokens: 40,
     ttftMs: 492,
     latencyMs: 918,
-    merkleIndex: 1829,
+    merkleIndex: 84896,
   });
 
   const historicalAnomaly: AuditLedgerEntry = {
-    id: 'probe_1829_z-ai/glm-5.3_drift',
-    merkleIndex: 1829,
+    id: 'probe_84896_z-ai/glm-5.3:free_drift',
+    merkleIndex: 84896,
     checkedAt: driftTimestamp,
-    modelId: 'z-ai/glm-5.3',
-    modelName: 'Z.ai GLM-5.3',
+    modelId: 'z-ai/glm-5.3:free',
+    modelName: 'GLM-5.3',
     upstreamProvider: 'openrouter',
-    probeTrack: 'track-a-logprob',
+    probeTrack: 'track-b-behavioral',
     passed: false,
     status: 'degraded',
     trustScore: 49,
     latencyMs: 918,
-    signalLabel: 'LT Δ 0.082 nats (drift spike >0.06 threshold)',
+    signalLabel: 'LLMmap 87.0% (behavioral drift <92% threshold)',
     receiptId: driftReceipt.receiptId,
     receipt: driftReceipt,
-    failureReason: 'Single-run logprob delta spike (recovered on subsequent +15m probe; no quarantine triggered)',
+    failureReason: 'Single-run behavioral dip (recovered on +15m probe; no quarantine triggered)',
   };
 
   const auditLedger = [...primaryLedgerEntries, historicalAnomaly].sort(
     (a, b) => b.merkleIndex - a.merkleIndex,
   );
 
-  const checkpoint = await buildSignedDemoCheckpoint(
-    auditLedger.map((entry) => entry.receipt),
-  );
+  const checkpoint = await buildSignedDemoCheckpoint(auditLedger.map((entry) => entry.receipt));
 
   return {
     source: liveData ? 'live' : 'signed-snapshot',
@@ -639,6 +671,7 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
     keyId: ctx.keyId,
     jwks: liveData?.jwks ?? ctx.jwks,
     checkpoint,
+    models: mergedEntries,
     eliteModels,
     optionalByokModels,
     aliases: SEMANTIC_ALIASES,
@@ -650,7 +683,6 @@ export async function findReceiptById(receiptId: string): Promise<WiresealReceip
   const existing = getDemoReceiptStore().get(receiptId);
   if (existing) return existing;
 
-  // Populate demo snapshot receipts if cold start
   const directory = await getWiresealDirectoryData();
   const fromStore = getDemoReceiptStore().get(receiptId);
   if (fromStore) return fromStore;

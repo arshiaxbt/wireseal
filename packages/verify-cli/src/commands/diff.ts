@@ -24,10 +24,12 @@ import { runReceiptVerification } from './receipt.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const SUPPORTED_DIFF_PROVIDERS = [
-  'groq',
   'openrouter',
-  'openai',
+  'nvidia-nim',
+  'opencode-zen',
   'google',
+  'groq',
+  'openai',
   'deepseek',
 ] as const;
 
@@ -101,12 +103,34 @@ function assertNoByokLeakToWireseal(
   }
 }
 
+function resolveOfficialModelId(provider: DiffProvider, model: string): string {
+  const resolved = resolveModelOrAlias(model);
+  if (resolved) {
+    const providerKey = provider === 'google' ? 'google-ai-studio' : provider;
+    const matchedRoute = resolved.model.routes.find((r) => r.provider === providerKey);
+    if (matchedRoute) {
+      return matchedRoute.upstreamModelId;
+    }
+  }
+  if (provider === 'google' && model.startsWith('google/')) {
+    return model.slice('google/'.length);
+  }
+  if (provider === 'opencode-zen' && model.startsWith('opencode/')) {
+    return model.slice('opencode/'.length);
+  }
+  return model;
+}
+
 function getOfficialEndpoint(provider: DiffProvider, model: string): string {
   switch (provider) {
     case 'groq':
       return 'https://api.groq.com/openai/v1/chat/completions';
     case 'openrouter':
       return 'https://openrouter.ai/api/v1/chat/completions';
+    case 'nvidia-nim':
+      return 'https://integrate.api.nvidia.com/v1/chat/completions';
+    case 'opencode-zen':
+      return 'https://opencode.ai/zen/v1/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':
@@ -182,7 +206,8 @@ async function callOfficialUpstream(
   readonly latencyMs: number;
   readonly parsed: ParsedChatResponse;
 }> {
-  const url = getOfficialEndpoint(provider, model);
+  const officialModel = resolveOfficialModelId(provider, model);
+  const url = getOfficialEndpoint(provider, officialModel);
 
   if (provider === 'google') {
     const bodyObj: Record<string, unknown> = {
@@ -227,13 +252,13 @@ async function callOfficialUpstream(
       ok: res.ok,
       status: res.status,
       latencyMs,
-      parsed: parseGoogleGenerateContentResponse(json, model),
+      parsed: parseGoogleGenerateContentResponse(json, officialModel),
     };
   }
 
-  // OpenAI-compatible upstream (groq, openrouter, openai, deepseek)
+  // OpenAI-compatible upstream (openrouter, nvidia-nim, opencode-zen, groq, openai, deepseek)
   const payload: Record<string, unknown> = {
-    model,
+    model: officialModel,
     messages: promptCase.messages,
     max_tokens: promptCase.maxTokens,
     temperature: promptCase.temperature,
@@ -243,8 +268,8 @@ async function callOfficialUpstream(
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
   }
-  // Groq rejects logprobs=true with HTTP 400; only request logprobs on supporting providers
-  if (promptCase.requestLogprobs && provider !== 'groq') {
+  // Groq & OpenCode Zen omit or reject logprobs=true; only request logprobs on supporting providers
+  if (promptCase.requestLogprobs && provider !== 'groq' && provider !== 'opencode-zen') {
     payload['logprobs'] = true;
     payload['top_logprobs'] = 5;
   }
@@ -303,7 +328,7 @@ async function callWiresealGateway(
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
   }
-  if (promptCase.requestLogprobs && provider !== 'groq') {
+  if (promptCase.requestLogprobs && provider !== 'groq' && provider !== 'opencode-zen') {
     payload['logprobs'] = true;
     payload['top_logprobs'] = 5;
   }

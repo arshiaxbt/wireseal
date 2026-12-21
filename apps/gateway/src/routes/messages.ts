@@ -104,9 +104,11 @@ export const messagesRoute = new Hono<AppEnv>().post('/v1/messages', async (c) =
       const errType =
         err.status === 404
           ? 'not_found_error'
-          : err.status === 403
-            ? 'permission_error'
-            : 'overloaded_error';
+          : err.status === 401
+            ? 'authentication_error'
+            : err.status === 403
+              ? 'permission_error'
+              : 'overloaded_error';
       return anthropicErrorResponse(err.status, errType, err.message, err.retryAfterSeconds);
     }
     throw err;

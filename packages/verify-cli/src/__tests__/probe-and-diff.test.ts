@@ -210,7 +210,7 @@ describe('wireseal-verify probe', () => {
     const code = await runCli(
       [
         'probe',
-        'openai/gpt-oss-120b',
+        'prime-intellect/intellect-4:free',
         '--api',
         'https://api.wireseal.dev',
         '--api-key',
@@ -264,7 +264,7 @@ describe('wireseal-verify probe', () => {
 
     const { out, io } = captureCli();
     const code = await runCli(
-      ['probe', 'openai/gpt-oss-120b', '--api', 'https://api.wireseal.dev', '--json'],
+      ['probe', 'z-ai/glm-5.3:free', '--api', 'https://api.wireseal.dev', '--json'],
       { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
     );
 
@@ -297,7 +297,7 @@ describe('wireseal-verify probe', () => {
 
     const { out, io } = captureCli();
     const code = await runCli(
-      ['probe', 'openai/gpt-oss-120b', '--api', 'https://api.wireseal.dev', '--json'],
+      ['probe', 'z-ai/glm-5.3:free', '--api', 'https://api.wireseal.dev', '--json'],
       { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
     );
 
@@ -330,7 +330,7 @@ describe('wireseal-verify probe', () => {
 
     const { out, io } = captureCli();
     const code = await runCli(
-      ['probe', 'openai/gpt-oss-120b', '--api', 'https://api.wireseal.dev', '--json'],
+      ['probe', 'z-ai/glm-5.3:free', '--api', 'https://api.wireseal.dev', '--json'],
       { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
     );
 
@@ -345,8 +345,8 @@ describe('wireseal-verify probe', () => {
     expect(parsed.errors.some((e) => e.toLowerCase().includes('replay'))).toBe(true);
   });
 
-  it('passes (exit 0) for semantic aliases like wireseal/coding resolved to openai/gpt-oss-120b', async () => {
-    const gw = await createMockGatewayServer({ modelServedOverride: 'openai/gpt-oss-120b' });
+  it('passes (exit 0) for semantic aliases like wireseal/coding resolved to z-ai/glm-5.3:free', async () => {
+    const gw = await createMockGatewayServer({ modelServedOverride: 'z-ai/glm-5.3:free' });
     const mockFetch: FetchLike = async (input, init) => {
       const url = String(input);
       const headers = normalizeHeaders(init?.headers);
@@ -487,7 +487,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
     const code = await runCli(
       [
         'diff',
-        'openai/gpt-oss-120b',
+        'prime-intellect/intellect-4:free',
         '--byok',
         SECRET_BYOK_KEY,
         '--provider',
@@ -596,7 +596,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
     const code = await runCli(
       [
         'diff',
-        'gemini-4-hydrogen',
+        'google/gemini-4-hydrogen',
         '--byok',
         GOOGLE_BYOK_KEY,
         '--provider',
@@ -619,5 +619,104 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
     for (const serialized of wiresealSeen) {
       expect(serialized).not.toContain(GOOGLE_BYOK_KEY);
     }
+  });
+
+  it('supports --provider nvidia-nim and --provider opencode-zen with canonical model ID mapping', async () => {
+    const NIM_KEY = 'nvapi-local-test-nim-key';
+    const ZEN_KEY = 'oc-local-test-zen-key';
+    const gw = await createMockGatewayServer();
+    const officialCalls: Array<{ url: string; model: string }> = [];
+
+    const mockFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      const headers = normalizeHeaders(init?.headers);
+      const body = String(init?.body ?? '');
+
+      if (url.startsWith('https://api.wireseal.dev')) {
+        if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+          return new Response(JSON.stringify(gw.jwks), { status: 200 });
+        }
+        if (url.includes('/v1/receipts/')) {
+          const id = url.split('/v1/receipts/')[1]!;
+          return new Response(JSON.stringify(gw.receipts.get(id)), { status: 200 });
+        }
+        if (url.endsWith('/v1/chat/completions')) {
+          return gw.handleGatewayChat(body, headers);
+        }
+      }
+
+      if (
+        url === 'https://integrate.api.nvidia.com/v1/chat/completions' ||
+        url === 'https://opencode.ai/zen/v1/chat/completions'
+      ) {
+        const parsed = JSON.parse(body) as { model: string };
+        officialCalls.push({ url, model: parsed.model });
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  role: 'assistant',
+                  content: 'The next number is 42 because each step increases by consecutive even numbers.',
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(`Unexpected URL: ${url}`, { status: 404 });
+    };
+
+    const nimCap = captureCli();
+    const nimCode = await runCli(
+      [
+        'diff',
+        'moonshotai/kimi-k3.1-pro',
+        '--byok',
+        NIM_KEY,
+        '--provider',
+        'nvidia-nim',
+        '--api',
+        'https://api.wireseal.dev',
+        '--prompts',
+        '1',
+        '--json',
+      ],
+      { ...nimCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+    expect(nimCode).toBe(0);
+
+    const zenCap = captureCli();
+    const zenCode = await runCli(
+      [
+        'diff',
+        'opencode/deepseek-v4.1-flash-free',
+        '--byok',
+        ZEN_KEY,
+        '--provider',
+        'opencode-zen',
+        '--api',
+        'https://api.wireseal.dev',
+        '--prompts',
+        '1',
+        '--json',
+      ],
+      { ...zenCap.io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+    expect(zenCode).toBe(0);
+
+    expect(officialCalls).toEqual([
+      {
+        url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        model: 'moonshotai/kimi-k3.1-pro',
+      },
+      {
+        url: 'https://opencode.ai/zen/v1/chat/completions',
+        model: 'deepseek-v4.1-flash-free',
+      },
+    ]);
   });
 });

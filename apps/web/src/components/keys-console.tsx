@@ -1,13 +1,12 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   ExternalLink,
   Github,
   KeyRound,
@@ -20,15 +19,17 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { WiresealReceipt } from '@wireseal/shared';
+import type { UpstreamProviderId, WiresealReceipt } from '@wireseal/shared';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { useWireseal } from './app-providers';
-import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
-import { cn, formatRelativeTime, getPublicApiBaseUrl } from '@/lib/utils';
-
-type SnippetLang = 'curl' | 'typescript' | 'python' | 'claude-code' | 'cursor';
+import {
+  cn,
+  formatProviderName,
+  formatRelativeTime,
+  getPublicApiBaseUrl,
+} from '@/lib/utils';
 
 interface ApiKeyItem {
   readonly id: string;
@@ -56,41 +57,29 @@ export interface KeysConsoleProps {
   readonly isMagicLinkEmailConfigured: boolean;
 }
 
-const SNIPPET_TABS: readonly { id: SnippetLang; label: string }[] = [
-  { id: 'curl', label: 'cURL' },
-  { id: 'typescript', label: 'TypeScript' },
-  { id: 'python', label: 'Python' },
-  { id: 'claude-code', label: 'Claude Code / Anthropic' },
-  { id: 'cursor', label: 'Cursor / Cline' },
+const BYOK_PROVIDERS: readonly {
+  readonly id: UpstreamProviderId;
+  readonly label: string;
+  readonly modelsHint: string;
+}[] = [
+  { id: 'openrouter', label: 'OpenRouter (Manual Key)', modelsHint: 'All 8 :free models' },
+  {
+    id: 'nvidia-nim',
+    label: 'NVIDIA NIM Free',
+    modelsHint: 'Kimi K3.1 Pro · Qwen4 35B · Nemotron',
+  },
+  {
+    id: 'opencode-zen',
+    label: 'OpenCode Zen Free',
+    modelsHint: 'DeepSeek V4.1 Flash · Flint 1.1',
+  },
+  {
+    id: 'google-ai-studio',
+    label: 'Google AI Studio Free',
+    modelsHint: 'Gemini 4 Hydrogen · Gemma 4 31B',
+  },
+  { id: 'groq', label: 'Groq Free Personal Key', modelsHint: 'Fast inference BYOK' },
 ];
-
-function buildSnippet(lang: SnippetLang, apiKeyValue: string, apiBase: string): string {
-  const key = apiKeyValue || 'wsl_live_YOUR_API_KEY';
-  switch (lang) {
-    case 'curl':
-      return `curl ${apiBase}/v1/chat/completions \\
-  -H "Authorization: Bearer ${key}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"wireseal/coding","messages":[{"role":"user","content":"Hello"}]}'`;
-    case 'typescript':
-      return `import OpenAI from "openai";
-const client = new OpenAI({ baseURL: "${apiBase}/v1", apiKey: "${key}" });
-const res = await client.chat.completions.create({ model: "wireseal/coding", messages: [{ role: "user", content: "Hello" }] });`;
-    case 'python':
-      return `from openai import OpenAI
-client = OpenAI(base_url="${apiBase}/v1", api_key="${key}")
-res = client.chat.completions.create(model="wireseal/coding", messages=[{"role": "user", "content": "Hello"}])`;
-    case 'claude-code':
-      return `export ANTHROPIC_BASE_URL="${apiBase}"
-export ANTHROPIC_AUTH_TOKEN="${key}"
-claude --model openai/gpt-oss-120b`;
-    case 'cursor':
-      return `// Cursor / Cline OpenAI-Compatible Provider Settings
-Base URL: ${apiBase}/v1
-API Key:  ${key}
-Model:    wireseal/coding`;
-  }
-}
 
 async function generatePkcePair(): Promise<{ verifier: string; challenge: string }> {
   const bytes = new Uint8Array(32);
@@ -118,7 +107,6 @@ export function KeysConsole({
   const searchParams = useSearchParams();
   const { openProofForModel } = useWireseal();
   const { data: session, isPending: sessionPending } = useSession();
-  const reduceMotion = useReducedMotion();
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(false);
   const [email, setEmail] = React.useState('');
@@ -128,11 +116,10 @@ export function KeysConsole({
 
   const [keys, setKeys] = React.useState<ApiKeyItem[]>([]);
   const [loadingKeys, setLoadingKeys] = React.useState(false);
-  const [newKeyName, setNewKeyName] = React.useState('Default CLI Key');
+  const [newKeyName, setNewKeyName] = React.useState('Default Key');
   const [minting, setMinting] = React.useState(false);
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
-  const [snippetLang, setSnippetLang] = React.useState<SnippetLang>('curl');
 
   // Live first-request ping indicator
   const [pinging, setPinging] = React.useState(false);
@@ -143,12 +130,9 @@ export function KeysConsole({
     receipt?: WiresealReceipt;
   }>({ connected: false });
 
-  // Collapsible Supercharger (OpenRouter PKCE & BYOK)
-  const [superchargerOpen, setSuperchargerOpen] = React.useState(false);
-  const [byokMode, setByokMode] = React.useState<'stateless' | 'vault'>('stateless');
-  const [byokProvider, setByokProvider] = React.useState<
-    'openrouter' | 'google-ai-studio' | 'nvidia-nim' | 'groq'
-  >('google-ai-studio');
+  // BYOK Vault & Stateless Mode
+  const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
+  const [byokProvider, setByokProvider] = React.useState<UpstreamProviderId>('nvidia-nim');
   const [byokKeyInput, setByokKeyInput] = React.useState('');
   const [complianceChecked, setComplianceChecked] = React.useState(false);
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
@@ -191,7 +175,7 @@ export function KeysConsole({
     void loadConsoleData();
   }, [loadConsoleData]);
 
-  // Handle OpenRouter OAuth PKCE return callback (?code=...)
+  // Handle OpenRouter OAuth PKCE callback (?code=...)
   React.useEffect(() => {
     const code = searchParams.get('code');
     if (!code || !isAuthenticated) return;
@@ -199,7 +183,6 @@ export function KeysConsole({
     if (!verifier) return;
 
     sessionStorage.removeItem('wireseal_openrouter_pkce_verifier');
-    setSuperchargerOpen(true);
     setSavingCred(true);
     setCredError(null);
 
@@ -219,7 +202,7 @@ export function KeysConsole({
           setCredError(json.error ?? 'OpenRouter PKCE callback failed.');
           return;
         }
-        setCredStatus('OpenRouter PKCE (:free) connected and encrypted with AES-256-GCM.');
+        setCredStatus('OpenRouter Free PKCE connected and encrypted with AES-256-GCM.');
         await loadConsoleData();
       })
       .catch(() => setCredError('Failed to finalize OpenRouter PKCE exchange.'))
@@ -230,7 +213,7 @@ export function KeysConsole({
     setAuthError(null);
     if (!isGithubOAuthConfigured) {
       setAuthError(
-        'GitHub OAuth credentials are not set in this environment. Use Local Preview Session below to test the full key console.',
+        'GitHub OAuth credentials are not configured in this environment. Use Local Preview Session below.',
       );
       return;
     }
@@ -249,7 +232,7 @@ export function KeysConsole({
     setAuthError(null);
     if (!isDatabaseConfigured) {
       setAuthError(
-        'DATABASE_URL is not configured yet. Use Local Preview Session below to test key minting locally.',
+        'DATABASE_URL is not configured in this environment. Use Local Preview Session below.',
       );
       return;
     }
@@ -387,7 +370,7 @@ export function KeysConsole({
       }
       setByokKeyInput('');
       setComplianceChecked(false);
-      setCredStatus(`Encrypted ${byokProvider} key stored with AES-256-GCM.`);
+      setCredStatus(`Encrypted ${formatProviderName(byokProvider)} key stored (AES-256-GCM).`);
       await loadConsoleData();
     } catch {
       setCredError('Network error while encrypting credential.');
@@ -405,74 +388,68 @@ export function KeysConsole({
     await loadConsoleData();
   }
 
-  const activeSnippet = buildSnippet(snippetLang, revealedKey ?? '', apiBase);
-
   const needsComplianceCheckbox =
     byokProvider === 'google-ai-studio' || byokProvider === 'nvidia-nim';
+  const hasOpenRouterConnected = credentials.some((c) => c.provider === 'openrouter');
 
   return (
-    <div className="flex flex-col gap-7">
+    <div className="panel-enter mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
       {/* Header */}
-      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-[-0.025em] text-foreground">
-            API Keys & Optional Supercharger
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            API Keys
           </h1>
-          <p className="text-xs text-muted-foreground">
-            Mint a prefixed <code className="font-mono text-foreground">wsl_live_</code> key in 10
-            seconds. Zero credit card, zero phone verification, zero KYC.
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            One key works across every verified free model · zero credit card, zero KYC.
           </p>
         </div>
 
-        {isAuthenticated && (
-          <div className="flex items-center gap-2">
-            <Badge variant="neutral" className="font-mono">
-              {session?.user?.email ?? 'local-preview@wireseal.dev'}
-            </Badge>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={async () => {
-                if (session?.user) {
-                  await signOut();
-                }
-                setDemoSignedIn(false);
-                setRevealedKey(null);
-              }}
-            >
-              <LogOut />
-              Sign out
-            </Button>
-          </div>
-        )}
-      </section>
+        <div className="flex items-center gap-2">
+          {isAuthenticated && (
+            <>
+              <span className="rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px] text-secondary-foreground backdrop-blur-xl">
+                {session?.user?.email ?? 'local-preview@wireseal.dev'}
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (session?.user) await signOut();
+                  setDemoSignedIn(false);
+                  setRevealedKey(null);
+                }}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+              >
+                <LogOut className="size-3.5" />
+                Sign out
+              </button>
+            </>
+          )}
+        </div>
+      </header>
 
-      {/* Sign-In Gate (Zero-KYC: GitHub OAuth + Resend Email Magic Link) */}
+      {/* Sign-In Gate */}
       {!sessionPending && !isAuthenticated && (
-        <section className="mx-auto flex w-full max-w-md flex-col gap-5 rounded-md border border-border bg-surface p-6">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-foreground">
-                Sign in to mint API keys
-              </h2>
-              <Badge variant="verified">Zero-KYC</Badge>
+        <section className="mx-auto max-w-md space-y-5 rounded-2xl border border-border bg-surface p-6 backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Sign in to mint keys</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                No card or phone number ever requested.
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Authenticated via Better Auth with 5-minute signed cookie caching. No card or phone
-              number ever requested.
-            </p>
+            <Badge variant="verified">Zero-KYC</Badge>
           </div>
 
-          <Button
-            variant="primary"
-            size="md"
-            onClick={handleGithubSignIn}
+          <button
+            type="button"
+            onClick={() => void handleGithubSignIn()}
             disabled={authBusy}
-            className="w-full"
+            className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
           >
-            <Github />
+            <Github className="size-4" />
             Continue with GitHub
-          </Button>
+          </button>
 
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
             <span className="h-px flex-1 bg-border" />
@@ -481,52 +458,52 @@ export function KeysConsole({
           </div>
 
           {magicLinkSent ? (
-            <div className="rounded-md border border-verified-border bg-verified-bg p-3 text-xs text-verified">
-              Magic sign-in link sent to <span className="font-mono">{email}</span> via Resend.
-              Check your inbox (expires in 10 minutes).
+            <div className="rounded-xl border border-verified-border bg-verified-bg p-3 text-xs text-verified">
+              Sign-in link sent to <span className="font-mono">{email}</span>. Expires in 10
+              minutes.
             </div>
           ) : (
-            <form onSubmit={handleMagicLinkSubmit} className="flex flex-col gap-2.5">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">Developer Email</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@domain.dev"
-                  className="h-9 rounded-md border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                />
-              </label>
-              <Button variant="outline" size="md" type="submit" disabled={authBusy} className="w-full">
-                <Mail />
-                Send Magic Link {isMagicLinkEmailConfigured ? '(Resend)' : ''}
-              </Button>
+            <form onSubmit={handleMagicLinkSubmit} className="space-y-2.5">
+              <input
+                type="email"
+                required
+                aria-label="Developer email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@domain.dev"
+                className="h-10 w-full rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
+              >
+                <Mail className="size-3.5" />
+                Send Magic Link {isMagicLinkEmailConfigured ? '' : '(Preview)'}
+              </button>
             </form>
           )}
 
           {authError && (
-            <div className="rounded-md border border-degraded-border bg-degraded-bg px-3 py-2 text-xs text-degraded">
+            <div className="rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-xs text-degraded">
               {authError}
             </div>
           )}
 
           {!isDatabaseConfigured && (
-            <div className="flex flex-col gap-2 border-t border-border pt-4">
+            <div className="space-y-2 border-t border-border pt-4">
               <p className="text-[11px] text-muted-foreground">
-                Running without <code className="font-mono text-foreground">DATABASE_URL</code>{' '}
-                configured. Launch a local preview session to test key issuance, snippets, and
-                AES-256-GCM BYOK encryption.
+                Local preview mode active (<code className="text-foreground">DATABASE_URL</code>{' '}
+                unset). Test key minting and AES-256-GCM BYOK encryption immediately.
               </p>
-              <Button
-                variant="surface"
-                size="sm"
+              <button
+                type="button"
                 onClick={() => setDemoSignedIn(true)}
-                className="w-full"
+                className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-inset text-xs font-medium text-foreground hover:border-border-strong instrument-press"
               >
-                <KeyRound />
+                <KeyRound className="size-3.5" />
                 Enter Local Preview Session
-              </Button>
+              </button>
             </div>
           )}
         </section>
@@ -534,18 +511,16 @@ export function KeysConsole({
 
       {/* Authenticated Console */}
       {isAuthenticated && (
-        <div className="flex flex-col gap-7">
-          {/* Live Connection Verifier + Key Mint Bar */}
-          <section className="grid gap-4 lg:grid-cols-5">
+        <div className="space-y-5">
+          {/* 1. Mint & Connection Status */}
+          <div className="grid gap-4 lg:grid-cols-5">
             <form
               onSubmit={handleMintKey}
-              className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface p-4 lg:col-span-3"
+              className="flex flex-col justify-between gap-3.5 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">Create API Key</h2>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  Prefix: wsl_live_ · SHA-256 hashed at rest
-                </span>
+                <h2 className="text-xs font-semibold text-foreground">Create Wireseal Key</h2>
+                <span className="font-mono text-[11px] text-verified">ACTIVE · $0</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -553,44 +528,56 @@ export function KeysConsole({
                   type="text"
                   value={newKeyName}
                   onChange={(e) => setNewKeyName(e.target.value)}
-                  placeholder="Key label (e.g. Claude Code, Cursor)"
-                  className="h-9 min-w-44 flex-1 rounded-md border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                  placeholder="Key label (Cursor, Claude Code)"
+                  className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
                 />
-                <Button variant="primary" size="md" type="submit" disabled={minting}>
-                  {minting ? <Loader2 className="animate-spin" /> : <Plus />}
-                  Mint wsl_live_ Key
-                </Button>
+                <button
+                  type="submit"
+                  disabled={minting}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                >
+                  {minting ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                  New Free Key
+                </button>
               </div>
 
               {revealedKey && (
-                <div className="flex flex-col gap-2 rounded-md border border-verified-border bg-verified-bg p-3">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-verified">
-                    <span>One-time reveal — copy now; Wireseal stores only its SHA-256 digest</span>
+                <div className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-verified">
+                    <span>Copy once · stored as SHA-256 hash only</span>
                     <button
                       type="button"
                       onClick={() => setRevealedKey(null)}
                       className="cursor-pointer underline opacity-80 hover:opacity-100"
                     >
-                      Dismiss
+                      Hide
                     </button>
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded bg-background px-2.5 py-2">
-                    <code
-                      dir="ltr"
-                      className="truncate font-mono text-xs text-foreground select-all"
-                    >
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-solid px-2.5 py-2">
+                    <code dir="ltr" className="truncate font-mono text-xs text-foreground select-all">
                       {revealedKey}
                     </code>
-                    <CopyButton value={revealedKey} label="Copy Key" copiedLabel="Copied" />
+                    <CopyButton value={revealedKey} label="Copy" copiedLabel="Copied" />
                   </div>
                 </div>
               )}
+
+              <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+                <span className="truncate">{apiBase}/v1</span>
+                <Link
+                  href="/connect"
+                  className="inline-flex shrink-0 items-center gap-1 font-sans text-foreground hover:underline underline-offset-4"
+                >
+                  Setup Guide
+                  <ArrowRight className="size-3" />
+                </Link>
+              </div>
             </form>
 
             {/* Live Connection Verifier */}
-            <div className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface p-4 lg:col-span-2">
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">Live Connection Status</h2>
+                <h2 className="text-xs font-semibold text-foreground">Gateway Status</h2>
                 <Radio
                   className={cn(
                     'size-3.5',
@@ -600,13 +587,13 @@ export function KeysConsole({
               </div>
 
               {connectionState.connected ? (
-                <div className="flex flex-col gap-1.5">
+                <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-xs font-medium text-verified">
-                    <span className="size-2 rounded-full bg-verified" />
+                    <span className="size-1.5 rounded-full bg-verified" />
                     Connected
                     {connectionState.ttftMs && (
                       <span className="font-mono text-[11px] tabular-nums">
-                        ({connectionState.ttftMs}ms TTFT)
+                        {connectionState.ttftMs}ms TTFT
                       </span>
                     )}
                   </div>
@@ -615,7 +602,7 @@ export function KeysConsole({
                       type="button"
                       onClick={() =>
                         openProofForModel(
-                          connectionState.receipt?.modelServed ?? 'openai/gpt-oss-120b',
+                          connectionState.receipt?.modelServed ?? 'z-ai/glm-5.3:free',
                           connectionState.receipt,
                         )
                       }
@@ -628,134 +615,87 @@ export function KeysConsole({
                 </div>
               ) : (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="size-2 rounded-full border border-muted-foreground" />
-                  Listening for first request...
+                  <span className="size-1.5 rounded-full border border-muted-foreground" />
+                  Ready for first request
                 </div>
               )}
 
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleTestPing}
+              <button
+                type="button"
+                onClick={() => void handleTestPing()}
                 disabled={pinging}
-                className="w-full"
+                className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-inset text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
               >
-                {pinging ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
-                {pinging ? 'Sending verified ping...' : 'Send Live Test Request'}
-              </Button>
+                {pinging ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="size-3.5" />
+                )}
+                {pinging ? 'Sending test ping...' : 'Send Verified Test Ping'}
+              </button>
             </div>
-          </section>
+          </div>
 
-          {/* Pre-Injected 3-Line Quickstart Snippets */}
-          <section className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div
-                role="tablist"
-                aria-label="Quickstart code snippets"
-                className="inline-flex flex-wrap items-center gap-1 rounded-md border border-border bg-inset p-1"
-              >
-                {SNIPPET_TABS.map((tab) => {
-                  const active = snippetLang === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setSnippetLang(tab.id)}
-                      className={cn(
-                        'relative cursor-pointer rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors',
-                        active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="snippet-tab-pill"
-                          transition={
-                            reduceMotion
-                              ? { duration: 0 }
-                              : { duration: 0.18, ease: [0.16, 1, 0.3, 1] }
-                          }
-                          className="absolute inset-0 rounded-[4px] border border-border bg-surface"
-                        />
-                      )}
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <CopyButton value={activeSnippet} label="Copy Snippet" copiedLabel="Copied" />
-            </div>
-
-            <pre
-              dir="ltr"
-              className="overflow-x-auto rounded-md border border-border bg-inset p-4 font-mono text-xs leading-relaxed text-foreground"
-            >
-              {activeSnippet}
-            </pre>
-          </section>
-
-          {/* Active API Keys Table */}
-          <section className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between">
+          {/* 2. Active Keys Table */}
+          <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
               <h2 className="text-xs font-semibold text-foreground">
                 Active Keys ({keys.length})
               </h2>
               <span className="text-[11px] text-muted-foreground">
-                Revoking immediately deletes the SHA-256 hash from Cloudflare KV
+                Revoking purges Cloudflare KV immediately
               </span>
             </div>
 
-            <div className="overflow-x-auto border-y border-border">
-              <table className="w-full min-w-[560px] border-collapse text-start text-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[520px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="py-2 pe-3 text-start font-medium">Label</th>
-                    <th className="px-3 py-2 text-start font-medium">Key Prefix</th>
-                    <th className="px-3 py-2 text-end font-medium">Requests</th>
-                    <th className="px-3 py-2 text-end font-medium">Last Used</th>
-                    <th className="py-2 ps-3 text-end font-medium">Action</th>
+                    <th className="px-5 py-2.5 text-start font-medium">Label</th>
+                    <th className="px-3 py-2.5 text-start font-medium">Prefix</th>
+                    <th className="px-3 py-2.5 text-end font-medium">Requests</th>
+                    <th className="px-3 py-2.5 text-end font-medium">Last Used</th>
+                    <th className="px-5 py-2.5 text-end font-medium">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {loadingKeys && keys.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-6 text-center text-muted-foreground">
+                      <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground">
                         Loading API keys...
                       </td>
                     </tr>
                   ) : keys.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-6 text-center text-muted-foreground">
-                        No keys yet. Click Mint wsl_live_ Key above to generate your first key.
+                      <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground">
+                        No active keys yet. Create your first free key above.
                       </td>
                     </tr>
                   ) : (
                     keys.map((key) => (
-                      <tr key={key.id} className="hover:bg-surface/60">
-                        <td className="py-2.5 pe-3 font-medium text-foreground">{key.name}</td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-secondary-foreground">
+                      <tr key={key.id} className="hover:bg-surface-hover">
+                        <td className="px-5 py-3 font-medium text-foreground">{key.name}</td>
+                        <td className="px-3 py-3 font-mono text-[11px] text-secondary-foreground">
                           <span dir="ltr">{key.start}••••••••</span>
                         </td>
-                        <td className="px-3 py-2.5 text-end font-mono tabular-nums text-foreground">
+                        <td className="px-3 py-3 text-end font-mono tabular-nums text-foreground">
                           {key.requestCount}
                         </td>
-                        <td className="px-3 py-2.5 text-end font-mono text-[11px] tabular-nums text-muted-foreground">
+                        <td className="px-3 py-3 text-end font-mono text-[11px] text-muted-foreground tabular-nums">
                           <span suppressHydrationWarning>
                             {key.lastRequest ? formatRelativeTime(key.lastRequest) : 'Never'}
                           </span>
                         </td>
-                        <td className="py-2.5 ps-3 text-end">
-                          <Button
-                            variant="destructive"
-                            size="xs"
+                        <td className="px-5 py-3 text-end">
+                          <button
+                            type="button"
                             disabled={revokingId === key.id}
-                            onClick={() => handleRevokeKey(key.id)}
+                            onClick={() => void handleRevokeKey(key.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-failed-border bg-failed-bg px-2.5 py-1 text-[11px] font-medium text-failed hover:opacity-90 disabled:opacity-50 instrument-press"
                           >
-                            <Trash2 />
+                            <Trash2 className="size-3" />
                             Revoke
-                          </Button>
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -765,271 +705,236 @@ export function KeysConsole({
             </div>
           </section>
 
-          {/* Collapsible Optional Supercharger: OpenRouter OAuth PKCE & BYOK */}
-          <section className="overflow-hidden rounded-md border border-border bg-surface">
-            <button
-              type="button"
-              onClick={() => setSuperchargerOpen((prev) => !prev)}
-              className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-start hover:bg-surface-hover"
-            >
-              <div className="flex items-center gap-2">
-                {superchargerOpen ? (
-                  <ChevronDown className="size-4 text-muted-foreground" />
-                ) : (
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                )}
-                <div>
-                  <div className="text-xs font-semibold text-foreground">
-                    Supercharge Quota (Optional) — OpenRouter PKCE & BYOK
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Unlock DeepSeek-V4.1-Flash, GLM-5.3 & Nemotron 3 Ultra legally via your own
-                    free-tier quota.
-                  </div>
+          {/* 3. 1-Click OpenRouter Free PKCE + AES-256-GCM Free BYOK Vault (All 5 V2 Providers) */}
+          <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+            {/* 1-Click OpenRouter Free PKCE */}
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-inset p-4 sm:flex-row sm:items-center">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    1-Click OpenRouter Free (PKCE)
+                  </span>
+                  <Badge variant="verified">
+                    {hasOpenRouterConnected ? 'Connected ✓' : 'Zero Card'}
+                  </Badge>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  Unlocks all 8 core <code className="text-foreground">:free</code> models
+                  (INTELLECT-4, Nemotron 3 Ultra, GLM-5.3, Flint 1.1, Gemma 4) on your personal
+                  quota with zero key pooling.
+                </p>
               </div>
-              <Badge variant="outline">
-                {credentials.length > 0 ? `${credentials.length} Connected` : 'Optional'}
-              </Badge>
-            </button>
+              <button
+                type="button"
+                onClick={() => void handleConnectOpenRouterPkce()}
+                className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              >
+                {hasOpenRouterConnected ? 'Reconnect OpenRouter' : 'Connect OpenRouter'}
+                <ExternalLink className="size-3.5" />
+              </button>
+            </div>
 
-            {superchargerOpen && (
-              <div className="flex flex-col gap-5 border-t border-border bg-background p-4">
-                {/* 1-Click OpenRouter OAuth PKCE */}
-                <div className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface p-3.5 sm:flex-row sm:items-center">
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-foreground">
-                        1-Click OpenRouter OAuth PKCE (:free)
-                      </span>
-                      <Badge variant="verified">Zero Card</Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Connect your personal OpenRouter account via OAuth PKCE (S256). Unlocks{' '}
-                      <code className="font-mono text-foreground">deepseek-v4.1-flash</code>,{' '}
-                      <code className="font-mono text-foreground">z-ai/glm-5.3</code>, and{' '}
-                      <code className="font-mono text-foreground">nemotron-3-ultra</code> without
-                      key pooling.
-                    </p>
-                  </div>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleConnectOpenRouterPkce}
-                    className="shrink-0"
-                  >
-                    Connect OpenRouter
-                    <ExternalLink />
-                  </Button>
-                </div>
+            {/* Free BYOK Vault Header + Mode Switch */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div>
+                <h2 className="text-xs font-semibold text-foreground">Free BYOK Vault</h2>
+                <p className="text-[11px] text-muted-foreground">
+                  Optional user-owned keys for Kimi K3.1 Pro, Gemini 4 Hydrogen, DeepSeek V4.1
+                  Flash &amp; Qwen4.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setByokMode('vault')}
+                  className={cn(
+                    'cursor-pointer rounded-lg px-2.5 py-1 font-medium',
+                    byokMode === 'vault'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Encrypted Vault
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setByokMode('stateless')}
+                  className={cn(
+                    'cursor-pointer rounded-lg px-2.5 py-1 font-medium',
+                    byokMode === 'stateless'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Stateless Header
+                </button>
+              </div>
+            </div>
 
-                {/* BYOK Mode Switch: Stateless Header vs AES-256-GCM Encrypted Vault */}
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-foreground">
-                      Bring Your Own Key (BYOK)
-                    </span>
-                    <div className="inline-flex items-center gap-1 rounded-md border border-border bg-inset p-1 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setByokMode('stateless')}
-                        className={cn(
-                          'cursor-pointer rounded-[4px] px-2.5 py-1 font-medium',
-                          byokMode === 'stateless'
-                            ? 'border border-border bg-surface text-foreground'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        Stateless Header (X-Provider-Key)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setByokMode('vault')}
-                        className={cn(
-                          'cursor-pointer rounded-[4px] px-2.5 py-1 font-medium',
-                          byokMode === 'vault'
-                            ? 'border border-border bg-surface text-foreground'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        AES-256-GCM Encrypted Vault
-                      </button>
-                    </div>
-                  </div>
-
-                  {byokMode === 'stateless' ? (
-                    <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3.5">
-                      <p className="text-xs text-muted-foreground">
-                        Zero persistence: pass your provider key in{' '}
-                        <code className="font-mono text-foreground">X-Provider-Key</code>. Held in
-                        Cloudflare Worker RAM for the single request lifetime only—never logged or
-                        written to Postgres.
-                      </p>
-                      <pre
-                        dir="ltr"
-                        className="overflow-x-auto rounded border border-border bg-inset p-3 font-mono text-[11px] text-foreground"
-                      >{`curl ${apiBase}/v1/chat/completions \\
+            {byokMode === 'stateless' ? (
+              <div className="space-y-2.5 rounded-xl border border-border bg-inset p-4">
+                <p className="text-xs text-muted-foreground">
+                  Zero persistence: pass your upstream key in{' '}
+                  <code className="text-foreground">X-Provider-Key</code> per request (held in
+                  Worker RAM only, never written to storage).
+                </p>
+                <pre
+                  dir="ltr"
+                  className="overflow-x-auto rounded-lg border border-border bg-surface-solid p-3 font-mono text-[11px] text-foreground"
+                >{`curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\
   -H "X-Provider-Key: $UPSTREAM_PROVIDER_KEY" \\
-  -d '{"model":"gemini-4-hydrogen","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
-                    </div>
-                  ) : (
-                    <form
-                      onSubmit={handleSaveByokVault}
-                      className="flex flex-col gap-3 rounded-md border border-border bg-surface p-3.5"
+  -d '{"model":"moonshotai/kimi-k3.1-pro","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSaveByokVault}
+                className="space-y-3.5 rounded-xl border border-border bg-inset p-4"
+              >
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-muted-foreground">Provider</span>
+                    <select
+                      value={byokProvider}
+                      onChange={(e) => {
+                        setByokProvider(e.target.value as UpstreamProviderId);
+                        setComplianceChecked(false);
+                      }}
+                      className="h-9 rounded-xl border border-border bg-surface-solid px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
                     >
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <label className="flex flex-col gap-1">
-                          <span className="text-[11px] text-muted-foreground">Provider</span>
-                          <select
-                            value={byokProvider}
-                            onChange={(e) => {
-                              setByokProvider(
-                                e.target.value as
-                                  | 'openrouter'
-                                  | 'google-ai-studio'
-                                  | 'nvidia-nim'
-                                  | 'groq',
-                              );
-                              setComplianceChecked(false);
-                            }}
-                            className="h-9 rounded-md border border-border bg-inset px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
-                          >
-                            <option value="google-ai-studio">Google AI Studio (Gemini 4)</option>
-                            <option value="nvidia-nim">NVIDIA NIM (Nemotron 3 Ultra)</option>
-                            <option value="openrouter">OpenRouter (Manual Key)</option>
-                            <option value="groq">Groq Personal Key</option>
-                          </select>
-                        </label>
-
-                        <label className="flex flex-col gap-1 sm:col-span-2">
-                          <span className="text-[11px] text-muted-foreground">
-                            Upstream API Key (AES-256-GCM envelope encrypted)
-                          </span>
-                          <input
-                            type="password"
-                            required
-                            value={byokKeyInput}
-                            onChange={(e) => setByokKeyInput(e.target.value)}
-                            placeholder="Paste upstream provider secret..."
-                            className="h-9 rounded-md border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                          />
-                        </label>
-                      </div>
-
-                      {/* Inline Google AI Studio Regional Compliance Notice */}
-                      {byokProvider === 'google-ai-studio' && (
-                        <div className="flex flex-col gap-2 rounded-md border border-degraded-border bg-degraded-bg p-3 text-xs text-degraded">
-                          <div className="flex items-start gap-2">
-                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                            <span>
-                              <strong>Google AI Studio Regional & Training Notice:</strong> Wireseal
-                              forwards via header-only <code className="font-mono">x-goog-api-key</code>{' '}
-                              and never acts as a geo-bypass proxy. Google AI Studio Free Tier is
-                              subject to regional availability (EEA/UK/CH require paid billing) and
-                              may use free-tier prompts to improve Google products.
-                            </span>
-                          </div>
-                          <label className="flex cursor-pointer items-center gap-2 text-foreground">
-                            <input
-                              type="checkbox"
-                              checked={complianceChecked}
-                              onChange={(e) => setComplianceChecked(e.target.checked)}
-                              className="size-3.5 accent-current"
-                            />
-                            <span className="text-[11px]">
-                              I confirm regional eligibility and acknowledge Google AI Studio
-                              free-tier training terms.
-                            </span>
-                          </label>
-                        </div>
-                      )}
-
-                      {/* Mandatory NVIDIA NIM Non-Commercial Attestation */}
-                      {byokProvider === 'nvidia-nim' && (
-                        <div className="flex flex-col gap-2 rounded-md border border-degraded-border bg-degraded-bg p-3 text-xs text-degraded">
-                          <div className="flex items-start gap-2">
-                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                            <span>
-                              <strong>NVIDIA NIM Free Tier Attestation:</strong> NVIDIA NIM hosted
-                              free credits are licensed strictly for non-commercial development,
-                              research, and prototyping—never production commercial workloads.
-                            </span>
-                          </div>
-                          <label className="flex cursor-pointer items-center gap-2 text-foreground">
-                            <input
-                              type="checkbox"
-                              checked={complianceChecked}
-                              onChange={(e) => setComplianceChecked(e.target.checked)}
-                              className="size-3.5 accent-current"
-                            />
-                            <span className="text-[11px]">
-                              I attest this NVIDIA NIM key will be used strictly for non-commercial
-                              development and prototyping.
-                            </span>
-                          </label>
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <Lock className="size-3" />
-                          Encrypted with per-record 96-bit IV + AAD binding
-                        </span>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          type="submit"
-                          disabled={
-                            savingCred ||
-                            !byokKeyInput.trim() ||
-                            (needsComplianceCheckbox && !complianceChecked)
-                          }
-                        >
-                          {savingCred && <Loader2 className="animate-spin" />}
-                          Save to Encrypted Vault
-                        </Button>
-                      </div>
-                    </form>
-                  )}
-
-                  {credError && (
-                    <div className="rounded-md border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
-                      {credError}
-                    </div>
-                  )}
-                  {credStatus && (
-                    <div className="rounded-md border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
-                      {credStatus}
-                    </div>
-                  )}
-
-                  {credentials.length > 0 && (
-                    <div className="divide-y divide-border rounded-md border border-border bg-inset text-xs">
-                      {credentials.map((cred) => (
-                        <div
-                          key={cred.id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
-                        >
-                          <div className="flex items-center gap-2">
-                            <Badge variant="verified">AES-256-GCM</Badge>
-                            <span className="font-medium text-foreground">{cred.provider}</span>
-                            <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                              {cred.keyHint}
-                            </code>
-                          </div>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => handleRemoveCredential(cred.provider)}
-                          >
-                            Remove
-                          </Button>
-                        </div>
+                      {BYOK_PROVIDERS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
                       ))}
-                    </div>
-                  )}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      Upstream Free Key (AES-256-GCM envelope encrypted)
+                    </span>
+                    <input
+                      type="password"
+                      required
+                      value={byokKeyInput}
+                      onChange={(e) => setByokKeyInput(e.target.value)}
+                      placeholder={
+                        BYOK_PROVIDERS.find((p) => p.id === byokProvider)?.modelsHint ??
+                        'Paste provider secret...'
+                      }
+                      className="h-9 rounded-xl border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                    />
+                  </label>
                 </div>
+
+                {/* Mandatory Google AI Studio Notice */}
+                {byokProvider === 'google-ai-studio' && (
+                  <div className="space-y-2 rounded-xl border border-degraded-border bg-degraded-bg p-3 text-xs text-degraded">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span>
+                        <strong>Google AI Studio Notice:</strong> Forwarded via header-only{' '}
+                        <code className="font-mono">x-goog-api-key</code> with no geo-bypass. Free
+                        tier is subject to regional availability and Google prompt training terms.
+                      </span>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={complianceChecked}
+                        onChange={(e) => setComplianceChecked(e.target.checked)}
+                        className="size-3.5 accent-current"
+                      />
+                      <span className="text-[11px]">
+                        I confirm regional eligibility and Google AI Studio free-tier terms.
+                      </span>
+                    </label>
+                  </div>
+                )}
+
+                {/* Mandatory NVIDIA NIM Non-Commercial Attestation */}
+                {byokProvider === 'nvidia-nim' && (
+                  <div className="space-y-2 rounded-xl border border-degraded-border bg-degraded-bg p-3 text-xs text-degraded">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span>
+                        <strong>NVIDIA NIM Attestation:</strong> Free NIM credits are licensed for
+                        non-commercial development, research, and prototyping only.
+                      </span>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={complianceChecked}
+                        onChange={(e) => setComplianceChecked(e.target.checked)}
+                        className="size-3.5 accent-current"
+                      />
+                      <span className="text-[11px]">
+                        I attest this NVIDIA NIM key is used strictly for non-commercial
+                        development.
+                      </span>
+                    </label>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <Lock className="size-3" />
+                    Per-record 96-bit IV + user/provider AAD binding
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={
+                      savingCred ||
+                      !byokKeyInput.trim() ||
+                      (needsComplianceCheckbox && !complianceChecked)
+                    }
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+                  >
+                    {savingCred && <Loader2 className="size-3.5 animate-spin" />}
+                    Save to Vault
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {credError && (
+              <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+                {credError}
+              </div>
+            )}
+            {credStatus && (
+              <div className="rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
+                {credStatus}
+              </div>
+            )}
+
+            {credentials.length > 0 && (
+              <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
+                {credentials.map((cred) => (
+                  <div
+                    key={cred.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Badge variant="verified">AES-256-GCM</Badge>
+                      <span className="font-medium text-foreground">
+                        {formatProviderName(cred.provider)}
+                      </span>
+                      <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                        {cred.keyHint}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveCredential(cred.provider)}
+                      className="cursor-pointer text-[11px] text-muted-foreground hover:text-failed"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
           </section>

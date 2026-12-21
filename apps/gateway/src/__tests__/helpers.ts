@@ -13,7 +13,6 @@ import type {
   EdgeCacheLike,
   GatewayBindings,
   KVNamespaceLike,
-  WorkersAiBindingLike,
 } from '../env.js';
 import type { CachedApiKeyRecord } from '../lib/auth.js';
 import type { SqlStorageLike } from '../lib/quota-do.js';
@@ -241,14 +240,6 @@ export async function createTestSigningEnv(
   const keyPair = await generateEd25519KeyPair(true);
   const privateKeyPkcs8Base64 = await exportPrivatePkcs8Base64(keyPair.privateKey);
   return { privateKeyPkcs8Base64, keyId };
-}
-
-export function createMockWorkersAi(
-  handler: (model: string, inputs: Record<string, unknown>) => Promise<unknown>,
-): WorkersAiBindingLike {
-  return {
-    run: handler,
-  };
 }
 
 export function createBaseTestEnv(overrides: Partial<GatewayBindings> = {}): GatewayBindings {

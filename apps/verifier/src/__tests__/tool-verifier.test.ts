@@ -65,8 +65,8 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
     };
 
     const outcome = await runToolVerifier({
-      provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/openai/gpt-oss-120b',
+      provider: 'openrouter',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
       invoker,
     });
 
@@ -236,8 +236,8 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
     };
 
     const outcome = await runToolVerifier({
-      provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/qwen/qwen3.8-27b',
+      provider: 'nvidia-nim',
+      upstreamModelId: 'qwen/qwen4-35b-a3b',
       invoker,
     });
 

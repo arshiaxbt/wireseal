@@ -61,7 +61,7 @@ async function resolveActor(reqHeaders: Headers): Promise<{ userId: string; isDe
 }
 
 const SaveCredentialSchema = z.object({
-  provider: z.enum(['openrouter', 'google-ai-studio', 'nvidia-nim', 'groq']),
+  provider: z.enum(['openrouter', 'nvidia-nim', 'opencode-zen', 'google-ai-studio', 'groq']),
   credentialType: z.enum(['oauth-openrouter', 'byok']).default('byok'),
   apiKey: z.string().min(8).max(512).optional(),
   oauthCode: z.string().min(4).max(512).optional(),

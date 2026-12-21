@@ -1,7 +1,6 @@
 import {
   ELITE_MODELS,
   getModelById,
-  isCardFreeCloudflareSlug,
   ModelStatusSnapshotSchema,
   resolveModelOrAlias,
   type ModelStatusSnapshot,
@@ -23,12 +22,12 @@ import {
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 
 export class RouteResolutionError extends Error {
-  readonly status: 403 | 404 | 429 | 503;
+  readonly status: 401 | 403 | 404 | 429 | 503;
   readonly code: string;
   readonly retryAfterSeconds: number | null;
 
   constructor(options: {
-    status: 403 | 404 | 429 | 503;
+    status: 401 | 403 | 404 | 429 | 503;
     code: string;
     message: string;
     retryAfterSeconds?: number | null;
@@ -45,7 +44,7 @@ export interface RouteCandidate {
   readonly model: WiresealModel;
   readonly route: UpstreamRoute;
   readonly quotaSource: QuotaSource;
-  readonly apiKey?: string;
+  readonly apiKey: string;
   readonly proofTier: ProofTier;
   readonly isFallbackModel: boolean;
 }
@@ -120,15 +119,26 @@ async function resolveRouteCandidatesForModel(options: {
   readonly env: GatewayBindings;
   readonly zdrOnly: boolean;
   readonly isFallbackModel: boolean;
+  readonly defaultStatelessProvider: UpstreamProviderId | undefined;
 }): Promise<{
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
   readonly skippedZdr: boolean;
+  readonly missingCredential: boolean;
 }> {
-  const { model, snapshot, principal, env, zdrOnly, isFallbackModel } = options;
+  const {
+    model,
+    snapshot,
+    principal,
+    env,
+    zdrOnly,
+    isFallbackModel,
+    defaultStatelessProvider,
+  } = options;
   const candidates: RouteCandidate[] = [];
   let skippedQuarantined = false;
   let skippedZdr = false;
+  let missingCredential = false;
 
   const sortedRoutes = [...model.routes].sort((a, b) => {
     if (principal.preferredProvider) {
@@ -138,12 +148,6 @@ async function resolveRouteCandidatesForModel(options: {
       if (b.provider === principal.preferredProvider && a.provider !== principal.preferredProvider) {
         return 1;
       }
-    }
-    if (principal.statelessProviderKey) {
-      const aUsesKey = a.provider !== 'cloudflare-workers-ai';
-      const bUsesKey = b.provider !== 'cloudflare-workers-ai';
-      if (aUsesKey && !bUsesKey) return -1;
-      if (!aUsesKey && bUsesKey) return 1;
     }
     return a.priority - b.priority;
   });
@@ -160,24 +164,12 @@ async function resolveRouteCandidatesForModel(options: {
       continue;
     }
 
-    if (route.provider === 'cloudflare-workers-ai') {
-      if (!env.AI || !isCardFreeCloudflareSlug(route.upstreamModelId)) {
-        continue;
-      }
-      candidates.push({
-        model,
-        route,
-        quotaSource: 'sandbox',
-        proofTier,
-        isFallbackModel,
-      });
-      continue;
-    }
-
+    // 100% Zero-Operator-AI-Spend: ONLY user-owned OAuth PKCE or BYOK credentials are ever used.
     const userCred = await resolveUserProviderCredential({
       principal,
       provider: route.provider,
       env,
+      defaultStatelessProvider,
     });
 
     if (userCred) {
@@ -189,67 +181,12 @@ async function resolveRouteCandidatesForModel(options: {
         proofTier,
         isFallbackModel,
       });
-      continue;
-    }
-
-    if (route.provider === 'groq' && env.GROQ_API_KEY?.trim()) {
-      candidates.push({
-        model,
-        route,
-        quotaSource: 'sandbox',
-        apiKey: env.GROQ_API_KEY.trim(),
-        proofTier,
-        isFallbackModel,
-      });
-      continue;
-    }
-
-    if (route.provider === 'openrouter' && env.OPENROUTER_API_KEY?.trim()) {
-      candidates.push({
-        model,
-        route,
-        quotaSource: 'sandbox',
-        apiKey: env.OPENROUTER_API_KEY.trim(),
-        proofTier,
-        isFallbackModel,
-      });
-      continue;
-    }
-
-    if (route.provider === 'pollinations') {
-      // Pollinations is a legal Zero-KYC instant pool endpoint when configured or enabled.
-      const hasExplicitConfig =
-        Boolean(env.POLLINATIONS_API_KEY?.trim()) || Boolean(env.POLLINATIONS_BASE_URL?.trim());
-      if (hasExplicitConfig || !route.requiresUserCredential) {
-        // Only auto-select unconfigured Pollinations if explicitly configured or running in live mode
-        // with no higher-priority credentials, avoiding surprise external calls in isolated tests.
-        if (hasExplicitConfig) {
-          candidates.push({
-            model,
-            route,
-            quotaSource: 'sandbox',
-            apiKey: env.POLLINATIONS_API_KEY?.trim() || undefined,
-            proofTier,
-            isFallbackModel,
-          });
-        }
-      }
-      continue;
-    }
-
-    if (route.provider === 'nvidia-nim' && env.NVIDIA_NIM_API_KEY?.trim()) {
-      candidates.push({
-        model,
-        route,
-        quotaSource: 'sandbox',
-        apiKey: env.NVIDIA_NIM_API_KEY.trim(),
-        proofTier,
-        isFallbackModel,
-      });
+    } else {
+      missingCredential = true;
     }
   }
 
-  return { candidates, skippedQuarantined, skippedZdr };
+  return { candidates, skippedQuarantined, skippedZdr, missingCredential };
 }
 
 export interface RoutePlan {
@@ -261,6 +198,7 @@ export interface RoutePlan {
 
 /**
  * Resolves model or semantic alias, filters quarantined and non-ZDR routes,
+ * enforces 100% Zero-Operator-AI-Spend (user OAuth PKCE or BYOK credentials only),
  * and enforces strict Zero-Silent-Fallback unless `allowFallback === true`.
  */
 export async function planRouteExecution(options: {
@@ -274,7 +212,7 @@ export async function planRouteExecution(options: {
     throw new RouteResolutionError({
       status: 404,
       code: 'model_not_found',
-      message: `Unknown model "${options.requestedModel}". Query GET /v1/models for available Elite-8 models and semantic aliases.`,
+      message: `Unknown model "${options.requestedModel}". Query GET /v1/models for available Top-12 curated models and semantic aliases.`,
     });
   }
 
@@ -289,6 +227,9 @@ export async function planRouteExecution(options: {
 
   const statusMap = await loadModelStatusMap(options.env);
   const primarySnapshot = statusMap.get(resolved.model.id);
+  const defaultStatelessProvider =
+    options.principal.preferredProvider ??
+    [...resolved.model.routes].sort((a, b) => a.priority - b.priority)[0]?.provider;
 
   const primary = await resolveRouteCandidatesForModel({
     model: resolved.model,
@@ -297,6 +238,7 @@ export async function planRouteExecution(options: {
     env: options.env,
     zdrOnly,
     isFallbackModel: false,
+    defaultStatelessProvider,
   });
 
   const allCandidates: RouteCandidate[] = [...primary.candidates];
@@ -329,6 +271,7 @@ export async function planRouteExecution(options: {
         env: options.env,
         zdrOnly,
         isFallbackModel: true,
+        defaultStatelessProvider,
       });
       allCandidates.push(...fb.candidates);
     }
@@ -342,7 +285,7 @@ export async function planRouteExecution(options: {
         message: `No Zero-Data-Retention (No-Training) upstream route is currently available for "${resolved.model.id}".`,
       });
     }
-    if (primary.skippedQuarantined) {
+    if (primary.skippedQuarantined && !primary.missingCredential) {
       throw new RouteResolutionError({
         status: 503,
         code: 'route_quarantined',
@@ -351,10 +294,9 @@ export async function planRouteExecution(options: {
       });
     }
     throw new RouteResolutionError({
-      status: 503,
-      code: 'no_available_route',
-      message: `No configured Zero-KYC or user-authenticated upstream route is currently available for "${resolved.model.id}". Connect OpenRouter OAuth PKCE / BYOK or pass X-Wireseal-Allow-Fallback: true.`,
-      retryAfterSeconds: 30,
+      status: 401,
+      code: 'user_credential_required',
+      message: `Model "${resolved.model.id}" requires your own free provider credential (connect 1-Click OpenRouter OAuth PKCE or pass X-Provider-Key). Wireseal never uses operator API keys.`,
     });
   }
 

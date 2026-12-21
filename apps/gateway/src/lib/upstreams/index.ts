@@ -1,6 +1,5 @@
 import type { UpstreamRoute } from '@wireseal/shared';
 import type { GatewayBindings } from '../../env.js';
-import { invokeCloudflareWorkersAi } from './cloudflare-ai.js';
 import { invokeGoogleGemini } from './google-gemini.js';
 import { invokeOpenAiCompat } from './openai-compat.js';
 import {
@@ -10,7 +9,6 @@ import {
 } from './types.js';
 
 export * from './types.js';
-export * from './cloudflare-ai.js';
 export * from './openai-compat.js';
 export * from './google-gemini.js';
 
@@ -19,6 +17,7 @@ export interface DispatchUpstreamOptions {
   readonly servedModelId: string;
   readonly request: NormalizedChatRequest;
   readonly env: GatewayBindings;
+  /** Strictly user-owned OAuth PKCE or BYOK credential (NEVER an operator env secret). */
   readonly apiKey?: string;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
@@ -29,46 +28,24 @@ export async function dispatchToUpstream(
 ): Promise<UpstreamInvocationResult> {
   const { route, servedModelId, request, env, apiKey, fetchImpl, nowMs } = options;
 
-  switch (route.provider) {
-    case 'cloudflare-workers-ai': {
-      if (!env.AI) {
-        throw new UpstreamHttpError({
-          status: 503,
-          message: 'Cloudflare Workers AI binding is not configured',
-          provider: 'cloudflare-workers-ai',
-          retryAfterSeconds: 30,
-          code: 'missing_ai_binding',
-        });
-      }
-      return invokeCloudflareWorkersAi({
-        ai: env.AI,
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        nowMs,
-      });
-    }
+  const userKey = apiKey?.trim();
+  if (!userKey) {
+    throw new UpstreamHttpError({
+      status: 401,
+      message: `Provider "${route.provider}" requires a user-owned OAuth PKCE or BYOK credential.`,
+      provider: route.provider,
+      code: 'missing_user_credential',
+    });
+  }
 
+  switch (route.provider) {
     case 'google-ai-studio': {
       return invokeGoogleGemini({
         upstreamModelId: route.upstreamModelId,
         servedModelId,
         request,
-        apiKey: apiKey ?? '',
+        apiKey: userKey,
         baseUrlOverride: env.GOOGLE_GEMINI_BASE_URL,
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'groq': {
-      return invokeOpenAiCompat({
-        provider: 'groq',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: apiKey ?? env.GROQ_API_KEY,
-        baseUrlOverride: env.GROQ_BASE_URL,
         fetchImpl,
         nowMs,
       });
@@ -80,21 +57,8 @@ export async function dispatchToUpstream(
         upstreamModelId: route.upstreamModelId,
         servedModelId,
         request,
-        apiKey: apiKey ?? env.OPENROUTER_API_KEY,
+        apiKey: userKey,
         baseUrlOverride: env.OPENROUTER_BASE_URL,
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'pollinations': {
-      return invokeOpenAiCompat({
-        provider: 'pollinations',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: apiKey ?? env.POLLINATIONS_API_KEY,
-        baseUrlOverride: env.POLLINATIONS_BASE_URL,
         fetchImpl,
         nowMs,
       });
@@ -106,8 +70,34 @@ export async function dispatchToUpstream(
         upstreamModelId: route.upstreamModelId,
         servedModelId,
         request,
-        apiKey: apiKey ?? env.NVIDIA_NIM_API_KEY,
+        apiKey: userKey,
         baseUrlOverride: env.NVIDIA_NIM_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'opencode-zen': {
+      return invokeOpenAiCompat({
+        provider: 'opencode-zen',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        baseUrlOverride: env.OPENCODE_ZEN_BASE_URL,
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'groq': {
+      return invokeOpenAiCompat({
+        provider: 'groq',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        baseUrlOverride: env.GROQ_BASE_URL,
         fetchImpl,
         nowMs,
       });

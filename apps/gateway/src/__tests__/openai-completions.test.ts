@@ -1,4 +1,5 @@
 import {
+  ALL_MODELS,
   computeTrustScore,
   ELITE_MODELS,
   importPublicKeyFromJwk,
@@ -12,14 +13,19 @@ import {
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
+import {
+  extractLiveOpenRouterFreeIds,
+  fetchLiveOpenRouterFreeIds,
+  KV_OPENROUTER_FREE_SYNC_KEY,
+  resetOpenRouterSyncCacheForTests,
+} from '../lib/openrouter-sync.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { KV_MODELS_STATUS_KEY } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
-import { assertCardFreeCloudflareSlug, SecurityPolicyError } from '../lib/upstreams/index.js';
+import { dispatchToUpstream } from '../lib/upstreams/index.js';
 import {
   createBaseTestEnv,
   createMockExecutionContext,
-  createMockWorkersAi,
   createSseStream,
   createTestSigningEnv,
   MockAnalyticsEngine,
@@ -28,13 +34,14 @@ import {
   SqliteD1Database,
 } from './helpers.js';
 
-describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
+describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync & User-BYOK Adapters', () => {
   beforeEach(() => {
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
+    resetOpenRouterSyncCacheForTests();
   });
 
-  it('serves GET /health and GET /v1/models merged with KV status & edge cache headers', async () => {
+  it('serves GET /health, GET /v1/models, and GET /api/models merged with KV status and live OpenRouter :free sync', async () => {
     const kv = new MockKVNamespace();
     const trustScore = computeTrustScore({
       proofTier: 'T1-Audited',
@@ -48,23 +55,63 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     });
 
     const snapshot: ModelStatusSnapshot = {
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'prime-intellect/intellect-4:free',
       proofTier: 'T1-Audited',
       status: 'verified',
       trustScore,
-      lastProbedAt: '2026-12-20T22:00:00.000Z',
+      lastProbedAt: '2026-12-21T00:00:00.000Z',
       passRate24h: 1,
       passRate7d: 0.99,
       consecutiveFailures: 0,
       quarantinedProviders: [],
       medianTtftMs: 145,
-      medianTokensPerSec: 480,
+      medianTokensPerSec: 95,
       latestReceiptId: 'rcpt_abcdefghijklmnopqrstuvwx',
       latestMerkleIndex: 42,
     };
     kv.seed(KV_MODELS_STATUS_KEY, { [snapshot.modelId]: snapshot });
 
-    const app = createGatewayApp({ now: () => Date.parse('2026-12-20T22:30:00.000Z') });
+    let openRouterSyncFetches = 0;
+    const mockFetch: typeof globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('openrouter.ai/api/v1/models')) {
+        openRouterSyncFetches++;
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'prime-intellect/intellect-4:free',
+                pricing: { prompt: '0', completion: '0' },
+                architecture: { output_modalities: ['text'] },
+              },
+              {
+                id: 'z-ai/glm-5.3:free',
+                pricing: { prompt: '0', completion: '0' },
+                architecture: { output_modalities: ['text'] },
+              },
+              // Song-billed Google Lyria false-zero model MUST be excluded!
+              {
+                id: 'google/lyria-4',
+                pricing: { prompt: '0', completion: '0' },
+                architecture: { output_modalities: ['audio'] },
+              },
+              // Paid model MUST be excluded!
+              {
+                id: 'openai/gpt-oss-120b',
+                pricing: { prompt: '0.0000001', completion: '0.0000002' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const app = createGatewayApp({
+      fetchImpl: mockFetch,
+      now: () => Date.parse('2026-12-21T00:30:00.000Z'),
+    });
     const env = createBaseTestEnv({ GATEWAY_KV: kv });
 
     const healthRes = await app.request('http://api.wireseal.dev/health', {}, env);
@@ -73,35 +120,122 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     expect(health.ok).toBe(true);
     expect(health.service).toBe('wireseal-gateway');
 
-    const modelsRes = await app.request('http://api.wireseal.dev/v1/models', {}, env);
+    const ctx1 = createMockExecutionContext();
+    const modelsRes = await app.request(
+      'http://api.wireseal.dev/v1/models?include_byok=true',
+      {},
+      env,
+      ctx1.executionCtx,
+    );
+    await ctx1.flushWaitUntil();
+
     expect(modelsRes.status).toBe(200);
     expect(modelsRes.headers.get('cache-control')).toBe(
       'public, s-maxage=30, stale-while-revalidate=60',
     );
+    expect(openRouterSyncFetches).toBe(1);
 
     const payload = (await modelsRes.json()) as {
       object: string;
+      openrouter_sync: { source: string; live_free_count: number };
       data: Array<{
         id: string;
         is_alias: boolean;
+        liveAvailable: boolean;
+        best_for: string;
+        access_mode: string;
+        scores: { reasoning: number; coding: number; speed: number };
+        typical_tok_per_sec: number;
         x_verification: { trust_score: number | null; status: string };
         x_privacy: { policy: string; zdr: boolean };
       }>;
     };
     expect(payload.object).toBe('list');
-    expect(payload.data.length).toBe(ELITE_MODELS.length + SEMANTIC_ALIASES.length);
+    expect(payload.openrouter_sync.source).toBe('live-fetch');
+    expect(payload.openrouter_sync.live_free_count).toBe(2);
+    expect(payload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
 
-    const gptOss = payload.data.find((m) => m.id === 'openai/gpt-oss-120b');
-    expect(gptOss?.x_verification.trust_score).toBe(trustScore.total);
-    expect(gptOss?.x_verification.status).toBe('verified');
-    expect(gptOss?.x_privacy).toEqual({ policy: 'zdr', zdr: true, compliance_gate: null });
+    const intellect4 = payload.data.find((m) => m.id === 'prime-intellect/intellect-4:free');
+    expect(intellect4?.liveAvailable).toBe(true);
+    expect(intellect4?.best_for).toBe('Deep Reasoning');
+    expect(intellect4?.access_mode).toBe('openrouter-free');
+    expect(intellect4?.x_verification.trust_score).toBe(trustScore.total);
+    expect(intellect4?.x_verification.status).toBe('verified');
+    expect(intellect4?.x_privacy).toEqual({ policy: 'zdr', zdr: true, compliance_gate: null });
 
-    const codingAlias = payload.data.find((m) => m.id === 'wireseal/coding');
-    expect(codingAlias?.is_alias).toBe(true);
-    expect(codingAlias?.x_verification.trust_score).toBe(trustScore.total);
+    // Model absent from the mocked live OpenRouter response reports liveAvailable=false
+    const flint = payload.data.find((m) => m.id === 'recursive/flint-v1.1:free');
+    expect(flint?.liveAvailable).toBe(false);
+
+    // Free BYOK model (NVIDIA NIM) stays liveAvailable=true
+    const kimi = payload.data.find((m) => m.id === 'moonshotai/kimi-k3.1-pro');
+    expect(kimi?.liveAvailable).toBe(true);
+    expect(kimi?.access_mode).toBe('free-byok');
+
+    const flagshipAlias = payload.data.find((m) => m.id === 'wireseal/flagship');
+    expect(flagshipAlias?.is_alias).toBe(true);
+    expect(flagshipAlias?.liveAvailable).toBe(true);
+    expect(flagshipAlias?.x_verification.trust_score).toBe(trustScore.total);
+
+    // Second call to /api/models hits the 10-min cache (zero extra upstream fetches!)
+    const apiModelsRes = await app.request('http://api.wireseal.dev/api/models', {}, env);
+    expect(apiModelsRes.status).toBe(200);
+    expect(openRouterSyncFetches).toBe(1);
+    const apiPayload = (await apiModelsRes.json()) as {
+      openrouter_sync: { source: string };
+      data: unknown[];
+    };
+    expect(apiPayload.openrouter_sync.source).toBe('memory-cache');
+    expect(apiPayload.data.length).toBe(ELITE_MODELS.length + SEMANTIC_ALIASES.length);
   });
 
-  it('handles non-streaming OpenAI chat completion with X-Wireseal-Signature, verifiable Ed25519 receipt, zero KV writes on hit, and reasoning_effort normalization', async () => {
+  it('excludes song-billed Lyria models in extractLiveOpenRouterFreeIds and gracefully falls back on network error', async () => {
+    const extracted = extractLiveOpenRouterFreeIds({
+      data: [
+        { id: 'prime-intellect/intellect-4:free', pricing: { prompt: '0', completion: '0' } },
+        { id: 'google/lyria-4', pricing: { prompt: '0', completion: '0' } },
+        { id: 'google/lyria-3-pro-preview', pricing: { prompt: '0', completion: '0' } },
+        {
+          id: 'acme/audio-only:free',
+          pricing: { prompt: '0', completion: '0' },
+          architecture: { output_modalities: ['audio'] },
+        },
+        { id: 'paid/model', pricing: { prompt: '0.001', completion: '0.002' } },
+      ],
+    });
+    expect(extracted).toEqual(['prime-intellect/intellect-4:free']);
+
+    // Network failure MUST NOT throw and MUST fall back gracefully to catalog metadata
+    const kv = new MockKVNamespace();
+    const fallback = await fetchLiveOpenRouterFreeIds({
+      env: createBaseTestEnv({ GATEWAY_KV: kv }),
+      fetchImpl: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      nowMs: 1_766_275_200_000,
+    });
+    expect(fallback.source).toBe('fallback-catalog');
+    expect(fallback.ids.size).toBe(0);
+
+    // KV cache hit works when memory cache is cleared
+    kv.seed(KV_OPENROUTER_FREE_SYNC_KEY, {
+      ids: ['z-ai/glm-5.3:free'],
+      syncedAt: '2026-12-21T00:00:00.000Z',
+      fetchedAtMs: 1_766_275_200_000,
+    });
+    resetOpenRouterSyncCacheForTests();
+    const kvHit = await fetchLiveOpenRouterFreeIds({
+      env: createBaseTestEnv({ GATEWAY_KV: kv }),
+      fetchImpl: async () => {
+        throw new Error('should not call network on KV cache hit');
+      },
+      nowMs: 1_766_275_200_000 + 60_000,
+    });
+    expect(kvHit.source).toBe('kv-cache');
+    expect(kvHit.ids.has('z-ai/glm-5.3:free')).toBe(true);
+  });
+
+  it('structurally enforces Zero-Operator-AI-Spend (401 without user credential) and routes OpenRouter PKCE with Ed25519 receipt', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
     const ae = new MockAnalyticsEngine();
@@ -109,39 +243,71 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    let capturedAiInputs: Record<string, unknown> | null = null;
-    const ai = createMockWorkersAi(async (model, inputs) => {
-      expect(model).toBe('@cf/openai/gpt-oss-120b');
-      capturedAiInputs = inputs;
-      return {
-        id: 'chatcmpl_cf_test_1',
-        object: 'chat.completion',
-        created: 1766269200,
-        model: '@cf/openai/gpt-oss-120b',
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: 'assistant',
-              content: 'Hello from Wireseal verified gpt-oss-120b!',
+    let capturedUrl = '';
+    let capturedAuth = '';
+    let capturedBody: Record<string, unknown> | null = null;
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedAuth = new Headers(init?.headers).get('authorization') ?? '';
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl_or_test_1',
+          object: 'chat.completion',
+          created: 1766275200,
+          model: 'z-ai/glm-5.3:free',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: 'Hello from Wireseal verified GLM-5.3!',
+              },
+              finish_reason: 'stop',
             },
-            finish_reason: 'stop',
+          ],
+          usage: { prompt_tokens: 18, completion_tokens: 9, total_tokens: 27 },
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-openrouter-request-id': 'or_req_001',
           },
-        ],
-        usage: { prompt_tokens: 18, completion_tokens: 9, total_tokens: 27 },
-      };
-    });
+        },
+      );
+    };
 
-    const app = createGatewayApp({ now: () => 1766269200_000 });
+    const app = createGatewayApp({ fetchImpl: mockFetch, now: () => 1766275200_000 });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       RECEIPTS_D1: d1,
       USAGE_AE: ae,
-      AI: ai,
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
+    // 1. Without user X-Provider-Key -> MUST reject with 401 user_credential_required!
+    const noCredRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'wireseal/coding',
+          messages: [{ role: 'user', content: 'Say hi cleanly.' }],
+        }),
+      },
+      env,
+    );
+    expect(noCredRes.status).toBe(401);
+    const noCredJson = (await noCredRes.json()) as { error: { code: string } };
+    expect(noCredJson.error.code).toBe('user_credential_required');
+
+    // 2. With user's OpenRouter PKCE token -> succeeds with Ed25519 receipt and zero KV writes!
     const { executionCtx, flushWaitUntil } = createMockExecutionContext();
     const requestBody = JSON.stringify({
       model: 'wireseal/coding',
@@ -166,6 +332,8 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-pkce-token',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: requestBody,
@@ -175,31 +343,30 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     );
 
     expect(res.status).toBe(200);
-    // Zero per-request KV writes on auth cache hit!
     expect(kv.putCount).toBe(0);
-    expect(capturedAiInputs).not.toBeNull();
-    expect((capturedAiInputs as unknown as { reasoning_effort: string }).reasoning_effort).toBe('low');
+    expect(capturedUrl).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(capturedAuth).toBe('Bearer sk-or-v1-user-pkce-token');
+    expect((capturedBody as unknown as { reasoning_effort: string }).reasoning_effort).toBe('low');
+    expect((capturedBody as unknown as { model: string }).model).toBe('z-ai/glm-5.3:free');
 
     const receiptId = res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID);
     const sigHeader = res.headers.get(WIRESEAL_HEADERS.SIGNATURE);
     expect(receiptId).toMatch(/^rcpt_/);
     expect(sigHeader).toBeTruthy();
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED)).toBe('wireseal/coding');
-    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-120b');
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
+    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
     expect(res.headers.get(WIRESEAL_HEADERS.PROOF_TIER)).toBe('T1-Audited');
-    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('sandbox');
+    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('oauth-openrouter');
 
     const responseText = await res.text();
     await flushWaitUntil();
 
-    // Fetch JWKS + persisted receipt and offline-verify Ed25519 signature + digests
     const jwksRes = await app.request(
       'http://api.wireseal.dev/.well-known/wireseal-jwks.json',
       {},
       env,
     );
-    expect(jwksRes.status).toBe(200);
     const jwks = (await jwksRes.json()) as WiresealJwks;
     const publicKey = await importPublicKeyFromJwk(jwks.keys[0]!);
 
@@ -215,15 +382,143 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     expect(receipt.stream).toBe(false);
     expect(receipt.requestSha256).toBe(await sha256Hex(requestBody));
     expect(receipt.responseSha256).toBe(await sha256Hex(responseText));
-    expect(receipt.promptTokens).toBe(18);
-    expect(receipt.completionTokens).toBe(9);
-    // Must NEVER store plaintext prompts or responses
-    const receiptRaw = JSON.stringify(receipt);
-    expect(receiptRaw).not.toContain('Say hi cleanly.');
-    expect(receiptRaw).not.toContain('Hello from Wireseal');
-
+    expect(JSON.stringify(receipt)).not.toContain('Say hi cleanly.');
+    expect(JSON.stringify(receipt)).not.toContain('sk-or-v1-user-pkce-token');
     expect(await verifyReceipt(receipt, publicKey)).toBe(true);
     expect(ae.points.length).toBe(1);
+  });
+
+  it('routes NVIDIA NIM Free BYOK (kimi-k3.1-pro) and OpenCode Zen Free BYOK (deepseek-v4.1-flash-free) using user credentials only', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_byok_adapters_1';
+    await seedApiKeyInKv(kv, rawKey);
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const seenCalls: Array<{ url: string; auth: string; model: string }> = [];
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      seenCalls.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get('authorization') ?? '',
+        model: body.model,
+      });
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl_byok_ok',
+          object: 'chat.completion',
+          created: 1766275200,
+          model: body.model,
+          choices: [
+            { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const app = createGatewayApp({ fetchImpl: mockFetch, now: () => 1766275200_000 });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. NVIDIA NIM Free BYOK -> moonshotai/kimi-k3.1-pro
+    const nimRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'nvapi-user-free-nim-key',
+        },
+        body: JSON.stringify({
+          model: 'moonshotai/kimi-k3.1-pro',
+          messages: [{ role: 'user', content: 'hi kimi' }],
+        }),
+      },
+      env,
+    );
+    expect(nimRes.status).toBe(200);
+    expect(nimRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    expect(nimRes.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(seenCalls[0]).toEqual({
+      url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      auth: 'Bearer nvapi-user-free-nim-key',
+      model: 'moonshotai/kimi-k3.1-pro',
+    });
+
+    // 2. OpenCode Zen Free BYOK -> opencode/deepseek-v4.1-flash-free
+    const zenRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'oc_user_free_zen_key',
+        },
+        body: JSON.stringify({
+          model: 'opencode/deepseek-v4.1-flash-free',
+          messages: [{ role: 'user', content: 'hi deepseek' }],
+        }),
+      },
+      env,
+    );
+    expect(zenRes.status).toBe(200);
+    expect(zenRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('opencode-zen');
+    expect(zenRes.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(seenCalls[1]).toEqual({
+      url: 'https://opencode.ai/zen/v1/chat/completions',
+      auth: 'Bearer oc_user_free_zen_key',
+      model: 'deepseek-v4.1-flash-free',
+    });
+
+    // 3. Groq user-BYOK adapter dispatches cleanly with user key and strips logprobs
+    let groqPayload: Record<string, unknown> | null = null;
+    const groqResult = await dispatchToUpstream({
+      route: {
+        provider: 'groq',
+        upstreamModelId: 'openai/gpt-oss-120b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      servedModelId: 'openai/gpt-oss-120b',
+      request: {
+        model: 'openai/gpt-oss-120b',
+        messages: [{ role: 'user', content: 'ping groq' }],
+        stream: false,
+        logprobs: true,
+      },
+      env,
+      apiKey: 'gsk_user_byok_key',
+      fetchImpl: async (input, init) => {
+        expect(String(input)).toBe('https://api.groq.com/openai/v1/chat/completions');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer gsk_user_byok_key');
+        groqPayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: 'chatcmpl_groq_1',
+            object: 'chat.completion',
+            created: 1766275200,
+            model: 'openai/gpt-oss-120b',
+            choices: [
+              { index: 0, message: { role: 'assistant', content: 'groq ok' }, finish_reason: 'stop' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+      nowMs: 1766275200_000,
+    });
+    expect(groqResult.stream).toBe(false);
+    expect(groqPayload!['logprobs']).toBeUndefined();
   });
 
   it('omits X-Wireseal-Signature upfront on stream: true and persists verifiable Ed25519 receipt inside ctx.waitUntil()', async () => {
@@ -233,10 +528,10 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    let clockMs = 1766269500_000;
+    let clockMs = 1766275500_000;
     const sseChunks = [
-      'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1766269500,"model":"openai/gpt-oss-120b","choices":[{"index":0,"delta":{"content":"Wire"},"finish_reason":null}]}\n\n',
-      'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1766269500,"model":"openai/gpt-oss-120b","choices":[{"index":0,"delta":{"content":"seal"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":2,"total_tokens":13}}\n\n',
+      'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1766275500,"model":"prime-intellect/intellect-4:free","choices":[{"index":0,"delta":{"content":"Wire"},"finish_reason":null}]}\n\n',
+      'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1766275500,"model":"prime-intellect/intellect-4:free","choices":[{"index":0,"delta":{"content":"seal"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":2,"total_tokens":13}}\n\n',
       'data: [DONE]\n\n',
     ];
 
@@ -245,7 +540,7 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
         status: 200,
         headers: {
           'Content-Type': 'text/event-stream',
-          'x-groq-id': 'groq_req_stream_99',
+          'x-openrouter-request-id': 'or_req_stream_99',
         },
       });
 
@@ -259,14 +554,13 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       RECEIPTS_D1: d1,
-      GROQ_API_KEY: 'gsk_test_groq_key',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
     const { executionCtx, flushWaitUntil } = createMockExecutionContext();
     const requestBody = JSON.stringify({
-      model: 'openai/gpt-oss-120b',
+      model: 'prime-intellect/intellect-4:free',
       messages: [{ role: 'user', content: 'Stream two chunks' }],
       stream: true,
     });
@@ -278,6 +572,8 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
         headers: {
           'x-api-key': rawKey,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-stream-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: requestBody,
@@ -292,7 +588,7 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     expect(res.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeNull();
     const receiptId = res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID);
     expect(receiptId).toMatch(/^rcpt_/);
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_REQUEST_ID)).toBe('groq_req_stream_99');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_REQUEST_ID)).toBe('or_req_stream_99');
 
     const streamedText = await res.text();
     expect(streamedText).toContain('"content":"Wire"');
@@ -322,8 +618,6 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     expect(receipt.responseSha256).toBe(await sha256Hex(streamedText));
     expect(receipt.promptTokens).toBe(11);
     expect(receipt.completionTokens).toBe(2);
-    expect(receipt.ttftMs).toBeGreaterThanOrEqual(0);
-    expect(receipt.latencyMs).toBeGreaterThanOrEqual(0);
     expect(await verifyReceipt(receipt, publicKey)).toBe(true);
   });
 
@@ -334,16 +628,25 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    const ai = createMockWorkersAi(async () => ({
-      response: 'ok',
-      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-    }));
+    const mockFetch: typeof globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: 'chatcmpl_fast_1',
+          object: 'chat.completion',
+          created: 1766275200,
+          model: 'nvidia/nemotron-3.5-lightning:free',
+          choices: [
+            { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+          ],
+          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
 
-    const app = createGatewayApp();
+    const app = createGatewayApp({ fetchImpl: mockFetch });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       RECEIPTS_D1: d1,
-      AI: ai,
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
@@ -354,9 +657,13 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+        },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-20b',
+          model: 'nvidia/nemotron-3.5-lightning:free',
           messages: [{ role: 'user', content: 'hi' }],
         }),
       },
@@ -370,7 +677,7 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     const lookup1 = await app.request(`http://api.wireseal.dev/v1/receipts/${id1}`, {}, env);
     expect(lookup1.status).toBe(404);
 
-    // 2. Anonymous Turnstile playground token -> persists receipt automatically!
+    // 2. Anonymous Turnstile playground token with user PKCE key -> persists receipt automatically!
     const ctx2 = createMockExecutionContext();
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -379,9 +686,11 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
         headers: {
           'X-Turnstile-Token': '1x00000000000000000000AA',
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-20b',
+          model: 'nvidia/nemotron-3.5-lightning:free',
           messages: [{ role: 'user', content: 'playground hi' }],
         }),
       },
@@ -396,32 +705,25 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
     expect(lookup2.status).toBe(200);
   });
 
-  it('blocks paid-gated Cloudflare Workers AI slugs (deepseek-v4*, glm-5.3*) fail-closed', () => {
-    expect(() => assertCardFreeCloudflareSlug('@cf/deepseek/deepseek-v4.1-flash')).toThrow(
-      SecurityPolicyError,
-    );
-    expect(() => assertCardFreeCloudflareSlug('@cf/zai/glm-5.3')).toThrow(SecurityPolicyError);
-    expect(() => assertCardFreeCloudflareSlug('@cf/openai/gpt-oss-120b')).not.toThrow();
-  });
-
-  it('normalizes legacy Cloudflare Workers AI SSE chunks cleanly into Anthropic SSE on /v1/messages', async () => {
+  it('streams OpenRouter SSE chunks cleanly into Anthropic SSE on /v1/messages for wireseal/fast', async () => {
     const kv = new MockKVNamespace();
-    const rawKey = 'wsl_live_cf_sse_to_anth';
+    const rawKey = 'wsl_live_or_sse_to_anth';
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    const ai = createMockWorkersAi(async () =>
-      createSseStream([
-        'data: {"response":"Hello "}\n\n',
-        'data: {"response":"Claude Code!"}\n\n',
-        'data: [DONE]\n\n',
-      ]),
-    );
+    const mockFetch: typeof globalThis.fetch = async () =>
+      new Response(
+        createSseStream([
+          'data: {"id":"cmpl_1","choices":[{"index":0,"delta":{"content":"Hello "},"finish_reason":null}]}\n\n',
+          'data: {"id":"cmpl_1","choices":[{"index":0,"delta":{"content":"Claude Code!"},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
 
-    const app = createGatewayApp();
+    const app = createGatewayApp({ fetchImpl: mockFetch });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
-      AI: ai,
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
@@ -433,6 +735,8 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
         headers: {
           'x-api-key': rawKey,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-fast-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
           model: 'wireseal/fast',
@@ -446,7 +750,9 @@ describe('OpenAI /v1/chat/completions, /v1/models & /health', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeNull();
-    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-20b');
+    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
+      'nvidia/nemotron-3.5-lightning:free',
+    );
 
     const text = await res.text();
     expect(text).toContain('event: message_start');

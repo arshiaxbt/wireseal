@@ -136,19 +136,13 @@ const FAMILY_THRESHOLDS: Record<
     'maxMeanLogprobDrift' | 'maxBatchZScore' | 'minTopKOverlap' | 'maxApiTailScore'
   >
 > = {
-  'gpt-oss': {
-    maxMeanLogprobDrift: 0.35,
+  'intellect-4': {
+    maxMeanLogprobDrift: 0.34,
     maxBatchZScore: 3.5,
-    minTopKOverlap: 0.72,
-    maxApiTailScore: 3.8,
+    minTopKOverlap: 0.75,
+    maxApiTailScore: 3.6,
   },
-  'gemma-4': {
-    maxMeanLogprobDrift: 0.38,
-    maxBatchZScore: 3.5,
-    minTopKOverlap: 0.7,
-    maxApiTailScore: 3.8,
-  },
-  'qwen3.8': {
+  'flint-1': {
     maxMeanLogprobDrift: 0.36,
     maxBatchZScore: 3.5,
     minTopKOverlap: 0.72,
@@ -160,11 +154,11 @@ const FAMILY_THRESHOLDS: Record<
     minTopKOverlap: 0.72,
     maxApiTailScore: 3.8,
   },
-  'deepseek-v4': {
-    maxMeanLogprobDrift: 0.34,
+  'nemotron-3.5': {
+    maxMeanLogprobDrift: 0.36,
     maxBatchZScore: 3.5,
-    minTopKOverlap: 0.75,
-    maxApiTailScore: 3.6,
+    minTopKOverlap: 0.72,
+    maxApiTailScore: 3.8,
   },
   'glm-5': {
     maxMeanLogprobDrift: 0.38,
@@ -172,10 +166,34 @@ const FAMILY_THRESHOLDS: Record<
     minTopKOverlap: 0.7,
     maxApiTailScore: 3.8,
   },
-  'llama-4': {
+  'gemma-4': {
     maxMeanLogprobDrift: 0.38,
     maxBatchZScore: 3.5,
     minTopKOverlap: 0.7,
+    maxApiTailScore: 3.8,
+  },
+  'kimi-k3': {
+    maxMeanLogprobDrift: 0.35,
+    maxBatchZScore: 3.5,
+    minTopKOverlap: 0.72,
+    maxApiTailScore: 3.8,
+  },
+  'gemini-4': {
+    maxMeanLogprobDrift: 0.38,
+    maxBatchZScore: 3.5,
+    minTopKOverlap: 0.7,
+    maxApiTailScore: 3.8,
+  },
+  'deepseek-v4': {
+    maxMeanLogprobDrift: 0.34,
+    maxBatchZScore: 3.5,
+    minTopKOverlap: 0.75,
+    maxApiTailScore: 3.6,
+  },
+  qwen4: {
+    maxMeanLogprobDrift: 0.36,
+    maxBatchZScore: 3.5,
+    minTopKOverlap: 0.72,
     maxApiTailScore: 3.8,
   },
 };
@@ -369,9 +387,9 @@ export function detectSilentModelFallback(
     id
       .trim()
       .toLowerCase()
-      .replace(/^@cf\//, '')
       .replace(/^models\//, '')
       .replace(/:free$/, '')
+      .replace(/-free$/, '')
       .replace(/:exacto$/, '');
 
   const reqNorm = normalize(requestedUpstreamModelId);

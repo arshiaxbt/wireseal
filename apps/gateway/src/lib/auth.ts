@@ -177,12 +177,11 @@ async function verifyTurnstileToken(options: {
 }
 
 const VALID_PROVIDERS = new Set<string>([
-  'cloudflare-workers-ai',
-  'groq',
   'openrouter',
-  'pollinations',
-  'google-ai-studio',
   'nvidia-nim',
+  'opencode-zen',
+  'google-ai-studio',
+  'groq',
 ]);
 
 function parsePreferredProvider(headers: Headers): UpstreamProviderId | undefined {
@@ -340,18 +339,23 @@ export async function resolveUserProviderCredential(options: {
   readonly principal: AuthenticatedPrincipal;
   readonly provider: UpstreamProviderId;
   readonly env: GatewayBindings;
+  /** Primary route provider used to bind stateless X-Provider-Key when X-Wireseal-Provider is omitted. */
+  readonly defaultStatelessProvider?: UpstreamProviderId;
 }): Promise<ResolvedProviderCredential | null> {
-  const { principal, provider, env } = options;
+  const { principal, provider, env, defaultStatelessProvider } = options;
 
   if (principal.statelessProviderKey) {
-    const quotaSource: QuotaSource =
-      principal.statelessProviderAuth === 'oauth-openrouter' && provider === 'openrouter'
-        ? 'oauth-openrouter'
-        : 'byok';
-    return {
-      apiKey: principal.statelessProviderKey,
-      quotaSource,
-    };
+    const allowedStatelessProvider = principal.preferredProvider ?? defaultStatelessProvider;
+    if (!allowedStatelessProvider || allowedStatelessProvider === provider) {
+      const quotaSource: QuotaSource =
+        principal.statelessProviderAuth === 'oauth-openrouter' && provider === 'openrouter'
+          ? 'oauth-openrouter'
+          : 'byok';
+      return {
+        apiKey: principal.statelessProviderKey,
+        quotaSource,
+      };
+    }
   }
 
   if (principal.isPlayground || !env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {

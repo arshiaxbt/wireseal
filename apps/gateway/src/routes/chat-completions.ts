@@ -202,7 +202,13 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     if (err instanceof RouteResolutionError) {
       return openAiErrorResponse(
         err.status,
-        err.status === 404 ? 'invalid_request_error' : 'service_unavailable_error',
+        err.status === 404
+          ? 'invalid_request_error'
+          : err.status === 401
+            ? 'authentication_error'
+            : err.status === 403
+              ? 'permission_error'
+              : 'service_unavailable_error',
         err.code,
         err.message,
         err.retryAfterSeconds,

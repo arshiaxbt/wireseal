@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ELITE_MODELS, SEMANTIC_ALIASES, WIRESEAL_HEADERS } from '@wireseal/shared';
+import { ALL_MODELS, SEMANTIC_ALIASES, WIRESEAL_HEADERS } from '@wireseal/shared';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
 export async function GET() {
@@ -9,10 +9,10 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal Verified AI API Gateway',
-      version: '1.0.0',
+      title: 'Wireseal V2 Verified AI API Gateway',
+      version: '2.0.0',
       description:
-        'Zero-KYC, dual-protocol (OpenAI & Anthropic Messages) curated free AI API gateway with continuous T1 Audited verification, Ed25519 signed receipts, and C2SP Merkle transparency logs.',
+        'Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI & Anthropic Messages) curated free AI API gateway with continuous T1 Audited verification, Ed25519 signed receipts, and C2SP Merkle transparency logs.',
       contact: { url: appUrl },
     },
     servers: [{ url: apiBase, description: 'Wireseal Global Edge Gateway' }],
@@ -49,11 +49,12 @@ export async function GET() {
           schema: { type: 'string', enum: ['T1-Audited', 'T2-Proven', 'T3-Attested'] },
         },
         [WIRESEAL_HEADERS.QUOTA_SOURCE]: {
-          description: 'Credential/quota pool that fulfilled the request.',
-          schema: { type: 'string', enum: ['sandbox', 'byok', 'oauth-openrouter'] },
+          description: 'User-owned credential pool that fulfilled the request.',
+          schema: { type: 'string', enum: ['oauth-openrouter', 'byok'] },
         },
         [WIRESEAL_HEADERS.SIGNATURE]: {
-          description: 'Base64url Ed25519 signature over canonical receipt JSON (emitted on stream: false only).',
+          description:
+            'Base64url Ed25519 signature over canonical receipt JSON (emitted on stream: false only).',
           schema: { type: 'string' },
         },
       },
@@ -61,10 +62,12 @@ export async function GET() {
     paths: {
       '/v1/models': {
         get: {
-          summary: 'List curated Elite 8 models and semantic aliases with live verification metadata',
+          summary:
+            'List all 12 curated Dec-2026 models and semantic aliases with live verification metadata',
           responses: {
             '200': {
-              description: 'OpenAI-compatible model list enriched with x_verification and x_privacy.',
+              description:
+                'OpenAI-compatible model list enriched with x_verification and x_privacy.',
             },
           },
         },
@@ -84,7 +87,7 @@ export async function GET() {
                     model: {
                       type: 'string',
                       enum: [
-                        ...ELITE_MODELS.map((m) => m.id),
+                        ...ALL_MODELS.map((m) => m.id),
                         ...SEMANTIC_ALIASES.map((a) => a.id),
                       ],
                     },
@@ -99,14 +102,19 @@ export async function GET() {
             },
           },
           responses: {
-            '200': { description: 'JSON completion or text/event-stream SSE with X-Wireseal-* headers.' },
-            '429': { description: 'Honest rate limit / quota exhaustion (Zero-Silent-Fallback).' },
+            '200': {
+              description: 'JSON completion or text/event-stream SSE with X-Wireseal-* headers.',
+            },
+            '429': {
+              description: 'Honest rate limit / quota exhaustion (Zero-Silent-Fallback).',
+            },
           },
         },
       },
       '/v1/messages': {
         post: {
-          summary: 'Anthropic Messages API compatible endpoint (drop-in for Claude Code & Anthropic SDKs)',
+          summary:
+            'Anthropic Messages API compatible endpoint (drop-in for Claude Code & Anthropic SDKs)',
           security: [{ AnthropicApiKey: [] }],
           requestBody: {
             required: true,
@@ -116,7 +124,13 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'max_tokens', 'messages'],
                   properties: {
-                    model: { type: 'string' },
+                    model: {
+                      type: 'string',
+                      enum: [
+                        ...ALL_MODELS.map((m) => m.id),
+                        ...SEMANTIC_ALIASES.map((a) => a.id),
+                      ],
+                    },
                     max_tokens: { type: 'integer' },
                     system: { type: 'string' },
                     messages: { type: 'array', items: { type: 'object' } },
@@ -127,7 +141,9 @@ export async function GET() {
             },
           },
           responses: {
-            '200': { description: 'Anthropic message response or SSE stream with X-Wireseal-* headers.' },
+            '200': {
+              description: 'Anthropic message response or SSE stream with X-Wireseal-* headers.',
+            },
           },
         },
       },

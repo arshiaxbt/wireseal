@@ -28,16 +28,17 @@ export interface HyperdriveLike {
   readonly connectionString: string;
 }
 
-export interface WorkersAiLike {
-  run(model: string, inputs: Record<string, unknown>): Promise<unknown>;
-}
-
+/**
+ * Verifier Worker environment bindings.
+ * Structurally enforces 100% Zero-Operator-AI-Spend:
+ * - ZERO Cloudflare Workers `[ai]` binding.
+ * - ZERO operator upstream AI provider API keys.
+ */
 export interface VerifierEnv {
   readonly RECEIPTS_D1?: D1DatabaseLike;
   readonly RECEIPTS_R2?: R2BucketLike;
   readonly GATEWAY_KV?: KVNamespaceLike;
   readonly NEON_HD?: HyperdriveLike;
-  readonly AI?: WorkersAiLike;
 
   readonly DATABASE_URL?: string;
   readonly RECEIPT_STORE_DRIVER?: string;
@@ -50,18 +51,13 @@ export interface VerifierEnv {
   readonly WIRESEAL_ED25519_KEY_ID?: string;
   readonly INTERNAL_VERIFIER_SECRET?: string;
 
-  readonly GROQ_API_KEY?: string;
-  readonly OPENROUTER_API_KEY?: string;
-  readonly POLLINATIONS_API_KEY?: string;
-  readonly DEEPSEEK_API_KEY?: string;
-  readonly GOOGLE_AI_STUDIO_API_KEY?: string;
-  readonly NVIDIA_NIM_API_KEY?: string;
-
   readonly GITHUB_AUDIT_TOKEN?: string;
   readonly GITHUB_AUDIT_REPO?: string;
   readonly GITHUB_AUDIT_BRANCH?: string;
   readonly GITHUB_AUDIT_PATH?: string;
 }
+
+export type CallerProviderKeys = Partial<Record<UpstreamProviderId, string>>;
 
 export interface UpstreamChatMessage {
   readonly role: 'system' | 'user' | 'assistant' | 'tool';
@@ -112,6 +108,8 @@ export interface UpstreamCompletionRequest {
   readonly toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
   readonly nonce?: string;
   readonly timeoutMs?: number;
+  /** Caller-owned OAuth PKCE or BYOK key (RAM-only, NEVER persisted or operator-owned). */
+  readonly apiKey?: string;
 }
 
 export interface UpstreamCompletionResponse {
@@ -260,15 +258,10 @@ export const LiveProofRequestSchema = z
       .max(128, 'nonce must be at most 128 characters')
       .regex(/^[A-Za-z0-9._:-]+$/, 'nonce may only contain URL-safe characters'),
     upstreamOverride: z
-      .enum([
-        'cloudflare-workers-ai',
-        'groq',
-        'openrouter',
-        'pollinations',
-        'google-ai-studio',
-        'nvidia-nim',
-      ])
+      .enum(['openrouter', 'nvidia-nim', 'opencode-zen', 'google-ai-studio', 'groq'])
       .optional(),
+    /** Optional caller-owned RAM-only provider key (never stored or logged). */
+    providerApiKey: z.string().trim().min(1).max(512).optional(),
   })
   .strict();
 

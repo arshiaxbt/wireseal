@@ -20,7 +20,7 @@ function scaleLogprobs(
 
 describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => {
   it('passes cleanly under realistic dynamic GPU batch-variance noise and sends max_tokens=1, top_logprobs=20', async () => {
-    const baseline = getLogprobBaseline('gpt-oss');
+    const baseline = getLogprobBaseline('intellect-4');
     const seenRequests: UpstreamCompletionRequest[] = [];
 
     const invoker: UpstreamInvoker = {
@@ -38,7 +38,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
         return makeMockResponse({
           text: top1.token,
-          modelServed: '@cf/openai/gpt-oss-120b',
+          modelServed: 'prime-intellect/intellect-4:free',
           logprobs: [
             {
               token: top1.token,
@@ -52,9 +52,9 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
     };
 
     const outcome = await runLogprobTracker({
-      provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/openai/gpt-oss-120b',
-      modelFamily: 'gpt-oss',
+      provider: 'openrouter',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
+      modelFamily: 'intellect-4',
       invoker,
     });
 
@@ -75,7 +75,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
   it('does NOT false-alarm on close-margin top-1 string flips caused by GPU batch nondeterminism (avoids naive temp=0 matching)', async () => {
     const closeMarginBaseline: ModelLogprobBaseline = {
-      modelFamily: 'gpt-oss',
+      modelFamily: 'intellect-4',
       maxMeanLogprobDrift: 0.35,
       maxBatchZScore: 3.5,
       minTopKOverlap: 0.72,
@@ -132,9 +132,9 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
     };
 
     const outcome = await runLogprobTracker({
-      provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/openai/gpt-oss-120b',
-      modelFamily: 'gpt-oss',
+      provider: 'openrouter',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
+      modelFamily: 'intellect-4',
       baselineOverride: closeMarginBaseline,
       invoker,
     });
@@ -146,7 +146,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
   });
 
   it('tolerates honest mild provider effective-temperature scaling via API-TAIL alignment', async () => {
-    const baseline = getLogprobBaseline('deepseek-v4');
+    const baseline = getLogprobBaseline('flint-1');
     let idx = 0;
 
     const invoker: UpstreamInvoker = {
@@ -156,7 +156,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
         const scaled = scaleLogprobs(prompt.referenceTopLogprobs, 0.85, [0.01, -0.01, 0.01, -0.01]);
         return makeMockResponse({
           text: scaled[0]!.token,
-          modelServed: 'deepseek/deepseek-v4.1-flash:free',
+          modelServed: 'recursive/flint-v1.1:free',
           logprobs: [
             {
               token: scaled[0]!.token,
@@ -170,8 +170,8 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
     const outcome = await runLogprobTracker({
       provider: 'openrouter',
-      upstreamModelId: 'deepseek/deepseek-v4.1-flash:free',
-      modelFamily: 'deepseek-v4',
+      upstreamModelId: 'recursive/flint-v1.1:free',
+      modelFamily: 'flint-1',
       invoker,
     });
 
@@ -182,7 +182,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
   });
 
   it('catches global model substitution / INT4 quantization drift via LT drift & top-k mismatch', async () => {
-    const baseline = getLogprobBaseline('gpt-oss');
+    const baseline = getLogprobBaseline('intellect-4');
 
     const invoker: UpstreamInvoker = {
       async invoke() {
@@ -206,9 +206,9 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
     };
 
     const outcome = await runLogprobTracker({
-      provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/openai/gpt-oss-120b',
-      modelFamily: 'gpt-oss',
+      provider: 'openrouter',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
+      modelFamily: 'intellect-4',
       invoker,
     });
 
@@ -220,7 +220,7 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
   });
 
   it('catches low-rate partial/randomized substitution (1 of 6 probes swapped) via API-TAIL tail detector', async () => {
-    const baseline = getLogprobBaseline('gpt-oss');
+    const baseline = getLogprobBaseline('intellect-4');
     let callIdx = 0;
 
     const invoker: UpstreamInvoker = {
@@ -263,9 +263,9 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
     };
 
     const outcome = await runLogprobTracker({
-      provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/openai/gpt-oss-120b',
-      modelFamily: 'gpt-oss',
+      provider: 'openrouter',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
+      modelFamily: 'intellect-4',
       invoker,
     });
 
@@ -284,8 +284,8 @@ describe('Track A — Log-Probability Tracking (LT) & API-TAIL Detector', () => 
 
     const outcome = await runLogprobTracker({
       provider: 'openrouter',
-      upstreamModelId: 'openai/gpt-oss-120b:free',
-      modelFamily: 'gpt-oss',
+      upstreamModelId: 'prime-intellect/intellect-4:free',
+      modelFamily: 'intellect-4',
       maxProbes: 2,
       invoker,
     });

@@ -41,7 +41,7 @@ import {
 } from './test-helpers.js';
 
 function createTrackAInvoker(mode: 'pass' | 'fail-drift'): UpstreamInvoker {
-  const baseline = getLogprobBaseline('gpt-oss');
+  const baseline = getLogprobBaseline('intellect-4');
   let ltIndex = 0;
 
   return {
@@ -78,7 +78,7 @@ function createTrackAInvoker(mode: 'pass' | 'fail-drift'): UpstreamInvoker {
                 function: {
                   name: 'query_audit_ledger',
                   arguments: JSON.stringify({
-                    model_id: 'openai/gpt-oss-120b',
+                    model_id: 'prime-intellect/intellect-4:free',
                     window_hours: 24,
                     filters: { include_failures: true },
                   }),
@@ -152,9 +152,9 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
       dbWriter: mockDb,
     });
 
-    // Run 1: PASS
+    // Run 1: PASS (prime-intellect/intellect-4:free uses Track A logprobs on OpenRouter)
     const execPass = await runModelProbe({
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'prime-intellect/intellect-4:free',
       env,
       invoker: createTrackAInvoker('pass'),
       signingKeys,
@@ -172,7 +172,7 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
 
     // Run 2: FAIL (must STILL be committed to the immutable Merkle log!)
     const execFail = await runModelProbe({
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'prime-intellect/intellect-4:free',
       env,
       invoker: createTrackAInvoker('fail-drift'),
       signingKeys,
@@ -272,12 +272,12 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
           receiptId: generateReceiptId(),
           issuedAt: '2026-12-20T22:00:00.000Z',
           keyId: keyFixture.keyId,
-          modelRequested: 'openai/gpt-oss-20b',
-          modelServed: 'openai/gpt-oss-20b',
-          upstreamProvider: 'cloudflare-workers-ai',
+          modelRequested: 'nvidia/nemotron-3.5-lightning:free',
+          modelServed: 'nvidia/nemotron-3.5-lightning:free',
+          upstreamProvider: 'openrouter',
           upstreamRequestId: `req_${i}`,
           proofTier: 'T1-Audited',
-          quotaSource: 'sandbox',
+          quotaSource: 'oauth-openrouter',
           stream: false,
           requestSha256: reqHash,
           responseSha256: resHash,
@@ -353,12 +353,12 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
         receiptId: generateReceiptId(),
         issuedAt: '2026-12-20T22:00:00.000Z',
         keyId: keyFixture.keyId,
-        modelRequested: 'openai/gpt-oss-120b',
-        modelServed: 'openai/gpt-oss-120b',
-        upstreamProvider: 'cloudflare-workers-ai',
+        modelRequested: 'prime-intellect/intellect-4:free',
+        modelServed: 'prime-intellect/intellect-4:free',
+        upstreamProvider: 'openrouter',
         upstreamRequestId: 'req_gh',
         proofTier: 'T1-Audited',
-        quotaSource: 'sandbox',
+        quotaSource: 'oauth-openrouter',
         stream: false,
         requestSha256: await sha256Hex('r1'),
         responseSha256: await sha256Hex('r2'),
@@ -416,7 +416,7 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
     // Cycle 1: 1st failure -> degraded, NOT yet quarantined
     const pubA = await MerkleAuditPublisher.create({ env, store, signingKeys, dbWriter: mockDb });
     const fail1 = await runModelProbe({
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'prime-intellect/intellect-4:free',
       env,
       invoker: createTrackAInvoker('fail-drift'),
       signingKeys,
@@ -435,7 +435,7 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
     // Cycle 2: 2nd consecutive failure -> AUTO-QUARANTINED!
     const pubB = await MerkleAuditPublisher.create({ env, store, signingKeys, dbWriter: mockDb });
     const fail2 = await runModelProbe({
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'prime-intellect/intellect-4:free',
       env,
       invoker: createTrackAInvoker('fail-drift'),
       signingKeys,
@@ -446,7 +446,7 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
 
     expect(out2.modelSnapshot.status).toBe('quarantined');
     expect(out2.modelSnapshot.consecutiveFailures).toBe(2);
-    expect(out2.modelSnapshot.quarantinedProviders).toEqual(['cloudflare-workers-ai']);
+    expect(out2.modelSnapshot.quarantinedProviders).toEqual(['openrouter']);
     expect(out2.modelSnapshot.trustScore.total).toBeLessThanOrEqual(49);
     expect(out2.modelSnapshot.trustScore.capReason).toBe('quarantined');
     expect(out2.quarantineTransition?.action).toBe('quarantined');
@@ -457,14 +457,16 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
     // Confirm KV `models:status:latest` reflects quarantined state cleanly
     const kvRaw = await kv.get(KV_MODELS_STATUS_KEY);
     const kvStatuses = JSON.parse(kvRaw!) as Record<string, unknown>;
-    const parsedKvSnap = ModelStatusSnapshotSchema.parse(kvStatuses['openai/gpt-oss-120b']);
+    const parsedKvSnap = ModelStatusSnapshotSchema.parse(
+      kvStatuses['prime-intellect/intellect-4:free'],
+    );
     expect(parsedKvSnap.status).toBe('quarantined');
-    expect(parsedKvSnap.quarantinedProviders).toEqual(['cloudflare-workers-ai']);
+    expect(parsedKvSnap.quarantinedProviders).toEqual(['openrouter']);
 
     // Cycle 3: Recovery pass -> reinstated, consecutiveFailures reset to 0!
     const pubC = await MerkleAuditPublisher.create({ env, store, signingKeys, dbWriter: mockDb });
     const pass3 = await runModelProbe({
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'prime-intellect/intellect-4:free',
       env,
       invoker: createTrackAInvoker('pass'),
       signingKeys,
@@ -523,9 +525,9 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
       )
       .bind(
         'rcpt_expired0000000000000001',
-        'openai/gpt-oss-20b',
-        'openai/gpt-oss-20b',
-        'cloudflare-workers-ai',
+        'nvidia/nemotron-3.5-lightning:free',
+        'nvidia/nemotron-3.5-lightning:free',
+        'openrouter',
         'T1-Audited',
         '{}',
         '2025-01-01T00:00:00.000Z',

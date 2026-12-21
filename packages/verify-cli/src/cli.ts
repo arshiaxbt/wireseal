@@ -32,7 +32,7 @@ Usage:
   wireseal-verify receipt <receipt-id> [--api URL] [--json]
   wireseal-verify log-verify [--api URL] [--state-file PATH] [--json]
   wireseal-verify probe <model> [--api URL] [--api-key KEY] [--json]
-  wireseal-verify diff <model> --byok <official-key> --provider <groq|openrouter|openai|google|deepseek> [--api URL] [--api-key KEY] [--prompts N] [--json]
+  wireseal-verify diff <model> --byok <official-key> --provider <${SUPPORTED_DIFF_PROVIDERS.join('|')}> [--api URL] [--api-key KEY] [--prompts N] [--json]
 
 Options:
   --api URL            Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)

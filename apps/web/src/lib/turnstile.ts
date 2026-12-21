@@ -4,6 +4,22 @@ export interface TurnstileVerificationResult {
   readonly error?: string;
 }
 
+async function readRuntimeEnvVar(name: string): Promise<string | undefined> {
+  const fromProcess = process.env[name]?.trim();
+  if (fromProcess) return fromProcess;
+  try {
+    const cf = await import('@opennextjs/cloudflare');
+    const { env } = cf.getCloudflareContext();
+    const val = (env as Record<string, unknown> | undefined)?.[name];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  } catch {
+    // Non-Cloudflare runtime (Next.js dev/start/build)
+  }
+  return undefined;
+}
+
 /**
  * Verifies a Cloudflare Turnstile token when TURNSTILE_SECRET_KEY is configured.
  * Fails closed in production unless WIRESEAL_OFFLINE_DEMO is explicitly enabled;
@@ -13,12 +29,13 @@ export async function verifyTurnstileToken(
   token: string | undefined | null,
   remoteIp?: string | null,
 ): Promise<TurnstileVerificationResult> {
-  const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
+  const secretKey = await readRuntimeEnvVar('TURNSTILE_SECRET_KEY');
   if (!secretKey) {
-    if (
-      process.env.ENVIRONMENT === 'production' &&
-      process.env.WIRESEAL_OFFLINE_DEMO !== 'true'
-    ) {
+    const runtimeEnv = await readRuntimeEnvVar('ENVIRONMENT');
+    const vercelEnv = await readRuntimeEnvVar('VERCEL_ENV');
+    const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
+    const isProduction = runtimeEnv === 'production' || vercelEnv === 'production';
+    if (isProduction && offlineDemo !== 'true') {
       return {
         ok: false,
         mode: 'missing-secret',

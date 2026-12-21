@@ -63,7 +63,7 @@ describe('Anthropic /v1/messages drop-in translator', () => {
           id: 'chatcmpl_anth_sync_1',
           object: 'chat.completion',
           created: 1766269600,
-          model: 'openai/gpt-oss-120b',
+          model: 'z-ai/glm-5.3:free',
           choices: [
             {
               index: 0,
@@ -98,14 +98,13 @@ describe('Anthropic /v1/messages drop-in translator', () => {
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       RECEIPTS_D1: d1,
-      GROQ_API_KEY: 'gsk_test_key',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
     const { executionCtx, flushWaitUntil } = createMockExecutionContext();
     const reqBody = JSON.stringify({
-      model: 'openai/gpt-oss-120b',
+      model: 'z-ai/glm-5.3:free',
       max_tokens: 1024,
       system: [{ type: 'text', text: 'You are Claude Code running on Wireseal.' }],
       thinking: { type: 'enabled', budget_tokens: 10_000 },
@@ -156,6 +155,8 @@ describe('Anthropic /v1/messages drop-in translator', () => {
           'x-api-key': rawKey,
           'anthropic-version': '2023-06-01',
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-anth-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: reqBody,
@@ -203,7 +204,7 @@ describe('Anthropic /v1/messages drop-in translator', () => {
     };
     expect(parsedRes.type).toBe('message');
     expect(parsedRes.role).toBe('assistant');
-    expect(parsedRes.model).toBe('openai/gpt-oss-120b');
+    expect(parsedRes.model).toBe('z-ai/glm-5.3:free');
     expect(parsedRes.stop_reason).toBe('tool_use');
     expect(parsedRes.content).toEqual([
       { type: 'thinking', thinking: 'Need to inspect the repository status first.' },
@@ -249,7 +250,6 @@ describe('Anthropic /v1/messages drop-in translator', () => {
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       RECEIPTS_D1: d1,
-      GROQ_API_KEY: 'gsk_test_key',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
@@ -262,10 +262,12 @@ describe('Anthropic /v1/messages drop-in translator', () => {
         headers: {
           'x-api-key': rawKey,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-anth-stream-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'z-ai/glm-5.3:free',
           max_tokens: 512,
           stream: true,
           messages: [{ role: 'user', content: 'Read README.md' }],

@@ -38,18 +38,17 @@ export interface AnalyticsEngineDatasetLike {
   writeDataPoint(event?: AnalyticsEngineDataPoint): void;
 }
 
-export interface WorkersAiBindingLike {
-  run(
-    model: string,
-    inputs: Record<string, unknown>,
-    options?: Record<string, unknown>,
-  ): Promise<unknown>;
-}
-
 export interface HyperdriveBindingLike {
   readonly connectionString: string;
 }
 
+/**
+ * Gateway Worker bindings.
+ * Strictly enforces Zero-Operator-AI-Spend:
+ * - ZERO operator upstream AI API keys (`OPENROUTER_API_KEY`, `GROQ_API_KEY`, etc. omitted).
+ * - ZERO Cloudflare Workers `[ai]` binding (`AI` omitted).
+ * Only optional upstream base-URL overrides are accepted for testing / self-hosted proxies.
+ */
 export interface GatewayBindings {
   ENVIRONMENT?: string;
   RECEIPT_STORE_DRIVER?: string;
@@ -60,15 +59,12 @@ export interface GatewayBindings {
   WIRESEAL_BYOK_MASTER_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   DATABASE_URL?: string;
-  GROQ_API_KEY?: string;
-  GROQ_BASE_URL?: string;
-  OPENROUTER_API_KEY?: string;
   OPENROUTER_BASE_URL?: string;
-  POLLINATIONS_API_KEY?: string;
-  POLLINATIONS_BASE_URL?: string;
-  NVIDIA_NIM_API_KEY?: string;
+  OPENROUTER_MODELS_URL?: string;
   NVIDIA_NIM_BASE_URL?: string;
+  OPENCODE_ZEN_BASE_URL?: string;
   GOOGLE_GEMINI_BASE_URL?: string;
+  GROQ_BASE_URL?: string;
   GLOBAL_DAILY_REQUEST_BUDGET?: string;
   GLOBAL_DAILY_TOKEN_BUDGET?: string;
   USER_DEFAULT_RPM?: string;
@@ -80,7 +76,6 @@ export interface GatewayBindings {
   QUOTA_DO?: DurableObjectNamespaceLike;
   NEON_HD?: HyperdriveBindingLike;
   USAGE_AE?: AnalyticsEngineDatasetLike;
-  AI?: WorkersAiBindingLike;
 }
 
 export interface GatewayRuntimeDeps {

@@ -1,3 +1,4 @@
+import { WIRESEAL_HEADERS } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import type { DurableObjectNamespaceLike } from '../env.js';
 import { createGatewayApp } from '../index.js';
@@ -8,7 +9,6 @@ import {
 import {
   createBaseTestEnv,
   createMockExecutionContext,
-  createMockWorkersAi,
   createSqliteDoState,
   createTestSigningEnv,
   MockKVNamespace,
@@ -222,26 +222,43 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       QUOTA_DO: quotaNamespace,
-      AI: createMockWorkersAi(async () => ({
-        response: 'done',
-        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-      })),
       USER_DEFAULT_RPM: '1',
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
     coordinator = new QuotaCoordinatorDO(state, env);
 
-    const app = createGatewayApp({ now: () => Date.parse('2026-12-20T16:00:00.000Z') });
+    const mockFetch: typeof globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: 'chatcmpl_do_test',
+          object: 'chat.completion',
+          created: 1766275200,
+          model: 'nvidia/nemotron-3.5-lightning:free',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+    const app = createGatewayApp({
+      fetchImpl: mockFetch,
+      now: () => Date.parse('2026-12-20T16:00:00.000Z'),
+    });
 
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-do-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+        },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-20b',
+          model: 'nvidia/nemotron-3.5-lightning:free',
           messages: [{ role: 'user', content: 'first call' }],
         }),
       },
@@ -256,9 +273,14 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-do-user-key',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+        },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-20b',
+          model: 'nvidia/nemotron-3.5-lightning:free',
           messages: [{ role: 'user', content: 'second call' }],
         }),
       },

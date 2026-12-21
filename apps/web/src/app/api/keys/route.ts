@@ -137,24 +137,24 @@ export async function POST(request: Request) {
   // Live first-request verification ping (updates key lastRequest and returns signed receipt)
   if (parsed.data.action === 'ping') {
     const receiptId = generateReceiptId();
-    const ttftMs = 118;
+    const ttftMs = 184;
     const receipt = await createSignedReceipt({
       receiptId,
       issuedAt: new Date().toISOString(),
       modelRequested: 'wireseal/coding',
-      modelServed: 'openai/gpt-oss-120b',
-      upstreamProvider: 'groq',
+      modelServed: 'z-ai/glm-5.3:free',
+      upstreamProvider: 'openrouter',
       upstreamRequestId: `req_ping_${receiptId.slice(-8)}`,
       proofTier: 'T1-Audited',
-      quotaSource: 'sandbox',
+      quotaSource: 'oauth-openrouter',
       stream: false,
       requestText: JSON.stringify({ model: 'wireseal/coding', messages: [{ role: 'user', content: 'ping' }] }),
-      responseText: JSON.stringify({ ok: true, model: 'openai/gpt-oss-120b' }),
+      responseText: JSON.stringify({ ok: true, model: 'z-ai/glm-5.3:free' }),
       promptTokens: 8,
       completionTokens: 6,
       ttftMs,
-      latencyMs: 138,
-      merkleIndex: 1843,
+      latencyMs: 214,
+      merkleIndex: 84913,
     });
 
     if (actor.isDemo) {

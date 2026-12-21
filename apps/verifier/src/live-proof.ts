@@ -48,9 +48,19 @@ export async function executeLiveProof(
   }
   const { model } = resolved;
 
+  const providerKeys = parsed.providerApiKey
+    ? {
+        openrouter: parsed.providerApiKey,
+        'nvidia-nim': parsed.providerApiKey,
+        'opencode-zen': parsed.providerApiKey,
+        'google-ai-studio': parsed.providerApiKey,
+        groq: parsed.providerApiKey,
+      }
+    : undefined;
+
   const route = selectProbeRoute(model, {
     upstreamOverride: parsed.upstreamOverride,
-    env: options.env,
+    providerKeys,
     requireConfigured: !options.invoker,
   });
   if (!route) {
@@ -62,7 +72,8 @@ export async function executeLiveProof(
   }
 
   const probeTrack = resolveAdaptiveProbeTrack(model, route);
-  const invoker = options.invoker ?? createUpstreamInvoker(options.env, options.fetchFn);
+  const invoker =
+    options.invoker ?? createUpstreamInvoker(options.env, options.fetchFn, providerKeys);
   const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
   const store =
     options.store ??
@@ -109,6 +120,7 @@ export async function executeLiveProof(
     topLogprobs: probeTrack === 'track-a-logprob' ? 20 : undefined,
     nonce: parsed.nonce,
     timeoutMs: 20_000,
+    ...(parsed.providerApiKey ? { apiKey: parsed.providerApiKey } : {}),
   });
 
   const silentFallbackDetected = detectSilentModelFallback(
@@ -139,7 +151,7 @@ export async function executeLiveProof(
       upstreamProvider: route.provider,
       upstreamRequestId: response.upstreamRequestId,
       proofTier: 'T1-Audited',
-      quotaSource: 'sandbox',
+      quotaSource: route.provider === 'openrouter' ? 'oauth-openrouter' : 'byok',
       stream: false,
       requestSha256,
       responseSha256,

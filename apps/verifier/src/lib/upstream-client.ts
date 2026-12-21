@@ -1,5 +1,6 @@
-import { isCardFreeCloudflareSlug, type UpstreamProviderId } from '@wireseal/shared';
+import type { UpstreamProviderId } from '@wireseal/shared';
 import type {
+  CallerProviderKeys,
   TokenLogprobEntry,
   TopLogprobCandidate,
   UpstreamCompletionRequest,
@@ -15,10 +16,10 @@ export type FetchLike = (
 ) => Promise<Response>;
 
 const OPENAI_COMPAT_ENDPOINTS: Partial<Record<UpstreamProviderId, string>> = {
-  groq: 'https://api.groq.com/openai/v1/chat/completions',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-  pollinations: 'https://text.pollinations.ai/openai',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
+  'opencode-zen': 'https://opencode.ai/zen/v1/chat/completions',
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
 };
 
 const GOOGLE_AI_STUDIO_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -32,34 +33,26 @@ export function assertNoGoogleUrlQueryKey(url: string): void {
   }
 }
 
-export function getProviderApiKey(
-  env: VerifierEnv,
+/**
+ * Resolves a caller-owned API key for a provider.
+ * Strictly enforces Zero-Operator-AI-Spend: NEVER reads operator env API keys!
+ */
+export function getCallerProviderApiKey(
+  providerKeys: CallerProviderKeys | undefined,
   provider: UpstreamProviderId,
+  requestApiKey?: string,
 ): string | null {
-  switch (provider) {
-    case 'cloudflare-workers-ai':
-      return env.AI ? '__cf_ai_binding__' : null;
-    case 'groq':
-      return env.GROQ_API_KEY?.trim() || null;
-    case 'openrouter':
-      return env.OPENROUTER_API_KEY?.trim() || null;
-    case 'pollinations':
-      // Pollinations supports zero-key free tier; optional token enhances rate limits.
-      return env.POLLINATIONS_API_KEY?.trim() || '__pollinations_public__';
-    case 'google-ai-studio':
-      return env.GOOGLE_AI_STUDIO_API_KEY?.trim() || null;
-    case 'nvidia-nim':
-      return env.NVIDIA_NIM_API_KEY?.trim() || null;
-    default:
-      return null;
-  }
+  const explicit = requestApiKey?.trim();
+  if (explicit) return explicit;
+  const fromMap = providerKeys?.[provider]?.trim();
+  return fromMap || null;
 }
 
 export function isProviderConfigured(
-  env: VerifierEnv,
+  providerKeys: CallerProviderKeys | undefined,
   provider: UpstreamProviderId,
 ): boolean {
-  return getProviderApiKey(env, provider) !== null;
+  return getCallerProviderApiKey(providerKeys, provider) !== null;
 }
 
 function parseOpenAiLogprobs(raw: unknown): TokenLogprobEntry[] | null {
@@ -118,149 +111,16 @@ function parseOpenAiToolCalls(raw: unknown): UpstreamToolCall[] {
   return toolCalls;
 }
 
-function extractWorkersAiResult(
-  rawResult: unknown,
-  requestedModel: string,
-  rawRequestBody: string,
-  latencyMs: number,
-): UpstreamCompletionResponse {
-  const rawResponseBody = JSON.stringify(rawResult ?? {});
-
-  // Workers AI may return OpenAI-compatible choices or legacy `{ response, tool_calls, usage }`
-  if (rawResult && typeof rawResult === 'object') {
-    const obj = rawResult as Record<string, unknown>;
-
-    if (Array.isArray(obj.choices) && obj.choices.length > 0) {
-      const choice = obj.choices[0] as Record<string, unknown>;
-      const message = (choice.message as Record<string, unknown> | undefined) ?? {};
-      const usage = (obj.usage as Record<string, unknown> | undefined) ?? {};
-      const toolCalls = parseOpenAiToolCalls(message.tool_calls);
-      const logprobs = parseOpenAiLogprobs(choice.logprobs);
-      const text = typeof message.content === 'string' ? message.content : '';
-      const finishReason =
-        typeof choice.finish_reason === 'string'
-          ? choice.finish_reason
-          : toolCalls.length > 0
-            ? 'tool_calls'
-            : 'stop';
-
-      return {
-        text,
-        modelServed: typeof obj.model === 'string' ? obj.model : requestedModel,
-        finishReason,
-        upstreamRequestId: typeof obj.id === 'string' ? obj.id : null,
-        toolCalls,
-        logprobs,
-        promptTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
-        completionTokens:
-          typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null,
-        ttftMs: latencyMs,
-        latencyMs,
-        rawRequestBody,
-        rawResponseBody,
-      };
-    }
-
-    const legacyText = typeof obj.response === 'string' ? obj.response : '';
-    const legacyToolCalls = parseOpenAiToolCalls(obj.tool_calls);
-    const usage = (obj.usage as Record<string, unknown> | undefined) ?? {};
-    const logprobs = parseOpenAiLogprobs(obj.logprobs);
-
-    return {
-      text: legacyText,
-      modelServed: typeof obj.model === 'string' ? obj.model : requestedModel,
-      finishReason: legacyToolCalls.length > 0 ? 'tool_calls' : 'stop',
-      upstreamRequestId: typeof obj.id === 'string' ? obj.id : null,
-      toolCalls: legacyToolCalls,
-      logprobs,
-      promptTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
-      completionTokens:
-        typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null,
-      ttftMs: latencyMs,
-      latencyMs,
-      rawRequestBody,
-      rawResponseBody,
-    };
-  }
-
-  return {
-    text: typeof rawResult === 'string' ? rawResult : '',
-    modelServed: requestedModel,
-    finishReason: 'stop',
-    upstreamRequestId: null,
-    toolCalls: [],
-    logprobs: null,
-    promptTokens: null,
-    completionTokens: null,
-    ttftMs: latencyMs,
-    latencyMs,
-    rawRequestBody,
-    rawResponseBody,
-  };
-}
-
-async function invokeCloudflareWorkersAi(
-  env: VerifierEnv,
-  request: UpstreamCompletionRequest,
-): Promise<UpstreamCompletionResponse> {
-  if (!isCardFreeCloudflareSlug(request.upstreamModelId)) {
-    throw new Error(
-      `Refusing paid-gated Cloudflare Workers AI slug "${request.upstreamModelId}": only verified card-free slugs are permitted on Zero-Card accounts`,
-    );
-  }
-  if (!env.AI) {
-    throw new Error('Cloudflare Workers AI binding (`AI`) is not configured');
-  }
-
-  const inputs: Record<string, unknown> = {
-    messages: request.messages.map((m) => ({
-      role: m.role,
-      content: m.content ?? '',
-      ...(m.name ? { name: m.name } : {}),
-      ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
-      ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
-    })),
-    max_tokens: request.maxTokens,
-    stream: false,
-  };
-
-  if (request.temperature !== undefined) {
-    inputs.temperature = request.temperature;
-  }
-  if (request.logprobs) {
-    inputs.logprobs = true;
-    if (request.topLogprobs !== undefined) {
-      inputs.top_logprobs = Math.min(20, Math.max(1, request.topLogprobs));
-    }
-  }
-  if (request.tools && request.tools.length > 0) {
-    inputs.tools = request.tools;
-    if (request.toolChoice !== undefined) {
-      inputs.tool_choice = request.toolChoice;
-    }
-  }
-
-  const rawRequestBody = JSON.stringify({
-    model: request.upstreamModelId,
-    ...inputs,
-    ...(request.nonce ? { wireseal_nonce: request.nonce } : {}),
-  });
-
-  const startedAt = Date.now();
-  const result = await env.AI.run(request.upstreamModelId, inputs);
-  const latencyMs = Math.max(0, Date.now() - startedAt);
-
-  return extractWorkersAiResult(result, request.upstreamModelId, rawRequestBody, latencyMs);
-}
-
 async function invokeGoogleAiStudio(
-  env: VerifierEnv,
+  providerKeys: CallerProviderKeys | undefined,
   request: UpstreamCompletionRequest,
   fetchFn: FetchLike,
 ): Promise<UpstreamCompletionResponse> {
-  const apiKey = env.GOOGLE_AI_STUDIO_API_KEY?.trim();
+  const apiKey = getCallerProviderApiKey(providerKeys, 'google-ai-studio', request.apiKey);
   if (!apiKey) {
-    throw new Error('GOOGLE_AI_STUDIO_API_KEY is not configured');
+    throw new Error(
+      'Google AI Studio requires a caller-owned BYOK API key (Wireseal never uses operator AI keys)',
+    );
   }
 
   const endpoint = `${GOOGLE_AI_STUDIO_BASE_URL}/${encodeURIComponent(request.upstreamModelId)}:generateContent`;
@@ -360,14 +220,19 @@ async function invokeGoogleAiStudio(
     const usage = (parsed.usageMetadata as Record<string, unknown> | undefined) ?? {};
     const rawFinish = typeof first.finishReason === 'string' ? first.finishReason : 'STOP';
     const normalizedFinish =
-      toolCalls.length > 0 ? 'tool_calls' : rawFinish.toLowerCase() === 'stop' ? 'stop' : rawFinish.toLowerCase();
+      toolCalls.length > 0
+        ? 'tool_calls'
+        : rawFinish.toLowerCase() === 'stop'
+          ? 'stop'
+          : rawFinish.toLowerCase();
 
     return {
       text: textParts.join(''),
       modelServed:
         typeof parsed.modelVersion === 'string' ? parsed.modelVersion : request.upstreamModelId,
       finishReason: normalizedFinish,
-      upstreamRequestId: response.headers.get('x-request-id') ?? response.headers.get('x-goog-request-id'),
+      upstreamRequestId:
+        response.headers.get('x-request-id') ?? response.headers.get('x-goog-request-id'),
       toolCalls,
       logprobs: null,
       promptTokens: typeof usage.promptTokenCount === 'number' ? usage.promptTokenCount : null,
@@ -384,7 +249,7 @@ async function invokeGoogleAiStudio(
 }
 
 async function invokeOpenAiCompatible(
-  env: VerifierEnv,
+  providerKeys: CallerProviderKeys | undefined,
   request: UpstreamCompletionRequest,
   fetchFn: FetchLike,
 ): Promise<UpstreamCompletionResponse> {
@@ -393,9 +258,11 @@ async function invokeOpenAiCompatible(
     throw new Error(`Unsupported OpenAI-compatible provider: ${request.provider}`);
   }
 
-  const apiKey = getProviderApiKey(env, request.provider);
+  const apiKey = getCallerProviderApiKey(providerKeys, request.provider, request.apiKey);
   if (!apiKey) {
-    throw new Error(`API key not configured for provider "${request.provider}"`);
+    throw new Error(
+      `Caller-owned credential required for provider "${request.provider}" (Wireseal never uses operator AI keys)`,
+    );
   }
 
   const bodyObj: Record<string, unknown> = {
@@ -415,9 +282,9 @@ async function invokeOpenAiCompatible(
     bodyObj.temperature = request.temperature;
   }
 
-  // Groq returns HTTP 400 when `logprobs` is sent; strictly strip it for Groq / Pollinations.
+  // Groq & OpenCode Zen reject or omit logprobs; strictly strip them.
   const providerAllowsLogprobs =
-    request.provider !== 'groq' && request.provider !== 'pollinations';
+    request.provider !== 'groq' && request.provider !== 'opencode-zen';
   if (request.logprobs && providerAllowsLogprobs) {
     bodyObj.logprobs = true;
     if (request.topLogprobs !== undefined) {
@@ -440,10 +307,8 @@ async function invokeOpenAiCompatible(
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
+    authorization: `Bearer ${apiKey}`,
   };
-  if (apiKey !== '__pollinations_public__') {
-    headers.authorization = `Bearer ${apiKey}`;
-  }
   if (request.provider === 'openrouter') {
     headers['http-referer'] = 'https://wireseal.dev';
     headers['x-title'] = 'Wireseal Authenticity Verifier';
@@ -482,6 +347,7 @@ async function invokeOpenAiCompatible(
     const upstreamRequestId =
       response.headers.get('x-request-id') ??
       response.headers.get('request-id') ??
+      response.headers.get('x-openrouter-request-id') ??
       (typeof parsed.id === 'string' ? parsed.id : null);
 
     return {
@@ -505,18 +371,16 @@ async function invokeOpenAiCompatible(
 }
 
 export function createUpstreamInvoker(
-  env: VerifierEnv,
+  _env: VerifierEnv,
   fetchFn: FetchLike = (input, init) => globalThis.fetch(input, init),
+  providerKeys?: CallerProviderKeys,
 ): UpstreamInvoker {
   return {
     async invoke(request: UpstreamCompletionRequest): Promise<UpstreamCompletionResponse> {
-      if (request.provider === 'cloudflare-workers-ai') {
-        return invokeCloudflareWorkersAi(env, request);
-      }
       if (request.provider === 'google-ai-studio') {
-        return invokeGoogleAiStudio(env, request, fetchFn);
+        return invokeGoogleAiStudio(providerKeys, request, fetchFn);
       }
-      return invokeOpenAiCompatible(env, request, fetchFn);
+      return invokeOpenAiCompatible(providerKeys, request, fetchFn);
     },
   };
 }

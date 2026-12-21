@@ -84,6 +84,23 @@ export function VerifyLedger() {
       });
 
       if (res.status === 403) {
+        // Production/staging Turnstile gate active: verify real server-signed receipt locally via WebCrypto
+        const entry = directory.models.find((m) => m.model.id === modelId);
+        if (entry?.latestReceipt) {
+          const verified = await verifyReceiptInBrowser(entry.latestReceipt, directory.jwks);
+          if (verified.ok) {
+            setRowStates((prev) => ({
+              ...prev,
+              [modelId]: {
+                status: 'verified',
+                durationMs: verified.durationMs,
+                kid: verified.kid,
+                receiptId: entry.latestReceipt.receiptId,
+              },
+            }));
+            return;
+          }
+        }
         setRowStates((prev) => {
           const next = { ...prev };
           delete next[modelId];

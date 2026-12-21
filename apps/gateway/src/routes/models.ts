@@ -28,8 +28,9 @@ import {
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
+import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import {
-  loadUnifiedModelStatusMap,
+  loadUnifiedModelStatusSnapshot,
   type NormalizedModelStatusEntry,
 } from '../lib/router.js';
 
@@ -205,8 +206,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? (rawProvider as UpstreamProviderId)
       : undefined;
 
-  const [statusMap, catalogSync, userCredsMap, userCombos] = await Promise.all([
-    loadUnifiedModelStatusMap(c.env, runtime.now()),
+  const [statusSnapshot, catalogSync, userCredsMap, userCombos] = await Promise.all([
+    loadUnifiedModelStatusSnapshot(c.env, runtime.now()),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
       fetchImpl: runtime.fetchImpl,
@@ -233,6 +234,9 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         })
       : Promise.resolve<readonly UserRoutingPreset[]>([]),
   ]);
+
+  maybeTriggerPiggybackCompaction(c, statusSnapshot);
+  const statusMap = statusSnapshot.entries;
 
   const connectedProviders = new Set<UpstreamProviderId>();
   for (const [provider, creds] of userCredsMap.entries()) {

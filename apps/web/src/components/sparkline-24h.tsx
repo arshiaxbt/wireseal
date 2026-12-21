@@ -115,6 +115,27 @@ export function Sparkline24h({
           liveAvailable ? 'catalog live, awaiting observed calls' : 'upstream currently offline'
         }.`;
 
+  if (isCompact && stats.totalCalls === 0) {
+    return (
+      <div
+        role="img"
+        aria-label={ariaLabel}
+        className={cn('inline-flex items-center gap-2', className)}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'block h-px w-12',
+            liveAvailable ? 'bg-border-strong' : 'bg-failed/50',
+          )}
+        />
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {liveAvailable ? 'Idle' : 'Offline'}
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div className={cn('inline-flex items-center gap-2', !isCompact && 'w-full flex-col items-stretch gap-1.5', className)}>
       <svg

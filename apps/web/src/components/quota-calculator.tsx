@@ -1,13 +1,14 @@
 'use client';
 
 import * as React from 'react';
-import { Calculator, Check, Link2, Sparkles, X } from 'lucide-react';
+import { Calculator, Check, Link2, X } from 'lucide-react';
 import {
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
+import { formatMessage } from '@/lib/i18n';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
@@ -17,16 +18,16 @@ type WorkloadPresetId = 'claude-code' | 'cursor' | 'rag' | 'research';
 
 interface WorkloadPreset {
   readonly id: WorkloadPresetId;
-  readonly reqPerHour: number;
-  readonly tokensPerHour: number;
+  readonly reqPerSession: number;
+  readonly tokensPerSession: number;
   readonly paidPricePer1MTokens: number;
 }
 
 const WORKLOAD_PRESETS: readonly WorkloadPreset[] = [
-  { id: 'claude-code', reqPerHour: 45, tokensPerHour: 180_000, paidPricePer1MTokens: 6.0 },
-  { id: 'cursor', reqPerHour: 60, tokensPerHour: 120_000, paidPricePer1MTokens: 4.0 },
-  { id: 'rag', reqPerHour: 100, tokensPerHour: 200_000, paidPricePer1MTokens: 2.5 },
-  { id: 'research', reqPerHour: 25, tokensPerHour: 55_000, paidPricePer1MTokens: 5.0 },
+  { id: 'claude-code', reqPerSession: 30, tokensPerSession: 120_000, paidPricePer1MTokens: 6.0 },
+  { id: 'cursor', reqPerSession: 40, tokensPerSession: 80_000, paidPricePer1MTokens: 4.0 },
+  { id: 'rag', reqPerSession: 50, tokensPerSession: 100_000, paidPricePer1MTokens: 2.5 },
+  { id: 'research', reqPerSession: 15, tokensPerSession: 35_000, paidPricePer1MTokens: 5.0 },
 ];
 
 const DEFAULT_FREE_STACK: readonly UpstreamProviderId[] = [
@@ -72,7 +73,6 @@ export function QuotaCalculator({
   const [copiedLink, setCopiedLink] = React.useState(false);
   const hydratedRef = React.useRef(false);
 
-  // Sync with connectedProviders when loaded on /keys (unless user explicitly hydrated from ?calc=)
   React.useEffect(() => {
     if (!hydratedRef.current && connectedProviders && connectedProviders.length > 0) {
       const valid = connectedProviders.filter((id): id is UpstreamProviderId =>
@@ -123,28 +123,40 @@ export function QuotaCalculator({
   const metrics = React.useMemo(() => {
     let dailyRequests = 0;
     let dailyTokens = 0;
+    let zdrDailyRequests = 0;
+    let zdrProviderCount = 0;
+
     for (const id of selectedProviders) {
       const meta = PROVIDER_METADATA[id];
-      dailyRequests += meta.estimatedDailyRequests * keysPerProvider;
-      dailyTokens += meta.estimatedDailyTokens * keysPerProvider;
+      const req = meta.estimatedDailyRequests * keysPerProvider;
+      const tok = meta.estimatedDailyTokens * keysPerProvider;
+      dailyRequests += req;
+      dailyTokens += tok;
+      if (meta.privacyPolicy === 'zdr') {
+        zdrDailyRequests += req;
+        zdrProviderCount += 1;
+      }
     }
-    const hoursByReq = dailyRequests / preset.reqPerHour;
-    const hoursByTok = dailyTokens / preset.tokensPerHour;
-    const codingHoursPerDay = Math.min(24, Math.min(hoursByReq, hoursByTok));
-    const tokensPerRequest = preset.tokensPerHour / preset.reqPerHour;
-    const usableTokensFor24h = 24 * preset.tokensPerHour;
+
+    const zdrSharePct =
+      dailyRequests > 0 ? Math.round((zdrDailyRequests / dailyRequests) * 100) : 0;
+
+    const sessionsByReq = dailyRequests / preset.reqPerSession;
+    const sessionsByTok = dailyTokens / preset.tokensPerSession;
+    const agentSessionsPerDay = Math.floor(Math.min(sessionsByReq, sessionsByTok));
+
     const usableDailyTokens = Math.min(
       dailyTokens,
-      usableTokensFor24h,
-      dailyRequests * tokensPerRequest,
+      agentSessionsPerDay * preset.tokensPerSession,
     );
-    const monthlyTokens = usableDailyTokens * 30;
-    const monthlyValueUsd = (monthlyTokens / 1_000_000) * preset.paidPricePer1MTokens;
+    const monthlyValueUsd = ((usableDailyTokens * 30) / 1_000_000) * preset.paidPricePer1MTokens;
 
     return {
       dailyRequests,
       dailyTokens,
-      codingHoursPerDay,
+      zdrSharePct,
+      zdrProviderCount,
+      agentSessionsPerDay,
       monthlyValueUsd,
     };
   }, [selectedProviders, keysPerProvider, preset]);
@@ -210,35 +222,46 @@ export function QuotaCalculator({
         </div>
       )}
 
-      {/* 4 Live Computed KPI Tiles */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="rounded-xl border border-border bg-inset p-3">
+      {/* 4 Honest Engineering Capacity Metrics (Single Divided Strip) */}
+      <div className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-xl border border-border bg-inset sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="p-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.estReqDay}</div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
             {formatCompact(metrics.dailyRequests)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-inset p-3">
+        <div className="p-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.estTokDay}</div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
             {formatCompact(metrics.dailyTokens)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-verified-border bg-verified-bg p-3">
-          <div className="text-[10.5px] text-verified">{t.calculator.codingHoursDay}</div>
-          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
-            {metrics.codingHoursPerDay >= 24
-              ? '24h+'
-              : `${metrics.codingHoursPerDay.toFixed(1)}h`}
+        <div className="p-3">
+          <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
+          <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+            <span
+              dir="ltr"
+              className={cn(
+                'text-lg font-semibold',
+                metrics.zdrSharePct >= 50 ? 'text-verified' : 'text-foreground',
+              )}
+            >
+              {metrics.zdrSharePct}%
+            </span>
+            <span dir="ltr" className="text-[10px] text-muted-foreground">
+              {metrics.zdrProviderCount}/{selectedProviders.length}
+            </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-verified-border bg-verified-bg p-3">
-          <div className="text-[10.5px] text-verified">{t.calculator.monthlyValue}</div>
-          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
-            ${Math.round(metrics.monthlyValueUsd)}/mo
+        <div className="p-3">
+          <div className="text-[10.5px] text-muted-foreground">
+            {t.calculator.agentSessionsDay}
+          </div>
+          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+            {formatCompact(metrics.agentSessionsPerDay)}
           </div>
         </div>
       </div>
@@ -275,7 +298,7 @@ export function QuotaCalculator({
                     active ? 'opacity-80' : 'text-muted-foreground',
                   )}
                 >
-                  {item.reqPerHour} req/h · {formatCompact(item.tokensPerHour)} tok/h
+                  {item.reqPerSession} req · {formatCompact(item.tokensPerSession)} tok / session
                 </div>
               </button>
             );
@@ -289,7 +312,6 @@ export function QuotaCalculator({
           <span>
             {t.calculator.providersLabel} ({selectedProviders.length}/{PROVIDER_LIST.length})
           </span>
-          <span className="font-mono normal-case text-[10px]">Zero Credit Card</span>
         </div>
         <div className="grid gap-1.5 sm:grid-cols-2">
           {PROVIDER_LIST.map((provider) => {
@@ -337,7 +359,7 @@ export function QuotaCalculator({
         </div>
       </div>
 
-      {/* Backup Keys Slider (1-3) */}
+      {/* Project / Team Keys Slider (1-3) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-inset px-3.5 py-2.5">
         <label htmlFor="quota-backup-keys-slider" className="text-xs font-medium text-foreground">
           {t.calculator.backupKeysLabel}:{' '}
@@ -376,12 +398,19 @@ export function QuotaCalculator({
           )}
         </div>
       </div>
+
+      {/* Quiet, Muted Equivalent Paid Footnote */}
+      <p className="text-[11px] text-muted-foreground">
+        {formatMessage(t.calculator.paidEstimateFootnote, {
+          amount: Math.round(metrics.monthlyValueUsd),
+        })}
+      </p>
     </div>
   );
 }
 
 /**
- * Lazy-loaded accessible modal wrapper for opening the Free Quota Calculator from `/`.
+ * Lazy-loaded accessible modal wrapper for opening the Free Quota Capacity Calculator from `/`, `/keys`, or `⌘K`.
  */
 export function QuotaCalculatorModal() {
   const { calculatorOpen, closeCalculator } = useWireseal();
@@ -410,11 +439,7 @@ export function QuotaCalculatorModal() {
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] font-mono text-verified">
-              <Sparkles className="size-3.5" />
-              <span>ZERO-CARD FREE STACK</span>
-            </div>
-            <h2 id="quota-calc-modal-title" className="mt-0.5 text-base font-semibold tracking-tight">
+            <h2 id="quota-calc-modal-title" className="text-base font-semibold tracking-tight">
               {t.calculator.title}
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">{t.calculator.subtitle}</p>

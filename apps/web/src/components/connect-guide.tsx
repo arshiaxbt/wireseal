@@ -17,8 +17,6 @@ import {
   Search,
   Shield,
   ShieldCheck,
-  Sparkles,
-  Terminal,
   X,
 } from 'lucide-react';
 import {
@@ -48,6 +46,7 @@ import {
 } from '@/lib/utils';
 
 type ConnectTarget =
+  | 'cli'
   | 'python'
   | 'javascript'
   | 'cursor'
@@ -60,6 +59,7 @@ type ConnectTarget =
   | 'curl';
 
 const TARGET_TABS: readonly { readonly id: ConnectTarget; readonly label: string }[] = [
+  { id: 'cli', label: 'CLI (npx)' },
   { id: 'python', label: 'Python' },
   { id: 'javascript', label: 'JavaScript' },
   { id: 'cursor', label: 'Cursor' },
@@ -140,6 +140,17 @@ function buildCodeSnippet(options: {
   }
 
   switch (target) {
+    case 'cli': {
+      const flags: string[] = [];
+      if (zdrHeader) flags.push('--zdr');
+      if (modelId) flags.push(`--model "${modelId}"`);
+      if (apiKey !== 'wsl_live_YOUR_API_KEY') flags.push(`--key "${apiKey}"`);
+      const flagsSuffix = flags.length > 0 ? ` ${flags.join(' ')}` : '';
+      return `# Auto-detects Cursor, Claude Code, Cline, and .env
+# Defaults to ZDR inside git repositories and runs an Ed25519 smoke test
+npx --package=wireseal-verify wireseal init${flagsSuffix}`;
+    }
+
     case 'python': {
       const pyHeaders =
         extraHeadersList.length > 0
@@ -343,7 +354,7 @@ export function ConnectGuide() {
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
-  const [target, setTarget] = React.useState<ConnectTarget>('python');
+  const [target, setTarget] = React.useState<ConnectTarget>('cli');
   const [targetDirection, setTargetDirection] = React.useState<1 | -1>(1);
   const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
     sharedComboTemplate?.zdrOnly ?? zdrOnly,
@@ -509,10 +520,6 @@ export function ConnectGuide() {
     zdrHeader: zdrHeaderEnabled,
     apiKey: snippetApiKey,
   });
-
-  const initCliCommand = zdrHeaderEnabled
-    ? `npx --package=wireseal-verify wireseal init --zdr${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`
-    : `npx --package=wireseal-verify wireseal init${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`;
 
   function handleDownloadEnv() {
     const envLines = [
@@ -752,51 +759,44 @@ export function ConnectGuide() {
         </section>
       )}
 
-      {/* 10-Second Auto Setup (`npx wireseal init`) Strip */}
-      <section className="flex flex-col justify-between gap-3 rounded-2xl border border-verified-border bg-verified-bg/60 p-4 sm:flex-row sm:items-center">
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Terminal className="size-3.5 shrink-0 text-verified" />
-            <span className="text-xs font-semibold text-foreground">
-              {t.connect.autoSetupTitle}
-            </span>
-            <Badge variant="verified" className="font-mono text-[10px]">
-              {t.connect.autoDetectsBadge}
-            </Badge>
-            {lastMintedKey && (
-              <Badge variant="neutral" className="font-mono text-[10px]">
-                {t.connect.keyPreFilledBadge}
-              </Badge>
-            )}
-          </div>
-          <p className="text-[11px] text-muted-foreground">{t.connect.autoSetupDesc}</p>
-        </div>
-
-        <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface-solid px-3 py-2 sm:shrink-0">
-          <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground sm:max-w-[260px]">
-            {initCliCommand}
-          </code>
-          <CopyButton
-            value={initCliCommand}
-            label={t.common.copy}
-            copiedLabel={t.common.copied}
-            className="shrink-0"
-          />
-        </div>
-      </section>
-
-      {/* Searchable 26-Model Picker + Base URL Copy */}
-      <div className="grid gap-3 sm:grid-cols-2">
+      {/* Unified Target Model (+ Inline Slug Modifiers) & Base URL Bar (1-Border-Per-Region) */}
+      <section className="grid divide-y divide-border rounded-2xl border border-border bg-surface backdrop-blur-xl sm:grid-cols-12 sm:divide-x sm:divide-y-0">
         <div
           ref={pickerRef}
           className={cn(
-            'relative z-30 flex min-w-0 flex-col gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl',
+            'relative z-30 flex min-w-0 flex-col gap-2 p-4 sm:col-span-7',
             pickerOpen && 'z-40',
           )}
         >
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            {formatMessage(t.connect.targetModelLabel, { count: directory.models.length })}
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {formatMessage(t.connect.targetModelLabel, { count: directory.models.length })}
+            </span>
+            <div
+              dir="ltr"
+              role="group"
+              aria-label={t.connect.slugModifiersTitle}
+              className="flex shrink-0 items-center gap-1 font-mono text-[10.5px]"
+            >
+              {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
+                <button
+                  key={mod || 'none'}
+                  type="button"
+                  dir={mod ? 'ltr' : undefined}
+                  aria-pressed={slugModifier === mod}
+                  onClick={() => setSlugModifier(mod)}
+                  className={cn(
+                    'cursor-pointer rounded-md border px-1.5 py-0.5 transition-colors',
+                    slugModifier === mod
+                      ? 'border-verified-border bg-verified-bg text-verified'
+                      : 'border-border bg-inset text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {mod || t.connect.defaultModifier}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <button
             type="button"
@@ -813,15 +813,12 @@ export function ConnectGuide() {
                 )}
                 aria-hidden="true"
               />
-              <span dir="ltr" className="truncate font-medium">
-                {selectedEntry?.model.name ??
-                  selectedCombo?.name ??
-                  selectedAlias?.id ??
-                  selectedModelId}
+              <span dir="ltr" className="truncate font-mono text-xs font-medium">
+                {effectiveModelId}
               </span>
               <span
                 dir="ltr"
-                className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
+                className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline"
               >
                 {selectedEntry
                   ? formatContextLength(selectedEntry.model.contextLength)
@@ -1000,11 +997,18 @@ export function ConnectGuide() {
           </AnimatePresence>
         </div>
 
-        <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl">
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            {t.connect.gatewayBaseUrl}
-          </span>
-          <div className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3">
+        <div className="flex min-w-0 flex-col justify-between gap-2 p-4 sm:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {t.connect.gatewayBaseUrl}
+            </span>
+            {lastMintedKey && (
+              <span className="font-mono text-[10px] text-verified">
+                {t.connect.keyPreFilledBadge}
+              </span>
+            )}
+          </div>
+          <div className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl bg-inset px-3">
             <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
               {apiBase}/v1
             </code>
@@ -1016,7 +1020,7 @@ export function ConnectGuide() {
             />
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 8 Real Drop-in Targets + cURL Switcher & Code Card */}
       <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
@@ -1038,7 +1042,7 @@ export function ConnectGuide() {
                     aria-selected={active}
                     onClick={() => handleTargetChange(tab.id)}
                     className={cn(
-                      'relative shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150',
+                      'relative shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150',
                       active
                         ? 'font-semibold text-primary-foreground'
                         : 'text-muted-foreground hover:text-foreground',
@@ -1084,7 +1088,7 @@ export function ConnectGuide() {
           </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
+        <div className="relative overflow-hidden rounded-xl bg-inset">
           <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
             <motion.pre
               key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
@@ -1173,36 +1177,6 @@ export function ConnectGuide() {
             </span>
           )}
           <span className="font-mono text-verified">{t.connect.zeroSilentSwaps}</span>
-        </div>
-
-        {/* Inline Slug Modifiers (:zdr, :fast, :fallback) Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3 text-[11px]">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-1.5 font-semibold text-foreground">
-              <Sparkles className="size-3 text-verified" />
-              <span>{t.connect.slugModifiersTitle}</span>
-            </div>
-            <p className="text-muted-foreground">{t.connect.slugModifiersDesc}</p>
-          </div>
-          <div dir="ltr" className="flex shrink-0 items-center gap-1 font-mono text-[10.5px]">
-            {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
-              <button
-                key={mod || 'none'}
-                type="button"
-                dir={mod ? 'ltr' : undefined}
-                aria-pressed={slugModifier === mod}
-                onClick={() => setSlugModifier(mod)}
-                className={cn(
-                  'cursor-pointer rounded-md border px-2 py-1 transition-colors',
-                  slugModifier === mod
-                    ? 'border-verified-border bg-verified-bg text-verified'
-                    : 'border-border bg-inset text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {mod || t.connect.defaultModifier}
-              </button>
-            ))}
-          </div>
         </div>
       </section>
 

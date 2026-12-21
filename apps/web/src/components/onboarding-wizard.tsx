@@ -12,7 +12,6 @@ import {
   Lock,
   Shield,
   ShieldCheck,
-  Sparkles,
   Terminal,
   X,
   Zap,
@@ -274,11 +273,7 @@ export function OnboardingWizard() {
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-verified">
-              <Sparkles className="size-3.5" />
-              <span>ZERO-CARD · ED25519 VERIFIED</span>
-            </div>
-            <h2 id="onboarding-wizard-title" className="mt-0.5 text-base font-semibold tracking-tight">
+            <h2 id="onboarding-wizard-title" className="text-base font-semibold tracking-tight">
               {t.wizard.title}
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">{t.wizard.subtitle}</p>
@@ -420,7 +415,7 @@ export function OnboardingWizard() {
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Sparkles className="size-3.5 shrink-0 text-verified" />
+                      <Zap className="size-3.5 shrink-0 text-verified" />
                       <span>{t.wizard.oneClickOpenRouter}</span>
                     </div>
                     <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">

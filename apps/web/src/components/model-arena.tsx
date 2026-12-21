@@ -4,7 +4,6 @@ import * as React from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
-  Columns2,
   Eye,
   EyeOff,
   KeyRound,
@@ -687,11 +686,7 @@ export function ModelArena() {
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 font-mono text-[11px] text-verified">
-            <Columns2 className="size-3.5" />
-            <span>{t.arena.kicker}</span>
-          </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {t.arena.title}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">{t.arena.subtitle}</p>

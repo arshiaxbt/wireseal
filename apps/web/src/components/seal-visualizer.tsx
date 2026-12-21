@@ -96,15 +96,15 @@ export function getModelMotionSignature(model: WiresealModel): MotionSignature {
 function getMotionSignatureTag(model: WiresealModel, signature: MotionSignature): string {
   switch (signature) {
     case 'reasoning':
-      return 'THOUGHT TREE';
+      return 'Waveform · Reasoning';
     case 'coding':
-      return 'CODE RAIL';
+      return 'Waveform · Coding';
     case 'vision':
-      return 'OPTICAL SCAN';
+      return 'Waveform · Vision';
     case 'speed':
-      return `${model.typicalTokPerSec} T/S STREAM`;
+      return `Waveform · ${model.typicalTokPerSec} t/s`;
     case 'context':
-      return `${formatContextLength(model.contextLength)} DEPTH RADAR`;
+      return `Waveform · ${formatContextLength(model.contextLength)}`;
   }
 }
 
@@ -695,16 +695,16 @@ export function SealVisualizer({
       : '#047857';
 
   const statusText = checking
-    ? 'CHECKING ED25519...'
+    ? 'Checking Ed25519...'
     : liveResult
-      ? `BROWSER WEBCRYPTO VERIFIED · ${liveResult.durationMs}ms`
+      ? `Verified in browser · ${liveResult.durationMs}ms`
       : !entry.liveAvailable
-        ? 'UPSTREAM CURRENTLY OFFLINE'
+        ? 'Upstream offline'
         : entry.latestReceipt
-          ? `CLICK SEAL HUB · VERIFY RECEIPT (${entry.passive.observedCalls24h} CALLS)`
+          ? `Click hub to verify receipt (${entry.passive.observedCalls24h} calls)`
           : entry.passive.observedCalls24h > 0
-            ? `${entry.passive.observedCalls24h} CALLS (24H) · CLICK FOR PROOF`
-            : 'LIVE CATALOG · CLICK TO RUN BYOK PROOF';
+            ? `${entry.passive.observedCalls24h} calls (24h)`
+            : 'Live Catalog';
 
   return (
     <div className="platinum-beam rounded-2xl p-[1.15px] shadow-xl">
@@ -966,20 +966,22 @@ export function SealVisualizer({
             <RoutingSimulator entry={entry} compact />
           ) : (
             <>
-              <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                <span className="shrink-0 rounded border border-border bg-inset px-1.5 py-0.5 text-[9px] font-medium tracking-wider text-foreground/85">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground tabular-nums">
+                <span className="shrink-0 font-medium text-secondary-foreground">
                   {signatureTag}
                 </span>
-                {checking && <Loader2 className="size-3 shrink-0 animate-spin text-verified" />}
-                <span className="truncate">{statusText}</span>
+                <span className="flex min-w-0 items-center gap-1.5 font-mono text-[10px]">
+                  {checking && <Loader2 className="size-3 shrink-0 animate-spin text-verified" />}
+                  <span className="truncate">{statusText}</span>
+                </span>
               </div>
 
               <canvas
                 ref={motionCanvasRef}
                 aria-hidden="true"
                 className={cn(
-                  'block h-[88px] w-full rounded-xl border border-border/60',
-                  dark ? 'bg-black/35' : 'bg-zinc-50/90',
+                  'block h-[88px] w-full rounded-xl',
+                  dark ? 'bg-black/30' : 'bg-zinc-100/80',
                 )}
               />
             </>

@@ -10,7 +10,6 @@ import {
   Loader2,
   Plus,
   Shield,
-  Sparkles,
   X,
   Zap,
 } from 'lucide-react';
@@ -21,6 +20,7 @@ import { useWireseal } from './app-providers';
 import { TrustRing } from './trust-ring';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
+import { TurnstileWidget } from './turnstile-widget';
 import { EASE_OUT } from '@/lib/motion';
 import {
   formatContextLength,
@@ -84,6 +84,8 @@ function GetKeyModalDialog({
   const [mintedKey, setMintedKey] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [modalZdrOnly, setModalZdrOnly] = React.useState<boolean>(zdrOnly);
+  const [turnstileToken, setTurnstileToken] = React.useState('');
+  const [turnstileNonce, setTurnstileNonce] = React.useState(0);
 
   React.useEffect(() => {
     setModalZdrOnly(zdrOnly);
@@ -222,6 +224,7 @@ function GetKeyModalDialog({
           action: 'create',
           name: `${model.name.slice(0, 28)} Key`,
           zdrOnly: modalZdrOnly,
+          ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
       if (!res.ok) {
@@ -246,6 +249,7 @@ function GetKeyModalDialog({
       setError('Network error while minting API key.');
     } finally {
       setCreating(false);
+      setTurnstileNonce((n) => n + 1);
     }
   }
 
@@ -429,6 +433,14 @@ function GetKeyModalDialog({
               </label>
             )}
 
+            {isSignedIn && (
+              <TurnstileWidget
+                onToken={setTurnstileToken}
+                resetNonce={turnstileNonce}
+                className="mt-2"
+              />
+            )}
+
             {mintedKey ? (
               <div className="mt-2 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -577,7 +589,7 @@ function GetKeyModalDialog({
             <div className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-                  <Sparkles className="size-3 shrink-0 text-verified" />
+                  <Zap className="size-3 shrink-0 text-verified" />
                   <span className="truncate">{unlockHint.headline}</span>
                 </div>
                 <p className="text-[11px] leading-snug text-muted-foreground">
@@ -605,7 +617,7 @@ function GetKeyModalDialog({
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
               <span className="flex items-center gap-1.5 font-medium text-foreground">
-                <Sparkles className="size-3 shrink-0 text-verified" />
+                <Shield className="size-3 shrink-0 text-verified" />
                 {model.routes.some((r) => r.privacyPolicy === 'zdr')
                   ? 'ZDR No-Training Route'
                   : 'Upstream Free Tier'}

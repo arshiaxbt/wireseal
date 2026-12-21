@@ -333,6 +333,39 @@ async function stageC2spTilesForAppend(
 }
 
 /**
+ * Publishes an Ed25519-signed RFC 6962 empty-tree genesis C2SP checkpoint (`treeSize: 0`,
+ * standard empty root `SHA-256("") = e3b0c442...`) so `/v1/transparency/checkpoint` returns
+ * a valid signed checkpoint even on an empty transparency log.
+ */
+export async function publishGenesisCheckpoint(options: {
+  readonly store: ReceiptStore;
+  readonly signingKeys: VerifierSigningKeyMaterial;
+  readonly origin?: string;
+  readonly nowIso?: string;
+}): Promise<StoredCheckpoint> {
+  const origin = options.origin?.trim() || DEFAULT_TLOG_ORIGIN;
+  const emptyRootHash = await computeMerkleRoot([]);
+  const signedCheckpoint = await signCheckpoint(
+    {
+      origin,
+      treeSize: 0,
+      rootHash: emptyRootHash,
+    },
+    options.signingKeys.privateKey,
+    options.signingKeys.keyId,
+  );
+  const storedCheckpoint: StoredCheckpoint = {
+    origin: signedCheckpoint.origin,
+    treeSize: 0,
+    rootHashBase64: signedCheckpoint.rootHashBase64,
+    note: signedCheckpoint.note,
+    updatedAt: options.nowIso ?? new Date().toISOString(),
+  };
+  await options.store.putCheckpoint(storedCheckpoint);
+  return storedCheckpoint;
+}
+
+/**
  * Batch-appends up to 500 persisted un-merklized receipts into the real C2SP `tlog-tiles`
  * Merkle transparency log, flushes only the final state of affected tiles, signs ONE
  * Ed25519 `StoredCheckpoint`, and marks all compacted receipts via `markReceiptsMerklized(...)`.

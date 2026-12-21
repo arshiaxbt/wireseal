@@ -40,6 +40,7 @@ export const PassiveModelMetricsSchema = z
   })
   .strict();
 export type PassiveModelMetrics = z.infer<typeof PassiveModelMetricsSchema>;
+export type PassiveModelMetrics24h = PassiveModelMetrics;
 
 export function createEmptyPassiveModelMetrics(): PassiveModelMetrics {
   return {

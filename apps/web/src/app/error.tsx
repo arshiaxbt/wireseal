@@ -11,8 +11,29 @@ export default function GlobalRouteError({
   readonly error: Error & { digest?: string };
   readonly reset: () => void;
 }) {
+  const reportedRef = React.useRef<string | null>(null);
+
   React.useEffect(() => {
     console.error('[Wireseal Error Boundary]', error);
+    const key = `${error.name}:${error.message}:${error.digest ?? ''}`;
+    if (reportedRef.current === key) return;
+    reportedRef.current = key;
+
+    void fetch('/api/telemetry/error', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        name: error.name || 'Error',
+        message: error.message || 'Uncaught route error',
+        stack: typeof error.stack === 'string' ? error.stack.slice(0, 3_500) : undefined,
+        digest: error.digest,
+        route: typeof window !== 'undefined' ? window.location.pathname : undefined,
+        source: 'route-error-boundary',
+      }),
+    }).catch(() => {
+      // Fire-and-forget telemetry never blocks UI recovery
+    });
   }, [error]);
 
   return (

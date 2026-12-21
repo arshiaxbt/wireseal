@@ -256,7 +256,7 @@ export function AppProviders({
     setCalculatorOpen(false);
   }, []);
 
-  // Auto-open Quick Setup wizard via `?setup=1` or Quota Calculator modal via `?calc=` (never on `/keys` where it renders inline)
+  // Auto-open Quick Setup wizard via `?setup=1` or Quota Calculator modal via `?calc=`
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -264,8 +264,7 @@ export function AppProviders({
       setWizardOpen(true);
     } else if (
       params.has('calc') &&
-      window.location.pathname !== '/keys' &&
-      window.location.pathname === '/'
+      (window.location.pathname === '/' || window.location.pathname === '/keys')
     ) {
       setCalculatorOpen(true);
     }

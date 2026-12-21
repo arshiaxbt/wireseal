@@ -3,7 +3,12 @@ import {
   type HourlyMetricBucket,
   type WiresealReceipt,
 } from '../headers.js';
-import type { IncidentRecord, PassiveModelMetrics } from '../trust-score.js';
+import type {
+  IncidentRecord,
+  PassiveModelMetrics,
+  PassiveModelMetrics24h,
+} from '../trust-score.js';
+export type { PassiveModelMetrics24h } from '../trust-score.js';
 
 export const DEFAULT_RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const DEFAULT_V30_RECEIPT_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days (D1 Free 5GB cap safety)
@@ -79,6 +84,42 @@ export interface HourlyMetricSample {
 }
 
 /**
+ * Lightweight pointer to the newest receipt observed for a model inside the 24h compaction window.
+ */
+export interface CompactionLatestReceiptRef {
+  readonly receiptId: string;
+  readonly issuedAt: string;
+}
+
+/**
+ * Consolidated 24h compaction summary computed in a single pass over receipts/scalar columns.
+ * Unifies passive telemetry, 24h hourly sparkline buckets, and latest receipt pointers per model.
+ */
+export interface CompactionWindowSummary24h {
+  readonly passiveByModel: Record<string, PassiveModelMetrics24h>;
+  readonly hourlyByModel: Record<string, readonly HourlyMetricBucket[]>;
+  readonly latestByModel: Record<string, CompactionLatestReceiptRef>;
+}
+
+/**
+ * Minimal scalar projection of a receipt required for single-pass 24h compaction aggregation.
+ * Allows D1 to query scalar columns once without reading `receipt_json` or Zod-parsing payloads.
+ */
+export interface CompactionWindowSample {
+  readonly receiptId: string;
+  readonly modelId: string;
+  readonly upstreamProvider?: string;
+  readonly issuedAt: string;
+  readonly hourUtc?: string;
+  readonly ttftMs: number | null;
+  readonly tokPerSec?: number | null;
+  readonly latencyMs?: number | null;
+  readonly completionTokens?: number | null;
+  readonly silentSwapDetected?: boolean;
+  readonly toolCallSafety?: string | null;
+}
+
+/**
  * Pluggable storage seam isolating signed receipts & C2SP tlog-tiles from the underlying store.
  * Default V1/V3 driver is Cloudflare D1 Free (zero card / zero KYC); R2 is drop-in via 1 env var.
  */
@@ -99,6 +140,11 @@ export interface ReceiptStore {
   getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>>;
   /** Aggregates real 24h hourly telemetry buckets per model (max 24 sorted UTC hours) since `sinceIso`. */
   getHourlyMetrics24h?(sinceIso: string): Promise<Record<string, readonly HourlyMetricBucket[]>>;
+  /**
+   * Consolidated single-pass 24h compaction summary returning passive metrics, hourly buckets,
+   * and latest receipt reference per model in one query/pass.
+   */
+  getCompactionWindowSummary24h?(sinceIso: string): Promise<CompactionWindowSummary24h>;
   /** Returns real incident records derived from receipts with silent swaps or unsafe tool calls. */
   listIncidents(limit?: number): Promise<IncidentRecord[]>;
 
@@ -369,6 +415,230 @@ export function aggregateHourlyMetricsFromReceipts(
 }
 
 /**
+ * Pure single-pass deterministic aggregator computing `passiveByModel`, `hourlyByModel`
+ * (capped at the most recent 24 UTC hours), and `latestByModel` in ONE linear pass.
+ * Shared across D1, R2, and InMemory ReceiptStore implementations for 100% numerical parity.
+ */
+export function aggregateCompactionWindowSummary24h(
+  samples: Iterable<CompactionWindowSample>,
+  sinceIso: string,
+): CompactionWindowSummary24h {
+  const sinceMs = Date.parse(sinceIso);
+
+  interface HourlyAcc {
+    calls: number;
+    okCalls: number;
+    ttfts: number[];
+    tokPerSec: number[];
+  }
+
+  interface ModelAcc {
+    observedCalls: number;
+    ttfts: number[];
+    tokPerSec: number[];
+    silentSwapCount: number;
+    toolBlockCount: number;
+    toolCheckedCount: number;
+    toolSafeCount: number;
+    lastObservedAt: string | null;
+    lastObservedMs: number;
+    latestReceiptId: string | null;
+    latestReceiptAt: string | null;
+    hours: Map<string, HourlyAcc>;
+  }
+
+  const byModel = new Map<string, ModelAcc>();
+
+  for (const sample of samples) {
+    if (!sample.modelId) continue;
+
+    const issuedMs = Date.parse(sample.issuedAt);
+    if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
+      continue;
+    }
+
+    let acc = byModel.get(sample.modelId);
+    if (!acc) {
+      acc = {
+        observedCalls: 0,
+        ttfts: [],
+        tokPerSec: [],
+        silentSwapCount: 0,
+        toolBlockCount: 0,
+        toolCheckedCount: 0,
+        toolSafeCount: 0,
+        lastObservedAt: null,
+        lastObservedMs: Number.NEGATIVE_INFINITY,
+        latestReceiptId: null,
+        latestReceiptAt: null,
+        hours: new Map(),
+      };
+      byModel.set(sample.modelId, acc);
+    }
+
+    acc.observedCalls++;
+
+    if (Number.isFinite(issuedMs) && issuedMs >= acc.lastObservedMs) {
+      acc.lastObservedMs = issuedMs;
+      acc.lastObservedAt = sample.issuedAt;
+      if (sample.receiptId) {
+        acc.latestReceiptId = sample.receiptId;
+        acc.latestReceiptAt = sample.issuedAt;
+      }
+    } else if (acc.lastObservedAt === null) {
+      acc.lastObservedAt = sample.issuedAt;
+      if (sample.receiptId) {
+        acc.latestReceiptId = sample.receiptId;
+        acc.latestReceiptAt = sample.issuedAt;
+      }
+    }
+
+    const validTtft =
+      typeof sample.ttftMs === 'number' && Number.isFinite(sample.ttftMs) && sample.ttftMs >= 0
+        ? sample.ttftMs
+        : null;
+    if (validTtft !== null) {
+      acc.ttfts.push(validTtft);
+    }
+
+    let tokPerSec: number | null = null;
+    if (sample.tokPerSec !== undefined) {
+      if (
+        typeof sample.tokPerSec === 'number' &&
+        Number.isFinite(sample.tokPerSec) &&
+        sample.tokPerSec >= 0
+      ) {
+        tokPerSec = sample.tokPerSec;
+      }
+    } else if (
+      typeof sample.completionTokens === 'number' &&
+      Number.isFinite(sample.completionTokens) &&
+      sample.completionTokens > 0 &&
+      typeof sample.latencyMs === 'number' &&
+      Number.isFinite(sample.latencyMs) &&
+      sample.latencyMs > 0
+    ) {
+      const effectiveMs =
+        typeof sample.ttftMs === 'number' &&
+        Number.isFinite(sample.ttftMs) &&
+        sample.latencyMs > sample.ttftMs
+          ? sample.latencyMs - sample.ttftMs
+          : sample.latencyMs;
+      if (effectiveMs > 0) {
+        tokPerSec = (sample.completionTokens / effectiveMs) * 1000;
+      }
+    }
+
+    if (tokPerSec !== null) {
+      acc.tokPerSec.push(tokPerSec);
+    }
+
+    const isSilentSwap = sample.silentSwapDetected === true;
+    if (isSilentSwap) {
+      acc.silentSwapCount++;
+    }
+
+    if (
+      sample.toolCallSafety === 'schema-valid' ||
+      sample.toolCallSafety === 'malformed-json' ||
+      sample.toolCallSafety === 'blocked-undeclared'
+    ) {
+      acc.toolCheckedCount++;
+      if (sample.toolCallSafety === 'schema-valid') {
+        acc.toolSafeCount++;
+      } else if (sample.toolCallSafety === 'blocked-undeclared') {
+        acc.toolBlockCount++;
+      }
+    }
+
+    const hourUtc =
+      sample.hourUtc && sample.hourUtc.length > 0
+        ? sample.hourUtc
+        : Number.isFinite(issuedMs)
+          ? `${new Date(issuedMs).toISOString().slice(0, 13)}:00:00Z`
+          : `${sample.issuedAt.slice(0, 13)}:00:00Z`;
+
+    if (hourUtc) {
+      let bucket = acc.hours.get(hourUtc);
+      if (!bucket) {
+        bucket = { calls: 0, okCalls: 0, ttfts: [], tokPerSec: [] };
+        acc.hours.set(hourUtc, bucket);
+      }
+      bucket.calls++;
+      if (!isSilentSwap) {
+        bucket.okCalls++;
+      }
+      if (validTtft !== null) {
+        bucket.ttfts.push(validTtft);
+      }
+      if (tokPerSec !== null) {
+        bucket.tokPerSec.push(tokPerSec);
+      }
+    }
+  }
+
+  const passiveByModel: Record<string, PassiveModelMetrics24h> = {};
+  const hourlyByModel: Record<string, readonly HourlyMetricBucket[]> = {};
+  const latestByModel: Record<string, CompactionLatestReceiptRef> = {};
+
+  for (const [modelId, acc] of byModel.entries()) {
+    const medianTtft = computeMedian(acc.ttfts);
+    const medianTps = computeMedian(acc.tokPerSec);
+
+    passiveByModel[modelId] = {
+      observedCalls24h: acc.observedCalls,
+      successCount24h: acc.observedCalls,
+      rateLimit429Count24h: 0,
+      p50TtftMs: medianTtft === null ? null : Number(medianTtft.toFixed(1)),
+      p50TokPerSec: medianTps === null ? null : Number(medianTps.toFixed(1)),
+      modelMatchPct:
+        acc.observedCalls > 0
+          ? Number((((acc.observedCalls - acc.silentSwapCount) / acc.observedCalls) * 100).toFixed(1))
+          : null,
+      toolSafetyPct:
+        acc.toolCheckedCount > 0
+          ? Number(((acc.toolSafeCount / acc.toolCheckedCount) * 100).toFixed(1))
+          : null,
+      silentSwapCount24h: acc.silentSwapCount,
+      toolBlockCount24h: acc.toolBlockCount,
+      lastObservedAt: acc.lastObservedAt,
+    };
+
+    const sortedHours = [...acc.hours.keys()].sort();
+    const recentHours =
+      sortedHours.length > MAX_HOURLY_BUCKETS
+        ? sortedHours.slice(sortedHours.length - MAX_HOURLY_BUCKETS)
+        : sortedHours;
+
+    if (recentHours.length > 0) {
+      hourlyByModel[modelId] = recentHours.map((hourUtc) => {
+        const stats = acc.hours.get(hourUtc)!;
+        const hMedianTtft = computeMedian(stats.ttfts);
+        const hMedianTps = computeMedian(stats.tokPerSec);
+        const okRate = stats.calls > 0 ? Number((stats.okCalls / stats.calls).toFixed(4)) : 1;
+        return {
+          hourUtc,
+          calls: stats.calls,
+          okCalls: stats.okCalls,
+          okRate,
+          p50TtftMs: hMedianTtft === null ? null : Number(hMedianTtft.toFixed(1)),
+          p50TokPerSec: hMedianTps === null ? null : Number(hMedianTps.toFixed(1)),
+        };
+      });
+    }
+
+    if (acc.latestReceiptId && acc.latestReceiptAt) {
+      latestByModel[modelId] = {
+        receiptId: acc.latestReceiptId,
+        issuedAt: acc.latestReceiptAt,
+      };
+    }
+  }
+
+  return { passiveByModel, hourlyByModel, latestByModel };
+}
+
+/**
  * Extracts real public incident records from receipts exhibiting silent model swaps,
  * blocked undeclared tool calls, or malformed tool-call JSON. Ordered newest first.
  */
@@ -592,6 +862,29 @@ export class InMemoryReceiptStore implements ReceiptStore {
       }
     }
     return aggregateHourlyMetricsFromReceipts(active, sinceIso);
+  }
+
+  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+    const nowMs = Date.now();
+    const records = this.receipts;
+    function* activeSamples(): Generator<CompactionWindowSample> {
+      for (const record of records.values()) {
+        if (record.expiresAtMs <= nowMs) continue;
+        const r = record.receipt;
+        yield {
+          receiptId: r.receiptId,
+          modelId: r.modelServed,
+          upstreamProvider: r.upstreamProvider,
+          issuedAt: r.issuedAt,
+          ttftMs: r.ttftMs,
+          latencyMs: r.latencyMs,
+          completionTokens: r.completionTokens,
+          silentSwapDetected: r.silentSwapDetected === true,
+          toolCallSafety: r.toolCallSafety ?? null,
+        };
+      }
+    }
+    return aggregateCompactionWindowSummary24h(activeSamples(), sinceIso);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {

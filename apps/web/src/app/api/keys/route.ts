@@ -22,6 +22,7 @@ import {
   type GatewayServiceBinding,
 } from '@/lib/runtime-env';
 import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 import { findReceiptById } from '@/lib/wireseal-data';
 import {
@@ -75,6 +76,8 @@ const CreateKeySchema = z.object({
   zdrOnly: z.boolean().optional(),
   /** Optional freshly minted plaintext key in browser memory for direct Gateway ping. */
   apiKey: z.string().trim().min(10).max(200).optional(),
+  /** Optional Cloudflare Turnstile human-verification token for key creation. */
+  turnstileToken: z.string().max(4096).optional(),
 });
 
 const DeleteKeySchema = z.object({
@@ -434,6 +437,23 @@ export async function POST(request: Request) {
         await db.delete(apikey).where(eq(apikey.id, ephemeralNeonKeyId)).catch(() => {});
       }
     }
+  }
+
+  // Enforce Cloudflare Turnstile on key creation (NOT ping) when TURNSTILE_SECRET_KEY is configured
+  const turnstileToken =
+    parsed.data.turnstileToken?.trim() ||
+    reqHeaders.get('x-turnstile-token')?.trim() ||
+    undefined;
+  const cfIp =
+    reqHeaders.get('cf-connecting-ip')?.trim() ||
+    reqHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    null;
+  const turnstileCheck = await verifyTurnstileToken(turnstileToken, cfIp);
+  if (!turnstileCheck.ok) {
+    return NextResponse.json(
+      { error: turnstileCheck.error ?? 'Human verification failed. Please retry.' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
 
   // Mint new `wsl_live_...` API key (SHA-256 hashed at rest, returned plaintext exactly once)

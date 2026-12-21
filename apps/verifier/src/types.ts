@@ -54,6 +54,7 @@ export interface VerifierEnv {
   readonly WIRESEAL_ED25519_PRIVATE_KEY?: string;
   readonly WIRESEAL_ED25519_KEY_ID?: string;
   readonly INTERNAL_VERIFIER_SECRET?: string;
+  readonly SENTRY_DSN?: string;
 
   readonly GITHUB_AUDIT_TOKEN?: string;
   readonly GITHUB_AUDIT_REPO?: string;

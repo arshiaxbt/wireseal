@@ -9,6 +9,7 @@ import {
   Code2,
   Columns2,
   Command,
+  Compass,
   Globe,
   KeyRound,
   Layers,
@@ -16,7 +17,6 @@ import {
   Moon,
   Plus,
   ShieldCheck,
-  Sparkles,
   Sun,
 } from 'lucide-react';
 import { useWireseal, type ThemePreference } from './app-providers';
@@ -174,7 +174,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               aria-label={t.nav.quickSetup}
               className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-verified hover:bg-verified-bg instrument-press"
             >
-              <Sparkles className="size-4" />
+              <Compass className="size-4" />
             </button>
             <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
               {t.nav.quickSetup}
@@ -334,7 +334,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             aria-label={t.nav.quickSetup}
             className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-verified-border bg-verified-bg px-2 text-[10.5px] font-medium text-verified whitespace-nowrap instrument-press"
           >
-            <Sparkles className="size-3 shrink-0" />
+            <Compass className="size-3 shrink-0" />
             <span>{t.nav.quickSetup}</span>
           </button>
 
@@ -381,9 +381,41 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                   },
                 }
           }
-          className="min-h-full"
+          className="flex min-h-full flex-col"
         >
-          {children}
+          <div className="min-h-0 flex-1">{children}</div>
+          {pathname !== '/' && (
+            <footer
+              aria-label="Legal and security links"
+              className={cn(
+                'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8',
+                pathname === '/status' || pathname === '/playground'
+                  ? 'max-w-7xl'
+                  : pathname === '/privacy' || pathname === '/terms' || pathname === '/security'
+                    ? 'max-w-3xl'
+                    : 'max-w-4xl',
+              )}
+            >
+              <span className="font-mono text-[10.5px]">Wireseal</span>
+              <nav aria-label="Legal" className="flex items-center gap-3">
+                <Link href="/privacy" className="hover:text-foreground">
+                  {t.common.privacy}
+                </Link>
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <Link href="/terms" className="hover:text-foreground">
+                  {t.common.terms}
+                </Link>
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <Link href="/security" className="hover:text-foreground">
+                  {t.common.security}
+                </Link>
+              </nav>
+            </footer>
+          )}
         </motion.div>
       </main>
 

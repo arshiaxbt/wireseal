@@ -1,9 +1,12 @@
 import {
+  aggregateCompactionWindowSummary24h,
   aggregateHourlyMetrics24h,
   aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
   extractIncidentsFromReceipts,
   WiresealReceiptSchema,
+  type CompactionWindowSample,
+  type CompactionWindowSummary24h,
   type HourlyMetricBucket,
   type HourlyMetricSample,
   type IncidentRecord,
@@ -159,6 +162,18 @@ interface HourlyMetricColumnRow {
   readonly ttft_ms: number | null;
   readonly tok_per_sec: number | null;
   readonly silent_swap_detected: number | boolean | null;
+}
+
+interface CompactionWindowColumnRow {
+  readonly receipt_id: string;
+  readonly model_id: string;
+  readonly upstream_provider: string;
+  readonly issued_at: string;
+  readonly hour_utc: string;
+  readonly ttft_ms: number | null;
+  readonly tok_per_sec: number | null;
+  readonly silent_swap_detected: number | boolean | null;
+  readonly tool_call_safety: string | null;
 }
 
 const D1_MAX_IN_PARAMS = 90;
@@ -475,6 +490,65 @@ export class D1ReceiptStore implements ReceiptStore {
         row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
     }));
     return aggregateHourlyMetrics24h(samples);
+  }
+
+  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+    const nowIso = new Date().toISOString();
+    const parsedSinceMs = Date.parse(sinceIso);
+    const normalizedSinceIso = Number.isFinite(parsedSinceMs)
+      ? new Date(parsedSinceMs).toISOString()
+      : sinceIso;
+
+    const res = await this.db
+      .prepare(
+        `SELECT
+           receipt_id,
+           model_served AS model_id,
+           upstream_provider,
+           issued_at,
+           strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc,
+           ttft_ms,
+           CASE
+             WHEN completion_tokens > 0 AND latency_ms > 0 THEN
+               (CAST(completion_tokens AS REAL) /
+                 CASE
+                   WHEN ttft_ms IS NOT NULL AND latency_ms > ttft_ms THEN (latency_ms - ttft_ms)
+                   ELSE latency_ms
+                 END
+               ) * 1000.0
+             ELSE NULL
+           END AS tok_per_sec,
+           silent_swap_detected,
+           tool_call_safety
+         FROM receipts
+         WHERE strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) >= ?1 AND expires_at > ?2
+         ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) ASC, created_at ASC`,
+      )
+      .bind(normalizedSinceIso, nowIso)
+      .all<CompactionWindowColumnRow>();
+
+    const rows = res.results ?? [];
+    function* rowSamples(): Generator<CompactionWindowSample> {
+      for (const row of rows) {
+        yield {
+          receiptId: row.receipt_id,
+          modelId: row.model_id,
+          upstreamProvider: row.upstream_provider,
+          issuedAt: row.issued_at,
+          hourUtc: row.hour_utc,
+          ttftMs: row.ttft_ms === null || row.ttft_ms === undefined ? null : Number(row.ttft_ms),
+          tokPerSec:
+            row.tok_per_sec === null || row.tok_per_sec === undefined
+              ? null
+              : Number(row.tok_per_sec),
+          silentSwapDetected:
+            row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
+          toolCallSafety: row.tool_call_safety ?? null,
+        };
+      }
+    }
+
+    return aggregateCompactionWindowSummary24h(rowSamples(), sinceIso);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {

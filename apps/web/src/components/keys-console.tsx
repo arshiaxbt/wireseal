@@ -5,28 +5,23 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
-  Activity,
   AlertTriangle,
   ArrowRight,
+  Calculator,
   CheckCircle2,
   ChevronDown,
-  Clock,
-  DollarSign,
   ExternalLink,
   FlaskConical,
   Github,
   KeyRound,
-  Layers,
   Loader2,
   Lock,
   LogOut,
   Mail,
   Plus,
   Radio,
-  RefreshCw,
   Shield,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -44,7 +39,7 @@ import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
 import { PoolResetHud } from './pool-reset-hud';
 import { ComboBuilder } from './combo-builder';
-import { QuotaCalculator } from './quota-calculator';
+import { TurnstileWidget } from './turnstile-widget';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -156,21 +151,6 @@ const OAUTH_ERROR_LABELS: Record<string, string> = {
     'Pollinations returned a non-secret token (sk_... required; pk_... keys are rejected).',
 };
 
-function formatCompactCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
-function formatTimeUntilUtcMidnight(nowMs: number): string {
-  const d = new Date(nowMs);
-  const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-  const diffSec = Math.max(0, Math.floor((nextMidnight - nowMs) / 1000));
-  const hours = Math.floor(diffSec / 3600);
-  const mins = Math.floor((diffSec % 3600) / 60);
-  return `${hours}h ${mins}m`;
-}
-
 function formatExpiryCountdown(expiresAtIso: string | null, nowMs: number): {
   readonly label: string;
   readonly urgent: boolean;
@@ -207,16 +187,25 @@ export function KeysConsole({
   initialDemoSignedIn = false,
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
-  const { directory, openProofForModel, lastMintedKey, setLastMintedKey } = useWireseal();
+  const { directory, openProofForModel, openCalculator, lastMintedKey, setLastMintedKey } =
+    useWireseal();
   const { t } = useI18n();
   const { data: session, isPending: sessionPending } = useSession();
   const reduceMotion = useReducedMotion();
 
+  const comboParam = searchParams.get('combo')?.trim() ?? null;
+  const [consoleTab, setConsoleTab] = React.useState<'providers' | 'combos'>(
+    comboParam ? 'combos' : 'providers',
+  );
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialDemoSignedIn);
   const [email, setEmail] = React.useState('');
   const [magicLinkSent, setMagicLinkSent] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [authBusy, setAuthBusy] = React.useState(false);
+  const [magicTurnstileToken, setMagicTurnstileToken] = React.useState('');
+  const [magicTurnstileNonce, setMagicTurnstileNonce] = React.useState(0);
+  const [mintTurnstileToken, setMintTurnstileToken] = React.useState('');
+  const [mintTurnstileNonce, setMintTurnstileNonce] = React.useState(0);
 
   const [keys, setKeys] = React.useState<ApiKeyItem[]>([]);
   const [loadingKeys, setLoadingKeys] = React.useState(false);
@@ -345,6 +334,12 @@ export function KeysConsole({
   }, [loadConsoleData]);
 
   React.useEffect(() => {
+    if (comboParam) {
+      setConsoleTab('combos');
+    }
+  }, [comboParam]);
+
+  React.useEffect(() => {
     if (localDemoAllowed && !session?.user && connectedParam) {
       setDemoSignedIn(true);
     }
@@ -416,6 +411,15 @@ export function KeysConsole({
       const result = await authClient.signIn.magicLink({
         email: email.trim(),
         callbackURL: '/keys',
+        ...(magicTurnstileToken
+          ? {
+              fetchOptions: {
+                headers: {
+                  'X-Turnstile-Token': magicTurnstileToken,
+                },
+              },
+            }
+          : {}),
       });
       if (result.error) {
         setAuthError(result.error.message ?? 'Could not send magic link.');
@@ -426,6 +430,7 @@ export function KeysConsole({
       setAuthError('Failed to request email magic link.');
     } finally {
       setAuthBusy(false);
+      setMagicTurnstileNonce((n) => n + 1);
     }
   }
 
@@ -441,6 +446,7 @@ export function KeysConsole({
           action: 'create',
           name: newKeyName.trim() || 'Wireseal Key',
           zdrOnly: newKeyZdrOnly,
+          ...(mintTurnstileToken ? { turnstileToken: mintTurnstileToken } : {}),
         }),
       });
       if (res.ok) {
@@ -477,6 +483,7 @@ export function KeysConsole({
       setMintError('Network error while creating API key.');
     } finally {
       setMinting(false);
+      setMintTurnstileNonce((n) => n + 1);
     }
   }
 
@@ -659,18 +666,11 @@ export function KeysConsole({
 
   const openrouterCreds = credsByProvider.get('openrouter') ?? [];
   const pollinationsCreds = credsByProvider.get('pollinations-byop') ?? [];
-  const pollinationsPrimaryExpiry = React.useMemo(() => {
-    const withExpiry = pollinationsCreds.find((c) => Boolean(c.expiresAt));
-    return formatExpiryCountdown(withExpiry?.expiresAt ?? null, nowMs);
-  }, [pollinationsCreds, nowMs]);
-
-  const totalTokensToday =
-    (telemetry?.promptTokensToday ?? 0) + (telemetry?.completionTokensToday ?? 0);
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-4xl space-y-5 p-5 sm:p-8">
       {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {t.keys.title}
@@ -683,7 +683,16 @@ export function KeysConsole({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openCalculator}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface-hover instrument-press"
+          >
+            <Calculator className="size-3.5 text-verified" />
+            <span>{t.keys.quotaCalculatorBtn}</span>
+          </button>
+
           {isAuthenticated && (
             <>
               <span className="rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px] text-secondary-foreground backdrop-blur-xl">
@@ -788,7 +797,7 @@ export function KeysConsole({
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Sparkles className="size-3.5 shrink-0 text-verified" />
+                  <Zap className="size-3.5 shrink-0 text-verified" />
                   <span>{t.keys.continueWithOpenRouter}</span>
                 </div>
                 <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -820,6 +829,10 @@ export function KeysConsole({
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@domain.dev"
                 className="h-10 w-full rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+              />
+              <TurnstileWidget
+                onToken={setMagicTurnstileToken}
+                resetNonce={magicTurnstileNonce}
               />
               <div className="grid gap-2 sm:grid-cols-2">
                 <button
@@ -888,64 +901,59 @@ export function KeysConsole({
 
       {/* Authenticated Console */}
       {isAuthenticated && (
-        <div className="space-y-6">
-          {/* Unified Free-Pool Quota & $ Saved Cockpit HUD */}
-          <section
-            aria-label="Unified Free-Pool Quota and Savings HUD"
-            className="grid grid-cols-2 gap-2.5 sm:grid-cols-5"
-          >
-            <HudTile
-              icon={Layers}
-              label={t.keys.hudFreePool}
-              value={`${activeConnectedProviderCount}/${PROVIDER_LIST.length}`}
-              sub={`${credentials.length} encrypted key${credentials.length === 1 ? '' : 's'}`}
-              accent={activeConnectedProviderCount > 0 ? 'verified' : undefined}
-            />
-            <HudTile
-              icon={Activity}
-              label={t.keys.hudTodayUtc}
-              value={`${telemetry?.requestsToday ?? 0} req`}
-              sub={`${formatCompactCount(totalTokensToday)} tokens`}
-            />
-            <HudTile
-              icon={RefreshCw}
-              label={t.keys.hudDodged429}
-              value={String(telemetry?.failoversDodgedToday ?? 0)}
-              sub={
-                telemetry && telemetry.activeCooldowns.length > 0
-                  ? `${telemetry.activeCooldowns.length} key cooling`
-                  : t.keys.hudOmniRouteReady
-              }
-              accent={(telemetry?.failoversDodgedToday ?? 0) > 0 ? 'verified' : undefined}
-            />
-            <HudTile
-              icon={DollarSign}
-              label={t.keys.hudEstSaved}
-              value={`$${(telemetry?.estimatedUsdSavedToday ?? 0).toFixed(2)}`}
-              sub={t.keys.hudVsPaid}
-              accent={(telemetry?.estimatedUsdSavedToday ?? 0) > 0 ? 'verified' : undefined}
-            />
-            <HudTile
-              icon={Clock}
-              label={t.keys.hudNextReset}
-              value={formatTimeUntilUtcMidnight(nowMs)}
-              sub={
-                pollinationsPrimaryExpiry
-                  ? `Pollinations: ${pollinationsPrimaryExpiry.label}`
-                  : '00:00 UTC · Midnight PT'
-              }
-              accent={pollinationsPrimaryExpiry?.urgent ? 'degraded' : undefined}
-              className="col-span-2 sm:col-span-1"
-            />
-          </section>
-
-          {/* Live 1-Second Free-Pool Reset Clock, Cooldown HUD & Parallel Test All Keys (B6) */}
+        <div className="space-y-5">
+          {/* Single Compact Merged Status Strip (~50px: Pool · Today · Dodged · Live 1s Resets · Cooldowns · Test Keys) */}
           <PoolResetHud
+            connectedProviderCount={activeConnectedProviderCount}
+            totalProviders={PROVIDER_LIST.length}
             credentials={credentials}
             telemetry={telemetry}
             telemetryAvailable={Boolean(telemetry?.available)}
             authHeaders={authHeaders}
           />
+
+          {/* Clean 2-Tab Console Switcher (Providers & Keys | Failover Combos) */}
+          <LayoutGroup id="keys-console-tabs">
+            <div
+              role="tablist"
+              aria-label="Console sections"
+              className="inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl"
+            >
+              {(
+                [
+                  { id: 'providers', label: t.keys.tabProvidersKeys },
+                  { id: 'combos', label: t.keys.tabFailoverCombos },
+                ] as const
+              ).map((tab) => {
+                const active = consoleTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setConsoleTab(tab.id)}
+                    className={cn(
+                      'relative cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150',
+                      active
+                        ? 'font-semibold text-primary-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="keys-console-tab-pill"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
 
           {/* Brand-New Auto-Minted Live API Key Banner (Single-Use Reveal) */}
           <AnimatePresence initial={false}>
@@ -983,7 +991,7 @@ export function KeysConsole({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-verified">
-                      <Sparkles className="size-4 shrink-0" />
+                      <CheckCircle2 className="size-4 shrink-0" />
                       <span>Your live Wireseal API key is ready</span>
                     </div>
                     <button
@@ -998,7 +1006,7 @@ export function KeysConsole({
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-solid px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-solid px-3 py-2.5">
                     <code
                       dir="ltr"
                       className="min-w-0 flex-1 truncate font-mono text-xs text-foreground select-all"
@@ -1031,573 +1039,573 @@ export function KeysConsole({
             )}
           </AnimatePresence>
 
-          {/* 1. Mint Key (with Per-Key ZDR-Only Toggle) & Real Live Gateway Test Ping */}
-          <div className="grid gap-4 lg:grid-cols-5">
-            <form
-              onSubmit={handleMintKey}
-              className="flex flex-col justify-between gap-3.5 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">{t.keys.createKey}</h2>
-                <span dir="ltr" className="font-mono text-[11px] text-verified">
-                  ACTIVE · $0
-                </span>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={newKeyName}
-                    onChange={(e) => setNewKeyName(e.target.value)}
-                    placeholder="Key label (Cursor, Claude Code)"
-                    className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                  />
-                  <button
-                    type="submit"
-                    disabled={minting}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
-                  >
-                    {minting ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="size-3.5" />
-                    )}
-                    {t.keys.newFreeKey}
-                  </button>
-                </div>
-
-                {mintError && (
-                  <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
-                    {mintError}
-                  </div>
-                )}
-
-                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 py-2 text-[11px]">
-                  <span className="flex items-center gap-2 text-foreground">
-                    <Shield className="size-3.5 shrink-0 text-verified" />
-                    <span>{t.keys.enforceZdrKey}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={newKeyZdrOnly}
-                    onChange={(e) => setNewKeyZdrOnly(e.target.checked)}
-                    className="size-3.5 accent-emerald-500"
-                  />
-                </label>
-              </div>
-
-              <AnimatePresence initial={false}>
-                {revealedKey && !autoMintedBanner && (
-                  <motion.div
-                    key="inline-revealed-key"
-                    initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                    animate={
-                      reduceMotion
-                        ? { opacity: 1, transition: { duration: 0.12, ease: EASE_OUT } }
-                        : {
-                            height: 'auto',
-                            opacity: 1,
-                            transition: { duration: 0.24, ease: EASE_OUT },
-                          }
-                    }
-                    exit={
-                      reduceMotion
-                        ? { opacity: 0, transition: { duration: 0.1, ease: EASE_OUT } }
-                        : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
-                    }
-                    className="overflow-hidden"
-                  >
-                    <motion.div
-                      initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
-                      animate={{
-                        transform: 'translateY(0px)',
-                        transition: { duration: reduceMotion ? 0 : 0.24, ease: EASE_OUT },
-                      }}
-                      exit={
-                        reduceMotion
-                          ? undefined
-                          : {
-                              transform: 'translateY(-6px)',
-                              transition: { duration: 0.18, ease: EASE_OUT },
-                            }
-                      }
-                      className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3"
-                    >
-                      <div className="flex items-center justify-between text-[11px] font-medium text-verified">
-                        <span>Copy once · auto-filled in /connect (RAM only)</span>
-                        <button
-                          type="button"
-                          onClick={() => setRevealedKey(null)}
-                          className="cursor-pointer underline opacity-80 hover:opacity-100"
-                        >
-                          Hide
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-solid px-2.5 py-2">
-                        <code
-                          dir="ltr"
-                          className="truncate font-mono text-xs text-foreground select-all"
-                        >
-                          {revealedKey}
-                        </code>
-                        <CopyButton value={revealedKey} label="Copy" copiedLabel="Copied" />
-                      </div>
-                    </motion.div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
-                <span dir="ltr" className="truncate">
-                  {apiBase}/v1
-                </span>
-                <Link
-                  href="/connect"
-                  className="inline-flex shrink-0 items-center gap-1 font-sans text-foreground hover:underline underline-offset-4"
+          {consoleTab === 'combos' ? (
+            <ComboBuilder authHeaders={authHeaders} />
+          ) : (
+            <div className="space-y-5">
+              {/* 1. Create Key & Live Gateway Test (Single Unified 1-Border Divided Surface — Above the Fold) */}
+              <div className="grid divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+                <form
+                  onSubmit={handleMintKey}
+                  className="flex flex-col justify-between gap-3 p-4 sm:p-5 lg:col-span-3"
                 >
-                  {t.keys.setupGuide}
-                  <ArrowRight className="size-3 rtl:rotate-180" />
-                </Link>
-              </div>
-            </form>
-
-            {/* Real Live Gateway Test Ping Card */}
-            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl lg:col-span-2">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-foreground">{t.keys.liveGatewayTest}</h2>
-                <Radio
-                  className={cn(
-                    'size-3.5',
-                    pingState.connected ? 'text-verified' : 'text-muted-foreground',
-                  )}
-                />
-              </div>
-
-              {pingState.error ? (
-                <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
-                  {pingState.error}
-                </div>
-              ) : pingState.connected ? (
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-verified">
-                    <span className="size-1.5 rounded-full bg-verified" />
-                    <span>Live Verified</span>
-                    {pingState.latencyMs !== undefined && (
-                      <span className="font-mono text-[11px] tabular-nums">
-                        {pingState.latencyMs}ms
-                      </span>
-                    )}
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold text-foreground">{t.keys.createKey}</h2>
+                    <Link
+                      href="/connect"
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                    >
+                      {t.keys.setupGuide}
+                      <ArrowRight className="size-3 rtl:rotate-180" />
+                    </Link>
                   </div>
-                  {(pingState.modelServed || pingState.upstreamProvider) && (
-                    <div className="truncate font-mono text-[10.5px] text-secondary-foreground">
-                      {pingState.modelServed ?? 'wireseal/auto'} ·{' '}
-                      {pingState.upstreamProvider
-                        ? formatProviderShort(pingState.upstreamProvider)
-                        : 'gateway'}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {pingState.toolCallSafety && (
-                      <Badge variant="verified" className="font-mono text-[9.5px]">
-                        Tools: {pingState.toolCallSafety}
-                      </Badge>
-                    )}
-                    {pingState.zdrEnforced && (
-                      <Badge variant="verified" className="font-mono text-[9.5px]">
-                        ZDR
-                      </Badge>
-                    )}
-                  </div>
-                  {pingState.receiptId && (
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <Link
-                        href={
-                          pingState.verifyUrl ??
-                          `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
-                        }
-                        className="inline-flex items-center gap-1 font-mono text-[10.5px] text-verified hover:underline underline-offset-4"
-                      >
-                        <ShieldCheck className="size-3" />
-                        Verify {pingState.receiptId.slice(0, 16)}…
-                      </Link>
-                      {pingState.receipt && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openProofForModel(
-                              pingState.receipt!.modelServed,
-                              pingState.receipt,
-                            )
-                          }
-                          className="cursor-pointer text-[10.5px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                        >
-                          Drawer
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-1 text-xs text-muted-foreground">
-                  <div className="flex items-center gap-2">
-                    <span className="size-1.5 rounded-full border border-muted-foreground" />
-                    <span dir="ltr">
-                      {activeConnectedProviderCount > 0
-                        ? `Ready · ${activeConnectedProviderCount} provider${activeConnectedProviderCount === 1 ? '' : 's'} connected`
-                        : 'Connect ≥1 free provider below first'}
-                    </span>
-                  </div>
-                  <p dir="ltr" className="text-[11px] opacity-80">
-                    Calls real <code className="text-foreground">/v1/chat/completions</code>{' '}
-                    (<code className="text-foreground">max_tokens: 8</code>) with signed receipt.
-                  </p>
-                </div>
-              )}
 
-              <button
-                type="button"
-                onClick={() => void handleTestPing()}
-                disabled={pinging}
-                className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-inset text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
-              >
-                {pinging ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="size-3.5" />
-                )}
-                {pinging ? t.keys.callingGateway : t.keys.sendTestPing}
-              </button>
-            </div>
-          </div>
-
-          {/* 2. Active Wireseal Keys Table */}
-          <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-              <h2 className="text-xs font-semibold text-foreground">
-                {t.keys.activeKeys} ({keys.length})
-              </h2>
-              <span className="text-[11px] text-muted-foreground">{t.keys.revokingPurgesKv}</span>
-            </div>
-
-            <div
-              tabIndex={0}
-              role="region"
-              aria-label="Active API keys"
-              className="overflow-x-auto"
-            >
-              <table className="w-full min-w-[540px] border-collapse text-start text-xs">
-                <thead>
-                  <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-5 py-2.5 text-start font-medium">{t.keys.colLabelPolicy}</th>
-                    <th className="px-3 py-2.5 text-start font-medium">{t.keys.colPrefix}</th>
-                    <th className="px-3 py-2.5 text-end font-medium">{t.keys.colRequests}</th>
-                    <th className="px-3 py-2.5 text-end font-medium">{t.keys.colLastUsed}</th>
-                    <th className="px-5 py-2.5 text-end font-medium">{t.keys.colAction}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {loadingKeys && keys.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground">
-                        {t.common.loading}
-                      </td>
-                    </tr>
-                  ) : keys.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground">
-                        {t.keys.noActiveKeys}
-                      </td>
-                    </tr>
-                  ) : (
-                    keys.map((key) => (
-                      <tr key={key.id} className="hover:bg-surface-hover">
-                        <td className="px-5 py-3">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-foreground">{key.name}</span>
-                            {key.zdrOnly && (
-                              <Badge variant="verified" className="font-mono text-[9.5px]">
-                                {t.common.zdrOnly}
-                              </Badge>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 font-mono text-[11px] text-secondary-foreground">
-                          <span dir="ltr">{key.start}••••••••</span>
-                        </td>
-                        <td className="px-3 py-3 text-end font-mono tabular-nums text-foreground">
-                          <span dir="ltr">{key.requestCount}</span>
-                        </td>
-                        <td className="px-3 py-3 text-end font-mono text-[11px] text-muted-foreground tabular-nums">
-                          <span suppressHydrationWarning>
-                            {key.lastRequest ? formatRelativeTime(key.lastRequest) : t.keys.never}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3 text-end">
-                          <button
-                            type="button"
-                            disabled={revokingId === key.id}
-                            onClick={() => void handleRevokeKey(key.id)}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-failed-border bg-failed-bg px-2.5 py-1 text-[11px] font-medium text-failed hover:opacity-90 disabled:opacity-50 instrument-press"
-                          >
-                            <Trash2 className="size-3" />
-                            {t.keys.revoke}
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* 3. 1-Click OAuth Providers (Deduplicated — 2 Providers, Multi-Key Rotation Ready) */}
-          <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-semibold text-foreground">
-                  {t.keys.oauthProvidersTitle} ({OAUTH_PROVIDER_IDS.length})
-                </h2>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Connect in one click with zero card — or add labeled backup keys (e.g.{' '}
-                  <code className="text-foreground">backup-2</code>) for automatic round-robin{' '}
-                  <code className="text-foreground">429</code> rotation.
-                </p>
-              </div>
-              <Badge variant="verified">HttpOnly AES-GCM PKCE</Badge>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {OAUTH_PROVIDER_IDS.map((providerId) => {
-                const meta = PROVIDER_METADATA[providerId];
-                const storedList = providerId === 'openrouter' ? openrouterCreds : pollinationsCreds;
-                const isConnected = storedList.length > 0;
-                const oauthStartHref =
-                  providerId === 'openrouter'
-                    ? '/api/oauth/openrouter/start'
-                    : '/api/oauth/pollinations/start';
-                const backupOpen = Boolean(oauthBackupOpen[providerId]);
-                const feedback = providerFeedback[providerId];
-                const testing = feedback?.status === 'testing';
-                const saving = Boolean(providerSaving[providerId]);
-                const inputVal = providerInputs[providerId] ?? '';
-                const labelVal = providerLabels[providerId] ?? '';
-                const suggestedLabel = suggestNextKeyLabel(storedList);
-
-                return (
-                  <div
-                    key={providerId}
-                    className={cn(
-                      'flex flex-col justify-between gap-3 rounded-xl border bg-inset p-4',
-                      focusedProviderParam === providerId ? 'border-verified-border' : 'border-border',
-                    )}
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-foreground">
-                              {meta.name}
-                            </span>
-                            <Badge variant="neutral" className="font-mono text-[10px]">
-                              {modelCountsByProvider.get(providerId) ?? 0} models
-                            </Badge>
-                            <Badge variant="verified" className="text-[10px]">
-                              ZDR
-                            </Badge>
-                          </div>
-                          <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                            {meta.freeLimits}
-                          </p>
-                        </div>
-                        <Badge variant="outline" className="shrink-0 font-mono text-[9.5px]">
-                          {meta.resetSchedule}
-                        </Badge>
-                      </div>
-
-                      {/* Stored Labeled Keys + Expiry Countdown */}
-                      {storedList.length > 0 && (
-                        <div className="space-y-1.5">
-                          {storedList.map((cred) => {
-                            const expiry = formatExpiryCountdown(cred.expiresAt, nowMs);
-                            return (
-                              <div
-                                key={cred.id}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1.5 text-[11px]"
-                              >
-                                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                  <span className="rounded bg-surface-solid/80 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-foreground">
-                                    {cred.keyLabel}
-                                  </span>
-                                  <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
-                                    {cred.keyHint}
-                                  </code>
-                                  {expiry && (
-                                    <span
-                                      className={cn(
-                                        'font-mono text-[9.5px]',
-                                        expiry.expired
-                                          ? 'text-failed'
-                                          : expiry.urgent
-                                            ? 'text-degraded'
-                                            : 'text-verified',
-                                      )}
-                                    >
-                                      · {expiry.label}
-                                    </span>
-                                  )}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRemoveCredential(providerId, cred.keyLabel)}
-                                  className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Optional Expandable Backup Key Form for Multi-Key Rotation */}
-                      <AnimatePresence initial={false}>
-                        {backupOpen && (
-                          <motion.div
-                            key={`${providerId}-backup`}
-                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                            animate={
-                              reduceMotion
-                                ? { opacity: 1, transition: { duration: 0.1 } }
-                                : {
-                                    height: 'auto',
-                                    opacity: 1,
-                                    transition: { duration: 0.2, ease: EASE_OUT },
-                                  }
-                            }
-                            exit={
-                              reduceMotion
-                                ? { opacity: 0, transition: { duration: 0.08 } }
-                                : {
-                                    height: 0,
-                                    opacity: 0,
-                                    transition: { duration: 0.15, ease: EASE_OUT },
-                                  }
-                            }
-                            className="overflow-hidden"
-                          >
-                            <div className="space-y-2 rounded-lg border border-border bg-surface p-2.5">
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  value={labelVal}
-                                  onChange={(e) =>
-                                    setProviderLabels((prev) => ({
-                                      ...prev,
-                                      [providerId]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder={`Slot: ${suggestedLabel}`}
-                                  aria-label={`${meta.name} key label`}
-                                  className="h-8 w-28 rounded-lg border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                                />
-                                <input
-                                  type="password"
-                                  value={inputVal}
-                                  onChange={(e) =>
-                                    setProviderInputs((prev) => ({
-                                      ...prev,
-                                      [providerId]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder={meta.keyPrefixHint}
-                                  aria-label={`${meta.name} backup API key`}
-                                  className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                                />
-                              </div>
-
-                              {feedback && (
-                                <div
-                                  className={cn(
-                                    'rounded-md border px-2 py-1 text-[10.5px]',
-                                    feedback.status === 'valid'
-                                      ? 'border-verified-border bg-verified-bg text-verified'
-                                      : feedback.status === 'warning'
-                                        ? 'border-degraded-border bg-degraded-bg text-degraded'
-                                        : feedback.status === 'error'
-                                          ? 'border-failed-border bg-failed-bg text-failed'
-                                          : 'border-border bg-inset text-muted-foreground',
-                                  )}
-                                >
-                                  {feedback.message}
-                                </div>
-                              )}
-
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleTestProviderKey(providerId)}
-                                  disabled={!inputVal.trim() || testing || saving}
-                                  className="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-border-strong bg-inset text-[10.5px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-45"
-                                >
-                                  {testing ? (
-                                    <Loader2 className="size-3 animate-spin" />
-                                  ) : (
-                                    <FlaskConical className="size-3" />
-                                  )}
-                                  Test
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSaveProviderKey(providerId)}
-                                  disabled={!inputVal.trim() || testing || saving}
-                                  className="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md bg-primary text-[10.5px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45"
-                                >
-                                  {saving ? (
-                                    <Loader2 className="size-3 animate-spin" />
-                                  ) : (
-                                    <Lock className="size-3" />
-                                  )}
-                                  Save Slot
-                                </button>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={oauthStartHref}
-                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                      >
-                        {isConnected ? `Reconnect ${meta.shortName}` : `Connect ${meta.name}`}
-                        <ExternalLink className="size-3.5" />
-                      </a>
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={newKeyName}
+                        onChange={(e) => setNewKeyName(e.target.value)}
+                        placeholder="Key label (Cursor, Claude Code)"
+                        className="h-9 min-w-40 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                      />
                       <button
-                        type="button"
-                        onClick={() =>
-                          setOauthBackupOpen((prev) => ({
-                            ...prev,
-                            [providerId]: !prev[providerId],
-                          }))
-                        }
-                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                        type="submit"
+                        disabled={minting}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                       >
-                        <Plus className="size-3" />
-                        {backupOpen ? 'Close' : 'Add Key'}
+                        {minting ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="size-3.5" />
+                        )}
+                        {t.keys.newFreeKey}
                       </button>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
 
-          {/* 4. Deduplicated Zero-Card Free BYOK Providers (5 Providers: 3 Core + 2 Specialist) */}
-          <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
+                    {mintError && (
+                      <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
+                        {mintError}
+                      </div>
+                    )}
+
+                    <label className="flex cursor-pointer items-center justify-between gap-2 py-0.5 text-[11px]">
+                      <span className="flex items-center gap-2 text-secondary-foreground">
+                        <Shield className="size-3.5 shrink-0 text-verified" />
+                        <span>{t.keys.enforceZdrKey}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={newKeyZdrOnly}
+                        onChange={(e) => setNewKeyZdrOnly(e.target.checked)}
+                        className="size-3.5 accent-emerald-500"
+                      />
+                    </label>
+
+                    <TurnstileWidget
+                      onToken={setMintTurnstileToken}
+                      resetNonce={mintTurnstileNonce}
+                    />
+                  </div>
+
+                  <AnimatePresence initial={false}>
+                    {revealedKey && !autoMintedBanner && (
+                      <motion.div
+                        key="inline-revealed-key"
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.12, ease: EASE_OUT } }
+                            : {
+                                height: 'auto',
+                                opacity: 1,
+                                transition: { duration: 0.24, ease: EASE_OUT },
+                              }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.1, ease: EASE_OUT } }
+                            : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                        }
+                        className="overflow-hidden"
+                      >
+                        <motion.div
+                          initial={reduceMotion ? false : { transform: 'translateY(-6px)' }}
+                          animate={{
+                            transform: 'translateY(0px)',
+                            transition: { duration: reduceMotion ? 0 : 0.24, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? undefined
+                              : {
+                                  transform: 'translateY(-6px)',
+                                  transition: { duration: 0.18, ease: EASE_OUT },
+                                }
+                          }
+                          className="space-y-2 rounded-xl border border-verified-border bg-verified-bg p-3"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-medium text-verified">
+                            <span>Copy once · auto-filled in /connect (RAM only)</span>
+                            <button
+                              type="button"
+                              onClick={() => setRevealedKey(null)}
+                              className="cursor-pointer underline opacity-80 hover:opacity-100"
+                            >
+                              Hide
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-solid px-2.5 py-2">
+                            <code
+                              dir="ltr"
+                              className="truncate font-mono text-xs text-foreground select-all"
+                            >
+                              {revealedKey}
+                            </code>
+                            <CopyButton value={revealedKey} label="Copy" copiedLabel="Copied" />
+                          </div>
+                        </motion.div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  <div className="font-mono text-[11px] text-muted-foreground">
+                    <span dir="ltr" className="truncate">
+                      {apiBase}/v1
+                    </span>
+                  </div>
+                </form>
+
+                {/* Real Live Gateway Test Ping Panel */}
+                <div className="flex flex-col justify-between gap-3 p-4 sm:p-5 lg:col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold text-foreground">{t.keys.liveGatewayTest}</h2>
+                    <Radio
+                      className={cn(
+                        'size-3.5',
+                        pingState.connected ? 'text-verified' : 'text-muted-foreground',
+                      )}
+                    />
+                  </div>
+
+                  {pingState.error ? (
+                    <div className="rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
+                      {pingState.error}
+                    </div>
+                  ) : pingState.connected ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-verified">
+                        <span className="size-1.5 rounded-full bg-verified" />
+                        <span>Live Verified</span>
+                        {pingState.latencyMs !== undefined && (
+                          <span className="font-mono text-[11px] tabular-nums">
+                            {pingState.latencyMs}ms
+                          </span>
+                        )}
+                      </div>
+                      {(pingState.modelServed || pingState.upstreamProvider) && (
+                        <div className="truncate font-mono text-[10.5px] text-secondary-foreground">
+                          {pingState.modelServed ?? 'wireseal/auto'} ·{' '}
+                          {pingState.upstreamProvider
+                            ? formatProviderShort(pingState.upstreamProvider)
+                            : 'gateway'}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {pingState.toolCallSafety && (
+                          <Badge variant="verified" className="font-mono text-[9.5px]">
+                            Tools: {pingState.toolCallSafety}
+                          </Badge>
+                        )}
+                        {pingState.zdrEnforced && (
+                          <Badge variant="verified" className="font-mono text-[9.5px]">
+                            ZDR
+                          </Badge>
+                        )}
+                      </div>
+                      {pingState.receiptId && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <Link
+                            href={
+                              pingState.verifyUrl ??
+                              `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
+                            }
+                            className="inline-flex items-center gap-1 font-mono text-[10.5px] text-verified hover:underline underline-offset-4"
+                          >
+                            <ShieldCheck className="size-3" />
+                            Verify {pingState.receiptId.slice(0, 16)}…
+                          </Link>
+                          {pingState.receipt && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openProofForModel(
+                                  pingState.receipt!.modelServed,
+                                  pingState.receipt,
+                                )
+                              }
+                              className="cursor-pointer text-[10.5px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                            >
+                              Drawer
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-2">
+                        <span className="size-1.5 rounded-full border border-muted-foreground" />
+                        <span dir="ltr">
+                          {activeConnectedProviderCount > 0
+                            ? `Ready · ${activeConnectedProviderCount} provider${activeConnectedProviderCount === 1 ? '' : 's'} connected`
+                            : 'Connect ≥1 free provider below first'}
+                        </span>
+                      </div>
+                      <p dir="ltr" className="text-[11px] opacity-80">
+                        Calls <code className="text-foreground">/v1/chat/completions</code>{' '}
+                        (<code className="text-foreground">max_tokens: 8</code>) with signed receipt.
+                      </p>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleTestPing()}
+                    disabled={pinging}
+                    className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-inset text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                  >
+                    {pinging ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="size-3.5" />
+                    )}
+                    {pinging ? t.keys.callingGateway : t.keys.sendTestPing}
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Active Wireseal Keys Table */}
+              <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+                <div className="flex items-center justify-between border-b border-border px-5 py-3">
+                  <h2 className="text-xs font-semibold text-foreground">
+                    {t.keys.activeKeys} ({keys.length})
+                  </h2>
+                </div>
+
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Active API keys"
+                  className="overflow-x-auto"
+                >
+                  <table className="w-full min-w-[540px] border-collapse text-start text-xs">
+                    <thead>
+                      <tr className="border-b border-border text-[11px] text-muted-foreground">
+                        <th className="px-5 py-2 text-start font-medium">{t.keys.colLabelPolicy}</th>
+                        <th className="px-3 py-2 text-start font-medium">{t.keys.colPrefix}</th>
+                        <th className="px-3 py-2 text-end font-medium">{t.keys.colRequests}</th>
+                        <th className="px-3 py-2 text-end font-medium">{t.keys.colLastUsed}</th>
+                        <th className="px-5 py-2 text-end font-medium">{t.keys.colAction}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {loadingKeys && keys.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-5 text-center text-muted-foreground">
+                            {t.common.loading}
+                          </td>
+                        </tr>
+                      ) : keys.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-5 text-center text-muted-foreground">
+                            {t.keys.noActiveKeys}
+                          </td>
+                        </tr>
+                      ) : (
+                        keys.map((key) => (
+                          <tr key={key.id} className="hover:bg-surface-hover">
+                            <td className="px-5 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium text-foreground">{key.name}</span>
+                                {key.zdrOnly && (
+                                  <Badge variant="verified" className="font-mono text-[9.5px]">
+                                    {t.common.zdrOnly}
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-secondary-foreground">
+                              <span dir="ltr">{key.start}••••••••</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-end font-mono tabular-nums text-foreground">
+                              <span dir="ltr">{key.requestCount}</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-end font-mono text-[11px] text-muted-foreground tabular-nums">
+                              <span suppressHydrationWarning>
+                                {key.lastRequest ? formatRelativeTime(key.lastRequest) : t.keys.never}
+                              </span>
+                            </td>
+                            <td className="px-5 py-2.5 text-end">
+                              <button
+                                type="button"
+                                disabled={revokingId === key.id}
+                                onClick={() => void handleRevokeKey(key.id)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-failed-border bg-failed-bg px-2.5 py-1 text-[11px] font-medium text-failed hover:opacity-90 disabled:opacity-50 instrument-press"
+                              >
+                                <Trash2 className="size-3" />
+                                {t.keys.revoke}
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* 3. 1-Click OAuth Providers (Single Border + Hairline Divider) */}
+              <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+                <div className="border-b border-border px-5 py-3.5">
+                  <h2 className="text-xs font-semibold text-foreground">
+                    {t.keys.oauthProvidersTitle} ({OAUTH_PROVIDER_IDS.length})
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Connect in one click — or add labeled backup keys (e.g.{' '}
+                    <code className="text-foreground">backup-2</code>) for automatic round-robin{' '}
+                    <code className="text-foreground">429</code> rotation.
+                  </p>
+                </div>
+
+                <div className="grid divide-y divide-border md:grid-cols-2 md:divide-x md:divide-y-0">
+                  {OAUTH_PROVIDER_IDS.map((providerId) => {
+                    const meta = PROVIDER_METADATA[providerId];
+                    const storedList = providerId === 'openrouter' ? openrouterCreds : pollinationsCreds;
+                    const isConnected = storedList.length > 0;
+                    const oauthStartHref =
+                      providerId === 'openrouter'
+                        ? '/api/oauth/openrouter/start'
+                        : '/api/oauth/pollinations/start';
+                    const backupOpen = Boolean(oauthBackupOpen[providerId]);
+                    const feedback = providerFeedback[providerId];
+                    const testing = feedback?.status === 'testing';
+                    const saving = Boolean(providerSaving[providerId]);
+                    const inputVal = providerInputs[providerId] ?? '';
+                    const labelVal = providerLabels[providerId] ?? '';
+                    const suggestedLabel = suggestNextKeyLabel(storedList);
+
+                    return (
+                      <div
+                        key={providerId}
+                        className={cn(
+                          'flex flex-col justify-between gap-3 p-4 sm:p-5',
+                          focusedProviderParam === providerId && 'bg-verified-bg/30',
+                        )}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold text-foreground">
+                                  {meta.name}
+                                </span>
+                                <span className="font-mono text-[10px] text-muted-foreground">
+                                  {modelCountsByProvider.get(providerId) ?? 0} models
+                                </span>
+                                <span className="font-mono text-[10px] text-verified">ZDR</span>
+                              </div>
+                              <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                                {meta.freeLimits}
+                              </p>
+                            </div>
+                            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                              {meta.resetSchedule}
+                            </span>
+                          </div>
+
+                          {/* Stored Labeled Keys + Expiry Countdown */}
+                          {storedList.length > 0 && (
+                            <div className="space-y-1.5">
+                              {storedList.map((cred) => {
+                                const expiry = formatExpiryCountdown(cred.expiresAt, nowMs);
+                                return (
+                                  <div
+                                    key={cred.id}
+                                    className="flex items-center justify-between gap-2 rounded-lg bg-verified-bg px-2.5 py-1.5 text-[11px]"
+                                  >
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                      <span className="rounded bg-surface-solid/80 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-foreground">
+                                        {cred.keyLabel}
+                                      </span>
+                                      <code dir="ltr" className="truncate font-mono text-[10.5px] text-foreground">
+                                        {cred.keyHint}
+                                      </code>
+                                      {expiry && (
+                                        <span
+                                          className={cn(
+                                            'font-mono text-[9.5px]',
+                                            expiry.expired
+                                              ? 'text-failed'
+                                              : expiry.urgent
+                                                ? 'text-degraded'
+                                                : 'text-verified',
+                                          )}
+                                        >
+                                          · {expiry.label}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRemoveCredential(providerId, cred.keyLabel)}
+                                      className="shrink-0 cursor-pointer text-[10.5px] text-muted-foreground hover:text-failed"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Optional Expandable Backup Key Form for Multi-Key Rotation */}
+                          <AnimatePresence initial={false}>
+                            {backupOpen && (
+                              <motion.div
+                                key={`${providerId}-backup`}
+                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                animate={
+                                  reduceMotion
+                                    ? { opacity: 1, transition: { duration: 0.1 } }
+                                    : {
+                                        height: 'auto',
+                                        opacity: 1,
+                                        transition: { duration: 0.2, ease: EASE_OUT },
+                                      }
+                                }
+                                exit={
+                                  reduceMotion
+                                    ? { opacity: 0, transition: { duration: 0.08 } }
+                                    : {
+                                        height: 0,
+                                        opacity: 0,
+                                        transition: { duration: 0.15, ease: EASE_OUT },
+                                      }
+                                }
+                                className="overflow-hidden"
+                              >
+                                <div className="space-y-2 rounded-lg bg-inset p-2.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={labelVal}
+                                      onChange={(e) =>
+                                        setProviderLabels((prev) => ({
+                                          ...prev,
+                                          [providerId]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={`Slot: ${suggestedLabel}`}
+                                      aria-label={`${meta.name} key label`}
+                                      className="h-8 w-28 rounded-lg border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                                    />
+                                    <input
+                                      type="password"
+                                      value={inputVal}
+                                      onChange={(e) =>
+                                        setProviderInputs((prev) => ({
+                                          ...prev,
+                                          [providerId]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={meta.keyPrefixHint}
+                                      aria-label={`${meta.name} backup API key`}
+                                      className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface-solid px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                                    />
+                                  </div>
+
+                                  {feedback && (
+                                    <div
+                                      className={cn(
+                                        'rounded-md px-2 py-1 text-[10.5px]',
+                                        feedback.status === 'valid'
+                                          ? 'bg-verified-bg text-verified'
+                                          : feedback.status === 'warning'
+                                            ? 'bg-degraded-bg text-degraded'
+                                            : feedback.status === 'error'
+                                              ? 'bg-failed-bg text-failed'
+                                              : 'text-muted-foreground',
+                                      )}
+                                    >
+                                      {feedback.message}
+                                    </div>
+                                  )}
+
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleTestProviderKey(providerId)}
+                                      disabled={!inputVal.trim() || testing || saving}
+                                      className="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-border-strong bg-surface text-[10.5px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-45"
+                                    >
+                                      {testing ? (
+                                        <Loader2 className="size-3 animate-spin" />
+                                      ) : (
+                                        <FlaskConical className="size-3" />
+                                      )}
+                                      Test
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleSaveProviderKey(providerId)}
+                                      disabled={!inputVal.trim() || testing || saving}
+                                      className="inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md bg-primary text-[10.5px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45"
+                                    >
+                                      {saving ? (
+                                        <Loader2 className="size-3 animate-spin" />
+                                      ) : (
+                                        <Lock className="size-3" />
+                                      )}
+                                      Save Slot
+                                    </button>
+                                  </div>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={oauthStartHref}
+                            className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                          >
+                            {isConnected ? `Reconnect ${meta.shortName}` : `Connect ${meta.name}`}
+                            <ExternalLink className="size-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOauthBackupOpen((prev) => ({
+                                ...prev,
+                                [providerId]: !prev[providerId],
+                              }))
+                            }
+                            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                          >
+                            <Plus className="size-3" />
+                            {backupOpen ? 'Close' : 'Add Key'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 4. Deduplicated Zero-Card Free BYOK Providers (5 Providers: 3 Core + 2 Specialist) */}
+              <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xs font-semibold text-foreground">
@@ -1927,74 +1935,14 @@ export function KeysConsole({
             <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
               <Lock className="size-3 shrink-0" />
               <span>
-                Zero-Operator-AI-Spend invariant: all inference runs exclusively on your encrypted
-                OAuth PKCE or personal free BYOK keys.
+                All inference executes strictly on your encrypted OAuth or personal free BYOK keys.
               </span>
             </div>
           </section>
-
-          {/* 5. Custom Failover Combos Builder (A3: wireseal/combo/<slug>) */}
-          <ComboBuilder authHeaders={authHeaders} />
-
-          {/* 6. Interactive Free Quota & Coding Hours/Day Calculator (A13) */}
-          <QuotaCalculator connectedProviders={activeConnectedProviderIds} />
+            </div>
+          )}
         </div>
       )}
-    </div>
-  );
-}
-
-function HudTile({
-  icon: Icon,
-  label,
-  value,
-  sub,
-  accent,
-  className,
-}: {
-  readonly icon: React.ComponentType<{ className?: string }>;
-  readonly label: string;
-  readonly value: string;
-  readonly sub: string;
-  readonly accent?: 'verified' | 'degraded';
-  readonly className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col justify-between gap-1 rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl',
-        className,
-      )}
-    >
-      <div className="flex items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
-        <span className="truncate font-medium">{label}</span>
-        <Icon
-          className={cn(
-            'size-3.5 shrink-0',
-            accent === 'verified'
-              ? 'text-verified'
-              : accent === 'degraded'
-                ? 'text-degraded'
-                : 'text-muted-foreground',
-          )}
-        />
-      </div>
-      <div
-        dir="ltr"
-        className={cn(
-          'font-mono text-base font-semibold tracking-tight tabular-nums',
-          accent === 'verified'
-            ? 'text-verified'
-            : accent === 'degraded'
-              ? 'text-degraded'
-              : 'text-foreground',
-        )}
-      >
-        {value}
-      </div>
-      <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
-        {sub}
-      </div>
     </div>
   );
 }
@@ -2046,8 +1994,8 @@ function ProviderVaultCard({
   return (
     <div
       className={cn(
-        'flex flex-col justify-between gap-3 rounded-xl border bg-inset p-4 transition-colors',
-        highlighted ? 'border-verified-border' : 'border-border',
+        'flex flex-col justify-between gap-3 rounded-xl bg-inset/80 p-4 transition-colors',
+        highlighted && 'ring-1 ring-verified-border',
       )}
     >
       <div className="space-y-2">

@@ -8,3 +8,4 @@ export * from './crypto/receipt.js';
 export * from './crypto/merkle.js';
 export * from './crypto/aes-gcm.js';
 export * from './storage/receipt-store.js';
+export * from './telemetry/sentry.js';

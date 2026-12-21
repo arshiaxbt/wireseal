@@ -4,13 +4,11 @@ import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
-  Activity,
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
-  Fingerprint,
+  ChevronDown,
   Loader2,
-  Lock,
   RefreshCw,
   Rss,
   Search,
@@ -58,27 +56,6 @@ interface ReceiptLookupState {
   readonly merkle?: BrowserMerkleVerifyResult;
   readonly message?: string;
 }
-
-const PROOF_PILLARS = [
-  {
-    icon: Fingerprint,
-    title: 'Ed25519 Receipts',
-    summary:
-      'Every real Gateway or BYOK Verifier response signs SHA-256 request/response digests, pinned origin, and exact model served.',
-  },
-  {
-    icon: Activity,
-    title: 'RFC 6962 C2SP Tiles',
-    summary:
-      'Persisted receipts compact every 15m into append-only C2SP tlog-tiles. Your browser verifies inclusion directly via WebCrypto.',
-  },
-  {
-    icon: Lock,
-    title: 'Anti-StealC & Zero Swaps',
-    summary:
-      'Strict model pinning plus undeclared tool-call blocking guarantees honest 429/503 errors rather than silent swaps or tool hijacks.',
-  },
-] as const;
 
 const CLI_COMMANDS = [
   {
@@ -300,98 +277,67 @@ export function VerifyLedger({
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
       {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            {t.verify.title}
-          </h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {formatMessage(t.verify.subtitleTemplate, { models: directory.models.length })}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
-          <Badge dir="ltr" variant={incidents.length === 0 ? 'verified' : 'failed'}>
-            {incidents.length === 0
-              ? t.verify.incidents24hZero
-              : formatMessage(t.verify.incidentsCount, { count: incidents.length })}
-          </Badge>
-          <Badge dir="ltr" variant={directory.checkpoint ? 'verified' : 'neutral'}>
-            {directory.checkpoint
-              ? `Merkle #${directory.checkpoint.treeSize}`
-              : t.verify.merklePending}
-          </Badge>
-          {directory.keyId && (
-            <Badge dir="ltr" variant="outline">
-              {directory.keyId}
-            </Badge>
-          )}
-        </div>
+      <header className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          {t.verify.title}
+        </h1>
+        <p className="text-xs text-muted-foreground">
+          {formatMessage(t.verify.subtitleTemplate, { models: directory.models.length })}
+        </p>
       </header>
 
-      {/* 3 Concise Visual Proof Pillars */}
-      <section aria-label="Authenticity proof pillars" className="grid gap-3 sm:grid-cols-3">
-        {PROOF_PILLARS.map((pillar, idx) => {
-          const Icon = pillar.icon;
-          const title =
-            idx === 0
-              ? t.verify.pillarReceiptsTitle
-              : idx === 1
-                ? t.verify.pillarTilesTitle
-                : t.verify.pillarZeroSwapsTitle;
-          const summary =
-            idx === 0
-              ? t.verify.pillarReceiptsBody
-              : idx === 1
-                ? t.verify.pillarTilesBody
-                : t.verify.pillarZeroSwapsBody;
-          return (
-            <div
-              key={pillar.title}
-              className="space-y-1.5 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl"
-            >
-              <div className="flex items-center gap-2">
-                <Icon className="size-3.5 shrink-0 text-verified" />
-                <h2 className="text-xs font-semibold text-foreground">{title}</h2>
-              </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">{summary}</p>
+      {/* Live Cryptographic Checkpoint Strip (replaces 3 static marketing pillar cards) */}
+      <section
+        aria-label="Live cryptographic checkpoint status"
+        className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl"
+      >
+        <div className="grid grid-cols-2 divide-y divide-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-4 py-3">
+            <div className="text-[10.5px] text-muted-foreground">Tree Size</div>
+            <div dir="ltr" className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+              {directory.checkpoint ? `#${directory.checkpoint.treeSize}` : 'Pending'}
             </div>
-          );
-        })}
+          </div>
+          <div className="px-4 py-3">
+            <div className="text-[10.5px] text-muted-foreground">Root Hash</div>
+            <div
+              dir="ltr"
+              className="mt-0.5 truncate font-mono text-xs font-medium text-foreground"
+              title={directory.checkpoint?.rootHashBase64}
+            >
+              {directory.checkpoint
+                ? truncateMiddle(directory.checkpoint.rootHashBase64, 10, 6)
+                : 'Awaiting compaction'}
+            </div>
+          </div>
+          <div className="px-4 py-3">
+            <div className="text-[10.5px] text-muted-foreground">JWKS Key ID</div>
+            <div dir="ltr" className="mt-0.5 truncate font-mono text-xs font-medium text-foreground">
+              {directory.keyId ?? '—'}
+            </div>
+          </div>
+          <div className="px-4 py-3">
+            <div className="text-[10.5px] text-muted-foreground">24h Incidents</div>
+            <div
+              dir="ltr"
+              className={cn(
+                'mt-0.5 font-mono text-sm font-semibold tabular-nums',
+                incidents.length === 0 ? 'text-verified' : 'text-failed',
+              )}
+            >
+              {incidents.length === 0 ? '0 · All clear' : `${incidents.length} detected`}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-inset/50 px-4 py-2 font-mono text-[10.5px] text-muted-foreground">
+          <span>Ed25519 signed SHA-256 digests · RFC 6962 C2SP tiles (15m) · Anti-StealC</span>
+          <a dir="ltr" href="/api/jwks" className="text-foreground hover:underline underline-offset-4">
+            /api/jwks
+          </a>
+        </div>
       </section>
 
-      {/* Interactive Routing Topology & Failover Simulator (B4) */}
-      {(() => {
-        const simEntry =
-          directory.models.find((m) => m.model.id === simModelId) ?? directory.models[0];
-        if (!simEntry) return null;
-        return (
-          <section className="space-y-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-semibold text-foreground">{t.verify.simulatorTitle}</h2>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.simulatorSub}</p>
-              </div>
-              <select
-                aria-label="Select model to simulate failover"
-                value={simEntry.model.id}
-                onChange={(e) => setSimModelId(e.target.value)}
-                className="h-8 rounded-lg border border-border bg-inset px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
-              >
-                {directory.models.map((m) => (
-                  <option key={m.model.id} value={m.model.id}>
-                    {m.model.name} ({m.model.routes.length}{' '}
-                    {m.model.routes.length === 1 ? 'route' : 'routes'})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <RoutingSimulator entry={simEntry} compact />
-          </section>
-        );
-      })()}
-
-      {/* Receipt Lookup by ID (rcpt_...) + True RFC 6962 Tile Verification */}
+      {/* Receipt Lookup by ID (rcpt_...) + True RFC 6962 Tile Verification (ABOVE THE FOLD) */}
       <section className="space-y-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -910,7 +856,7 @@ export function VerifyLedger({
                   <button
                     type="button"
                     onClick={() => openProofForModel(entry.model.id, receipt ?? undefined)}
-                    aria-label={`Inspect proof for ${entry.model.name}`}
+                    aria-label={`${t.verify.proof} — ${entry.model.name}`}
                     className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                   >
                     {t.verify.proof}
@@ -1056,6 +1002,47 @@ export function VerifyLedger({
           </div>
         </section>
       </div>
+
+      {/* Collapsed Routing & Failover Simulator Disclosure (below live ledger) */}
+      {(() => {
+        const simEntry =
+          directory.models.find((m) => m.model.id === simModelId) ?? directory.models[0];
+        if (!simEntry) return null;
+        return (
+          <details className="group rounded-2xl border border-border bg-surface backdrop-blur-xl">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 text-start [&::-webkit-details-marker]:hidden">
+              <div>
+                <span className="text-xs font-semibold text-foreground">
+                  {t.verify.simulatorTitle}
+                </span>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.simulatorSub}</p>
+              </div>
+              <ChevronDown
+                aria-hidden="true"
+                className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+              />
+            </summary>
+            <div className="space-y-3 border-t border-border p-5">
+              <div className="flex justify-end">
+                <select
+                  aria-label="Select model to simulate failover"
+                  value={simEntry.model.id}
+                  onChange={(e) => setSimModelId(e.target.value)}
+                  className="h-8 rounded-lg border border-border bg-inset px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
+                >
+                  {directory.models.map((m) => (
+                    <option key={m.model.id} value={m.model.id}>
+                      {m.model.name} ({m.model.routes.length}{' '}
+                      {m.model.routes.length === 1 ? 'route' : 'routes'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <RoutingSimulator entry={simEntry} compact />
+            </div>
+          </details>
+        );
+      })()}
     </div>
   );
 }

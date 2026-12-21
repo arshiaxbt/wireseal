@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import dynamic from 'next/dynamic';
-import { usePathname } from 'next/navigation';
 import { useWireseal } from './app-providers';
 
 const LazyGetKeyModal = dynamic(
@@ -36,7 +35,6 @@ const LazyQuotaCalculatorModal = dynamic(
  * are completely excluded from initial route bundles (`/`, `/status`, `/verify`, `/connect`).
  */
 export function LazyOverlays() {
-  const pathname = usePathname();
   const { keyModalModel, proofTarget, paletteOpen, wizardOpen, calculatorOpen } = useWireseal();
   const [keyModalMounted, setKeyModalMounted] = React.useState(false);
   const [proofDrawerMounted, setProofDrawerMounted] = React.useState(false);
@@ -76,7 +74,7 @@ export function LazyOverlays() {
       {(proofTarget !== null || proofDrawerMounted) && <LazyProofDrawer />}
       {paletteOpen && <LazyCommandPalette />}
       {wizardOpen && <LazyOnboardingWizard />}
-      {calculatorOpen && pathname !== '/keys' && <LazyQuotaCalculatorModal />}
+      {calculatorOpen && <LazyQuotaCalculatorModal />}
     </>
   );
 }

@@ -4,10 +4,8 @@ import * as React from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   FlaskConical,
   Loader2,
-  Timer,
   XCircle,
 } from 'lucide-react';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
@@ -23,6 +21,8 @@ export interface PoolHudCredentialItem {
 }
 
 export interface PoolResetHudProps {
+  readonly connectedProviderCount: number;
+  readonly totalProviders: number;
   readonly credentials: readonly PoolHudCredentialItem[];
   readonly telemetry: AccountTelemetryPayload | null;
   readonly telemetryAvailable: boolean;
@@ -33,6 +33,13 @@ interface KeyProbeOutcome {
   readonly status: 'testing' | 'valid' | 'warning' | 'error';
   readonly latencyMs?: number;
   readonly message: string;
+}
+
+function formatHm(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 function formatHms(totalSeconds: number): string {
@@ -49,9 +56,6 @@ function secondsUntilUtcMidnight(nowMs: number): number {
   return Math.max(0, Math.floor((nextMidnight - nowMs) / 1000));
 }
 
-/**
- * Computes exact DST-aware seconds until Midnight Pacific Time (`America/Los_Angeles`).
- */
 function secondsUntilPacificMidnight(nowMs: number): number {
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
@@ -68,13 +72,14 @@ function secondsUntilPacificMidnight(nowMs: number): number {
     const elapsedToday = h * 3600 + m * 60 + s;
     return Math.max(0, 86_400 - elapsedToday);
   } catch {
-    // Fallback to PST (UTC-8) if Intl timeZone is unavailable
     const pstMs = nowMs - 8 * 3_600_000;
     return secondsUntilUtcMidnight(pstMs);
   }
 }
 
 export function PoolResetHud({
+  connectedProviderCount,
+  totalProviders,
   credentials,
   telemetry,
   telemetryAvailable,
@@ -85,7 +90,7 @@ export function PoolResetHud({
   const [testingAll, setTestingAll] = React.useState(false);
   const [probeResults, setProbeResults] = React.useState<Record<string, KeyProbeOutcome>>({});
 
-  // Single lightweight 1-second timer, automatically paused when tab is hidden
+  // Single lightweight 1-second clock, automatically paused when tab is hidden
   React.useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null;
 
@@ -130,17 +135,13 @@ export function PoolResetHud({
     const expMs = Date.parse(found.expiresAt);
     if (!Number.isFinite(expMs)) return null;
     const remainingMs = expMs - nowMs;
-    const totalWindowMs = 30 * 24 * 60 * 60 * 1000;
     const daysLeft = remainingMs / (24 * 60 * 60 * 1000);
-    const pct = Math.max(0, Math.min(100, (remainingMs / totalWindowMs) * 100));
     const tone: 'verified' | 'degraded' | 'failed' =
       daysLeft <= 2 ? 'failed' : daysLeft <= 5 ? 'degraded' : 'verified';
     return {
-      keyLabel: found.keyLabel,
       daysLeft: Math.max(0, Math.floor(daysLeft)),
       hoursLeft: Math.max(0, Math.floor((remainingMs % (24 * 60 * 60 * 1000)) / 3_600_000)),
       expired: remainingMs <= 0,
-      pct,
       tone,
     };
   }, [credentials, nowMs]);
@@ -217,74 +218,94 @@ export function PoolResetHud({
     setTestingAll(false);
   }
 
+  const probeEntries = Object.keys(probeResults);
+
   return (
     <section
       aria-label={t.keys.poolResetHud}
-      className="space-y-3 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl sm:p-5"
+      className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Clock className="size-3.5 text-verified" />
-          <h2 className="text-xs font-semibold text-foreground">{t.keys.poolResetHud}</h2>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void handleTestAllKeys()}
-          disabled={testingAll || credentials.length === 0}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-inset px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
-        >
-          {testingAll ? (
-            <Loader2 className="size-3 animate-spin" />
-          ) : (
-            <FlaskConical className="size-3 text-verified" />
-          )}
-          <span>
-            {testingAll
-              ? t.keys.testingAllKeys
-              : `${t.keys.testAllKeys} (${credentials.length})`}
-          </span>
-        </button>
-      </div>
-
-      {/* Live 1-Second Reset Clocks + Pollinations 30-Day Progress Bar */}
-      <div className="grid gap-2.5 sm:grid-cols-3">
-        <div className="rounded-xl border border-border bg-inset px-3.5 py-2.5">
-          <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-            <span>{t.keys.utcReset}</span>
-            <span dir="ltr" className="font-mono text-[9.5px]">OpenRouter · Groq · SN</span>
+      {/* Single-Row Compact Status Strip (~50px desktop, crisp wrap on mobile) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 md:min-h-[50px] md:flex-nowrap md:px-4">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] md:gap-x-0 md:divide-x md:divide-border/70">
+          <div className="flex items-center gap-1.5 whitespace-nowrap md:pe-3">
+            <span className="text-muted-foreground">Pool:</span>
+            <span
+              dir="ltr"
+              className={cn(
+                'font-mono font-semibold tabular-nums',
+                connectedProviderCount > 0 ? 'text-verified' : 'text-foreground',
+              )}
+            >
+              {connectedProviderCount}/{totalProviders}
+            </span>
           </div>
+
+          <div className="flex items-center gap-1.5 whitespace-nowrap md:px-3">
+            <span className="text-muted-foreground">Today:</span>
+            <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
+              {telemetry?.requestsToday ?? 0} req
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 whitespace-nowrap md:px-3">
+            <span className="text-muted-foreground">Dodged:</span>
+            <span
+              dir="ltr"
+              className={cn(
+                'font-mono font-semibold tabular-nums',
+                (telemetry?.failoversDodgedToday ?? 0) > 0 ? 'text-verified' : 'text-foreground',
+              )}
+            >
+              {telemetry?.failoversDodgedToday ?? 0} 429s
+            </span>
+          </div>
+
           <div
-            dir="ltr"
-            suppressHydrationWarning
-            className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums"
+            className="flex items-center gap-1.5 whitespace-nowrap md:px-3"
+            title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
           >
-            {formatHms(utcSec)}
+            <span className="text-muted-foreground">Resets:</span>
+            <span
+              dir="ltr"
+              suppressHydrationWarning
+              className="font-mono font-medium text-foreground tabular-nums"
+            >
+              UTC {formatHm(utcSec)} / PT {formatHm(ptSec)}
+            </span>
           </div>
-        </div>
 
-        <div className="rounded-xl border border-border bg-inset px-3.5 py-2.5">
-          <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-            <span>{t.keys.pacificReset}</span>
-            <span dir="ltr" className="font-mono text-[9.5px]">Google AI Studio</span>
+          <div className="flex items-center gap-1.5 whitespace-nowrap md:px-3">
+            {!telemetryAvailable ? (
+              <span className="font-mono text-[10.5px] text-muted-foreground">
+                {t.keys.telemetryUnavailable}
+              </span>
+            ) : activeCooldowns.length === 0 ? (
+              <>
+                <span className="text-muted-foreground">Cooldowns:</span>
+                <span dir="ltr" className="font-mono font-semibold text-verified tabular-nums">
+                  0
+                </span>
+              </>
+            ) : (
+              <span
+                dir="ltr"
+                className="font-mono font-semibold text-degraded tabular-nums"
+                title={activeCooldowns
+                  .map((cd) => `${cd.provider}:${cd.keyLabel} (${cd.liveRemainingSec}s)`)
+                  .join(', ')}
+              >
+                Cooldowns: {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
+              </span>
+            )}
           </div>
-          <div
-            dir="ltr"
-            suppressHydrationWarning
-            className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums"
-          >
-            {formatHms(ptSec)}
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-border bg-inset px-3.5 py-2.5">
-          <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-            <span>{t.keys.pollinationsExpiry}</span>
-            {pollinationsExpiry && (
+          {pollinationsExpiry && (
+            <div className="flex items-center gap-1.5 whitespace-nowrap md:ps-3">
               <span
                 dir="ltr"
                 className={cn(
-                  'font-mono text-[10px] font-semibold tabular-nums',
+                  'font-mono text-[10.5px] font-semibold tabular-nums',
                   pollinationsExpiry.tone === 'verified'
                     ? 'text-verified'
                     : pollinationsExpiry.tone === 'degraded'
@@ -292,118 +313,87 @@ export function PoolResetHud({
                       : 'text-failed',
                 )}
               >
+                Pollinations:{' '}
                 {pollinationsExpiry.expired
                   ? t.keys.expired
                   : pollinationsExpiry.daysLeft >= 1
-                    ? `${pollinationsExpiry.daysLeft}d ${pollinationsExpiry.hoursLeft}h`
+                    ? `${pollinationsExpiry.daysLeft}d`
                     : `${pollinationsExpiry.hoursLeft}h`}
               </span>
-            )}
-          </div>
-          {pollinationsExpiry ? (
-            <div className="mt-2 space-y-1">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-solid">
-                <div
-                  className={cn(
-                    'h-full rounded-full transition-[width] duration-300',
-                    pollinationsExpiry.tone === 'verified'
-                      ? 'bg-verified'
-                      : pollinationsExpiry.tone === 'degraded'
-                        ? 'bg-degraded'
-                        : 'bg-failed',
-                  )}
-                  style={{ width: `${pollinationsExpiry.pct.toFixed(1)}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between font-mono text-[9.5px] text-muted-foreground">
-                <span dir="ltr">slot:{pollinationsExpiry.keyLabel}</span>
-                {pollinationsExpiry.tone !== 'verified' && (
-                  <a
-                    href="/api/oauth/pollinations/start"
-                    className="font-sans text-[10px] font-medium text-foreground underline underline-offset-4"
-                  >
-                    {t.keys.renewOneClick}
-                  </a>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">
-              {t.keys.notConnectedPkce}
+              {pollinationsExpiry.tone !== 'verified' && (
+                <a
+                  href="/api/oauth/pollinations/start"
+                  className="text-[10.5px] font-medium text-foreground underline underline-offset-4"
+                >
+                  {t.keys.renewOneClick}
+                </a>
+              )}
             </div>
           )}
         </div>
-      </div>
 
-      {/* Live Ticking Active Cooldown Pills */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-inset px-3 py-2 text-[11px]">
-        <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
-          <Timer className="size-3 shrink-0" />
-          {t.keys.activeCooldowns}:
-        </span>
-        {!telemetryAvailable ? (
-          <span className="font-mono text-[10.5px] text-muted-foreground">
-            {t.keys.telemetryUnavailable}
+        <button
+          type="button"
+          onClick={() => void handleTestAllKeys()}
+          disabled={testingAll || credentials.length === 0}
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-inset px-2.5 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+        >
+          {testingAll ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <FlaskConical className="size-3 text-verified" />
+          )}
+          <span>
+            {testingAll ? t.keys.testingAllKeys : `Test Keys (${credentials.length})`}
           </span>
-        ) : activeCooldowns.length === 0 ? (
-          <span className="font-mono text-[10.5px] text-verified">{t.keys.noCooldowns}</span>
-        ) : (
-          activeCooldowns.map((cd) => (
-            <span
-              key={`${cd.provider}:${cd.keyLabel}`}
-              dir="ltr"
-              className="inline-flex items-center gap-1 rounded-md border border-degraded-border bg-degraded-bg px-2 py-0.5 font-mono text-[10.5px] text-degraded tabular-nums"
-            >
-              <span>
-                {cd.provider}:{cd.keyLabel}
-              </span>
-              <span>· {cd.liveRemainingSec}s</span>
-            </span>
-          ))
-        )}
+        </button>
       </div>
 
-      {/* Live Per-Key Probe Badges (after clicking Test All Connected Keys) */}
-      {Object.keys(probeResults).length > 0 && (
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Hairline-Separated Per-Key Probe Results (rendered only after clicking Test Keys) */}
+      {probeEntries.length > 0 && (
+        <div className="divide-y divide-border/60 border-t border-border bg-inset/50">
           {credentials.map((cred) => {
             const outcome = probeResults[cred.id];
             if (!outcome) return null;
             return (
               <div
                 key={cred.id}
-                className={cn(
-                  'flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px]',
-                  outcome.status === 'valid'
-                    ? 'border-verified-border bg-verified-bg text-verified'
-                    : outcome.status === 'warning'
-                      ? 'border-degraded-border bg-degraded-bg text-degraded'
-                      : outcome.status === 'error'
-                        ? 'border-failed-border bg-failed-bg text-failed'
-                        : 'border-border bg-inset text-muted-foreground',
-                )}
+                className="flex items-center justify-between gap-3 px-4 py-2 text-[11px]"
               >
-                <div className="flex min-w-0 items-center gap-1.5">
+                <div className="flex min-w-0 items-center gap-2">
                   {outcome.status === 'testing' ? (
-                    <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                    <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
                   ) : outcome.status === 'valid' ? (
-                    <CheckCircle2 className="size-3.5 shrink-0" />
+                    <CheckCircle2 className="size-3.5 shrink-0 text-verified" />
                   ) : outcome.status === 'warning' ? (
-                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <AlertTriangle className="size-3.5 shrink-0 text-degraded" />
                   ) : (
-                    <XCircle className="size-3.5 shrink-0" />
+                    <XCircle className="size-3.5 shrink-0 text-failed" />
                   )}
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold">
-                      {formatProviderShort(cred.provider)} · {cred.keyLabel}
-                    </div>
-                    <div className="truncate text-[10px] opacity-85" title={outcome.message}>
-                      {outcome.message}
-                    </div>
-                  </div>
+                  <span className="shrink-0 font-semibold text-foreground">
+                    {formatProviderShort(cred.provider)} · {cred.keyLabel}
+                  </span>
+                  <span
+                    className={cn(
+                      'truncate',
+                      outcome.status === 'valid'
+                        ? 'text-verified'
+                        : outcome.status === 'warning'
+                          ? 'text-degraded'
+                          : outcome.status === 'error'
+                            ? 'text-failed'
+                            : 'text-muted-foreground',
+                    )}
+                    title={outcome.message}
+                  >
+                    {outcome.message}
+                  </span>
                 </div>
                 {outcome.latencyMs !== undefined && (
-                  <span dir="ltr" className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                  <span
+                    dir="ltr"
+                    className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                  >
                     {outcome.latencyMs}ms
                   </span>
                 )}

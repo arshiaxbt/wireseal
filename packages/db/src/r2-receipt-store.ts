@@ -1,9 +1,12 @@
 import {
+  aggregateCompactionWindowSummary24h,
   aggregateHourlyMetricsFromReceipts,
   aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
   extractIncidentsFromReceipts,
   WiresealReceiptSchema,
+  type CompactionWindowSample,
+  type CompactionWindowSummary24h,
   type HourlyMetricBucket,
   type IncidentRecord,
   type MerkleReceiptUpdate,
@@ -323,6 +326,28 @@ export class R2ReceiptStore implements ReceiptStore {
       .filter((e) => e.envelope.expiresAt > nowIso)
       .map((e) => WiresealReceiptSchema.parse(e.envelope.receipt));
     return aggregateHourlyMetricsFromReceipts(active, sinceIso);
+  }
+
+  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+    const nowIso = new Date().toISOString();
+    const entries = await this.listAllReceiptEnvelopes();
+    const samples: CompactionWindowSample[] = [];
+    for (const { envelope } of entries) {
+      if (envelope.expiresAt <= nowIso) continue;
+      const parsed = WiresealReceiptSchema.parse(envelope.receipt);
+      samples.push({
+        receiptId: parsed.receiptId,
+        modelId: parsed.modelServed,
+        upstreamProvider: parsed.upstreamProvider,
+        issuedAt: parsed.issuedAt,
+        ttftMs: parsed.ttftMs,
+        latencyMs: parsed.latencyMs,
+        completionTokens: parsed.completionTokens,
+        silentSwapDetected: parsed.silentSwapDetected === true,
+        toolCallSafety: parsed.toolCallSafety ?? null,
+      });
+    }
+    return aggregateCompactionWindowSummary24h(samples, sinceIso);
   }
 
   async listIncidents(limit = 50): Promise<IncidentRecord[]> {

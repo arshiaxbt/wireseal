@@ -1,5 +1,6 @@
 import { createReceiptStore } from '@wireseal/db';
 import { buildJwks, type IncidentRecord, type ReceiptStore } from '@wireseal/shared';
+import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
@@ -87,7 +88,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
     c.json({
       ok: true,
       service: 'wireseal-verifier',
-      version: '3.2.0',
+      version: '3.3.0',
       environment: c.env.ENVIRONMENT ?? 'dev',
       driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
       tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
@@ -256,6 +257,36 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
 
   app.notFound((c) => c.json({ error: 'Not Found' }, 404));
   app.onError((err, c) => {
+    const dsn = c.env?.SENTRY_DSN?.trim();
+    if (dsn) {
+      const sentryFetch: typeof fetch | undefined = deps.fetchFn
+        ? ((input: RequestInfo | URL, init?: RequestInit) =>
+            deps.fetchFn!(
+              typeof input === 'string' || input instanceof URL ? input : input.url,
+              init,
+            )) as typeof fetch
+        : undefined;
+      const report = captureSentryException(
+        dsn,
+        err,
+        {
+          service: 'wireseal-verifier',
+          environment: c.env?.ENVIRONMENT ?? 'dev',
+          release: '3.3.0',
+          route: c.req.path,
+          tags: {
+            path: c.req.path,
+            method: c.req.method,
+          },
+        },
+        sentryFetch,
+      ).catch(() => false);
+      try {
+        c.executionCtx.waitUntil(report);
+      } catch {
+        void report;
+      }
+    }
     return c.json(
       {
         error: 'Internal Verifier Error',

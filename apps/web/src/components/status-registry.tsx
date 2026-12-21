@@ -4,17 +4,16 @@ import * as React from 'react';
 import Link from 'next/link';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
-  Activity,
   ArrowRight,
   ExternalLink,
   KeyRound,
   Rss,
   Search,
   Shield,
-  ShieldCheck,
   X,
 } from 'lucide-react';
-import { PROVIDER_METADATA } from '@wireseal/shared/models';
+import { PROVIDER_METADATA, type ProviderMetadata } from '@wireseal/shared/models';
+import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
@@ -38,6 +37,34 @@ const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string 
   { id: 'zdr', label: 'ZDR-Only' },
   { id: 'oauth', label: '1-Click OAuth' },
 ];
+
+function formatCompactLimitSummary(
+  entry: EnrichedModelEntry,
+  primaryMeta: ProviderMetadata | undefined,
+): string {
+  const provider = formatProviderShort(entry.activeProvider);
+  const reset = entry.model.resetSchedule;
+  switch (entry.activeProvider) {
+    case 'pollinations-byop':
+      return `${provider} · Starter Pollen (30d)`;
+    case 'openrouter':
+      return `${provider} · 50 req/d (${reset})`;
+    case 'google-ai-studio':
+      return `${provider} · 1,000 req/d (${reset})`;
+    case 'nvidia-nim':
+      return `${provider} · 40 rpm trial`;
+    case 'groq':
+      return `${provider} · 1,000 req/d (${reset})`;
+    case 'kilo-gateway':
+      return `${provider} · Free tier (${reset})`;
+    case 'sambanova':
+      return `${provider} · Free daily (${reset})`;
+    default:
+      return primaryMeta
+        ? `${provider} · ${reset}`
+        : `${provider} · ${reset}`;
+  }
+}
 
 export function StatusRegistry() {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
@@ -91,15 +118,11 @@ export function StatusRegistry() {
   }, [directory.models, filter, searchQuery]);
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6 p-5 sm:p-8">
-      {/* Header */}
+    <div className="mx-auto w-full max-w-7xl space-y-5 p-5 sm:p-8">
+      {/* Header (Clean direct h1, zero eyebrow kicker) */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-[11px] font-mono text-verified">
-            <Activity className="size-3.5" />
-            <span>{t.status.kicker}</span>
-          </div>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {t.status.title}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -132,11 +155,11 @@ export function StatusRegistry() {
         </div>
       </header>
 
-      {/* Summary Strip */}
-      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+      {/* Single Divided Summary Strip */}
+      <section className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="px-4 py-3">
           <div className="text-[11px] text-muted-foreground">{t.status.liveModels}</div>
-          <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+          <div className="mt-0.5 flex items-baseline gap-2 font-mono text-base font-semibold tabular-nums">
             <span dir="ltr" className="text-verified">
               {summary.online}/{directory.models.length}
             </span>
@@ -148,25 +171,25 @@ export function StatusRegistry() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+        <div className="px-4 py-3">
           <div className="text-[11px] text-muted-foreground">{t.status.zdrCapable}</div>
-          <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
+          <div className="mt-0.5 inline-flex items-baseline gap-1.5 font-mono text-base font-semibold text-foreground tabular-nums">
             <span dir="ltr">{summary.zdr}</span>
             <span className="text-xs font-normal text-muted-foreground">{t.status.noTraining}</span>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+        <div className="px-4 py-3">
           <div className="text-[11px] text-muted-foreground">{t.status.oauthModels}</div>
-          <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
+          <div className="mt-0.5 inline-flex items-baseline gap-1.5 font-mono text-base font-semibold text-foreground tabular-nums">
             <span dir="ltr">{summary.oauth}</span>
             <span className="text-xs font-normal text-muted-foreground">{t.status.zeroCard}</span>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-border bg-surface p-3.5 backdrop-blur-xl">
+        <div className="px-4 py-3">
           <div className="text-[11px] text-muted-foreground">{t.status.observedCalls}</div>
-          <div className="mt-1 inline-flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+          <div className="mt-0.5 inline-flex items-baseline gap-2 font-mono text-base font-semibold tabular-nums">
             <span dir="ltr" className="text-foreground">
               {summary.observedCalls}
             </span>
@@ -241,27 +264,31 @@ export function StatusRegistry() {
         </div>
       </div>
 
-      {/* Main 26-Model Live Registry Table */}
+      {/* Crisp ~44px 26-Model Live Registry Table */}
       <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] border-collapse text-start text-xs">
+          <table className="w-full min-w-[920px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                <th className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 text-start font-medium xl:border-e-0">
+                <th className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-2.5 text-start font-medium xl:border-e-0">
                   {t.status.colModel}
                 </th>
-                <th className="px-3 py-3 text-start font-medium">{t.status.colStatus}</th>
-                <th className="px-3 py-3 text-start font-medium">{t.status.colVerification}</th>
-                <th className="whitespace-nowrap px-3 py-3 text-start font-medium">
+                <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colStatus}
+                </th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
                   {t.status.colSparkline}
                 </th>
-                <th className="whitespace-nowrap px-3 py-3 text-end font-medium">
+                <th className="whitespace-nowrap px-3 py-2.5 text-end font-medium">
                   {t.status.colLatency}
                 </th>
-                <th className="px-3 py-3 text-start font-medium">{t.status.colQuantization}</th>
-                <th className="px-3 py-3 text-start font-medium">{t.status.colPrivacy}</th>
-                <th className="px-3 py-3 text-start font-medium">{t.status.colLimits}</th>
-                <th className="whitespace-nowrap px-4 py-3 text-end font-medium">
+                <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colPrivacy}
+                </th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colLimits}
+                </th>
+                <th className="whitespace-nowrap px-4 py-2.5 text-end font-medium">
                   {t.status.colAction}
                 </th>
               </tr>
@@ -271,75 +298,83 @@ export function StatusRegistry() {
                 const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
                 const hasZdrRoute = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
                 const brandKey = getModelBrandKey(entry.model);
+                const limitLine = formatCompactLimitSummary(entry, primaryMeta);
+                const routeCountExtra =
+                  entry.model.routes.length > 1 ? ` +${entry.model.routes.length - 1}` : '';
 
                 return (
                   <tr key={entry.model.id} className="group transition-colors hover:bg-surface-hover">
-                    {/* Model + BrandIcon (sticky first column on horizontal scroll) */}
-                    <td className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-3 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover xl:border-e-0">
+                    {/* Model + BrandIcon + Optional Inline Quantization Tag */}
+                    <td className="sticky start-0 z-10 border-e border-border/60 bg-surface-solid px-4 py-2 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover xl:border-e-0">
                       <div className="relative z-10 flex items-center gap-2.5">
-                        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
-                          <BrandIcon brandKey={brandKey} size={14} />
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-inset text-foreground">
+                          <BrandIcon brandKey={brandKey} size={13} />
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 leading-tight">
                           <div className="flex items-center gap-1.5">
-                            <span dir="ltr" className="truncate font-semibold text-foreground">
+                            <span dir="ltr" className="truncate text-xs font-semibold text-foreground">
                               {entry.model.name}
                             </span>
                             <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
                               {formatContextLength(entry.model.contextLength)}
                             </span>
                           </div>
-                          <div
-                            dir="ltr"
-                            className="truncate font-mono text-[10px] text-muted-foreground"
-                          >
-                            {entry.model.id}
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              dir="ltr"
+                              className="truncate font-mono text-[10px] text-muted-foreground"
+                            >
+                              {entry.model.id}
+                            </span>
+                            {entry.quantization && (
+                              <span
+                                dir="ltr"
+                                className="shrink-0 font-mono text-[9.5px] text-verified"
+                                title={`FP8+ ${Math.round(entry.quantization.fp8PlusPct)}% · 4-bit ${Math.round(entry.quantization.fourBitPct)}%`}
+                              >
+                                FP8+
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
                     </td>
 
-                    {/* Live Online / Offline Badge */}
-                    <td className="px-3 py-3">
-                      <Badge variant={entry.liveAvailable ? 'verified' : 'failed'}>
-                        <span
-                          className={cn(
-                            'size-1.5 rounded-full',
-                            entry.liveAvailable ? 'bg-verified' : 'bg-failed',
-                          )}
-                        />
-                        {entry.liveAvailable ? t.common.online : t.common.offline}
-                      </Badge>
-                    </td>
-
-                    {/* Verification State */}
-                    <td className="px-3 py-3">
+                    {/* Merged Status + Verification Column */}
+                    <td className="whitespace-nowrap px-3 py-2">
                       <button
                         type="button"
                         onClick={() => openProofForModel(entry.model.id)}
-                        className="inline-flex min-h-7 cursor-pointer items-center gap-1 py-1 text-start font-mono text-[10.5px] hover:underline underline-offset-4"
+                        className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] hover:underline underline-offset-4"
                       >
-                        {entry.verificationState === 'challenge-verified' ? (
-                          <span className="inline-flex items-center gap-1 text-verified">
-                            <ShieldCheck className="size-3" />
-                            <span>{t.status.challengeVerified}</span>
-                            {entry.trustScore ? <span dir="ltr">({entry.trustScore.total})</span> : null}
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'size-1.5 shrink-0 rounded-full',
+                            entry.liveAvailable ? 'bg-verified' : 'border border-failed bg-transparent',
+                          )}
+                        />
+                        {!entry.liveAvailable ? (
+                          <span className="text-failed">{t.common.offline}</span>
+                        ) : entry.verificationState === 'challenge-verified' ? (
+                          <span className="text-verified">
+                            Verified{entry.trustScore ? ` (${entry.trustScore.total})` : ''}
                           </span>
                         ) : entry.verificationState === 'traffic-observed' ? (
-                          <span className="inline-flex items-center gap-1 text-verified">
-                            <span>{t.status.trafficObserved}</span>
-                            <span dir="ltr">({entry.passive.observedCalls24h})</span>
+                          <span className="text-verified">
+                            Observed ({entry.passive.observedCalls24h})
                           </span>
-                        ) : entry.verificationState === 'offline' ? (
-                          <span className="text-failed">{t.common.offline}</span>
                         ) : (
-                          <span className="text-muted-foreground">{t.status.catalogLive}</span>
+                          <span className="text-foreground">
+                            {t.common.online}{' '}
+                            <span className="text-muted-foreground">· Catalog</span>
+                          </span>
                         )}
                       </button>
                     </td>
 
-                    {/* 24h Live Sparkline (B3) */}
-                    <td className="px-3 py-3">
+                    {/* 24h Sparkline (Idle hairline when 0 calls, 24-bar SVG when active) */}
+                    <td className="whitespace-nowrap px-3 py-2">
                       <Sparkline24h
                         buckets={entry.hourly24h}
                         modelName={entry.model.name}
@@ -348,76 +383,49 @@ export function StatusRegistry() {
                       />
                     </td>
 
-                    {/* Real p50 TTFT & tok/s */}
-                    <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-[11px] tabular-nums">
-                      <div dir="ltr" className="text-foreground">
+                    {/* Real p50 TTFT & tok/s (single clean line) */}
+                    <td className="whitespace-nowrap px-3 py-2 text-end font-mono text-[11px] tabular-nums">
+                      <span dir="ltr" className="text-foreground">
                         {entry.passive.p50TtftMs !== null
                           ? `${Math.round(entry.passive.p50TtftMs)}ms`
                           : '—'}
-                      </div>
-                      <div dir="ltr" className="text-[10px] text-muted-foreground">
+                      </span>
+                      <span dir="ltr" className="ms-1.5 text-[10px] text-muted-foreground">
                         {entry.passive.p50TokPerSec !== null
-                          ? `${Math.round(entry.passive.p50TokPerSec)} t/s obs`
-                          : `${entry.model.typicalTokPerSec} t/s ref`}
-                      </div>
-                    </td>
-
-                    {/* Quantization */}
-                    <td className="px-3 py-3 font-mono text-[10.5px] text-secondary-foreground tabular-nums">
-                      {entry.quantization ? (
-                        <div dir="ltr" className="inline-flex items-center gap-1">
-                          <span className="text-verified">
-                            FP8+ {Math.round(entry.quantization.fp8PlusPct)}%
-                          </span>
-                          {entry.quantization.fourBitPct > 0 && (
-                            <span className="text-degraded">
-                              4b {Math.round(entry.quantization.fourBitPct)}%
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
+                          ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                          : `${entry.model.typicalTokPerSec} t/s`}
+                      </span>
                     </td>
 
                     {/* Privacy: ZDR vs Logs/Trains */}
-                    <td className="px-3 py-3">
+                    <td className="whitespace-nowrap px-3 py-2">
                       {hasZdrRoute ? (
-                        <Badge variant="verified" className="gap-1">
-                          <Shield className="size-2.5" />
+                        <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-verified">
+                          <Shield className="size-3 shrink-0" />
                           {t.common.zdr}
-                        </Badge>
+                        </span>
                       ) : (
-                        <Badge variant="degraded">{t.status.logsTrains}</Badge>
+                        <span className="font-mono text-[10.5px] text-degraded">
+                          {t.status.logsTrains}
+                        </span>
                       )}
                     </td>
 
-                    {/* Exact Free Limits + Reset Schedule */}
-                    <td className="max-w-[200px] px-3 py-3">
-                      <div dir="ltr" className="flex flex-wrap items-center gap-1">
-                        {entry.model.routes.map((r) => (
-                          <span
-                            key={`${entry.model.id}-${r.provider}`}
-                            className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[9.5px] text-foreground"
-                          >
-                            {formatProviderShort(r.provider)}
-                          </span>
-                        ))}
-                        <span className="rounded border border-border/70 bg-surface px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
-                          {entry.model.resetSchedule}
-                        </span>
-                      </div>
-                      <div
-                        dir="ltr"
-                        className="mt-0.5 max-w-[190px] truncate text-[10px] text-muted-foreground"
-                        title={primaryMeta?.freeLimits}
-                      >
-                        {primaryMeta?.freeLimits}
-                      </div>
+                    {/* Concise Un-Truncated Single Limit Line (Full detail in title tooltip) */}
+                    <td
+                      className="whitespace-nowrap px-3 py-2 font-mono text-[10.5px] text-secondary-foreground"
+                      title={primaryMeta?.freeLimits}
+                    >
+                      <span dir="ltr">
+                        {limitLine}
+                        {routeCountExtra && (
+                          <span className="text-muted-foreground">{routeCountExtra}</span>
+                        )}
+                      </span>
                     </td>
 
                     {/* 1-Click Get Key CTA */}
-                    <td className="whitespace-nowrap px-4 py-3 text-end">
+                    <td className="whitespace-nowrap px-4 py-2 text-end">
                       <button
                         type="button"
                         onClick={() => openKeyModal(entry.model.id)}
@@ -433,7 +441,7 @@ export function StatusRegistry() {
 
               {filteredModels.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-5 py-8 text-center text-xs text-muted-foreground">
+                  <td colSpan={7} className="px-5 py-8 text-center text-xs text-muted-foreground">
                     {t.status.noMatchingModels}
                   </td>
                 </tr>

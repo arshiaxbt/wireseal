@@ -15,6 +15,7 @@ declare global {
           size?: 'normal' | 'compact' | 'flexible';
           callback: (token: string) => void;
           'expired-callback'?: () => void;
+          'error-callback'?: () => void;
         },
       ) => string;
       reset: (widgetId?: string) => void;
@@ -25,19 +26,24 @@ declare global {
 
 export interface TurnstileWidgetProps {
   readonly onToken: (token: string) => void;
+  readonly resetNonce?: number;
   readonly className?: string;
 }
 
-export function TurnstileWidget({ onToken, className }: TurnstileWidgetProps) {
+export function TurnstileWidget({ onToken, resetNonce = 0, className }: TurnstileWidgetProps) {
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const widgetIdRef = React.useRef<string | null>(null);
-  const [verified, setVerified] = React.useState(!siteKey);
+  const onTokenRef = React.useRef(onToken);
+  const [verified, setVerified] = React.useState(false);
+
+  React.useEffect(() => {
+    onTokenRef.current = onToken;
+  }, [onToken]);
 
   React.useEffect(() => {
     if (!siteKey) {
-      onToken('');
-      setVerified(true);
+      onTokenRef.current('');
       return;
     }
 
@@ -51,22 +57,28 @@ export function TurnstileWidget({ onToken, className }: TurnstileWidgetProps) {
         size: 'flexible',
         callback: (token) => {
           setVerified(true);
-          onToken(token);
+          onTokenRef.current(token);
         },
         'expired-callback': () => {
           setVerified(false);
-          onToken('');
+          onTokenRef.current('');
+        },
+        'error-callback': () => {
+          setVerified(false);
+          onTokenRef.current('');
         },
       });
     }
 
+    let existingScriptEl: HTMLScriptElement | null = null;
+
     if (window.turnstile) {
       mountWidget();
     } else {
-      const existingScript = document.querySelector<HTMLScriptElement>(
+      existingScriptEl = document.querySelector<HTMLScriptElement>(
         'script[src*="challenges.cloudflare.com/turnstile"]',
       );
-      if (!existingScript) {
+      if (!existingScriptEl) {
         const script = document.createElement('script');
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
         script.async = true;
@@ -74,12 +86,15 @@ export function TurnstileWidget({ onToken, className }: TurnstileWidgetProps) {
         script.onload = mountWidget;
         document.head.appendChild(script);
       } else {
-        existingScript.addEventListener('load', mountWidget);
+        existingScriptEl.addEventListener('load', mountWidget);
       }
     }
 
     return () => {
       cancelled = true;
+      if (existingScriptEl) {
+        existingScriptEl.removeEventListener('load', mountWidget);
+      }
       if (widgetIdRef.current && window.turnstile) {
         try {
           window.turnstile.remove(widgetIdRef.current);
@@ -89,29 +104,33 @@ export function TurnstileWidget({ onToken, className }: TurnstileWidgetProps) {
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, onToken]);
+  }, [siteKey]);
 
+  React.useEffect(() => {
+    if (!siteKey || resetNonce <= 0) return;
+    if (widgetIdRef.current && window.turnstile) {
+      try {
+        window.turnstile.reset(widgetIdRef.current);
+      } catch {
+        // Ignore reset errors
+      }
+    }
+    setVerified(false);
+    onTokenRef.current('');
+  }, [siteKey, resetNonce]);
+
+  // Zero decorative fallback text when Turnstile site key is not configured
   if (!siteKey) {
-    return (
-      <div
-        className={cn(
-          'inline-flex items-center gap-1.5 text-[11px] text-muted-foreground',
-          className,
-        )}
-      >
-        <ShieldCheck className="size-3.5 text-verified" />
-        <span>Turnstile anti-bot gate active</span>
-      </div>
-    );
+    return null;
   }
 
   return (
-    <div className={cn('flex items-center gap-2', className)}>
+    <div className={cn('flex flex-wrap items-center gap-2', className)}>
       <div ref={containerRef} />
       {verified && (
         <span className="inline-flex items-center gap-1 text-[11px] text-verified">
           <ShieldCheck className="size-3.5" />
-          Verified
+          <span>Verified</span>
         </span>
       )}
     </div>

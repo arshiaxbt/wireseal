@@ -50,6 +50,9 @@ export interface Messages {
     readonly getFreeKey: string;
     readonly getKey: string;
     readonly skipToContent: string;
+    readonly privacy: string;
+    readonly terms: string;
+    readonly security: string;
   };
   readonly nav: {
     readonly models: string;
@@ -149,8 +152,10 @@ export interface Messages {
     readonly colAction: string;
     readonly revoke: string;
     readonly never: string;
-    readonly revokingPurgesKv: string;
     readonly noActiveKeys: string;
+    readonly tabProvidersKeys: string;
+    readonly tabFailoverCombos: string;
+    readonly quotaCalculatorBtn: string;
     readonly oauthProvidersTitle: string;
     readonly byokProvidersTitle: string;
     readonly encryptedVault: string;
@@ -172,7 +177,6 @@ export interface Messages {
     readonly comboNonAsciiHint: string;
   };
   readonly status: {
-    readonly kicker: string;
     readonly title: string;
     readonly subtitleTemplate: string;
     readonly filterAll: string;
@@ -272,7 +276,6 @@ export interface Messages {
     readonly comboTemplateSave: string;
   };
   readonly arena: {
-    readonly kicker: string;
     readonly title: string;
     readonly subtitle: string;
     readonly keyPlaceholder: string;
@@ -337,8 +340,9 @@ export interface Messages {
     readonly workloadLabel: string;
     readonly estReqDay: string;
     readonly estTokDay: string;
-    readonly codingHoursDay: string;
-    readonly monthlyValue: string;
+    readonly zdrShare: string;
+    readonly agentSessionsDay: string;
+    readonly paidEstimateFootnote: string;
     readonly copyShareLink: string;
     readonly presetClaudeCode: string;
     readonly presetCursor: string;

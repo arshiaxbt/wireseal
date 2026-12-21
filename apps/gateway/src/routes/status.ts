@@ -22,6 +22,7 @@ import {
   isModelLiveAvailable,
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
+import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import { getUserDailyTelemetry } from '../lib/quota-do.js';
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
@@ -118,6 +119,7 @@ export const statusRoute = new Hono<AppEnv>()
     const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
     const snapshot = await loadUnifiedModelStatusSnapshot(c.env, nowMs);
+    maybeTriggerPiggybackCompaction(c, snapshot);
     const statusMap = snapshot.entries;
     const hasV3Snapshot = Array.from(statusMap.values()).some((entry) => Boolean(entry.v3Record));
     const effectiveUpdatedAtMs = snapshot.updatedAtMs ?? snapshot.newestEntryTimestampMs;

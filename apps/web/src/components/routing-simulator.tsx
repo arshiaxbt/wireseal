@@ -197,8 +197,8 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
       <div
         dir="ltr"
         className={cn(
-          'rounded-xl border border-border/70 px-2 py-1.5',
-          dark ? 'bg-black/35' : 'bg-zinc-50/90',
+          'rounded-xl px-2 py-1.5',
+          dark ? 'bg-black/30' : 'bg-zinc-100/80',
         )}
       >
         <svg

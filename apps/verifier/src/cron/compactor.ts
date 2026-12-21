@@ -21,6 +21,7 @@ import {
   appendReceiptsBatchToMerkleLog,
   DEFAULT_TLOG_ORIGIN,
   KV_MODELS_STATUS_KEY,
+  publishGenesisCheckpoint,
 } from '../merkle-publisher.js';
 import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.js';
 
@@ -598,32 +599,55 @@ export async function runBatchCompaction(
       store.getTreeSize(),
       store.getCheckpoint(origin),
     ]);
+    if (treeSize === 0 && checkpoint === null) {
+      const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
+      checkpoint = await publishGenesisCheckpoint({
+        store,
+        signingKeys,
+        origin,
+        nowIso: startedAt,
+      });
+      checkpointUpdated = true;
+    }
   }
 
   // 3. Prune receipts older than 7 days to stay cleanly inside D1 Free 5GB
   const retentionCutoffIso = new Date(nowMs - retentionDays * DAY_MS).toISOString();
   const receiptsPruned = await store.pruneExpiredReceipts(retentionCutoffIso);
 
-  // 4. Aggregate real 24h passive telemetry, 24h hourly sparkline buckets & real incidents from D1 + read KV catalog/existing status
+  // 4. Aggregate real 24h passive telemetry, 24h hourly sparkline buckets & latest receipt refs
+  //    in ONE single-pass D1 scan (`getCompactionWindowSummary24h`) when supported (~67% fewer D1 rows read),
+  //    with graceful fallback only for custom test mocks that do not implement `getCompactionWindowSummary24h`.
   const since24hIso = new Date(nowMs - DAY_MS).toISOString();
-  const [passiveByModel, hourlyByModel, incidents, existingRecords, rawCatalogJson, latestFromD1] =
-    await Promise.all([
-      store.getPassiveMetrics24h(since24hIso),
-      store.getHourlyMetrics24h
-        ? store
-            .getHourlyMetrics24h(since24hIso)
-            .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
-        : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
-      store.listIncidents(50),
-      loadModelStatusRecords(options.env.GATEWAY_KV),
-      options.env.GATEWAY_KV
-        ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
-        : Promise.resolve(null),
-      queryLatestReceiptsByModelFromD1(options.env, since24hIso, startedAt),
-    ]);
+  const [windowSummary, incidents, existingRecords, rawCatalogJson] = await Promise.all([
+    typeof store.getCompactionWindowSummary24h === 'function'
+      ? store.getCompactionWindowSummary24h(since24hIso)
+      : Promise.all([
+          store.getPassiveMetrics24h(since24hIso),
+          store.getHourlyMetrics24h
+            ? store
+                .getHourlyMetrics24h(since24hIso)
+                .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
+            : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
+          queryLatestReceiptsByModelFromD1(options.env, since24hIso, startedAt),
+        ]).then(([passive, hourly, latestMap]) => ({
+          passiveByModel: passive,
+          hourlyByModel: hourly,
+          latestByModel: Object.fromEntries(latestMap.entries()),
+        })),
+    store.listIncidents(50),
+    loadModelStatusRecords(options.env.GATEWAY_KV),
+    options.env.GATEWAY_KV
+      ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+  ]);
 
-  // Also index latest receipt per model from the newly compacted batch (covers InMemoryReceiptStore)
-  const latestByModel = new Map<string, LatestReceiptSummary>(latestFromD1);
+  const { passiveByModel, hourlyByModel } = windowSummary;
+
+  // Also index latest receipt per model from the newly compacted batch (covers InMemoryReceiptStore / custom mocks)
+  const latestByModel = new Map<string, LatestReceiptSummary>(
+    Object.entries(windowSummary.latestByModel),
+  );
   for (const item of unmerklized) {
     const r = item.receipt;
     const issuedMs = Date.parse(r.issuedAt);

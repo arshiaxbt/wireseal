@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { createVerifierApp, type VerifierAppDependencies } from './app.js';
 import { runBatchCompaction } from './cron/compactor.js';
 import { executeLiveProof } from './lib/live-proof.js';
@@ -46,10 +47,42 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
       dbWriter: this.deps.dbWriter,
       fetchFn: this.deps.fetchFn,
     });
+    const handledWork = work.catch((err) => {
+      const dsn = this.env?.SENTRY_DSN?.trim();
+      if (dsn) {
+        const sentryFetch: typeof fetch | undefined = this.deps.fetchFn
+          ? ((input: RequestInfo | URL, init?: RequestInit) =>
+              this.deps.fetchFn!(
+                typeof input === 'string' || input instanceof URL ? input : input.url,
+                init,
+              )) as typeof fetch
+          : undefined;
+        const report = captureSentryException(
+          dsn,
+          err,
+          {
+            service: 'wireseal-verifier',
+            environment: this.env?.ENVIRONMENT ?? 'dev',
+            release: '3.3.0',
+            tags: {
+              trigger: 'scheduled',
+              cron: controller.cron,
+            },
+          },
+          sentryFetch,
+        ).catch(() => false);
+        if (this.ctx && typeof this.ctx.waitUntil === 'function') {
+          this.ctx.waitUntil(report);
+        } else {
+          void report;
+        }
+      }
+      throw err;
+    });
     if (this.ctx && typeof this.ctx.waitUntil === 'function') {
-      this.ctx.waitUntil(work);
+      this.ctx.waitUntil(handledWork.catch(() => undefined));
     }
-    await work;
+    await handledWork;
   }
 
   /**

@@ -643,6 +643,84 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
       },
     ]);
   });
+
+  it('computes consolidated single-pass getCompactionWindowSummary24h matching passive, hourly, and latest receipts', async () => {
+    const store = create();
+    const now = Date.now();
+    const anchorHourMs = Math.floor((now - 2 * 60 * 60 * 1000) / 3_600_000) * 3_600_000;
+    const hourAStart = anchorHourMs - 2 * 3_600_000;
+    const hourBStart = anchorHourMs;
+    const sinceIso = new Date(hourAStart - 3_600_000).toISOString();
+
+    const isoAt = (baseMs: number, offsetMinutes: number) =>
+      new Date(baseMs + offsetMinutes * 60_000).toISOString();
+
+    const stale = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: new Date(hourAStart - 3 * 3_600_000).toISOString(),
+      ttftMs: 9999,
+      latencyMs: 12000,
+      completionTokens: 10,
+    });
+
+    const glmOlder = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      upstreamProvider: 'openrouter',
+      issuedAt: isoAt(hourAStart, 10),
+      ttftMs: 200,
+      latencyMs: 1200,
+      completionTokens: 100,
+      silentSwapDetected: false,
+      toolCallSafety: 'schema-valid',
+    });
+
+    const glmNewest = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      upstreamProvider: 'openrouter',
+      issuedAt: isoAt(hourBStart, 25),
+      ttftMs: 100,
+      latencyMs: 600,
+      completionTokens: 100,
+      silentSwapDetected: true,
+      toolCallSafety: 'blocked-undeclared',
+    });
+
+    const gptOnly = await makeSignedReceipt({
+      modelServed: 'openai/gpt-oss-120b',
+      upstreamProvider: 'groq',
+      issuedAt: isoAt(hourBStart, 15),
+      ttftMs: null,
+      latencyMs: 250,
+      completionTokens: 0,
+      silentSwapDetected: false,
+      toolCallSafety: 'malformed-json',
+    });
+
+    // Insert out of order to ensure latestByModel tracks max issuedAt regardless of insert order
+    for (const item of [stale, glmNewest, gptOnly, glmOlder]) {
+      await store.putReceipt(item.receipt, 7 * 24 * 60 * 60);
+    }
+
+    expect(typeof store.getCompactionWindowSummary24h).toBe('function');
+    const [summary, passiveSeparate, hourlySeparate] = await Promise.all([
+      store.getCompactionWindowSummary24h!(sinceIso),
+      store.getPassiveMetrics24h(sinceIso),
+      store.getHourlyMetrics24h!(sinceIso),
+    ]);
+
+    expect(summary.passiveByModel).toEqual(passiveSeparate);
+    expect(summary.hourlyByModel).toEqual(hourlySeparate);
+    expect(summary.latestByModel).toEqual({
+      'z-ai/glm-5.3:free': {
+        receiptId: glmNewest.receipt.receiptId,
+        issuedAt: glmNewest.receipt.issuedAt,
+      },
+      'openai/gpt-oss-120b': {
+        receiptId: gptOnly.receipt.receiptId,
+        issuedAt: gptOnly.receipt.issuedAt,
+      },
+    });
+  });
 });
 
 describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', () => {
@@ -813,6 +891,109 @@ describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', 
         p50TokPerSec: 150,
       },
     ]);
+  });
+
+  it('executes ONE single scalar-only SQL query in D1 getCompactionWindowSummary24h matching passive, hourly (24-cap), and latest receipts with InMemory & R2 parity', async () => {
+    const d1 = createSqliteBackedD1();
+    const prepareSpy = vi.spyOn(d1, 'prepare');
+    const d1Store = new D1ReceiptStore(d1);
+    const memStore = new InMemoryReceiptStore();
+    const r2Store = new R2ReceiptStore(createInMemoryR2());
+
+    // Seed 26 distinct UTC hours for model A + 2 receipts for model B + 1 stale outside window
+    const baseHourMs = Math.floor((Date.now() - 26 * 3_600_000) / 3_600_000) * 3_600_000;
+    const sinceIso = new Date(baseHourMs - 60_000).toISOString();
+
+    const stale = await makeSignedReceipt({
+      modelServed: 'z-ai/glm-5.3:free',
+      issuedAt: new Date(baseHourMs - 2 * 3_600_000).toISOString(),
+      ttftMs: 9999,
+      latencyMs: 12000,
+      completionTokens: 10,
+    });
+    for (const s of [d1Store, memStore, r2Store]) {
+      await s.putReceipt(stale.receipt, 7 * 24 * 60 * 60);
+    }
+
+    let newestGlm: WiresealReceipt | null = null;
+    for (let h = 0; h < 26; h++) {
+      const issuedAt = new Date(baseHourMs + h * 3_600_000 + 60_000).toISOString();
+      const { receipt } = await makeSignedReceipt({
+        modelServed: 'z-ai/glm-5.3:free',
+        upstreamProvider: 'openrouter',
+        issuedAt,
+        ttftMs: 100 + h,
+        latencyMs: 1100 + h,
+        completionTokens: 100,
+        silentSwapDetected: h % 10 === 0,
+        toolCallSafety:
+          h % 3 === 0 ? 'schema-valid' : h % 3 === 1 ? 'blocked-undeclared' : 'malformed-json',
+      });
+      newestGlm = receipt;
+      for (const s of [d1Store, memStore, r2Store]) {
+        await s.putReceipt(receipt, 7 * 24 * 60 * 60);
+      }
+    }
+
+    const gpt1 = await makeSignedReceipt({
+      modelServed: 'openai/gpt-oss-120b',
+      upstreamProvider: 'groq',
+      issuedAt: new Date(baseHourMs + 5 * 3_600_000).toISOString(),
+      ttftMs: 50,
+      latencyMs: 250,
+      completionTokens: 40,
+      toolCallSafety: 'schema-valid',
+    });
+    const gpt2 = await makeSignedReceipt({
+      modelServed: 'openai/gpt-oss-120b',
+      upstreamProvider: 'groq',
+      issuedAt: new Date(baseHourMs + 20 * 3_600_000).toISOString(),
+      ttftMs: null,
+      latencyMs: 300,
+      completionTokens: 60,
+      toolCallSafety: 'no-tools',
+    });
+    for (const r of [gpt2.receipt, gpt1.receipt]) {
+      for (const s of [d1Store, memStore, r2Store]) {
+        await s.putReceipt(r, 7 * 24 * 60 * 60);
+      }
+    }
+
+    // Verify D1 executes strictly ONE prepared query without reading receipt_json
+    prepareSpy.mockClear();
+    const d1Summary = await d1Store.getCompactionWindowSummary24h(sinceIso);
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    const sql = prepareSpy.mock.calls[0]?.[0] ?? '';
+    expect(sql).not.toContain('receipt_json');
+    expect(sql).toContain('receipt_id');
+    expect(sql).toContain('upstream_provider');
+    expect(sql).toContain("strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc");
+    expect(sql).toContain('tok_per_sec');
+    expect(sql).toContain('silent_swap_detected');
+
+    // Verify 100% numerical equality against calling D1's separate queries AND against InMemory/R2
+    const [d1Passive, d1Hourly, memSummary, r2Summary] = await Promise.all([
+      d1Store.getPassiveMetrics24h(sinceIso),
+      d1Store.getHourlyMetrics24h(sinceIso),
+      memStore.getCompactionWindowSummary24h(sinceIso),
+      r2Store.getCompactionWindowSummary24h(sinceIso),
+    ]);
+
+    expect(d1Summary.passiveByModel).toEqual(d1Passive);
+    expect(d1Summary.hourlyByModel).toEqual(d1Hourly);
+    expect(d1Summary.hourlyByModel['z-ai/glm-5.3:free']).toHaveLength(24);
+    expect(d1Summary.latestByModel).toEqual({
+      'z-ai/glm-5.3:free': {
+        receiptId: newestGlm!.receiptId,
+        issuedAt: newestGlm!.issuedAt,
+      },
+      'openai/gpt-oss-120b': {
+        receiptId: gpt2.receipt.receiptId,
+        issuedAt: gpt2.receipt.issuedAt,
+      },
+    });
+    expect(d1Summary).toEqual(memSummary);
+    expect(d1Summary).toEqual(r2Summary);
   });
 
   it('uses single WHERE receipt_id IN (...) query and d1.batch(...) for Merkle compaction batches', async () => {

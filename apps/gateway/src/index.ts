@@ -1,14 +1,16 @@
 import { WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
+import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import type {
-  ApiKeyUsedHook,
-  AppEnv,
-  GatewayRuntimeDeps,
-  ProviderCredentialResolver,
-  SleepFn,
-  UserCombosResolver,
-  UserCredentialsListResolver,
+import {
+  safeWaitUntil,
+  type ApiKeyUsedHook,
+  type AppEnv,
+  type GatewayRuntimeDeps,
+  type ProviderCredentialResolver,
+  type SleepFn,
+  type UserCombosResolver,
+  type UserCredentialsListResolver,
 } from './env.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
@@ -96,6 +98,33 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
 
   app.onError((err, c) => {
     console.error('[wireseal-gateway] unhandled error:', err);
+    const dsn = c.env?.SENTRY_DSN?.trim();
+    if (dsn) {
+      let fetchImpl: typeof globalThis.fetch | undefined;
+      try {
+        fetchImpl = c.get('runtime')?.fetchImpl;
+      } catch {
+        fetchImpl = runtimeDeps.fetchImpl;
+      }
+      safeWaitUntil(
+        c,
+        captureSentryException(
+          dsn,
+          err,
+          {
+            service: 'wireseal-gateway',
+            environment: c.env?.ENVIRONMENT ?? 'dev',
+            release: '3.3.0',
+            route: c.req.path,
+            tags: {
+              path: c.req.path,
+              method: c.req.method,
+            },
+          },
+          fetchImpl ?? runtimeDeps.fetchImpl,
+        ).catch(() => false),
+      );
+    }
     return c.json(
       {
         error: {

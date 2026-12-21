@@ -103,6 +103,12 @@
           "binding": "USAGE_AE",
           "dataset": "wireseal_usage_staging"
         }
+      ],
+      "services": [
+        {
+          "binding": "VERIFIER",
+          "service": "wireseal-verifier-staging"
+        }
       ]
       // Operator AI binding intentionally omitted per Zero-Operator-AI-Spend policy:
       // public users never consume operator AI quotas (use 1-click OpenRouter PKCE or BYOK).
@@ -151,6 +157,12 @@
         {
           "binding": "USAGE_AE",
           "dataset": "wireseal_usage_production"
+        }
+      ],
+      "services": [
+        {
+          "binding": "VERIFIER",
+          "service": "wireseal-verifier"
         }
       ]
       // Operator AI binding intentionally omitted per Zero-Operator-AI-Spend policy.

@@ -46,6 +46,11 @@
     "./storage/receipt-store": {
       "types": "./dist/storage/receipt-store.d.ts",
       "import": "./dist/storage/receipt-store.js"
+    },
+    "./telemetry/sentry": {
+      "types": "./dist/telemetry/sentry.d.ts",
+      "import": "./dist/telemetry/sentry.js",
+      "default": "./dist/telemetry/sentry.js"
     }
   },
   "scripts": {

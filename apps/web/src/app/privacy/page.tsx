@@ -1,0 +1,97 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+
+export const metadata: Metadata = {
+  title: 'Privacy Policy',
+  description:
+    'How Wireseal handles prompts, encrypted BYOK credentials, digest-only Ed25519 receipts, and upstream ZDR policies.',
+};
+
+export default function PrivacyPage() {
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+      <header className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          Privacy Policy
+        </h1>
+        <p className="text-xs text-muted-foreground">
+          Zero prompt logging, ciphertext-only credential storage, and digest-only verification
+          receipts.
+        </p>
+      </header>
+
+      <article className="divide-y divide-border rounded-2xl border border-border bg-surface backdrop-blur-xl">
+        <section className="space-y-2 p-5">
+          <h2 className="text-sm font-semibold text-foreground">
+            1. Zero Prompt &amp; Completion Logging
+          </h2>
+          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
+            Wireseal does not store, inspect, or log your prompt text, tool arguments, or model
+            completions. Inference requests stream directly through the Cloudflare Worker gateway
+            to your chosen upstream provider using your own credentials, and plaintext payloads are
+            discarded immediately after streaming finishes.
+          </p>
+        </section>
+
+        <section className="space-y-2 p-5">
+          <h2 className="text-sm font-semibold text-foreground">
+            2. Encrypted BYOK Vault &amp; Instant Revocation
+          </h2>
+          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
+            Provider OAuth tokens and free BYOK API keys saved in{' '}
+            <Link href="/keys" className="text-foreground underline underline-offset-4">
+              /keys
+            </Link>{' '}
+            are encrypted with AES-256-GCM before storage in Neon Postgres. Edge lookups cache
+            ciphertext only in Cloudflare KV — plaintext keys are decrypted exclusively in Worker
+            memory for the duration of a request. Revoking a Wireseal API key or deleting a
+            provider slot removes the record and purges the corresponding Edge KV entry
+            immediately. You may also skip vault storage entirely by sending{' '}
+            <code className="font-mono text-foreground">X-Provider-Key</code> per request.
+          </p>
+        </section>
+
+        <section className="space-y-2 p-5">
+          <h2 className="text-sm font-semibold text-foreground">
+            3. Digest-Only Receipts (7-Day Retention)
+          </h2>
+          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
+            When receipt persistence is requested, Wireseal writes a cryptographic attestation to
+            Cloudflare D1 containing SHA-256 digests of the request and response, the model
+            requested and served, upstream origin, latency metrics, and an Ed25519 signature.
+            Receipts contain zero prompt or completion text and expire automatically after 7 days.
+          </p>
+        </section>
+
+        <section className="space-y-2 p-5">
+          <h2 className="text-sm font-semibold text-foreground">
+            4. Upstream Provider ZDR vs. Training Policies
+          </h2>
+          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
+            Upstream free providers enforce their own retention rules. Providers marked{' '}
+            <span className="font-mono text-verified">ZDR</span> in Wireseal publish zero-training
+            terms, while certain free tiers (such as Google AI Studio free tier and NVIDIA NIM
+            trial) may log or review de-identified prompts under their respective terms. Enable{' '}
+            <code className="font-mono text-foreground">ZDR-Only</code> on your key, pass{' '}
+            <code className="font-mono text-foreground">X-Wireseal-Zdr-Only: true</code>, or
+            append <code className="font-mono text-foreground">:zdr</code> to a model slug to fail
+            closed (<code className="font-mono text-foreground">HTTP 422</code>) before any
+            non-ZDR route is contacted.
+          </p>
+        </section>
+
+        <section className="space-y-2 p-5">
+          <h2 className="text-sm font-semibold text-foreground">
+            5. Account &amp; Error Telemetry
+          </h2>
+          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
+            Sign-in stores only your email or OAuth subject identifier and hashed Wireseal API key
+            digests (SHA-256). Uncaught UI crashes may send sanitized stack metadata (never API
+            keys, cookies, or prompts) to our self-hosted error endpoint so regressions can be
+            fixed.
+          </p>
+        </section>
+      </article>
+    </div>
+  );
+}

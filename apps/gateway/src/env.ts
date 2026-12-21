@@ -55,6 +55,10 @@ export interface HyperdriveBindingLike {
   readonly connectionString: string;
 }
 
+export interface ServiceBindingLike {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
 /**
  * Gateway Worker bindings.
  * Strictly enforces Zero-Operator-AI-Spend:
@@ -72,6 +76,7 @@ export interface GatewayBindings {
   WIRESEAL_BYOK_MASTER_KEY?: string;
   WIRESEAL_INTERNAL_SECRET?: string;
   INTERNAL_VERIFIER_SECRET?: string;
+  SENTRY_DSN?: string;
   TURNSTILE_SECRET_KEY?: string;
   DATABASE_URL?: string;
   OPENROUTER_BASE_URL?: string;
@@ -97,6 +102,7 @@ export interface GatewayBindings {
   QUOTA_DO?: DurableObjectNamespaceLike;
   NEON_HD?: HyperdriveBindingLike;
   USAGE_AE?: AnalyticsEngineDatasetLike;
+  VERIFIER?: ServiceBindingLike;
 }
 
 export interface ProviderCredentialEntry {

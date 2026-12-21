@@ -741,4 +741,224 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(glmRecord.hourly24h![1]?.okRate).toBe(0.5);
     expect(glmRecord.hourly24h![1]?.p50TtftMs).toBe(350);
   });
+
+  it('V3.3 P4: calls getCompactionWindowSummary24h ONCE instead of 3 redundant 24h scans', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const keyFixture = await createTestEd25519Fixture('wireseal-single-pass-v33');
+    const nowMs = Date.parse('2026-12-21T18:00:00.000Z');
+
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        providers: {
+          openrouter: {
+            ids: ['z-ai/glm-5.3:free'],
+            source: 'live-api',
+            syncedAt: new Date(nowMs).toISOString(),
+          },
+        },
+      }),
+    );
+
+    const receipt = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'z-ai/glm-5.3:free',
+      issuedAt: '2026-12-21T17:30:00.000Z',
+      ttftMs: 120,
+      latencyMs: 620,
+      completionTokens: 50,
+    });
+    await store.putReceipt(receipt);
+
+    let summaryCalls = 0;
+    let passiveCalls = 0;
+    let hourlyCalls = 0;
+
+    const origSummary = store.getCompactionWindowSummary24h.bind(store);
+    const origPassive = store.getPassiveMetrics24h.bind(store);
+    const origHourly = store.getHourlyMetrics24h.bind(store);
+
+    store.getCompactionWindowSummary24h = async (sinceIso) => {
+      summaryCalls++;
+      return origSummary(sinceIso);
+    };
+    store.getPassiveMetrics24h = async (sinceIso) => {
+      passiveCalls++;
+      return origPassive(sinceIso);
+    };
+    store.getHourlyMetrics24h = async (sinceIso) => {
+      hourlyCalls++;
+      return origHourly(sinceIso);
+    };
+
+    const summary = await runBatchCompaction({
+      env: {
+        ENVIRONMENT: 'test',
+        RECEIPT_STORE_DRIVER: 'd1',
+        RECEIPTS_D1: d1,
+        GATEWAY_KV: kv,
+        TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+        WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+      },
+      store,
+      nowMs,
+    });
+
+    expect(summaryCalls).toBe(1);
+    expect(passiveCalls).toBe(0);
+    expect(hourlyCalls).toBe(0);
+    expect(summary.receiptsCompacted).toBe(1);
+
+    const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const glm = ModelStatusRecordSchema.parse(published['z-ai/glm-5.3:free']);
+    expect(glm.passive.observedCalls24h).toBe(1);
+    expect(glm.hourly24h).toHaveLength(1);
+    expect(glm.latestReceiptId).toBe(receipt.receiptId);
+  });
+
+  it('V3.3 P4: publishes a valid Ed25519-signed RFC 6962 empty-tree genesis checkpoint (treeSize: 0) on empty tree and passes verifyCheckpoint()', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const keyFixture = await createTestEd25519Fixture('wireseal-genesis-v33');
+    const origin = 'staging.wireseal.dev/transparency/v1';
+    const nowMs = Date.parse('2026-12-21T19:00:00.000Z');
+
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      GATEWAY_KV: kv,
+      TLOG_ORIGIN: origin,
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    expect(await store.getTreeSize()).toBe(0);
+    expect(await store.getCheckpoint(origin)).toBeNull();
+
+    // 1. First compaction on empty tree publishes signed genesis checkpoint (treeSize: 0)
+    const first = await runBatchCompaction({ env, store, nowMs });
+    expect(first.receiptsCompacted).toBe(0);
+    expect(first.treeSize).toBe(0);
+    expect(first.checkpointUpdated).toBe(true);
+    expect(first.checkpoint).not.toBeNull();
+    expect(first.checkpoint!.treeSize).toBe(0);
+    expect(first.checkpoint!.origin).toBe(origin);
+    // Standard RFC 6962 empty tree root SHA-256("") = e3b0c442... -> base64
+    expect(first.checkpoint!.rootHashBase64).toBe('47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=');
+
+    const verified = await verifyCheckpoint(first.checkpoint!.note, keyFixture.publicKey, origin);
+    expect(verified.valid).toBe(true);
+    expect(verified.treeSize).toBe(0);
+    expect(verified.origin).toBe(origin);
+    expect(bytesToHex(verified.rootHash!)).toBe(
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    );
+
+    const persisted = await store.getCheckpoint(origin);
+    expect(persisted).not.toBeNull();
+    expect(persisted!.note).toBe(first.checkpoint!.note);
+
+    // 2. Subsequent empty compaction preserves existing genesis checkpoint without re-signing
+    const second = await runBatchCompaction({ env, store, nowMs: nowMs + 60_000 });
+    expect(second.treeSize).toBe(0);
+    expect(second.checkpointUpdated).toBe(false);
+    expect(second.checkpoint?.note).toBe(first.checkpoint!.note);
+  });
+
+  it('V3.3 P2: reports unhandled HTTP and scheduled() cron errors to Sentry when SENTRY_DSN is set and no-ops when unset', async () => {
+    const sentryRequests: Array<{ url: string; body: string }> = [];
+    const mockFetch = async (input: string | URL, init?: RequestInit) => {
+      sentryRequests.push({
+        url: typeof input === 'string' ? input : input.toString(),
+        body: typeof init?.body === 'string' ? init.body : '',
+      });
+      return new Response('{}', { status: 200 });
+    };
+
+    const dsn = 'https://pub123456@o999.ingest.sentry.io/424242';
+    const throwingStore = {
+      listUnmerklizedReceipts: async () => {
+        throw new Error('D1 read timeout during scheduled compaction');
+      },
+    } as unknown as ReturnType<typeof createTestD1ReceiptStore>['store'];
+
+    // 1. scheduled() with SENTRY_DSN set reports error and rethrows
+    const waitUntilPromises: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(p: Promise<unknown>) {
+        waitUntilPromises.push(p);
+      },
+      passThroughOnException() {
+        // no-op
+      },
+    } as unknown as ExecutionContext;
+
+    const entryWithDsn = new VerifierEntrypoint(ctx, {
+      ENVIRONMENT: 'staging',
+      SENTRY_DSN: dsn,
+      INTERNAL_VERIFIER_SECRET: 'sec-v33',
+    });
+    entryWithDsn.configureDependenciesForTest({ store: throwingStore, fetchFn: mockFetch });
+
+    await expect(
+      entryWithDsn.scheduled({
+        cron: '*/15 * * * *',
+        scheduledTime: Date.now(),
+        noRetry: () => undefined,
+      }),
+    ).rejects.toThrow(/D1 read timeout/);
+    await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
+    expect(sentryRequests).toHaveLength(1);
+    expect(sentryRequests[0]!.url).toBe('https://o999.ingest.sentry.io/api/424242/envelope/');
+    const scheduledEvent = JSON.parse(sentryRequests[0]!.body.split('\n')[2]!) as {
+      release: string;
+      environment: string;
+      tags: Record<string, string>;
+    };
+    expect(scheduledEvent.release).toBe('3.3.0');
+    expect(scheduledEvent.environment).toBe('staging');
+    expect(scheduledEvent.tags.service).toBe('wireseal-verifier');
+    expect(scheduledEvent.tags.trigger).toBe('scheduled');
+
+    // 2. HTTP app.onError with SENTRY_DSN set reports error non-blockingly and returns 500
+    const httpRes = await entryWithDsn.fetch(
+      new Request('https://verifier.internal/internal/compact', {
+        method: 'POST',
+        headers: { 'X-Wireseal-Internal-Secret': 'sec-v33', 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+    );
+    expect(httpRes.status).toBe(500);
+    await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
+    expect(sentryRequests).toHaveLength(2);
+    const httpEvent = JSON.parse(sentryRequests[1]!.body.split('\n')[2]!) as {
+      release: string;
+      tags: Record<string, string>;
+    };
+    expect(httpEvent.release).toBe('3.3.0');
+    expect(httpEvent.tags.service).toBe('wireseal-verifier');
+    expect(httpEvent.tags.path).toBe('/internal/compact');
+    expect(httpEvent.tags.method).toBe('POST');
+
+    // 3. Unset SENTRY_DSN -> clean no-op (no additional Sentry requests)
+    const entryNoDsn = new VerifierEntrypoint(ctx, {
+      ENVIRONMENT: 'staging',
+      INTERNAL_VERIFIER_SECRET: 'sec-v33',
+    });
+    entryNoDsn.configureDependenciesForTest({ store: throwingStore, fetchFn: mockFetch });
+    const httpResNoDsn = await entryNoDsn.fetch(
+      new Request('https://verifier.internal/internal/compact', {
+        method: 'POST',
+        headers: { 'X-Wireseal-Internal-Secret': 'sec-v33', 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+    );
+    expect(httpResNoDsn.status).toBe(500);
+    await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
+    expect(sentryRequests).toHaveLength(2);
+  });
 });

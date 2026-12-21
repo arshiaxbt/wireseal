@@ -7,7 +7,6 @@ import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/r
 import {
   ArrowDown,
   ArrowUpDown,
-  Calculator,
   Check,
   ChevronDown,
   Columns3,
@@ -122,7 +121,6 @@ export function BeamSplitModels() {
     activeModelId,
     setActiveModelId,
     openKeyModal,
-    openCalculator,
     keyModalModel,
     proofTarget,
     paletteOpen,
@@ -1065,8 +1063,8 @@ export function BeamSplitModels() {
                     </button>
                   </div>
 
-                  {/* Sort Pills with spring-sliding pill + Quota Calc + Compact Compare(N) */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* Sort Pills with spring-sliding pill + Conditional Compare(N) */}
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
                       <ArrowUpDown
                         className="mx-1.5 size-3 text-muted-foreground"
@@ -1106,63 +1104,18 @@ export function BeamSplitModels() {
                       })}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={openCalculator}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
-                    >
-                      <Calculator className="size-3 text-verified" />
-                      <span>{t.home.quotaCalculator}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setCompareOpen(true)}
-                      className={cn(
-                        'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums instrument-press',
-                        pinnedIds.length > 0
-                          ? 'border-verified-border bg-verified-bg text-verified'
-                          : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                      )}
-                    >
-                      <Columns3 className="size-3" />
-                      <span>
-                        {t.home.compare} (
-                        <span className="relative inline-flex min-w-[1ch] justify-center">
-                          <AnimatePresence mode="popLayout" initial={false}>
-                            <motion.span
-                              key={pinnedIds.length}
-                              initial={
-                                reduceMotion
-                                  ? { opacity: 0 }
-                                  : { opacity: 0, transform: 'scale(0.75) translateY(-3px)' }
-                              }
-                              animate={{
-                                opacity: 1,
-                                transform: 'scale(1) translateY(0px)',
-                                transition: {
-                                  duration: reduceMotion ? 0.08 : 0.16,
-                                  ease: EASE_OUT,
-                                },
-                              }}
-                              exit={
-                                reduceMotion
-                                  ? { opacity: 0, transition: { duration: 0.06 } }
-                                  : {
-                                      opacity: 0,
-                                      transform: 'scale(0.75) translateY(3px)',
-                                      transition: { duration: 0.11, ease: EASE_OUT },
-                                    }
-                              }
-                              className="inline-block"
-                            >
-                              {pinnedIds.length}
-                            </motion.span>
-                          </AnimatePresence>
+                    {pinnedIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCompareOpen(true)}
+                        className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-verified-border bg-verified-bg px-2.5 py-1 text-[11px] font-medium text-verified tabular-nums instrument-press"
+                      >
+                        <Columns3 className="size-3" />
+                        <span>
+                          {t.home.compare} ({pinnedIds.length})
                         </span>
-                        )
-                      </span>
-                    </button>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1409,6 +1362,18 @@ export function BeamSplitModels() {
               <a dir="ltr" href="/api/jwks" className="hover:text-foreground">
                 /api/jwks
               </a>
+              <span aria-hidden="true" className="opacity-35">
+                ·
+              </span>
+              <Link href="/privacy" className="font-sans hover:text-foreground">
+                {t.common.privacy}
+              </Link>
+              <Link href="/terms" className="font-sans hover:text-foreground">
+                {t.common.terms}
+              </Link>
+              <Link href="/security" className="font-sans hover:text-foreground">
+                {t.common.security}
+              </Link>
             </div>
           </div>
         </section>

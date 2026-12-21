@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export interface TurnstileVerificationResult {
   readonly ok: boolean;
   readonly mode: 'verified' | 'dev-bypass' | 'missing-secret';

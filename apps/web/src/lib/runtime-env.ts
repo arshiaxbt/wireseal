@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { D1DatabaseLike } from '@wireseal/db';
 import type { Ed25519PublicJwk, StoredCheckpoint, WiresealReceipt } from '@wireseal/shared';
 

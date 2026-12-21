@@ -2,6 +2,23 @@
   "name": "@wireseal/gateway",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://wireseal.dev",
+  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireseal/wireseal.git",
+    "directory": "apps/gateway"
+  },
+  "keywords": [
+    "wireseal",
+    "gateway",
+    "cloudflare-workers",
+    "hono",
+    "openai",
+    "anthropic",
+    "ed25519"
+  ],
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
@@ -10,7 +27,7 @@
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
-    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:staging": "sh -c 'if [ -f wrangler.staging.local.jsonc ]; then exec wrangler deploy -c wrangler.staging.local.jsonc --env staging; else exec wrangler deploy --env staging; fi'",
     "deploy:prod": "wrangler deploy --env production"
   },
   "dependencies": {

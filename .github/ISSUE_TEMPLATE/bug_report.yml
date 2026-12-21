@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a bug in the Wireseal gateway, verifier, web portal, SDK, or CLI
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please follow [SECURITY.md](../../SECURITY.md) instead of opening a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - apps/gateway
+        - apps/verifier
+        - apps/web
+        - packages/verify-cli
+        - packages/shared
+        - packages/db
+        - Documentation / CI
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Run `npx wireseal-verify ...`
+        2. Send request to `/v1/chat/completions`
+        3. Observe error...
+    validations:
+      required: true
+  - type: input
+    id: receipt_id
+    attributes:
+      label: Wireseal Receipt ID (optional)
+      placeholder: rcpt_01J...
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - Node.js version:
+        - wireseal-verify version:
+        - OS / Browser:

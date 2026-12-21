@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { MetadataRoute } from 'next';
 
 const BASE_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://wireseal.dev').replace(/\/+$/, '');

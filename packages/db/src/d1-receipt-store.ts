@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   aggregateCompactionWindowSummary24h,
   aggregateHourlyMetrics24h,
@@ -50,9 +51,7 @@ CREATE TABLE IF NOT EXISTS receipts (
 
 CREATE INDEX IF NOT EXISTS idx_receipts_expires_at ON receipts (expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_issued_at ON receipts (issued_at DESC, expires_at);
-CREATE INDEX IF NOT EXISTS idx_receipts_model_issued ON receipts (model_served, issued_at DESC);
 CREATE INDEX IF NOT EXISTS idx_receipts_merkle_null ON receipts (issued_at ASC, created_at ASC) WHERE merkle_index IS NULL;
-CREATE INDEX IF NOT EXISTS idx_receipts_model_created ON receipts (model_served, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_receipts_incidents ON receipts (issued_at DESC) WHERE silent_swap_detected = 1 OR tool_call_safety IN ('blocked-undeclared', 'malformed-json');
 
 CREATE TABLE IF NOT EXISTS tlog_entries (

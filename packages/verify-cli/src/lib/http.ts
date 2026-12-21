@@ -1,9 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import {
-  importPublicKeyFromJwk,
-  type Ed25519PublicJwk,
-  type WiresealJwks,
-} from '@wireseal/shared';
+import { importPublicKeyFromJwk } from '@wireseal/shared';
+import type { WiresealEd25519PublicJwk, WiresealPublicJwks } from './public-types.js';
 
 export const DEFAULT_API_BASE_URL = 'https://api.wireseal.dev';
 
@@ -41,7 +39,7 @@ export function normalizeApiBaseUrl(rawUrl: string): string {
 export async function fetchJwks(
   apiBaseUrl: string,
   fetchFn: FetchLike = globalThis.fetch,
-): Promise<WiresealJwks> {
+): Promise<WiresealPublicJwks> {
   const base = normalizeApiBaseUrl(apiBaseUrl);
   const url = `${base}/.well-known/wireseal-jwks.json`;
   const res = await fetchFn(url, {
@@ -60,9 +58,9 @@ export async function fetchJwks(
 }
 
 export async function resolvePublicKeys(
-  jwks: WiresealJwks,
+  jwks: WiresealPublicJwks,
   preferredKid?: string,
-): Promise<Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: Ed25519PublicJwk }>> {
+): Promise<Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: WiresealEd25519PublicJwk }>> {
   const ordered = preferredKid
     ? [
         ...jwks.keys.filter((k) => k.kid === preferredKid),
@@ -70,9 +68,16 @@ export async function resolvePublicKeys(
       ]
     : [...jwks.keys];
 
-  const results: Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: Ed25519PublicJwk }> = [];
+  const results: Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: WiresealEd25519PublicJwk }> = [];
   for (const jwk of ordered) {
-    const key = await importPublicKeyFromJwk(jwk);
+    const key = await importPublicKeyFromJwk({
+      kty: jwk.kty,
+      crv: jwk.crv,
+      x: jwk.x,
+      kid: jwk.kid,
+      use: jwk.use ?? 'sig',
+      alg: jwk.alg ?? 'EdDSA',
+    });
     results.push({ kid: jwk.kid, key, jwk });
   }
   return results;

@@ -75,13 +75,13 @@
         {
           "binding": "RECEIPTS_D1",
           "database_name": "wireseal-receipts-staging",
-          "database_id": "1a1d5578-03ba-481a-b247-e7e56a03176e"
+          "database_id": "00000000-0000-0000-0000-000000000002"
         }
       ],
       "kv_namespaces": [
         {
           "binding": "GATEWAY_KV",
-          "id": "6b1c5ed4c1b7441a8edff92ef337a667"
+          "id": "00000000000000000000000000000002"
         }
       ],
       "durable_objects": {
@@ -95,7 +95,7 @@
       "hyperdrive": [
         {
           "binding": "NEON_HD",
-          "id": "28eafa495fa54cb799b654f142097710"
+          "id": "00000000000000000000000000000002"
         }
       ],
       "analytics_engine_datasets": [
@@ -162,7 +162,7 @@
       "services": [
         {
           "binding": "VERIFIER",
-          "service": "wireseal-verifier"
+          "service": "wireseal-verifier-production"
         }
       ]
       // Operator AI binding intentionally omitted per Zero-Operator-AI-Spend policy.

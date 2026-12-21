@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   createReceiptStore,
   type D1DatabaseLike,
@@ -70,6 +71,7 @@ export interface ServiceBindingLike {
 export interface GatewayBindings {
   ENVIRONMENT?: string;
   RECEIPT_STORE_DRIVER?: string;
+  readonly RECEIPT_PERSIST_SAMPLE_RATE?: string;
   WIRESEAL_ORIGIN?: string;
   WIRESEAL_ED25519_PRIVATE_KEY?: string;
   WIRESEAL_ED25519_KEY_ID?: string;

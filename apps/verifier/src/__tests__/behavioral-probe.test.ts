@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { runBehavioralProbe, runNeedleRecallProbe } from '../probes/behavioral-probe.js';
 import type { UpstreamCompletionRequest, UpstreamInvoker } from '../types.js';

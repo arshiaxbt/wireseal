@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -1096,11 +1097,14 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
     expect(isApiKeyZdrOnly(null)).toBe(false);
     expect(isApiKeyZdrOnly('not-json')).toBe(false);
 
-    // D1_RECEIPTS_SCHEMA_SQL stays byte-identical to src/d1-receipt-schema.sql
+    // D1_RECEIPTS_SCHEMA_SQL stays byte-identical to src/d1-receipt-schema.sql (4 lean indexes on receipts)
     expect(D1_RECEIPTS_SCHEMA_SQL.trim()).toBe(D1_SCHEMA_SQL.trim());
+    expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_expires_at');
     expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_issued_at');
     expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_merkle_null');
-    expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_model_created');
+    expect(D1_RECEIPTS_SCHEMA_SQL).toContain('idx_receipts_incidents');
+    expect(D1_RECEIPTS_SCHEMA_SQL).not.toContain('idx_receipts_model_issued');
+    expect(D1_RECEIPTS_SCHEMA_SQL).not.toContain('idx_receipts_model_created');
 
     // Postgres quarantine index exists in Drizzle schema & idempotent V3.1 migration SQL
     const quarantineConfig = getTableConfig(modelQuarantineEvents);

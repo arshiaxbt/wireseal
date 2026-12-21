@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   base64ToBytes,
   bytesToBase64,

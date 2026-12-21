@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { StatusRegistry } from '@/components/status-registry';

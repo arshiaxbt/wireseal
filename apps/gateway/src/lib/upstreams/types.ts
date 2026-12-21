@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { UpstreamProviderId } from '@wireseal/shared';
 import type { RateLimitHints } from '../rate-limit-headers.js';
 

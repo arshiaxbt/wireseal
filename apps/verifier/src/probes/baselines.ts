@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Schema } from '@cfworker/json-schema';
 import { normalizeTokenDistribution, type ProbeTrack } from '@wireseal/shared';
 import type {

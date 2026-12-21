@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { Hono } from 'hono';

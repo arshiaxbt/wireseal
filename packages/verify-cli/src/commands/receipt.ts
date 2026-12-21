@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
 import {
   base64ToBytes,
@@ -12,8 +13,8 @@ import {
   verifyInclusionProof,
   verifyReceipt,
   WiresealReceiptSchema,
-  type WiresealReceipt,
 } from '@wireseal/shared';
+import type { WiresealVerifiedReceipt } from '../lib/public-types.js';
 import {
   DEFAULT_API_BASE_URL,
   fetchJwks,
@@ -70,7 +71,7 @@ export interface ReceiptVerificationResult {
     readonly treeSize: number | null;
     readonly rootHashBase64: string | null;
   };
-  readonly receipt: WiresealReceipt | null;
+  readonly receipt: WiresealVerifiedReceipt | null;
   readonly errors: readonly string[];
 }
 
@@ -174,7 +175,7 @@ export async function runReceiptVerification(
 
   const rawJson: unknown = await receiptRes.json();
 
-  let receipt: WiresealReceipt;
+  let receipt: z.infer<typeof WiresealReceiptSchema>;
   let merkleProof: z.infer<typeof MerkleProofObjectSchema> | null = null;
   let checkpointNote: string | null = null;
 

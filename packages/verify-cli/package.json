@@ -2,6 +2,24 @@
   "name": "wireseal-verify",
   "version": "3.4.0",
   "description": "Independent client-side cryptographic verifier for Wireseal AI API Gateway",
+  "license": "Apache-2.0",
+  "homepage": "https://wireseal.dev",
+  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireseal/wireseal.git",
+    "directory": "packages/verify-cli"
+  },
+  "keywords": [
+    "wireseal",
+    "cli",
+    "ed25519",
+    "merkle",
+    "c2sp",
+    "verification",
+    "ai-gateway",
+    "mcp"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,24 +34,26 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/cli.js', 0o755))\"",
+    "build": "node scripts/build.mjs && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit"
   },
-  "dependencies": {
-    "@wireseal/shared": "workspace:*",
-    "zod": "^3.24.2"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@wireseal/shared": "workspace:*",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.0",
-    "vitest": "^3.1.0"
+    "vitest": "^3.1.0",
+    "zod": "^3.24.2"
   }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { D1ReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,

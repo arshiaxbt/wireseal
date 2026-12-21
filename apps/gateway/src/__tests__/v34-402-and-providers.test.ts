@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
   importPublicKeyFromJwk,
@@ -173,6 +174,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'moonshotai/kimi-k3.1-pro',
@@ -332,6 +334,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'openai/gpt-6.2-astra:fallback',
@@ -399,6 +402,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'wireseal/combo/endless-flagship',

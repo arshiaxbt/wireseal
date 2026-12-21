@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { UpstreamRoute } from '@wireseal/shared';
 import type { GatewayBindings } from '../../env.js';
 import { invokeGoogleGemini } from './google-gemini.js';

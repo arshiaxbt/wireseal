@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { bytesToHex, type UpstreamProviderId } from '@wireseal/shared';
 import type {
   BehavioralProbeOutcome,

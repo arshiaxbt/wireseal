@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export const SUPPORTED_LOCALES = ['en', 'fa', 'zh', 'es'] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number];

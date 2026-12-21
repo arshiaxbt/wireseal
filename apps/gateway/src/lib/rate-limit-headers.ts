@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export const PROACTIVE_MIN_COOLDOWN_SECONDS = 5;
 export const PROACTIVE_MAX_COOLDOWN_SECONDS = 90;
 export const PROACTIVE_DEFAULT_COOLDOWN_SECONDS = 30;

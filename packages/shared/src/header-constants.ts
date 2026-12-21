@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Pure zero-Zod canonical Wireseal HTTP headers.
  * Safe for client bundles without pulling in Zod schemas.

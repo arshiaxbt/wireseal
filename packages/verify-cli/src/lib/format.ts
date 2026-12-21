@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export interface Styler {
   readonly bold: (text: string) => string;
   readonly dim: (text: string) => string;

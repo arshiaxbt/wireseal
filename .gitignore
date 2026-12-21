@@ -11,3 +11,7 @@ coverage
 *.log
 *.swp
 .*.swp
+.agents/skills/
+skills-lock.json
+wrangler*.local.jsonc
+.backups/

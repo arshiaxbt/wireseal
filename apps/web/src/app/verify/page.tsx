@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { ALL_MODELS } from '@wireseal/shared/models';

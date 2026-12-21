@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Node/Vitest test shim for `cloudflare:workers` `WorkerEntrypoint`.
  * Only mapped via vitest.config.ts alias during unit tests; Cloudflare Workers

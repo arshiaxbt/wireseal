@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { bytesToHex } from '@wireseal/shared';
 
 export interface ChatMessage {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 

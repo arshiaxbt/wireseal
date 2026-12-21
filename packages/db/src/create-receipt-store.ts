@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { InMemoryReceiptStore, type ReceiptStore } from '@wireseal/shared';
 import { D1ReceiptStore, type D1DatabaseLike } from './d1-receipt-store.js';
 import { R2ReceiptStore, type R2BucketLike } from './r2-receipt-store.js';

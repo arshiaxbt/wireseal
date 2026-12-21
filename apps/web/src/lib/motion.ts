@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Shared Motion Craft Tokens — Emil Kowalski / Design B
  *

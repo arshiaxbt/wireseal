@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Context } from 'hono';
 import { safeWaitUntil, type AppEnv } from '../env.js';
 import type { UnifiedModelStatusSnapshot } from './router.js';

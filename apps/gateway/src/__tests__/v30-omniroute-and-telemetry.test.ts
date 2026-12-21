@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   estimateListPriceSavingsUsd,
   WIRESEAL_HEADERS,
@@ -302,6 +303,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
           'X-Wireseal-Privacy': 'zdr-only',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'wireseal/coding',
@@ -386,6 +388,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
           'X-Wireseal-Privacy': 'zdr-only',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'google/gemini-helium',

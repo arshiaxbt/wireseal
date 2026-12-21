@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { DurableObject } from 'cloudflare:workers';
 import { estimateListPriceSavingsUsd, type QuotaSource } from '@wireseal/shared';
 import { parsePositiveInt, type GatewayBindings } from '../env.js';
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
+export const DO_FLUSH_ALARM_INTERVAL_MS = 30_000;
 const DEFAULT_SANDBOX_USER_RPM = 20;
 export const DEFAULT_BYOK_USER_RPM = 120;
 const DEFAULT_USER_RPD = 200;
@@ -296,14 +298,84 @@ export interface SqlStorageLike {
   exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): SqlCursorLike<T>;
 }
 
+interface CachedUserDayCounter {
+  requests: number;
+  tokens: number;
+}
+
+interface DirtyUserDayDelta {
+  readonly userId: string;
+  readonly day: string;
+  requestsDelta: number;
+  tokensDelta: number;
+}
+
+interface CachedGlobalDayCounter {
+  requests: number;
+  tokens: number;
+}
+
+interface DirtyGlobalDayDelta {
+  readonly day: string;
+  requestsDelta: number;
+  tokensDelta: number;
+}
+
+interface DirtyTelemetryDelta {
+  readonly userId: string;
+  readonly day: string;
+  requestsDelta: number;
+  promptTokensDelta: number;
+  completionTokensDelta: number;
+  failoversDodgedDelta: number;
+  usdSavedDelta: number;
+}
+
+interface DirtyProviderDelta {
+  readonly userId: string;
+  readonly day: string;
+  readonly provider: string;
+  requestsDelta: number;
+}
+
+interface CachedCooldownEntry {
+  readonly provider: string;
+  readonly keyLabel: string;
+  readonly reason: string;
+  readonly cooldownUntilMs: number;
+  readonly updatedAtMs: number;
+}
+
+interface MinuteCounterEntry {
+  readonly minute: number;
+  count: number;
+}
+
 /**
  * Per-User Sharded SQLite-backed Durable Object implementing:
- * - Short-RPC TTL-Lease limiter (unthrottled RPD/TPD for 1M/4M BYOK/OAuth with 120 RPM burst guard)
- * - Persistent per-user UTC-day telemetry rollups (`requestsToday`, tokens, `failoversDodgedToday`, `$ Saved`, `byProvider`)
- * - Short-TTL `(provider, keyLabel)` `429` cooldown windows (`30s–90s`) for OmniRoute rotation
+ * - Zero-write hot-path RAM TTL-lease & RPM limiter (60s leases + 1m RPM strictly in DO heap)
+ * - Lazily hydrated RAM daily counters + telemetry flushed in a single batched `alarm()` pass every 30s
+ * - Cached `(provider, keyLabel)` `429`/`402` cooldown windows persisted immediately on rare error events
  */
 export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private schemaReady = false;
+  private alarmScheduled = false;
+  private lastPrunedMinute = -1;
+
+  private readonly inMemLeases = new Map<string, InMemoryLease>();
+  private readonly inMemMinuteReq = new Map<string, MinuteCounterEntry>();
+
+  private readonly userDayCache = new Map<string, CachedUserDayCounter>();
+  private readonly dirtyUserDays = new Map<string, DirtyUserDayDelta>();
+
+  private readonly globalDayCache = new Map<string, CachedGlobalDayCounter>();
+  private readonly dirtyGlobalDays = new Map<string, DirtyGlobalDayDelta>();
+
+  private readonly telemetryCache = new Map<string, InMemoryDailyTelemetry>();
+  private readonly dirtyTelemetryDays = new Map<string, DirtyTelemetryDelta>();
+  private readonly dirtyProviderKeys = new Map<string, DirtyProviderDelta>();
+
+  private readonly cooldownCache = new Map<string, Map<string, CachedCooldownEntry>>();
 
   constructor(ctx: DurableObjectState, env: GatewayBindings) {
     super(ctx, env);
@@ -311,6 +383,369 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
   private get sql(): SqlStorageLike {
     return this.ctx.storage.sql as unknown as SqlStorageLike;
+  }
+
+  private hasDirtyState(): boolean {
+    return (
+      this.dirtyUserDays.size > 0 ||
+      this.dirtyGlobalDays.size > 0 ||
+      this.dirtyTelemetryDays.size > 0 ||
+      this.dirtyProviderKeys.size > 0
+    );
+  }
+
+  private scheduleFlushAlarmIfNeeded(wasClean: boolean): void {
+    if (!wasClean && this.alarmScheduled) {
+      return;
+    }
+    this.alarmScheduled = true;
+    const storage = this.ctx?.storage as
+      | { setAlarm?: (scheduledTime: number | Date) => Promise<void> | void }
+      | undefined;
+    if (typeof storage?.setAlarm !== 'function') {
+      return;
+    }
+    try {
+      const result = storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
+      if (result && typeof (result as Promise<unknown>).catch === 'function') {
+        void (result as Promise<unknown>).catch(() => {
+          this.alarmScheduled = false;
+        });
+      }
+    } catch {
+      this.alarmScheduled = false;
+    }
+  }
+
+  private getOrHydrateUserDay(userId: string, day: string): CachedUserDayCounter {
+    const key = `${userId}:${day}`;
+    const cached = this.userDayCache.get(key);
+    if (cached) return cached;
+
+    const rows = this.sql
+      .exec<{ requests: number; tokens: number }>(
+        'SELECT requests, tokens FROM quota_user_day WHERE user_id = ? AND day_bucket = ?',
+        userId,
+        day,
+      )
+      .toArray();
+    const state: CachedUserDayCounter = {
+      requests: Number(rows[0]?.requests ?? 0),
+      tokens: Number(rows[0]?.tokens ?? 0),
+    };
+    this.userDayCache.set(key, state);
+    return state;
+  }
+
+  private getOrHydrateGlobalDay(day: string): CachedGlobalDayCounter {
+    const cached = this.globalDayCache.get(day);
+    if (cached) return cached;
+
+    const rows = this.sql
+      .exec<{ requests: number; tokens: number }>(
+        'SELECT requests, tokens FROM quota_global_day WHERE day_bucket = ?',
+        day,
+      )
+      .toArray();
+    const state: CachedGlobalDayCounter = {
+      requests: Number(rows[0]?.requests ?? 0),
+      tokens: Number(rows[0]?.tokens ?? 0),
+    };
+    this.globalDayCache.set(day, state);
+    return state;
+  }
+
+  private getOrHydrateTelemetry(userId: string, day: string): InMemoryDailyTelemetry {
+    const key = `${userId}:${day}`;
+    const cached = this.telemetryCache.get(key);
+    if (cached) return cached;
+
+    const rows = this.sql
+      .exec<{
+        requests_today: number;
+        prompt_tokens_today: number;
+        completion_tokens_today: number;
+        failovers_dodged_today: number;
+        estimated_usd_saved_today: number;
+      }>(
+        `SELECT requests_today, prompt_tokens_today, completion_tokens_today,
+                failovers_dodged_today, estimated_usd_saved_today
+         FROM user_daily_telemetry
+         WHERE user_id = ? AND day_bucket = ?`,
+        userId,
+        day,
+      )
+      .toArray();
+
+    const providerRows = this.sql
+      .exec<{ provider: string; requests: number }>(
+        `SELECT provider, requests
+         FROM user_daily_provider_counts
+         WHERE user_id = ? AND day_bucket = ?`,
+        userId,
+        day,
+      )
+      .toArray();
+
+    const byProvider: Record<string, number> = {};
+    for (const row of providerRows) {
+      byProvider[row.provider] = Number(row.requests);
+    }
+
+    const row = rows[0];
+    const state: InMemoryDailyTelemetry = {
+      requestsToday: Number(row?.requests_today ?? 0),
+      promptTokensToday: Number(row?.prompt_tokens_today ?? 0),
+      completionTokensToday: Number(row?.completion_tokens_today ?? 0),
+      failoversDodgedToday: Number(row?.failovers_dodged_today ?? 0),
+      estimatedUsdSavedToday: Number(row?.estimated_usd_saved_today ?? 0),
+      byProvider,
+    };
+    this.telemetryCache.set(key, state);
+    return state;
+  }
+
+  private getOrHydrateUserCooldowns(userId: string): Map<string, CachedCooldownEntry> {
+    const cached = this.cooldownCache.get(userId);
+    if (cached) return cached;
+
+    const rows = this.sql
+      .exec<{
+        provider: string;
+        key_label: string;
+        reason: string;
+        cooldown_until_ms: number;
+        updated_at_ms: number;
+      }>(
+        `SELECT provider, key_label, reason, cooldown_until_ms, updated_at_ms
+         FROM provider_key_cooldowns
+         WHERE user_id = ?`,
+        userId,
+      )
+      .toArray();
+
+    const map = new Map<string, CachedCooldownEntry>();
+    for (const row of rows) {
+      const k = `${row.provider}:${row.key_label}`;
+      map.set(k, {
+        provider: row.provider,
+        keyLabel: row.key_label,
+        reason: row.reason,
+        cooldownUntilMs: Number(row.cooldown_until_ms),
+        updatedAtMs: Number(row.updated_at_ms),
+      });
+    }
+    this.cooldownCache.set(userId, map);
+    return map;
+  }
+
+  private addDirtyUserDay(userId: string, day: string, requestsDelta: number, tokensDelta: number): void {
+    const key = `${userId}:${day}`;
+    const existing = this.dirtyUserDays.get(key);
+    if (existing) {
+      existing.requestsDelta += requestsDelta;
+      existing.tokensDelta += tokensDelta;
+    } else {
+      this.dirtyUserDays.set(key, { userId, day, requestsDelta, tokensDelta });
+    }
+  }
+
+  private addDirtyGlobalDay(day: string, requestsDelta: number, tokensDelta: number): void {
+    const existing = this.dirtyGlobalDays.get(day);
+    if (existing) {
+      existing.requestsDelta += requestsDelta;
+      existing.tokensDelta += tokensDelta;
+    } else {
+      this.dirtyGlobalDays.set(day, { day, requestsDelta, tokensDelta });
+    }
+  }
+
+  private addDirtyTelemetry(
+    userId: string,
+    day: string,
+    delta: {
+      readonly requestsDelta: number;
+      readonly promptTokensDelta: number;
+      readonly completionTokensDelta: number;
+      readonly failoversDodgedDelta: number;
+      readonly usdSavedDelta: number;
+    },
+  ): void {
+    const key = `${userId}:${day}`;
+    const existing = this.dirtyTelemetryDays.get(key);
+    if (existing) {
+      existing.requestsDelta += delta.requestsDelta;
+      existing.promptTokensDelta += delta.promptTokensDelta;
+      existing.completionTokensDelta += delta.completionTokensDelta;
+      existing.failoversDodgedDelta += delta.failoversDodgedDelta;
+      existing.usdSavedDelta += delta.usdSavedDelta;
+    } else {
+      this.dirtyTelemetryDays.set(key, {
+        userId,
+        day,
+        requestsDelta: delta.requestsDelta,
+        promptTokensDelta: delta.promptTokensDelta,
+        completionTokensDelta: delta.completionTokensDelta,
+        failoversDodgedDelta: delta.failoversDodgedDelta,
+        usdSavedDelta: delta.usdSavedDelta,
+      });
+    }
+  }
+
+  private addDirtyProviderCount(userId: string, day: string, provider: string, requestsDelta: number): void {
+    const key = `${userId}:${day}:${provider}`;
+    const existing = this.dirtyProviderKeys.get(key);
+    if (existing) {
+      existing.requestsDelta += requestsDelta;
+    } else {
+      this.dirtyProviderKeys.set(key, { userId, day, provider, requestsDelta });
+    }
+  }
+
+  /**
+   * Executes a synchronous SQLite batch atomically using Cloudflare DO `transactionSync`
+   * when available, falling back to an explicit SQLite `SAVEPOINT` for local/test drivers.
+   */
+  private runAtomicSqlBatch<T>(fn: () => T): T {
+    const storage = this.ctx?.storage as
+      | { transactionSync?: <R>(callback: () => R) => R }
+      | undefined;
+    if (typeof storage?.transactionSync === 'function') {
+      return storage.transactionSync(fn);
+    }
+
+    this.sql.exec('SAVEPOINT wireseal_quota_flush');
+    try {
+      const result = fn();
+      this.sql.exec('RELEASE SAVEPOINT wireseal_quota_flush');
+      return result;
+    } catch (err) {
+      try {
+        this.sql.exec('ROLLBACK TO SAVEPOINT wireseal_quota_flush');
+        this.sql.exec('RELEASE SAVEPOINT wireseal_quota_flush');
+      } catch {
+        // Ignore rollback errors if connection already aborted
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Flushes all RAM-buffered daily quota counters and telemetry deltas to SQLite atomically
+   * in one batched transaction. Dirty maps are cleared ONLY after commit succeeds so mid-batch
+   * failures never lose or double-count deltas, and `alarmScheduled` is safely reset in `finally`.
+   * Returns the total number of SQLite upsert statements executed.
+   */
+  flushDirtyState(): number {
+    if (!this.hasDirtyState()) {
+      this.alarmScheduled = false;
+      return 0;
+    }
+
+    this.ensureSchema();
+    let writeCount = 0;
+
+    try {
+      writeCount = this.runAtomicSqlBatch(() => {
+        let count = 0;
+
+        for (const delta of this.dirtyUserDays.values()) {
+          if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+          this.sql.exec(
+            `INSERT INTO quota_user_day (user_id, day_bucket, requests, tokens)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(user_id, day_bucket) DO UPDATE SET
+               requests = requests + excluded.requests,
+               tokens = tokens + excluded.tokens`,
+            delta.userId,
+            delta.day,
+            delta.requestsDelta,
+            delta.tokensDelta,
+          );
+          count++;
+        }
+
+        for (const delta of this.dirtyGlobalDays.values()) {
+          if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+          this.sql.exec(
+            `INSERT INTO quota_global_day (day_bucket, requests, tokens)
+             VALUES (?, ?, ?)
+             ON CONFLICT(day_bucket) DO UPDATE SET
+               requests = requests + excluded.requests,
+               tokens = tokens + excluded.tokens`,
+            delta.day,
+            delta.requestsDelta,
+            delta.tokensDelta,
+          );
+          count++;
+        }
+
+        for (const delta of this.dirtyTelemetryDays.values()) {
+          if (
+            delta.requestsDelta === 0 &&
+            delta.promptTokensDelta === 0 &&
+            delta.completionTokensDelta === 0 &&
+            delta.failoversDodgedDelta === 0 &&
+            delta.usdSavedDelta === 0
+          ) {
+            continue;
+          }
+          this.sql.exec(
+            `INSERT INTO user_daily_telemetry (
+               user_id, day_bucket, requests_today, prompt_tokens_today,
+               completion_tokens_today, failovers_dodged_today, estimated_usd_saved_today
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id, day_bucket) DO UPDATE SET
+               requests_today = requests_today + excluded.requests_today,
+               prompt_tokens_today = prompt_tokens_today + excluded.prompt_tokens_today,
+               completion_tokens_today = completion_tokens_today + excluded.completion_tokens_today,
+               failovers_dodged_today = failovers_dodged_today + excluded.failovers_dodged_today,
+               estimated_usd_saved_today = estimated_usd_saved_today + excluded.estimated_usd_saved_today`,
+            delta.userId,
+            delta.day,
+            delta.requestsDelta,
+            delta.promptTokensDelta,
+            delta.completionTokensDelta,
+            delta.failoversDodgedDelta,
+            delta.usdSavedDelta,
+          );
+          count++;
+        }
+
+        for (const delta of this.dirtyProviderKeys.values()) {
+          if (delta.requestsDelta === 0) continue;
+          this.sql.exec(
+            `INSERT INTO user_daily_provider_counts (user_id, day_bucket, provider, requests)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(user_id, day_bucket, provider) DO UPDATE SET
+               requests = requests + excluded.requests`,
+            delta.userId,
+            delta.day,
+            delta.provider,
+            delta.requestsDelta,
+          );
+          count++;
+        }
+
+        return count;
+      });
+
+      // Clear dirty trackers ONLY after the atomic SQLite batch commits cleanly
+      this.dirtyUserDays.clear();
+      this.dirtyGlobalDays.clear();
+      this.dirtyTelemetryDays.clear();
+      this.dirtyProviderKeys.clear();
+      return writeCount;
+    } finally {
+      this.alarmScheduled = false;
+      if (this.hasDirtyState()) {
+        this.scheduleFlushAlarmIfNeeded(true);
+      }
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    this.flushDirtyState();
   }
 
   private ensureSchema(): void {
@@ -401,66 +836,46 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const minute = minuteBucket(nowMs);
     const limits = resolveLimits(this.env, quotaSource, input.limits);
 
-    // 1. Prune expired leases and stale minute buckets
-    this.sql.exec('DELETE FROM quota_leases WHERE expires_at_ms <= ?', nowMs);
-    this.sql.exec('DELETE FROM quota_user_minute WHERE minute_bucket < ?', minute - 5);
-
-    // 2. Read current user minute + conditional daily/sandbox counters (skip wasted sandbox queries on BYOK/OAuth!)
-    const userMinRows = this.sql
-      .exec<{ requests: number }>(
-        'SELECT requests FROM quota_user_minute WHERE user_id = ? AND minute_bucket = ?',
-        input.userId,
-        minute,
-      )
-      .toArray();
-    const userRpmUsed = Number(userMinRows[0]?.requests ?? 0);
-
-    let userRpdUsed = 0;
-    let userDayTokensCommitted = 0;
-    let userReservedTokens = 0;
-    if (limits.enforceDailyUserCaps) {
-      const userDayRows = this.sql
-        .exec<{ requests: number; tokens: number }>(
-          'SELECT requests, tokens FROM quota_user_day WHERE user_id = ? AND day_bucket = ?',
-          input.userId,
-          day,
-        )
-        .toArray();
-      userRpdUsed = Number(userDayRows[0]?.requests ?? 0);
-      userDayTokensCommitted = Number(userDayRows[0]?.tokens ?? 0);
-
-      const userReservedRows = this.sql
-        .exec<{ reserved: number | null }>(
-          'SELECT COALESCE(SUM(estimated_tokens), 0) AS reserved FROM quota_leases WHERE user_id = ? AND day_bucket = ?',
-          input.userId,
-          day,
-        )
-        .toArray();
-      userReservedTokens = Number(userReservedRows[0]?.reserved ?? 0);
+    // 1. Prune expired short-lived leases & stale 1-minute buckets strictly in DO RAM (0 SQLite ops!)
+    for (const [id, lease] of this.inMemLeases.entries()) {
+      if (lease.expiresAtMs <= nowMs) {
+        this.inMemLeases.delete(id);
+      }
+    }
+    if (minute !== this.lastPrunedMinute) {
+      this.lastPrunedMinute = minute;
+      for (const [minKey, entry] of this.inMemMinuteReq.entries()) {
+        if (entry.minute < minute - 5) {
+          this.inMemMinuteReq.delete(minKey);
+        }
+      }
     }
 
+    // 2. Read RPM from RAM + lazily hydrate daily counters once per (userId, day) / day
+    const minKey = `${input.userId}:${minute}`;
+    const userRpmUsed = this.inMemMinuteReq.get(minKey)?.count ?? 0;
+
+    let userReservedTokens = 0;
+    let globalReservedTokens = 0;
+    if (limits.enforceDailyUserCaps || quotaSource === 'sandbox') {
+      for (const lease of this.inMemLeases.values()) {
+        if (lease.dayBucket !== day) continue;
+        if (lease.userId === input.userId) userReservedTokens += lease.estimatedTokens;
+        if (lease.quotaSource === 'sandbox') globalReservedTokens += lease.estimatedTokens;
+      }
+    }
+
+    const userDayState = this.getOrHydrateUserDay(input.userId, day);
+    const userRpdUsed = limits.enforceDailyUserCaps ? userDayState.requests : 0;
+    const userDayTokensCommitted = limits.enforceDailyUserCaps ? userDayState.tokens : 0;
+
+    let globalDayState: CachedGlobalDayCounter | null = null;
     let globalRpdUsed = 0;
     let globalTokensCommitted = 0;
-    let globalReservedTokens = 0;
     if (quotaSource === 'sandbox') {
-      const globalDayRows = this.sql
-        .exec<{ requests: number; tokens: number }>(
-          'SELECT requests, tokens FROM quota_global_day WHERE day_bucket = ?',
-          day,
-        )
-        .toArray();
-      globalRpdUsed = Number(globalDayRows[0]?.requests ?? 0);
-      globalTokensCommitted = Number(globalDayRows[0]?.tokens ?? 0);
-
-      const globalReservedRows = this.sql
-        .exec<{ reserved: number | null }>(
-          `SELECT COALESCE(SUM(estimated_tokens), 0) AS reserved
-           FROM quota_leases
-           WHERE quota_source = 'sandbox' AND day_bucket = ?`,
-          day,
-        )
-        .toArray();
-      globalReservedTokens = Number(globalReservedRows[0]?.reserved ?? 0);
+      globalDayState = this.getOrHydrateGlobalDay(day);
+      globalRpdUsed = globalDayState.requests;
+      globalTokensCommitted = globalDayState.tokens;
     }
 
     const remainingBefore: QuotaRemainingSnapshot = {
@@ -529,50 +944,36 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     }
 
-    // 6. Commit lease & increment counters
+    // 6. Commit lease & increment counters in DO RAM (0 SQLite writes; flushed by 30s alarm)
     const leaseId = generateLeaseId();
     const expiresAtMs = nowMs + ttlMs;
 
-    this.sql.exec(
-      `INSERT INTO quota_leases (
-         lease_id, user_id, model_id, quota_source, estimated_tokens,
-         day_bucket, minute_bucket, created_at_ms, expires_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    this.inMemLeases.set(leaseId, {
       leaseId,
-      input.userId,
-      input.modelId,
+      userId: input.userId,
       quotaSource,
       estimatedTokens,
-      day,
-      minute,
-      nowMs,
+      dayBucket: day,
       expiresAtMs,
-    );
+    });
 
-    this.sql.exec(
-      `INSERT INTO quota_user_minute (user_id, minute_bucket, requests)
-       VALUES (?, ?, 1)
-       ON CONFLICT(user_id, minute_bucket) DO UPDATE SET requests = requests + 1`,
-      input.userId,
-      minute,
-    );
-
-    this.sql.exec(
-      `INSERT INTO quota_user_day (user_id, day_bucket, requests, tokens)
-       VALUES (?, ?, 1, 0)
-       ON CONFLICT(user_id, day_bucket) DO UPDATE SET requests = requests + 1`,
-      input.userId,
-      day,
-    );
-
-    if (quotaSource === 'sandbox') {
-      this.sql.exec(
-        `INSERT INTO quota_global_day (day_bucket, requests, tokens)
-         VALUES (?, 1, 0)
-         ON CONFLICT(day_bucket) DO UPDATE SET requests = requests + 1`,
-        day,
-      );
+    const existingMin = this.inMemMinuteReq.get(minKey);
+    if (existingMin) {
+      existingMin.count += 1;
+    } else {
+      this.inMemMinuteReq.set(minKey, { minute, count: 1 });
     }
+
+    const wasClean = !this.hasDirtyState();
+    userDayState.requests += 1;
+    this.addDirtyUserDay(input.userId, day, 1, 0);
+
+    if (quotaSource === 'sandbox' && globalDayState) {
+      globalDayState.requests += 1;
+      this.addDirtyGlobalDay(day, 1, 0);
+    }
+
+    this.scheduleFlushAlarmIfNeeded(wasClean);
 
     return {
       allowed: true,
@@ -606,15 +1007,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.ensureSchema();
 
     const actualTokens = Math.max(0, Math.round(input.actualTokens));
-    const leaseRows = this.sql
-      .exec<{
-        user_id: string;
-        quota_source: string;
-        day_bucket: string;
-      }>('SELECT user_id, quota_source, day_bucket FROM quota_leases WHERE lease_id = ?', input.leaseId)
-      .toArray();
-
-    const lease = leaseRows[0];
+    const lease = this.inMemLeases.get(input.leaseId);
     if (!lease) {
       return {
         released: false,
@@ -624,51 +1017,34 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       };
     }
 
-    this.sql.exec('DELETE FROM quota_leases WHERE lease_id = ?', input.leaseId);
+    this.inMemLeases.delete(input.leaseId);
 
-    this.sql.exec(
-      `INSERT INTO quota_user_day (user_id, day_bucket, requests, tokens)
-       VALUES (?, ?, 0, ?)
-       ON CONFLICT(user_id, day_bucket) DO UPDATE SET tokens = tokens + ?`,
-      lease.user_id,
-      lease.day_bucket,
-      actualTokens,
-      actualTokens,
-    );
+    const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
+    const wasClean = !this.hasDirtyState();
 
-    if (lease.quota_source === 'sandbox') {
-      this.sql.exec(
-        `INSERT INTO quota_global_day (day_bucket, requests, tokens)
-         VALUES (?, 0, ?)
-         ON CONFLICT(day_bucket) DO UPDATE SET tokens = tokens + ?`,
-        lease.day_bucket,
-        actualTokens,
-        actualTokens,
-      );
+    if (actualTokens > 0) {
+      userDayState.tokens += actualTokens;
+      this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
     }
 
-    const userDayRows = this.sql
-      .exec<{ tokens: number }>(
-        'SELECT tokens FROM quota_user_day WHERE user_id = ? AND day_bucket = ?',
-        lease.user_id,
-        lease.day_bucket,
-      )
-      .toArray();
     let globalDayTokens = 0;
-    if (lease.quota_source === 'sandbox') {
-      const globalDayRows = this.sql
-        .exec<{ tokens: number }>(
-          'SELECT tokens FROM quota_global_day WHERE day_bucket = ?',
-          lease.day_bucket,
-        )
-        .toArray();
-      globalDayTokens = Number(globalDayRows[0]?.tokens ?? 0);
+    if (lease.quotaSource === 'sandbox') {
+      const globalDayState = this.getOrHydrateGlobalDay(lease.dayBucket);
+      if (actualTokens > 0) {
+        globalDayState.tokens += actualTokens;
+        this.addDirtyGlobalDay(lease.dayBucket, 0, actualTokens);
+      }
+      globalDayTokens = globalDayState.tokens;
+    }
+
+    if (actualTokens > 0) {
+      this.scheduleFlushAlarmIfNeeded(wasClean);
     }
 
     return {
       released: true,
       reconciledTokens: actualTokens,
-      userDayTokens: Number(userDayRows[0]?.tokens ?? actualTokens),
+      userDayTokens: userDayState.tokens,
       globalDayTokens,
     };
   }
@@ -722,7 +1098,32 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const clampedSeconds = clampCooldownSeconds(input.durationSeconds, reason);
     const cooldownUntilMs = nowMs + clampedSeconds * 1000;
 
-    this.sql.exec('DELETE FROM provider_key_cooldowns WHERE cooldown_until_ms <= ?', nowMs);
+    const userMap = this.getOrHydrateUserCooldowns(input.userId);
+    let hadExpired = false;
+    for (const [k, item] of userMap.entries()) {
+      if (item.cooldownUntilMs <= nowMs) {
+        userMap.delete(k);
+        hadExpired = true;
+      }
+    }
+    if (hadExpired) {
+      this.sql.exec(
+        'DELETE FROM provider_key_cooldowns WHERE user_id = ? AND cooldown_until_ms <= ?',
+        input.userId,
+        nowMs,
+      );
+    }
+
+    const cacheKey = `${input.provider}:${keyLabel}`;
+    const existing = userMap.get(cacheKey);
+    const keepExisting =
+      existing !== undefined &&
+      existing.cooldownUntilMs > nowMs &&
+      existing.cooldownUntilMs > cooldownUntilMs;
+
+    const effectiveUntilMs = keepExisting ? existing.cooldownUntilMs : cooldownUntilMs;
+    const effectiveReason = keepExisting ? existing.reason : reason;
+    const effectiveUpdatedAtMs = keepExisting ? existing.updatedAtMs : nowMs;
 
     this.sql.exec(
       `INSERT INTO provider_key_cooldowns (
@@ -748,19 +1149,13 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       nowMs,
     );
 
-    const effectiveRow = this.sql
-      .exec<{ reason: string; cooldown_until_ms: number }>(
-        `SELECT reason, cooldown_until_ms
-         FROM provider_key_cooldowns
-         WHERE user_id = ? AND provider = ? AND key_label = ?`,
-        input.userId,
-        input.provider,
-        keyLabel,
-      )
-      .toArray()[0];
-
-    const effectiveUntilMs = effectiveRow ? Number(effectiveRow.cooldown_until_ms) : cooldownUntilMs;
-    const effectiveReason = effectiveRow ? effectiveRow.reason : reason;
+    userMap.set(cacheKey, {
+      provider: input.provider,
+      keyLabel,
+      reason: effectiveReason,
+      cooldownUntilMs: effectiveUntilMs,
+      updatedAtMs: effectiveUpdatedAtMs,
+    });
 
     return {
       provider: input.provider,
@@ -774,44 +1169,36 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   async clearCooldown(input: ClearCooldownInput): Promise<ClearCooldownResult> {
     this.ensureSchema();
     const trimmedLabel = input.keyLabel?.trim() || null;
+    const userMap = this.getOrHydrateUserCooldowns(input.userId);
 
     let clearedCount = 0;
     if (trimmedLabel) {
-      const existing = this.sql
-        .exec<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt
-           FROM provider_key_cooldowns
+      const cacheKey = `${input.provider}:${trimmedLabel}`;
+      if (userMap.delete(cacheKey)) {
+        clearedCount = 1;
+        this.sql.exec(
+          `DELETE FROM provider_key_cooldowns
            WHERE user_id = ? AND provider = ? AND key_label = ?`,
           input.userId,
           input.provider,
           trimmedLabel,
-        )
-        .toArray();
-      clearedCount = Number(existing[0]?.cnt ?? 0);
-      this.sql.exec(
-        `DELETE FROM provider_key_cooldowns
-         WHERE user_id = ? AND provider = ? AND key_label = ?`,
-        input.userId,
-        input.provider,
-        trimmedLabel,
-      );
+        );
+      }
     } else {
-      const existing = this.sql
-        .exec<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt
-           FROM provider_key_cooldowns
+      for (const [k, item] of userMap.entries()) {
+        if (item.provider === input.provider) {
+          userMap.delete(k);
+          clearedCount++;
+        }
+      }
+      if (clearedCount > 0) {
+        this.sql.exec(
+          `DELETE FROM provider_key_cooldowns
            WHERE user_id = ? AND provider = ?`,
           input.userId,
           input.provider,
-        )
-        .toArray();
-      clearedCount = Number(existing[0]?.cnt ?? 0);
-      this.sql.exec(
-        `DELETE FROM provider_key_cooldowns
-         WHERE user_id = ? AND provider = ?`,
-        input.userId,
-        input.provider,
-      );
+        );
+      }
     }
 
     return {
@@ -825,31 +1212,38 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   async getActiveCooldowns(input: GetCooldownsInput): Promise<CooldownRecord[]> {
     this.ensureSchema();
     const nowMs = input.nowMs ?? Date.now();
-    this.sql.exec('DELETE FROM provider_key_cooldowns WHERE cooldown_until_ms <= ?', nowMs);
+    const userMap = this.getOrHydrateUserCooldowns(input.userId);
 
-    const rows = this.sql
-      .exec<{
-        provider: string;
-        key_label: string;
-        reason: string;
-        cooldown_until_ms: number;
-      }>(
-        `SELECT provider, key_label, reason, cooldown_until_ms
-         FROM provider_key_cooldowns
-         WHERE user_id = ? AND cooldown_until_ms > ?
-         ORDER BY cooldown_until_ms ASC`,
+    const expiredKeys: string[] = [];
+    const active: CooldownRecord[] = [];
+    for (const [k, item] of userMap.entries()) {
+      if (item.cooldownUntilMs <= nowMs) {
+        expiredKeys.push(k);
+      } else {
+        active.push({
+          provider: item.provider,
+          keyLabel: item.keyLabel,
+          reason: item.reason,
+          cooldownUntilMs: item.cooldownUntilMs,
+          remainingSeconds: Math.max(1, Math.ceil((item.cooldownUntilMs - nowMs) / 1000)),
+        });
+      }
+    }
+
+    // ONLY write SQLite DELETE when an expired cooldown row actually exists in the cached map!
+    if (expiredKeys.length > 0) {
+      for (const k of expiredKeys) {
+        userMap.delete(k);
+      }
+      this.sql.exec(
+        'DELETE FROM provider_key_cooldowns WHERE user_id = ? AND cooldown_until_ms <= ?',
         input.userId,
         nowMs,
-      )
-      .toArray();
+      );
+    }
 
-    return rows.map((row) => ({
-      provider: row.provider,
-      keyLabel: row.key_label,
-      reason: row.reason,
-      cooldownUntilMs: Number(row.cooldown_until_ms),
-      remainingSeconds: Math.max(1, Math.ceil((Number(row.cooldown_until_ms) - nowMs) / 1000)),
-    }));
+    active.sort((a, b) => a.cooldownUntilMs - b.cooldownUntilMs);
+    return active;
   }
 
   async recordCompletedCall(input: RecordCompletedCallInput): Promise<UserDailyTelemetry> {
@@ -861,37 +1255,25 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const failoversDodged = Math.max(0, Math.round(input.failoversDodged ?? 0));
     const usdSaved = estimateListPriceSavingsUsd(input.modelId, promptTokens, completionTokens);
 
-    this.sql.exec(
-      `INSERT INTO user_daily_telemetry (
-         user_id, day_bucket, requests_today, prompt_tokens_today,
-         completion_tokens_today, failovers_dodged_today, estimated_usd_saved_today
-       ) VALUES (?, ?, 1, ?, ?, ?, ?)
-       ON CONFLICT(user_id, day_bucket) DO UPDATE SET
-         requests_today = requests_today + 1,
-         prompt_tokens_today = prompt_tokens_today + ?,
-         completion_tokens_today = completion_tokens_today + ?,
-         failovers_dodged_today = failovers_dodged_today + ?,
-         estimated_usd_saved_today = estimated_usd_saved_today + ?`,
-      input.userId,
-      day,
-      promptTokens,
-      completionTokens,
-      failoversDodged,
-      usdSaved,
-      promptTokens,
-      completionTokens,
-      failoversDodged,
-      usdSaved,
-    );
+    const state = this.getOrHydrateTelemetry(input.userId, day);
+    const wasClean = !this.hasDirtyState();
 
-    this.sql.exec(
-      `INSERT INTO user_daily_provider_counts (user_id, day_bucket, provider, requests)
-       VALUES (?, ?, ?, 1)
-       ON CONFLICT(user_id, day_bucket, provider) DO UPDATE SET requests = requests + 1`,
-      input.userId,
-      day,
-      input.provider,
-    );
+    state.requestsToday += 1;
+    state.promptTokensToday += promptTokens;
+    state.completionTokensToday += completionTokens;
+    state.failoversDodgedToday += failoversDodged;
+    state.estimatedUsdSavedToday += usdSaved;
+    state.byProvider[input.provider] = (state.byProvider[input.provider] ?? 0) + 1;
+
+    this.addDirtyTelemetry(input.userId, day, {
+      requestsDelta: 1,
+      promptTokensDelta: promptTokens,
+      completionTokensDelta: completionTokens,
+      failoversDodgedDelta: failoversDodged,
+      usdSavedDelta: usdSaved,
+    });
+    this.addDirtyProviderCount(input.userId, day, input.provider, 1);
+    this.scheduleFlushAlarmIfNeeded(wasClean);
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
@@ -902,18 +1284,18 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const day = utcDayBucket(nowMs);
     const count = Math.max(1, Math.round(input.count ?? 1));
 
-    this.sql.exec(
-      `INSERT INTO user_daily_telemetry (
-         user_id, day_bucket, requests_today, prompt_tokens_today,
-         completion_tokens_today, failovers_dodged_today, estimated_usd_saved_today
-       ) VALUES (?, ?, 0, 0, 0, ?, 0)
-       ON CONFLICT(user_id, day_bucket) DO UPDATE SET
-         failovers_dodged_today = failovers_dodged_today + ?`,
-      input.userId,
-      day,
-      count,
-      count,
-    );
+    const state = this.getOrHydrateTelemetry(input.userId, day);
+    const wasClean = !this.hasDirtyState();
+
+    state.failoversDodgedToday += count;
+    this.addDirtyTelemetry(input.userId, day, {
+      requestsDelta: 0,
+      promptTokensDelta: 0,
+      completionTokensDelta: 0,
+      failoversDodgedDelta: count,
+      usdSavedDelta: 0,
+    });
+    this.scheduleFlushAlarmIfNeeded(wasClean);
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
@@ -923,50 +1305,18 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const nowMs = input.nowMs ?? Date.now();
     const day = normalizeDayBucket(input.day, nowMs);
 
-    const rows = this.sql
-      .exec<{
-        requests_today: number;
-        prompt_tokens_today: number;
-        completion_tokens_today: number;
-        failovers_dodged_today: number;
-        estimated_usd_saved_today: number;
-      }>(
-        `SELECT requests_today, prompt_tokens_today, completion_tokens_today,
-                failovers_dodged_today, estimated_usd_saved_today
-         FROM user_daily_telemetry
-         WHERE user_id = ? AND day_bucket = ?`,
-        input.userId,
-        day,
-      )
-      .toArray();
-
-    const providerRows = this.sql
-      .exec<{ provider: string; requests: number }>(
-        `SELECT provider, requests
-         FROM user_daily_provider_counts
-         WHERE user_id = ? AND day_bucket = ?`,
-        input.userId,
-        day,
-      )
-      .toArray();
-
-    const byProvider: Record<string, number> = {};
-    for (const row of providerRows) {
-      byProvider[row.provider] = Number(row.requests);
-    }
-
+    const state = this.getOrHydrateTelemetry(input.userId, day);
     const activeCooldowns = await this.getActiveCooldowns({ userId: input.userId, nowMs });
-    const row = rows[0];
 
     return {
       userId: input.userId,
       day,
-      requestsToday: Number(row?.requests_today ?? 0),
-      promptTokensToday: Number(row?.prompt_tokens_today ?? 0),
-      completionTokensToday: Number(row?.completion_tokens_today ?? 0),
-      failoversDodgedToday: Number(row?.failovers_dodged_today ?? 0),
-      estimatedUsdSavedToday: Number(Number(row?.estimated_usd_saved_today ?? 0).toFixed(6)),
-      byProvider,
+      requestsToday: state.requestsToday,
+      promptTokensToday: state.promptTokensToday,
+      completionTokensToday: state.completionTokensToday,
+      failoversDodgedToday: state.failoversDodgedToday,
+      estimatedUsdSavedToday: Number(state.estimatedUsdSavedToday.toFixed(6)),
+      byProvider: { ...state.byProvider },
       activeCooldowns,
     };
   }
@@ -1012,6 +1362,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     if (request.method === 'POST' && url.pathname === '/telemetry/get') {
       const payload = (await request.json()) as GetDailyTelemetryInput;
       return Response.json(await this.getDailyTelemetry(payload));
+    }
+    if (request.method === 'POST' && url.pathname === '/flush') {
+      const flushedRows = this.flushDirtyState();
+      return Response.json({ ok: true, flushedRows });
     }
     if (request.method === 'GET' && url.pathname === '/health') {
       return Response.json({ ok: true, coordinator: 'QuotaCoordinatorDO' });

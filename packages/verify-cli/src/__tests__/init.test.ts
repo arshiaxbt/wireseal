@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -362,7 +363,7 @@ describe('wireseal init', () => {
     let prompted = false;
     const result = await runInit({
       client: 'env',
-      apiBaseUrl: 'https://wireseal-gateway-staging.arshiaxbt.workers.dev',
+      apiBaseUrl: 'https://wireseal-gateway-staging.example.workers.dev',
       cwd,
       homeDir,
       env: { NO_COLOR: '1' },
@@ -376,17 +377,17 @@ describe('wireseal init', () => {
 
     expect(prompted).toBe(true);
     expect(result.keyConfigured).toBe(true);
-    expect(result.webBaseUrl).toBe('https://wireseal-web-staging.arshiaxbt.workers.dev');
+    expect(result.webBaseUrl).toBe('https://wireseal-web-staging.example.workers.dev');
     const savedEnv = await fs.readFile(path.join(cwd, '.env'), 'utf8');
     expect(savedEnv).toContain('WIRESEAL_API_KEY=wsl_live_prompted_key_12345');
   });
 
   it('maps Workers gateway URLs cleanly in deriveWebBaseUrl and exposes --web-url + v3.1.0 in CLI help/version', async () => {
-    expect(deriveWebBaseUrl('https://wireseal-gateway-staging.arshiaxbt.workers.dev')).toBe(
-      'https://wireseal-web-staging.arshiaxbt.workers.dev',
+    expect(deriveWebBaseUrl('https://wireseal-gateway-staging.example.workers.dev')).toBe(
+      'https://wireseal-web-staging.example.workers.dev',
     );
-    expect(deriveWebBaseUrl('https://wireseal-gateway.arshiaxbt.workers.dev')).toBe(
-      'https://wireseal-web.arshiaxbt.workers.dev',
+    expect(deriveWebBaseUrl('https://wireseal-gateway.example.workers.dev')).toBe(
+      'https://wireseal-web.example.workers.dev',
     );
     expect(deriveWebBaseUrl('https://api.wireseal.dev')).toBe('https://wireseal.dev');
 

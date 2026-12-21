@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { K2VV_MIN_TOOL_CALL_F1, runToolVerifier } from '../probes/tool-verifier.js';
 import type { UpstreamInvoker } from '../types.js';

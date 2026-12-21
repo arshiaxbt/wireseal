@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
   computeTrustScore,
@@ -926,7 +927,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(await verifyReceipt(receipt, publicKey)).toBe(true);
   });
 
-  it('persists digest-only receipts by default on V3.0 authenticated calls and honors explicit X-Wireseal-Persist-Receipt: false opt-out', async () => {
+  it('emits stateless Ed25519 receipts by default and honors explicit X-Wireseal-Persist-Receipt opt-in/opt-out & sampling', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
     const rawKey = 'wsl_live_test_default_persist_999';
@@ -956,7 +957,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Standard authenticated API key call WITHOUT X-Wireseal-Persist-Receipt -> V3.0 default persists digest-only receipt!
+    // 1. Explicit opt-in via X-Wireseal-Persist-Receipt: true persists digest-only receipt to D1
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -966,6 +967,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'google/gemma-4-31b-it:free',
@@ -976,13 +978,14 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       ctx1.executionCtx,
     );
     expect(res1.status).toBe(200);
+    expect(res1.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
     const id1 = res1.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)!;
     await ctx1.flushWaitUntil();
 
     const lookup1 = await app.request(`http://api.wireseal.dev/v1/receipts/${id1}`, {}, env);
     expect(lookup1.status).toBe(200);
 
-    // 2. Explicit opt-out via X-Wireseal-Persist-Receipt: false -> NOT persisted to D1!
+    // 2. Explicit opt-out via X-Wireseal-Persist-Receipt: false -> NOT persisted to D1, still signed!
     const ctxOptOut = createMockExecutionContext();
     const resOptOut = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -1003,13 +1006,14 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       ctxOptOut.executionCtx,
     );
     expect(resOptOut.status).toBe(200);
+    expect(resOptOut.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
     const idOptOut = resOptOut.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)!;
     await ctxOptOut.flushWaitUntil();
 
     const lookupOptOut = await app.request(`http://api.wireseal.dev/v1/receipts/${idOptOut}`, {}, env);
     expect(lookupOptOut.status).toBe(404);
 
-    // 3. Anonymous Turnstile playground token with user PKCE key -> persists receipt automatically!
+    // 3. Anonymous Turnstile playground token with explicit persist opt-in or 100% sample rate -> persists receipt!
     const ctx2 = createMockExecutionContext();
     const res2 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -1020,6 +1024,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
           'Content-Type': 'application/json',
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-key',
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'google/gemma-4-31b-it:free',

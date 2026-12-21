@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { D1DatabaseLike, R2BucketLike } from '@wireseal/db';
 import {
   UPSTREAM_PROVIDER_IDS,

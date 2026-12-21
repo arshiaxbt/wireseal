@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Zero-dependency, zero-Zod Sentry Envelope reporter using pure Web APIs.
  * Compatible with Cloudflare Workers, Edge runtimes, Node.js, and Browsers.

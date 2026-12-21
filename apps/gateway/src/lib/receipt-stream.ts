@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import {
   DEFAULT_V30_RECEIPT_TTL_SECONDS,
@@ -528,16 +529,50 @@ export function writeUsageAnalyticsPoint(
   }
 }
 
+export const DEFAULT_RECEIPT_PERSIST_SAMPLE_RATE = 0.01;
+
 /**
- * V3.0 default-on digest-only receipt persistence for all authenticated & playground calls.
- * Callers may explicitly opt out via `X-Wireseal-Persist-Receipt: false` (except security incidents
- * and live-proof challenges, which always persist for transparency & incident reporting).
+ * Parses `RECEIPT_PERSIST_SAMPLE_RATE` into a clamped `[0, 1]` sampling fraction.
+ * Defaults to `0.01` (1% passive telemetry sampling) when omitted or invalid.
+ */
+export function parseReceiptPersistSampleRate(raw?: string): number {
+  if (raw === undefined) return DEFAULT_RECEIPT_PERSIST_SAMPLE_RATE;
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_RECEIPT_PERSIST_SAMPLE_RATE;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_RECEIPT_PERSIST_SAMPLE_RATE;
+  }
+  return Math.max(0, Math.min(1, parsed));
+}
+
+/**
+ * Fast deterministic uniform bucket in `[0, 1)` computed via 32-bit FNV-1a over `receiptId`.
+ */
+function deterministicReceiptSampleBucket(receiptId: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < receiptId.length; i++) {
+    hash ^= receiptId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) / 0x100000000;
+}
+
+/**
+ * V3.5 Stateless-First Ed25519 Receipt Persistence Policy:
+ * - Every response ALWAYS receives a real-time Ed25519 signature header (sync) or SSE trailer (stream).
+ * - D1 persistence is reserved for:
+ *   1. Security incidents (`forcePersistIncident === true`) and live-proof challenges (`isLiveProof === true`) — ALWAYS persisted.
+ *   2. Explicit caller override via `X-Wireseal-Persist-Receipt: true|1` (opt-in) or `false|0` (opt-out).
+ *   3. Deterministic passive telemetry sampling (`sampleRate`, default `0.01` = 1%) using FNV-1a(`receiptId`).
  */
 export function shouldPersistReceiptForRequest(options: {
   readonly headers: Headers;
   readonly isPlayground: boolean;
   readonly isLiveProof: boolean;
   readonly forcePersistIncident?: boolean;
+  readonly receiptId?: string;
+  readonly sampleRate?: number;
 }): boolean {
   if (options.forcePersistIncident || options.isLiveProof) {
     return true;
@@ -552,5 +587,18 @@ export function shouldPersistReceiptForRequest(options: {
   if (headerVal === 'true' || headerVal === '1') {
     return true;
   }
-  return true;
+  const effectiveSampleRate =
+    options.sampleRate !== undefined && Number.isFinite(options.sampleRate)
+      ? Math.max(0, Math.min(1, options.sampleRate))
+      : DEFAULT_RECEIPT_PERSIST_SAMPLE_RATE;
+  if (effectiveSampleRate <= 0) {
+    return false;
+  }
+  if (effectiveSampleRate >= 1) {
+    return true;
+  }
+  const bucket = options.receiptId
+    ? deterministicReceiptSampleBucket(options.receiptId)
+    : Math.random();
+  return bucket < effectiveSampleRate;
 }

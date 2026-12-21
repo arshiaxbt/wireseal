@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import * as React from 'react';
 import type { WiresealModel } from '@wireseal/shared/models';
 import { cn } from '@/lib/utils';

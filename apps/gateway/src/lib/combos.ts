@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   COMBO_SLUG_REGEX,
@@ -10,7 +11,7 @@ import {
 import type { GatewayBindings, UserCombosResolver } from '../env.js';
 
 export const KV_USER_COMBOS_PREFIX = 'combos:v1:';
-export const USER_COMBOS_KV_TTL_SECONDS = 300;
+export const USER_COMBOS_KV_TTL_SECONDS = 3600;
 export const USER_COMBOS_ISOLATE_TTL_MS = 15_000;
 const USER_COMBOS_ISOLATE_MAX_ENTRIES = 256;
 
@@ -125,7 +126,7 @@ function openPostgresDb(env: GatewayBindings) {
 /**
  * Loads authenticated user's custom routing presets (`wireseal/combo/<slug>`):
  * 1. Injectable `runtimeResolver` (for unit tests / custom embeddings).
- * 2. Isolate RAM cache (15s) -> `GATEWAY_KV` key `combos:v1:${userId}` (JSON array, TTL 300s, zero secrets).
+ * 2. Isolate RAM cache (15s) -> `GATEWAY_KV` key `combos:v1:${userId}` (JSON array, TTL 3600s, zero secrets).
  * 3. Neon Postgres `user_routing_presets` via `NEON_HD` / `DATABASE_URL` with async KV population via `waitUntil`.
  */
 export async function loadUserRoutingPresets(options: {

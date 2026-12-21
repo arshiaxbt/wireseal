@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createHyperdriveDb, createNeonHttpDb, isApiKeyZdrOnly } from '@wireseal/db';
 import {
   constantTimeEqual,
@@ -56,14 +57,18 @@ export type AuthResult =
     };
 
 const KV_API_KEY_PREFIX = 'apikey:sha256:';
-const API_KEY_KV_CACHE_TTL_SECONDS = 300;
+export const API_KEY_KV_CACHE_TTL_SECONDS = 3600;
 export const API_KEY_ISOLATE_TTL_MS = 15_000;
 const API_KEY_ISOLATE_MAX_ENTRIES = 512;
 
 export const KV_ENCRYPTED_CREDS_PREFIX = 'creds:v1:';
-export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 300;
+export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 3600;
 export const ENCRYPTED_CREDS_ISOLATE_TTL_MS = 30_000;
 const ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES = 256;
+
+export const API_KEY_USAGE_FLUSH_INTERVAL_MS = 30 * 60 * 1000;
+export const API_KEY_USAGE_FLUSH_BATCH_THRESHOLD = 250;
+const API_KEY_USAGE_MAX_BUFFER_ENTRIES = 1024;
 
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_DEV_DUMMY_PASS_TOKEN = '1x00000000000000000000AA';
@@ -98,8 +103,17 @@ interface IsolateEncryptedCredsEntry {
   readonly cachedAtMs: number;
 }
 
+interface PendingApiKeyUsageEntry {
+  readonly apiKeyId: string;
+  readonly userId: string;
+  delta: number;
+  firstPendingAtMs: number;
+  lastRequestMs: number;
+}
+
 const apiKeyIsolateCache = new Map<string, IsolateApiKeyEntry>();
 const encryptedCredsIsolateCache = new Map<string, IsolateEncryptedCredsEntry>();
+const pendingApiKeyUsage = new Map<string, PendingApiKeyUsageEntry>();
 
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
   if (map.has(key)) {
@@ -129,9 +143,18 @@ export function invalidateEncryptedCredsIsolateCache(userId?: string): void {
   }
 }
 
+export function resetApiKeyUsageBufferForTests(): void {
+  pendingApiKeyUsage.clear();
+}
+
+export function getPendingApiKeyUsageCountForTests(apiKeyId: string): number {
+  return pendingApiKeyUsage.get(apiKeyId)?.delta ?? 0;
+}
+
 export function resetAuthCachesForTests(): void {
   apiKeyIsolateCache.clear();
   encryptedCredsIsolateCache.clear();
+  pendingApiKeyUsage.clear();
 }
 
 function extractBearerToken(authHeader: string | undefined): string | null {
@@ -227,9 +250,93 @@ async function lookupApiKeyInPostgres(
   };
 }
 
+type TaggedSqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+
+function getSqlClientFromDb(db: ReturnType<typeof openPostgresDb>): TaggedSqlClient | null {
+  if (!db) return null;
+  const sqlClient = (db as unknown as { $client?: TaggedSqlClient }).$client;
+  return typeof sqlClient === 'function' ? sqlClient : null;
+}
+
+async function flushApiKeyUsageEntryToNeon(
+  env: GatewayBindings,
+  entry: PendingApiKeyUsageEntry,
+): Promise<'flushed' | 'skipped' | 'failed'> {
+  if (entry.delta <= 0) return 'skipped';
+  const db = openPostgresDb(env);
+  const sqlClient = getSqlClientFromDb(db);
+  if (!sqlClient) return 'skipped';
+
+  try {
+    const lastDate = new Date(entry.lastRequestMs);
+    await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+    return 'flushed';
+  } catch {
+    return 'failed';
+  }
+}
+
+function restorePendingApiKeyUsageEntry(
+  entry: PendingApiKeyUsageEntry,
+  retryAnchorMs: number,
+): void {
+  if (entry.delta <= 0) return;
+  const current = pendingApiKeyUsage.get(entry.apiKeyId);
+  if (current) {
+    current.delta += entry.delta;
+    if (entry.lastRequestMs > current.lastRequestMs) {
+      current.lastRequestMs = entry.lastRequestMs;
+    }
+    return;
+  }
+  if (pendingApiKeyUsage.size >= API_KEY_USAGE_MAX_BUFFER_ENTRIES) {
+    // Bounded drop under pressure to prevent unbounded isolate RAM growth.
+    return;
+  }
+  pendingApiKeyUsage.set(entry.apiKeyId, {
+    apiKeyId: entry.apiKeyId,
+    userId: entry.userId,
+    delta: entry.delta,
+    firstPendingAtMs: retryAnchorMs,
+    lastRequestMs: entry.lastRequestMs,
+  });
+}
+
 /**
- * Asynchronously increments Neon `apikey.requestCount` and updates `lastRequest`
- * inside `ctx.waitUntil(...)`. Non-blocking and fail-safe so inference is never impacted.
+ * Flushes all buffered isolate-level API key usage deltas to Neon Postgres in one pass.
+ * Returns the number of API key rows successfully updated in Neon.
+ */
+export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<number> {
+  if (pendingApiKeyUsage.size === 0) return 0;
+
+  const entries = Array.from(pendingApiKeyUsage.values());
+  pendingApiKeyUsage.clear();
+
+  const db = openPostgresDb(env);
+  const sqlClient = getSqlClientFromDb(db);
+  if (!sqlClient) return 0;
+
+  let flushed = 0;
+  for (const entry of entries) {
+    if (entry.delta <= 0) continue;
+    try {
+      const lastDate = new Date(entry.lastRequestMs);
+      await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+      flushed++;
+    } catch {
+      restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
+    }
+  }
+  return flushed;
+}
+
+/**
+ * Debounced/batched API key usage tracker inside `ctx.waitUntil(...)`:
+ * - Fires `options.onApiKeyUsed(...)` immediately on every call.
+ * - Accumulates `request_count` deltas in a bounded isolate Map (max 1024 keys) so Neon
+ *   Postgres can scale to zero instead of waking on every request.
+ * - Flushes to Neon ONLY when `delta >= API_KEY_USAGE_FLUSH_BATCH_THRESHOLD` (250),
+ *   `nowMs - firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS` (30m), or an entry is evicted.
  */
 export async function incrementApiKeyUsageAsync(options: {
   readonly env: GatewayBindings;
@@ -252,19 +359,64 @@ export async function incrementApiKeyUsageAsync(options: {
     }
   }
 
-  const db = openPostgresDb(options.env);
-  if (!db) return;
-
-  try {
-    const nowDate = new Date(options.nowMs);
-    const sqlClient = (db as unknown as {
-      $client?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
-    }).$client;
-    if (typeof sqlClient === 'function') {
-      await sqlClient`UPDATE apikey SET request_count = request_count + 1, last_request = ${nowDate}, updated_at = ${nowDate} WHERE id = ${options.apiKeyId} AND user_id = ${options.userId}`;
+  let entry = pendingApiKeyUsage.get(options.apiKeyId);
+  let evictedToFlush: PendingApiKeyUsageEntry | null = null;
+  if (entry) {
+    entry.delta += 1;
+    if (options.nowMs > entry.lastRequestMs) {
+      entry.lastRequestMs = options.nowMs;
     }
-  } catch {
-    // Non-fatal: never break inference if Neon is temporarily unreachable
+    // Refresh insertion order for LRU eviction.
+    pendingApiKeyUsage.delete(options.apiKeyId);
+    pendingApiKeyUsage.set(options.apiKeyId, entry);
+  } else {
+    // Evict & insert synchronously BEFORE any await so concurrent misses cannot race or exceed max size.
+    if (pendingApiKeyUsage.size >= API_KEY_USAGE_MAX_BUFFER_ENTRIES) {
+      const oldestKey = pendingApiKeyUsage.keys().next().value;
+      if (oldestKey !== undefined) {
+        const evicted = pendingApiKeyUsage.get(oldestKey);
+        pendingApiKeyUsage.delete(oldestKey);
+        if (evicted && evicted.delta > 0) {
+          evictedToFlush = { ...evicted };
+        }
+      }
+    }
+    entry = {
+      apiKeyId: options.apiKeyId,
+      userId: options.userId,
+      delta: 1,
+      firstPendingAtMs: options.nowMs,
+      lastRequestMs: options.nowMs,
+    };
+    pendingApiKeyUsage.set(options.apiKeyId, entry);
+  }
+
+  if (evictedToFlush) {
+    // Best-effort flush of evicted entry; drop safely on error.
+    await flushApiKeyUsageEntryToNeon(options.env, evictedToFlush);
+    // Re-read current entry in case concurrent increments arrived during eviction await.
+    entry = pendingApiKeyUsage.get(options.apiKeyId);
+    if (!entry) {
+      return;
+    }
+  }
+
+  const reachedBatchThreshold = entry.delta >= API_KEY_USAGE_FLUSH_BATCH_THRESHOLD;
+  const reachedTimeInterval =
+    options.nowMs >= entry.firstPendingAtMs &&
+    options.nowMs - entry.firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS;
+
+  if (!reachedBatchThreshold && !reachedTimeInterval) {
+    return;
+  }
+
+  const snapshot: PendingApiKeyUsageEntry = { ...entry };
+  pendingApiKeyUsage.delete(options.apiKeyId);
+
+  const outcome = await flushApiKeyUsageEntryToNeon(options.env, snapshot);
+  if (outcome === 'failed') {
+    // Non-fatal: restore safely with refreshed window anchor so Neon errors never spam retries or fail inference.
+    restorePendingApiKeyUsageEntry(snapshot, options.nowMs);
   }
 }
 
@@ -674,7 +826,7 @@ export async function resolveAllUserProviderCredentials(options: {
     }
   }
 
-  // 4. Ciphertext-only cached encrypted vault (`creds:v1:${userId}` KV TTL 300s + 30s isolate RAM)
+  // 4. Ciphertext-only cached encrypted vault (`creds:v1:${userId}` KV TTL 3600s + 30s isolate RAM)
   //    backed by Neon Postgres `user_provider_credentials` with parallel AES-256-GCM decryption.
   //    Skipped completely when stateless `X-Provider-Key` already satisfies a pinned model!
   if (!skipVaultLookup && !principal.isPlayground && env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {

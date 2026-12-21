@@ -1,0 +1,37 @@
+name: Silent Model Swap Report
+description: Report a suspected silent model downgrade, stealth quantization, or upstream provider mismatch
+title: "[Model Swap]: "
+labels: ["model-swap", "verification", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suspect an upstream provider silently substituted or degraded a model? Attach your signed Ed25519 receipt ID and `wireseal-verify diff` output so we can investigate and update Trust Scores.
+  - type: input
+    id: model_id
+    attributes:
+      label: Requested Model ID
+      placeholder: e.g. openai/gpt-oss-120b or wireseal/auto-code
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Upstream Provider
+      placeholder: e.g. groq, openrouter, nvidia-nim, google-ai-studio
+    validations:
+      required: true
+  - type: input
+    id: receipt_id
+    attributes:
+      label: Signed Receipt ID(s)
+      placeholder: rcpt_01J...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Verification / Diff Evidence
+      description: Paste sanitized output from `npx wireseal-verify receipt <id>` or `npx wireseal-verify diff ...` (redact any BYOK keys!).
+    validations:
+      required: true

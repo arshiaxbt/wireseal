@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   generateReceiptId,
   sha256Hex,
@@ -24,6 +25,7 @@ import {
   buildWiresealHeaders,
   createReceiptHashingStream,
   createSignedWiresealReceipt,
+  parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
   shouldPersistReceiptForRequest,
   writeUsageAnalyticsPoint,
@@ -245,6 +247,8 @@ export const messagesRoute = new Hono<AppEnv>()
       headers: c.req.raw.headers,
       isPlayground: auth.principal.isPlayground,
       isLiveProof: auth.principal.isLiveProof,
+      receiptId,
+      sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
     });
     const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 

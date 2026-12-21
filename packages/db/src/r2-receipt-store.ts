@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   aggregateCompactionWindowSummary24h,
   aggregateHourlyMetricsFromReceipts,
@@ -78,8 +79,59 @@ interface TreeStateEnvelope {
 
 const SAFE_RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const SAFE_TILE_PATH_REGEX = /^[A-Za-z0-9_./-]+$/;
+const SAFE_SHARD_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_SHARD_KEY_REGEX = /^shards\/[A-Za-z0-9_./-]+\.ndjson$/;
 const TREE_STATE_KEY = 'meta/tree-state.json';
 const LATEST_CHECKPOINT_KEY = 'checkpoints/_latest.json';
+
+export const MAX_R2_SHARD_BATCH_SIZE = 1000;
+
+export interface R2ReceiptShardPutOptions {
+  readonly ttlSeconds?: number;
+  readonly shardId?: string;
+  readonly nowIso?: string;
+}
+
+export interface R2ReceiptShardWriteResult {
+  readonly shardKey: string;
+  readonly shardKeys: readonly string[];
+  readonly receiptCount: number;
+  readonly shardCount: number;
+  readonly expiresAt: string;
+}
+
+function generateShardId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function assertSafeShardKey(shardKey: string): void {
+  if (!shardKey || shardKey.includes('..') || !SAFE_SHARD_KEY_REGEX.test(shardKey)) {
+    throw new Error(`Invalid receipt shardKey: ${shardKey}`);
+  }
+}
+
+function normalizeShardId(shardId?: string): string {
+  if (!shardId) return generateShardId();
+  const trimmed = shardId.trim();
+  if (!SAFE_SHARD_ID_REGEX.test(trimmed)) {
+    throw new Error(`Invalid shardId: ${shardId}`);
+  }
+  return trimmed;
+}
+
+function utcDatePartitionFromIso(iso: string): string {
+  const parsedMs = Date.parse(iso);
+  if (Number.isFinite(parsedMs)) {
+    return new Date(parsedMs).toISOString().slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+}
 
 function assertSafeTilePath(tilePath: string): void {
   if (
@@ -511,5 +563,131 @@ export class R2ReceiptStore implements ReceiptStore {
   async getTreeSize(): Promise<number> {
     const state = await this.readTreeState();
     return state.treeSize;
+  }
+
+  /**
+   * V3.5 Cost Hardening: packs up to `MAX_R2_SHARD_BATCH_SIZE` (1,000) receipts into ONE
+   * immutable NDJSON R2 object (`shards/YYYY-MM-DD/shard_<shardId>.ndjson`), cutting R2
+   * Class A PUT operations by 1,000x compared to per-receipt JSON writes.
+   */
+  async putReceiptsShardBatch(
+    receipts: ReadonlyArray<WiresealReceipt>,
+    options: R2ReceiptShardPutOptions = {},
+  ): Promise<R2ReceiptShardWriteResult> {
+    const nowIso = options.nowIso ?? new Date().toISOString();
+    const nowMs = Number.isFinite(Date.parse(nowIso)) ? Date.parse(nowIso) : Date.now();
+    const ttlSeconds = options.ttlSeconds ?? DEFAULT_RECEIPT_TTL_SECONDS;
+    const expiresAt = new Date(nowMs + Math.max(1, ttlSeconds) * 1000).toISOString();
+
+    if (receipts.length === 0) {
+      return {
+        shardKey: '',
+        shardKeys: [],
+        receiptCount: 0,
+        shardCount: 0,
+        expiresAt,
+      };
+    }
+
+    const validated = receipts.map((receipt) => WiresealReceiptSchema.parse(receipt));
+    const datePartition = utcDatePartitionFromIso(nowIso);
+    const baseShardId = normalizeShardId(options.shardId);
+    const totalChunks = Math.ceil(validated.length / MAX_R2_SHARD_BATCH_SIZE);
+    const shardKeys: string[] = [];
+
+    for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+      const start = chunkIdx * MAX_R2_SHARD_BATCH_SIZE;
+      const batch = validated.slice(start, start + MAX_R2_SHARD_BATCH_SIZE);
+      const shardSuffix = totalChunks === 1 ? baseShardId : `${baseShardId}_${chunkIdx}`;
+      const key = `shards/${datePartition}/shard_${shardSuffix}.ndjson`;
+      assertSafeShardKey(key);
+
+      const ndjsonBody = batch.map((item) => JSON.stringify(item)).join('\n') + '\n';
+      await this.bucket.put(key, ndjsonBody, {
+        httpMetadata: {
+          contentType: 'application/x-ndjson; charset=utf-8',
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+        customMetadata: {
+          expiresAt,
+          receiptCount: String(batch.length),
+          createdAt: nowIso,
+          format: 'ndjson-v1',
+        },
+      });
+      shardKeys.push(key);
+    }
+
+    return {
+      shardKey: shardKeys[0]!,
+      shardKeys,
+      receiptCount: validated.length,
+      shardCount: shardKeys.length,
+      expiresAt,
+    };
+  }
+
+  /**
+   * Reads and validates all receipts from a batched NDJSON R2 archive shard.
+   */
+  async readReceiptShard(shardKey: string): Promise<WiresealReceipt[]> {
+    assertSafeShardKey(shardKey);
+    const obj = await this.bucket.get(shardKey);
+    if (!obj) return [];
+
+    const text = await obj.text();
+    const lines = text.split(/\r?\n/);
+    const receipts: WiresealReceipt[] = [];
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const parsed = JSON.parse(line) as unknown;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'receipt' in parsed &&
+        (parsed as { receipt?: unknown }).receipt
+      ) {
+        receipts.push(WiresealReceiptSchema.parse((parsed as { receipt: unknown }).receipt));
+      } else {
+        receipts.push(WiresealReceiptSchema.parse(parsed));
+      }
+    }
+    return receipts;
+  }
+
+  /**
+   * Lists batched NDJSON receipt shard keys in R2 under `shards/` (or an optional sub-prefix).
+   */
+  async listReceiptShards(prefix?: string): Promise<string[]> {
+    let effectivePrefix = 'shards/';
+    if (prefix && prefix.trim().length > 0) {
+      const trimmed = prefix.trim();
+      if (trimmed.includes('..') || trimmed.startsWith('/')) {
+        throw new Error(`Invalid shard prefix: ${prefix}`);
+      }
+      effectivePrefix = trimmed.startsWith('shards/') ? trimmed : `shards/${trimmed}`;
+    }
+
+    const keys: string[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await this.bucket.list({
+        prefix: effectivePrefix,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const item of page.objects) {
+        if (item.key.endsWith('.ndjson')) {
+          keys.push(item.key);
+        }
+      }
+      if (!page.truncated || !page.cursor) {
+        break;
+      }
+      cursor = page.cursor;
+    }
+
+    keys.sort();
+    return keys;
   }
 }

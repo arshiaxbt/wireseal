@@ -45,7 +45,7 @@
     "staging": {
       "name": "wireseal-verifier-staging",
       "triggers": {
-        // Staging Cloudflare Free account is at 5/5 cron triggers; compaction runs via POST /internal/compact & RPC (enable "*/15 * * * *" once 1 account cron slot is free).
+        // Optional cron trigger; gateway VERIFIER service binding also runs 15m self-compaction
         "crons": []
       },
       "vars": {
@@ -59,19 +59,19 @@
         {
           "binding": "RECEIPTS_D1",
           "database_name": "wireseal-receipts-staging",
-          "database_id": "1a1d5578-03ba-481a-b247-e7e56a03176e"
+          "database_id": "00000000-0000-0000-0000-000000000001"
         }
       ],
       "kv_namespaces": [
         {
           "binding": "GATEWAY_KV",
-          "id": "6b1c5ed4c1b7441a8edff92ef337a667"
+          "id": "00000000000000000000000000000001"
         }
       ],
       "hyperdrive": [
         {
           "binding": "NEON_HD",
-          "id": "28eafa495fa54cb799b654f142097710"
+          "id": "00000000000000000000000000000001"
         }
       ]
       // Operator AI binding omitted per Zero-Operator-AI-Spend policy.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { PrivacyPolicy, ProbeTrack } from './headers.js';
 export type { HourlyMetricBucket, RouteComplexityTier } from './header-constants.js';
 

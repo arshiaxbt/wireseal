@@ -1,0 +1,41 @@
+name: CLA Assistant
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  CLAAssistant:
+    runs-on: ubuntu-latest
+    steps:
+      - name: CLA Assistant
+        if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
+        uses: contributor-assistant/github-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PERSONAL_ACCESS_TOKEN: ${{ secrets.CLA_PERSONAL_ACCESS_TOKEN }}
+        with:
+          path-to-signatures: 'signatures/cla.json'
+          path-to-document: 'https://github.com/wireseal/wireseal/blob/main/CLA.md'
+          branch: 'cla-signatures'
+          allowlist: dependabot[bot],renovate[bot]
+          remote-organization-name: wireseal
+          remote-repository-name: wireseal
+          create-file-commit-message: 'chore(cla): initialize signatures/cla.json'
+          signed-commit-message: 'chore(cla): record CLA signature for $contributorName'
+          custom-notsigned-prcomment: |
+            Thank you for your contribution to Wireseal! Before we can merge this pull request, please review our Harmony-1.0 Contributor License Agreement ([CLA.md](https://github.com/wireseal/wireseal/blob/main/CLA.md)) — you retain full copyright ownership of your work.
+
+            To sign, reply with a single comment containing:
+            `I have read the CLA Document and I hereby sign the CLA`
+          custom-pr-sign-comment: 'I have read the CLA Document and I hereby sign the CLA'
+          lock-pullrequest-aftermerge: false
+          use-dco-flag: false

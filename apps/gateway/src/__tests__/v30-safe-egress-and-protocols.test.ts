@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
   importPublicKeyFromJwk,
@@ -403,6 +404,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
           'Content-Type': 'application/json',
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-resp-key',
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'wireseal/coding',
@@ -453,6 +455,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
           'Content-Type': 'application/json',
           [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-resp-key',
           'X-Wireseal-Provider-Auth': 'oauth-openrouter',
+          [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
           model: 'z-ai/glm-5.3:free',
@@ -1117,7 +1120,10 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     ).json()) as WiresealJwks;
     const pubKey = await importPublicKeyFromJwk(jwks.keys[0]!);
 
-    const postOpenAi = async (body: Record<string, unknown>) => {
+    const postOpenAi = async (
+      body: Record<string, unknown>,
+      extraHeaders?: Record<string, string>,
+    ) => {
       const ctx = createMockExecutionContext();
       const res = await app.request(
         'http://api.wireseal.dev/v1/chat/completions',
@@ -1127,6 +1133,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
             [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-vectors-key',
+            ...(extraHeaders ?? {}),
           },
           body: JSON.stringify(body),
         },
@@ -1353,12 +1360,15 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
 
     // --- Legitimate split tool name ("get_" + "weather" + valid JSON args) MUST flush cleanly ---
     mode = 'legit-split-name';
-    const legit = await postOpenAi({
-      model: 'z-ai/glm-5.3:free',
-      stream: true,
-      tools: [{ type: 'function', function: { name: 'get_weather' } }],
-      messages: [{ role: 'user', content: 'weather in Tokyo' }],
-    });
+    const legit = await postOpenAi(
+      {
+        model: 'z-ai/glm-5.3:free',
+        stream: true,
+        tools: [{ type: 'function', function: { name: 'get_weather' } }],
+        messages: [{ role: 'user', content: 'weather in Tokyo' }],
+      },
+      { [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true' },
+    );
     expect(legit.res.status).toBe(200);
     expect(legit.text).not.toContain('upstream_forged_tool_call_blocked');
     expect(legit.text).toContain('"call_legit"');

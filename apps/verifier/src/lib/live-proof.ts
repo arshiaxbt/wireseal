@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Validator, type Schema } from '@cfworker/json-schema';
 import { createReceiptStore } from '@wireseal/db';
 import {

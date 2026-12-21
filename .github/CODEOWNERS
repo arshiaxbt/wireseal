@@ -1,0 +1,18 @@
+# Wireseal CODEOWNERS
+# Default maintainers review all changes
+* @wireseal/maintainers
+
+# Legal, licensing, trademark, CLA & OSS boundary enforcement
+/LICENSE* @wireseal/maintainers
+/NOTICE @wireseal/maintainers
+/TRADEMARK.md @wireseal/maintainers
+/CLA.md @wireseal/maintainers
+/SECURITY.md @wireseal/maintainers
+/scripts/check-oss-boundaries.mjs @wireseal/maintainers
+/scripts/add-spdx-headers.mjs @wireseal/maintainers
+
+# Security-critical cryptography, BYOK vault, and firewall paths
+/packages/shared/src/crypto/ @wireseal/security
+/apps/gateway/src/ @wireseal/security
+/apps/verifier/src/ @wireseal/security
+/packages/verify-cli/ @wireseal/maintainers

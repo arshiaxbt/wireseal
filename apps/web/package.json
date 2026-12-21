@@ -2,6 +2,22 @@
   "name": "@wireseal/web",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://wireseal.dev",
+  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireseal/wireseal.git",
+    "directory": "apps/web"
+  },
+  "keywords": [
+    "wireseal",
+    "web",
+    "nextjs",
+    "portal",
+    "better-auth",
+    "cloudflare-workers"
+  ],
   "type": "module",
   "scripts": {
     "dev": "next dev --turbopack",
@@ -10,7 +26,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "tsc --noEmit",
     "cf:build": "opennextjs-cloudflare build && node scripts/scrub-open-next-env.mjs",
-    "deploy:staging": "pnpm run cf:build && wrangler deploy --env staging",
+    "deploy:staging": "pnpm run cf:build && sh -c 'if [ -f wrangler.staging.local.jsonc ]; then exec wrangler deploy -c wrangler.staging.local.jsonc --env staging; else exec wrangler deploy --env staging; fi'",
     "deploy:prod": "pnpm run cf:build && wrangler deploy --env production"
   },
   "dependencies": {

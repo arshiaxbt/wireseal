@@ -2,6 +2,22 @@
   "name": "@wireseal/db",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://wireseal.dev",
+  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireseal/wireseal.git",
+    "directory": "packages/db"
+  },
+  "keywords": [
+    "wireseal",
+    "drizzle",
+    "postgres",
+    "neon",
+    "d1",
+    "schema"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

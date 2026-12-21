@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import {
   CATALOG_SYNC_KV_TTL_SECONDS,
   CATALOG_SYNC_TTL_MS,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
 import { UPSTREAM_PROVIDER_IDS } from './models.js';
 

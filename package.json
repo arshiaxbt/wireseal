@@ -1,6 +1,25 @@
 {
   "name": "wireseal",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://wireseal.dev",
+  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wireseal/wireseal.git"
+  },
+  "keywords": [
+    "wireseal",
+    "ai-gateway",
+    "llm",
+    "ed25519",
+    "merkle",
+    "transparency-log",
+    "byok",
+    "openai",
+    "anthropic",
+    "cloudflare-workers"
+  ],
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "build": "turbo run build",
@@ -8,6 +27,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "lint": "turbo run lint",
+    "check:oss": "node scripts/check-oss-boundaries.mjs",
     "deploy:staging": "turbo run deploy:staging",
     "deploy:prod": "turbo run deploy:prod"
   },

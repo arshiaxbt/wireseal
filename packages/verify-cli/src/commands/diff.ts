@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import {
   computeJensenShannonDivergence,
   HEADER_WIRESEAL_FAILOVER_COUNT,

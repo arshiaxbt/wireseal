@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { createVerifierApp, type VerifierAppDependencies } from './app.js';

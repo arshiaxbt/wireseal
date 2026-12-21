@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { D1ReceiptStore } from '@wireseal/db';
 import {
   buildTileBytes,
@@ -209,7 +210,11 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'http://api.wireseal.dev/v1/chat/completions',
         {
           method: 'POST',
-          headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+            [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
+          },
           body: JSON.stringify({
             model: 'wireseal/auto',
             messages: [{ role: 'user', content: 'Hello!' }],
@@ -485,7 +490,11 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'http://api.wireseal.dev/v1/chat/completions',
         {
           method: 'POST',
-          headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+            [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
+          },
           body: JSON.stringify({
             model: 'wireseal/combo/coding-stack',
             messages: [{ role: 'user', content: 'Write code' }],

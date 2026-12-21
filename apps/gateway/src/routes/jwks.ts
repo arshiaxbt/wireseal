@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env.js';
 import { getGatewayJwks, SigningKeyUnavailableError } from '../lib/signing.js';

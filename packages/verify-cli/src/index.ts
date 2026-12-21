@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export { runCli, CLI_VERSION, type CliIo } from './cli.js';
 export {
   runInit,
@@ -62,6 +63,11 @@ export {
   resolvePublicKeys,
   type FetchLike,
 } from './lib/http.js';
+export type {
+  WiresealEd25519PublicJwk,
+  WiresealPublicJwks,
+  WiresealVerifiedReceipt,
+} from './lib/public-types.js';
 export { TileFetcher } from './lib/merkle-tiles.js';
 export {
   buildBehavioralPrompt,

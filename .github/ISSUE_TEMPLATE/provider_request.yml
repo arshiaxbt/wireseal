@@ -1,0 +1,41 @@
+name: Zero-Card Provider or Model Request
+description: Propose a new zero-card / zero-KYC free-tier AI provider or model for the Wireseal catalog
+title: "[Provider Request]: "
+labels: ["provider-request", "catalog"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Wireseal only integrates **Zero-Card** free-tier providers compatible with user-owned BYOK / PKCE and our **$0 Operator AI Spend** policy.
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider / Model Name
+      placeholder: e.g. ProviderX — model-name-70b
+    validations:
+      required: true
+  - type: input
+    id: docs_url
+    attributes:
+      label: Official API Documentation & Pricing URL
+      placeholder: https://...
+    validations:
+      required: true
+  - type: checkboxes
+    id: requirements
+    attributes:
+      label: Zero-Card & Protocol Checklist
+      options:
+        - label: No credit card required to obtain a free-tier API key
+          required: true
+        - label: Supports OpenAI-compatible (`/v1/chat/completions`) or Anthropic-compatible (`/v1/messages`) API
+          required: true
+        - label: Works with user-supplied BYOK keys (zero operator AI spend)
+          required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Free-Tier Limits, ZDR Policy & Model Specs
+      description: Share known RPM/RPD limits, context window, tool-calling support, and Zero-Data-Retention (ZDR) terms.
+    validations:
+      required: true

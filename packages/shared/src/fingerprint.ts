@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Pure distributional fingerprinting helpers for "One Token Is Enough" (D_JS)
  * black-box & logprob model authenticity verification.

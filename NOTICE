@@ -1,0 +1,39 @@
+Wireseal
+Copyright (c) 2025-2026 Wireseal Contributors (https://wireseal.dev)
+
+This repository contains software licensed under a hybrid dual-license architecture:
+
+1. Permissive Client SDK & Independent Verifier CLI (Apache-2.0):
+   - packages/shared (`@wireseal/shared`)
+   - packages/verify-cli (`wireseal-verify`)
+   Licensed under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 and
+   each package's LICENSE and NOTICE files). You may embed, redistribute, and
+   bundle these packages in commercial or closed-source client applications
+   under the terms of the Apache License, Version 2.0.
+
+2. Server, Database Schema & Web Portal (AGPL-3.0-only):
+   - packages/db (`@wireseal/db`)
+   - apps/gateway (`@wireseal/gateway`)
+   - apps/verifier (`@wireseal/verifier`)
+   - apps/web (`@wireseal/web`)
+   - Repository root tooling, scripts, and infrastructure configurations
+   Licensed under the GNU Affero General Public License, Version 3.0 only
+   (see LICENSE and LICENSE-AGPL-3.0). If you modify and operate these server
+   components over a network, you must make the Corresponding Source available
+   to network users in accordance with Section 13 of the GNU AGPL v3.0.
+
+Commercial Dual-Licensing:
+   Organizations requiring a commercial license without AGPL-3.0 network
+   copyleft obligations for server components may contact licensing@wireseal.dev.
+
+Trademark Non-Grant:
+   Neither the Apache License 2.0 (Section 6) nor the GNU AGPL v3.0
+   (Section 7(e)) grants permission to use the trade names, trademarks, service
+   marks, domain names, or logos of Wireseal. See TRADEMARK.md for the full
+   Wireseal Trademark & Brand Policy.
+
+Third-Party Notices:
+   Wireseal builds on open-source software and open standards, including C2SP
+   tlog-tiles / signed-note, RFC 6962 Merkle transparency trees, Hono, Next.js,
+   Drizzle ORM, Better Auth, and Zod. Respective copyrights and licenses remain
+   with their original authors.

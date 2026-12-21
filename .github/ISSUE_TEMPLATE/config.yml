@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/wireseal/wireseal/security/advisories/new
+    about: Privately report cryptographic, BYOK vault, SSRF, or firewall vulnerabilities (48h triage SLA)
+  - name: Wireseal Portal & Documentation
+    url: https://wireseal.dev
+    about: Live model Trust Scores, receipt verifier, and API documentation

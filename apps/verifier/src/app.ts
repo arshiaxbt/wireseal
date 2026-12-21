@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createReceiptStore } from '@wireseal/db';
 import { buildJwks, type IncidentRecord, type ReceiptStore } from '@wireseal/shared';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';

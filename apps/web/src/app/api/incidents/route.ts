@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
 import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared';
 import { getPublicAppUrl } from '@/lib/utils';

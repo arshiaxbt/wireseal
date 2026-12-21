@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { en } from './locales/en';
 import { es } from './locales/es';
 import { fa } from './locales/fa';

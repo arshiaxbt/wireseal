@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { getCloudflareExecutionContext, readRuntimeEnvVar } from '@/lib/runtime-env';

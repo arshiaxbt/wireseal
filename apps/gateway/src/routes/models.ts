@@ -192,6 +192,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
+  const subagentOnly = c.req.query('subagent_only')?.toLowerCase() === 'true';
   const zdrOnly =
     c.req.query('zdr')?.toLowerCase() === 'true' ||
     c.req.query('zdr_only')?.toLowerCase() === 'true' ||
@@ -253,7 +254,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         ? POLLINATIONS_BYOP_MODELS
         : accessMode === 'openrouter-free'
           ? ELITE_MODELS
-          : includeByok || flagshipOnly || featuredOnly || providerFilter || connectedOnly
+          : includeByok || flagshipOnly || featuredOnly || subagentOnly || providerFilter || connectedOnly
             ? ALL_MODELS
             : ELITE_MODELS;
 
@@ -263,6 +264,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       if (category && model.category !== category) return false;
       if (flagshipOnly && !model.isFlagship) return false;
       if (featuredOnly && !model.isFeaturedTop) return false;
+      if (subagentOnly && !model.isSubagent) return false;
       if (providerFilter && !model.routes.some((r) => r.provider === providerFilter)) return false;
       if (connectedOnly && !isModelAccessibleForUser(model, connectedProviders, zdrOnly)) {
         return false;
@@ -302,6 +304,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         is_featured_top: model.isFeaturedTop,
         is_elite: model.isElite,
         is_flagship: Boolean(model.isFlagship),
+        is_subagent: Boolean(model.isSubagent),
         is_alias: false,
         liveAvailable,
         live_available: liveAvailable,
@@ -341,6 +344,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (accessMode && target.accessMode !== accessMode) return null;
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
+    if (subagentOnly && alias.id !== 'wireseal/subagent' && !target.isSubagent) return null;
     if (providerFilter && !target.routes.some((r) => r.provider === providerFilter)) return null;
 
     // Under V3.0 OmniRoute, a semantic alias is accessible if ANY compatible model is accessible

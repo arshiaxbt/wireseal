@@ -115,6 +115,14 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'Cohere';
     case 'upstage':
       return 'Upstage';
+    case 'microsoft':
+      return 'Microsoft';
+    case 'tencent':
+      return 'Tencent';
+    case 'scaledown':
+      return 'ScaleDown';
+    case 'liquid':
+      return 'Liquid AI';
     default:
       return prefix ? prefix.charAt(0).toUpperCase() + prefix.slice(1) : 'Open Weights';
   }

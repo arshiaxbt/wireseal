@@ -81,6 +81,7 @@ export interface Messages {
     readonly subtitleTemplate: string;
     readonly categoryAll: string;
     readonly categoryFlagship: string;
+    readonly categorySubagent: string;
     readonly categoryReasoning: string;
     readonly categoryCoding: string;
     readonly categoryVision: string;

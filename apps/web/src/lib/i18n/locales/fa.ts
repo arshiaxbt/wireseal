@@ -44,6 +44,7 @@ export const fa: Messages = {
     subtitleTemplate: '{models} مدل رایگان راستی‌آزمایی‌شده · {providers} سرویس‌دهنده بدون کارت بانکی · صفر جایگزینی پنهان.',
     categoryAll: 'همه',
     categoryFlagship: 'پرچم‌دار',
+    categorySubagent: 'ساب‌ایجنت',
     categoryReasoning: 'استدلال',
     categoryCoding: 'کدنویسی',
     categoryVision: 'بینایی',

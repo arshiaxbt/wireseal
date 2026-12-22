@@ -1087,7 +1087,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(res.status).toBe(200);
     expect(res.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeNull();
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
-      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b',
     );
 
     const text = await res.text();

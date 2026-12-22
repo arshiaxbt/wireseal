@@ -21,7 +21,11 @@ export type BrandKey =
   | 'openrouter'
   | 'reflection'
   | 'recursive'
-  | 'cohere';
+  | 'cohere'
+  | 'microsoft'
+  | 'tencent'
+  | 'scaledown'
+  | 'liquid';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -125,6 +129,26 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Cohere',
     tagline: 'Enterprise Multilingual & RAG',
   },
+  microsoft: {
+    key: 'microsoft',
+    name: 'Microsoft',
+    tagline: 'Decision & Agent Routing',
+  },
+  tencent: {
+    key: 'tencent',
+    name: 'Tencent Hunyuan',
+    tagline: 'High-Speed Subagent Flash',
+  },
+  scaledown: {
+    key: 'scaledown',
+    name: 'ScaleDown',
+    tagline: 'Dedicated Tool-Calling Agents',
+  },
+  liquid: {
+    key: 'liquid',
+    name: 'Liquid AI',
+    tagline: 'Ultra-Fast LFM Edge Models',
+  },
 };
 
 const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
@@ -188,6 +212,19 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   cohere: {
     d: 'M9.8 3.2C5.4 3.2 2 6.3 2 10.1c0 2.7 1.7 4.7 4.4 4.7 2.1 0 4.4-.9 7.6-2.4 3.1-1.4 5.3-2.1 6.7-2.1.8 0 1.3-.6 1.3-1.5 0-3.2-3.4-5.6-12.2-5.6Zm7.6 9.5c-2.4 0-5.1 1.3-5.1 4.1 0 2.3 1.8 4 4.4 4 3 0 5.3-2 5.3-4.6 0-2.1-1.9-3.5-4.6-3.5Zm-11.5 3.7c-2.2 0-3.9 1.6-3.9 3.6 0 1.8 1.5 3.1 3.7 3.1 2.2 0 3.9-1.4 3.9-3.4 0-2-1.6-3.3-3.7-3.3Z',
   },
+  microsoft: {
+    d: 'M2 2h9.2v9.2H2V2zm10.8 0H22v9.2h-9.2V2zM2 12.8h9.2V22H2v-9.2zm10.8 0H22V22h-9.2v-9.2z',
+  },
+  tencent: {
+    d: 'M3 5.5h18l-2.6 4H13.5l-4 10H5.2l4-10H3V5.5Zm11.2 6.8h5.3L16.2 19.5h-4.6l2.6-7.2Z',
+  },
+  scaledown: {
+    d: 'M3 4.5h18l-2.4 3.5H5.4L3 4.5Zm3 5.75h12l-2.4 3.5H8.4L6 10.25Zm3 5.75h6l-3 4.5-3-4.5Z',
+  },
+  liquid: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5C8.5 7.2 5 10.6 5 14.5a7 7 0 1 0 14 0c0-3.9-3.5-7.3-7-12Zm0 15.8a3.8 3.8 0 0 1-3.8-3.8c0-1.6 1.2-3.5 3.8-6.9 2.6 3.4 3.8 5.3 3.8 6.9a3.8 3.8 0 0 1-3.8 3.8Z',
+  },
 };
 
 export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): BrandKey {
@@ -229,6 +266,14 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'recursive';
     case 'cohere':
       return 'cohere';
+    case 'microsoft':
+      return 'microsoft';
+    case 'tencent':
+      return 'tencent';
+    case 'scaledown':
+      return 'scaledown';
+    case 'liquid':
+      return 'liquid';
     case 'openrouter':
     default:
       return 'openrouter';

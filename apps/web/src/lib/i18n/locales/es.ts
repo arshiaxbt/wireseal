@@ -45,6 +45,7 @@ export const es: Messages = {
       '{models} modelos gratis verificados · {providers} proveedores sin tarjeta · 0% cambios silenciosos.',
     categoryAll: 'Todos',
     categoryFlagship: 'Insignia',
+    categorySubagent: 'Subagente',
     categoryReasoning: 'Razonamiento',
     categoryCoding: 'Código',
     categoryVision: 'Visión',

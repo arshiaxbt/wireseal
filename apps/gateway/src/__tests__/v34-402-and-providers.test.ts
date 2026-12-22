@@ -39,6 +39,8 @@ import {
 } from '../lib/quota-do.js';
 import { resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
+import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
+import { UpstreamHttpError } from '../lib/upstreams/types.js';
 import { resetStatusRouteCacheForTests } from '../routes/status.js';
 import {
   createBaseTestEnv,
@@ -715,7 +717,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
           [WIRESEAL_HEADERS.PROVIDER_KEY]: `${validCfAccount}:${validCfToken}`,
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'qwen/qwen3.8-27b',
           messages: [{ role: 'user', content: 'hi cf' }],
         }),
       },
@@ -726,7 +728,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(seenCalls[0]).toEqual({
       url: `https://api.cloudflare.com/client/v4/accounts/${validCfAccount}/ai/v1/chat/completions`,
       auth: `Bearer ${validCfToken}`,
-      model: '@cf/openai/gpt-oss-120b',
+      model: '@cf/qwen/qwen-3.8-27b',
       logprobs: undefined,
     });
 
@@ -743,7 +745,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
           [WIRESEAL_HEADERS.PROVIDER_KEY]: '../evil:tok_12345678',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'qwen/qwen3.8-27b',
           messages: [{ role: 'user', content: 'ssrf attempt' }],
         }),
       },
@@ -776,31 +778,32 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(seenCalls[1]?.url).toBe('https://router.requesty.ai/v1/chat/completions');
     expect(seenCalls[1]?.auth).toBe('Bearer rqsty-user-free-token-01');
 
-    // (d) Cohere -> https://api.cohere.com/compatibility/v1/chat/completions
-    const cohereRes = await app.request(
-      'http://api.wireseal.dev/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${rawKey}`,
-          'Content-Type': 'application/json',
-          'X-Wireseal-Provider': 'cohere',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'cohere-trial-user-key-99',
-        },
-        body: JSON.stringify({
-          model: 'cohere/command-a',
-          messages: [{ role: 'user', content: 'hi cohere' }],
-        }),
+    // (d) Cohere adapter -> https://api.cohere.com/compatibility/v1/chat/completions (adapter-level check, keeping ALL_MODELS strictly 2026)
+    const cohereCalls: Array<{ url: string; auth: string; model: string }> = [];
+    const cohereResult = await invokeOpenAiCompat({
+      provider: 'cohere',
+      upstreamModelId: 'command-a-03-2025',
+      servedModelId: 'cohere/command-a',
+      apiKey: 'cohere-trial-user-key-99',
+      request: {
+        model: 'cohere/command-a',
+        messages: [{ role: 'user', content: 'hi cohere' }],
+        stream: false,
       },
-      env,
-    );
-    expect(cohereRes.status).toBe(200);
-    expect(cohereRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cohere');
-    expect(seenCalls[2]).toEqual({
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const headers = new Headers(init?.headers);
+        const body = JSON.parse(String(init?.body)) as { model: string };
+        cohereCalls.push({ url, auth: headers.get('Authorization') ?? '', model: body.model });
+        return makeChatCompletionResponse(body.model, 'ok cohere');
+      },
+      nowMs: Date.parse('2026-12-22T12:00:00.000Z'),
+    });
+    expect(cohereResult.stream).toBe(false);
+    expect(cohereCalls[0]).toEqual({
       url: 'https://api.cohere.com/compatibility/v1/chat/completions',
       auth: 'Bearer cohere-trial-user-key-99',
       model: 'command-a-03-2025',
-      logprobs: undefined,
     });
 
     // (e) ModelScope -> https://api-inference.modelscope.cn/v1/chat/completions (deepseek/deepseek-v4.1-flash-1214 with logprobs!)
@@ -823,95 +826,66 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     );
     expect(msRes.status).toBe(200);
     expect(msRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('modelscope');
-    expect(seenCalls[3]).toEqual({
+    expect(seenCalls[2]).toEqual({
       url: 'https://api-inference.modelscope.cn/v1/chat/completions',
       auth: 'Bearer ms-user-token-xyz123',
       model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
       logprobs: true,
     });
 
-    // (f) Z.ai concurrency error codes 1302 (non-2xx) and 1305 (200 JSON) mapped cleanly to 429 failover -> cloudflare-workers-ai!
-    const zaiFailoverApp = createGatewayApp({
-      resolveUserCredentials: async () => [
-        {
-          provider: 'z-ai',
-          keyLabel: 'primary',
-          apiKey: validZaiKey,
-          quotaSource: 'byok',
-        },
-        {
-          provider: 'cloudflare-workers-ai',
-          keyLabel: 'primary',
-          apiKey: `${validCfAccount}:${validCfToken}`,
-          quotaSource: 'byok',
-        },
-      ],
-      fetchImpl: async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        const body = JSON.parse(String(init?.body)) as { model: string };
-        if (url === 'https://api.z.ai/api/paas/v4/chat/completions') {
-          zaiCallNum++;
-          if (zaiCallNum === 1) {
-            return new Response(
-              JSON.stringify({ error: { code: '1302', message: 'Concurrency limit 1302' } }),
-              { status: 400, headers: { 'Content-Type': 'application/json' } },
-            );
-          }
-          return new Response(
-            JSON.stringify({ error: { code: 1305, message: 'Concurrency limit 1305' } }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
-        return makeChatCompletionResponse(body.model, 'CF fallback after Z.ai concurrency');
-      },
-    });
-
-    // Call 1: Z.ai returns HTTP 400 with code "1302" -> mapped to 429 -> fails over to cloudflare-workers-ai!
-    const { executionCtx: ctxZ1, flushWaitUntil: flushZ1 } = createMockExecutionContext();
-    const zaiRes1 = await zaiFailoverApp.fetch(
-      new Request('http://api.wireseal.dev/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${rawKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+    // (f) Z.ai adapter concurrency error codes 1302 (non-2xx) and 1305 (200 JSON) mapped cleanly to UpstreamHttpError(429) for failover!
+    let zaiErr1: unknown = null;
+    try {
+      await invokeOpenAiCompat({
+        provider: 'z-ai',
+        upstreamModelId: 'glm-4.7-flash',
+        servedModelId: 'z-ai/glm-4.7-flash',
+        apiKey: validZaiKey,
+        request: {
           model: 'z-ai/glm-4.7-flash',
           messages: [{ role: 'user', content: 'test 1302' }],
-        }),
-      }),
-      env,
-      ctxZ1,
-    );
-    await flushZ1();
-    expect(zaiRes1.status).toBe(200);
-    expect(zaiRes1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
-    expect(zaiRes1.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
-    expect(zaiRes1.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe('upstream_429_rate_limited');
-
-    // Clear z-ai cooldown and verify HTTP 200 JSON with code 1305 ALSO maps to 429 failover!
-    await clearProviderCooldown(env, { userId: 'user_v34_adapters', provider: 'z-ai' });
-    const { executionCtx: ctxZ2, flushWaitUntil: flushZ2 } = createMockExecutionContext();
-    const zaiRes2 = await zaiFailoverApp.fetch(
-      new Request('http://api.wireseal.dev/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${rawKey}`,
-          'Content-Type': 'application/json',
+          stream: false,
         },
-        body: JSON.stringify({
+        fetchImpl: async (input) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          expect(url).toBe('https://api.z.ai/api/paas/v4/chat/completions');
+          return new Response(
+            JSON.stringify({ error: { code: '1302', message: 'Concurrency limit 1302' } }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          );
+        },
+        nowMs: Date.parse('2026-12-22T12:00:00.000Z'),
+      });
+    } catch (err) {
+      zaiErr1 = err;
+    }
+    expect(zaiErr1).toBeInstanceOf(UpstreamHttpError);
+    expect((zaiErr1 as UpstreamHttpError).status).toBe(429);
+
+    let zaiErr2: unknown = null;
+    try {
+      await invokeOpenAiCompat({
+        provider: 'z-ai',
+        upstreamModelId: 'glm-4.7-flash',
+        servedModelId: 'z-ai/glm-4.7-flash',
+        apiKey: validZaiKey,
+        request: {
           model: 'z-ai/glm-4.7-flash',
           messages: [{ role: 'user', content: 'test 1305' }],
-        }),
-      }),
-      env,
-      ctxZ2,
-    );
-    await flushZ2();
-    expect(zaiRes2.status).toBe(200);
-    expect(zaiRes2.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
-    expect(zaiRes2.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
-    expect(zaiRes2.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe('upstream_429_rate_limited');
+          stream: false,
+        },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ error: { code: 1305, message: 'Concurrency limit 1305' } }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        nowMs: Date.parse('2026-12-22T12:00:00.000Z'),
+      });
+    } catch (err) {
+      zaiErr2 = err;
+    }
+    expect(zaiErr2).toBeInstanceOf(UpstreamHttpError);
+    expect((zaiErr2 as UpstreamHttpError).status).toBe(429);
   });
 
   it('5. catalog-sync.ts enforces Requesty $0/$0 filter, ModelScope live IDs, and Pollinations watchlist paid_only tracking in catalog:live:v2', async () => {
@@ -1024,6 +998,6 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: false },
       'openai/gpt-6.3-astra': { live: true, paidOnly: true },
     });
-    expect(ALL_MODELS.length).toBe(33);
+    expect(ALL_MODELS.length).toBe(45);
   });
 });

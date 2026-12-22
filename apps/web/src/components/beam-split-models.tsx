@@ -41,25 +41,31 @@ const LazyCompareDrawer = dynamic(
   { ssr: false },
 );
 
-type CategoryFilter = 'all' | 'flagship' | ModelCategory;
+type CategoryFilter = 'all' | 'flagship' | 'subagent' | ModelCategory;
 type CodeLang = 'any' | 'python' | 'js' | 'curl';
 type SortKey = 'name' | 'pools' | 'context' | 'speed';
 type SortDir = 'asc' | 'desc';
 
 /**
  * Secondary models tucked behind a per-brand "+N more" toggle ONLY inside
- * 3+ model brands (OpenAI, Google, NVIDIA, Z.ai). Two-model brands (DeepSeek,
- * xAI, Qwen) always show all 2 models so no brand is ever reduced to 1 row.
- * Searching, filtering by category, or sorting auto-reveals all models.
+ * 3+ model brands (OpenAI, Google, DeepSeek, NVIDIA, Qwen). Two-model brands
+ * (Moonshot, xAI, Z.ai, MiniMax) always show all 2 models so no brand is ever
+ * reduced to 1 row. Searching, filtering by category, or sorting auto-reveals all.
  */
 const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
-  'openai/gpt-oss-120b',
+  'openai/gpt-6.1-sol',
+  'openai/gpt-6-astra',
   'openai/gpt-6-luna',
+  'openai/gpt-6-luna-decisions',
   'google/gemini-3.8-flash',
   'google/gemma-4-26b-a4b-it:free',
+  'deepseek/deepseek-v4.1-flash-1017',
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-  'z-ai/glm-4.7-flash',
+  'nvidia/nemotron-3.5-decision-8b',
+  'nvidia/nemotron-3.5-bolt-e4b',
+  'qwen/qwen3.8-27b',
+  'qwen/qwen3.8-flash-next',
 ]);
 
 function countUniquePools(entry: EnrichedModelEntry): number {
@@ -69,6 +75,7 @@ function countUniquePools(entry: EnrichedModelEntry): number {
 const CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'all' },
   { id: 'flagship' },
+  { id: 'subagent' },
   { id: 'reasoning' },
   { id: 'coding' },
   { id: 'vision' },
@@ -85,7 +92,7 @@ const CODE_LANGS: readonly { readonly id: CodeLang; readonly label: string }[] =
 const MAX_PINNED = 3;
 
 const REDUNDANT_BRAND_PREFIX_RE =
-  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere)\s+/i;
+  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid)\s+/i;
 
 function splitBrandPrefix(name: string): { readonly prefix: string | null; readonly rest: string } {
   const match = REDUNDANT_BRAND_PREFIX_RE.exec(name);
@@ -295,6 +302,8 @@ export function BeamSplitModels() {
       .filter((entry) => {
         if (category === 'flagship') {
           if (!entry.model.isFlagship) return false;
+        } else if (category === 'subagent') {
+          if (!entry.model.isSubagent) return false;
         } else if (category === 'vision') {
           if (entry.model.category !== 'vision' && !entry.model.supportsVision) return false;
         } else if (category !== 'all' && entry.model.category !== category) {
@@ -590,6 +599,8 @@ export function BeamSplitModels() {
           return t.home.categoryAll;
         case 'flagship':
           return t.home.categoryFlagship;
+        case 'subagent':
+          return t.home.categorySubagent;
         case 'reasoning':
           return t.home.categoryReasoning;
         case 'coding':

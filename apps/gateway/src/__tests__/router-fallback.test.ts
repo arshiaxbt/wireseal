@@ -530,17 +530,20 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           headers: { 'Content-Type': 'application/json', 'Retry-After': '40' },
         });
       }
-      return new Response(JSON.stringify({ error: { message: 'SambaNova 429' } }), {
+      return new Response(JSON.stringify({ error: { message: 'Cloudflare 429' } }), {
         status: 429,
         headers: { 'Content-Type': 'application/json', 'Retry-After': '18' },
       });
     };
 
+    const cfAccountId = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
     const app = createGatewayApp({
       fetchImpl: mockFetch,
       resolveProviderCredential: async ({ provider }) => {
         if (provider === 'groq') return { apiKey: 'gsk_user', quotaSource: 'byok' };
-        if (provider === 'sambanova') return { apiKey: 'samba_user', quotaSource: 'byok' };
+        if (provider === 'cloudflare-workers-ai') {
+          return { apiKey: `${cfAccountId}:cf_user_tok_1234`, quotaSource: 'byok' };
+        }
         if (provider === 'openrouter') return { apiKey: 'sk-or-v1-unused', quotaSource: 'oauth-openrouter' };
         return null;
       },
@@ -560,7 +563,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model: 'qwen/qwen3.8-27b',
           messages: [{ role: 'user', content: 'fast reasoning' }],
         }),
       },
@@ -575,11 +578,11 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(body.error.code).toBe('all_provider_routes_rate_limited');
     expect(body.error.retry_after).toBe(18);
     expect(body.error.message).toContain('groq (429)');
-    expect(body.error.message).toContain('sambanova (429)');
-    // Strictly ZERO silent model swap — only Groq and SambaNova routes for openai/gpt-oss-120b were tried!
+    expect(body.error.message).toContain('cloudflare-workers-ai (429)');
+    // Strictly ZERO silent model swap — only Groq and Cloudflare routes for qwen/qwen3.8-27b were tried!
     expect(attemptedModels).toEqual([
-      'https://api.groq.com/openai/v1/chat/completions::openai/gpt-oss-120b',
-      'https://api.sambanova.ai/v1/chat/completions::gpt-oss-120b',
+      'https://api.groq.com/openai/v1/chat/completions::qwen/qwen3.8-27b',
+      `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions::@cf/qwen/qwen-3.8-27b`,
     ]);
   });
 });

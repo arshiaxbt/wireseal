@@ -44,6 +44,7 @@ export const en: Messages = {
     subtitleTemplate: '{models} verified free models · {providers} zero-card providers · 0% silent swaps.',
     categoryAll: 'All',
     categoryFlagship: 'Flagship',
+    categorySubagent: 'Subagent',
     categoryReasoning: 'Reasoning',
     categoryCoding: 'Coding',
     categoryVision: 'Vision',

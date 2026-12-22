@@ -551,7 +551,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     const countBody = (await countRes.json()) as { input_tokens: number };
     expect(countBody.input_tokens).toBeGreaterThan(10);
 
-    // 2. Hardcoded claude-3-5-haiku-20241022 auto-maps to wireseal/fast -> Groq openai/gpt-oss-120b + typed server tool + message.reasoning!
+    // 2. Hardcoded claude-3-5-haiku-20241022 auto-maps to wireseal/fast -> Groq qwen/qwen3.8-27b + typed server tool + message.reasoning!
     const msgRes = await app.request(
       'http://api.wireseal.dev/v1/messages',
       {
@@ -571,9 +571,9 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     );
     expect(msgRes.status).toBe(200);
     expect(msgRes.headers.get('x-wireseal-mapped-from')).toBe('claude-3-5-haiku-20241022');
-    expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-120b');
+    expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('qwen/qwen3.8-27b');
     expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
-    expect(capturedModel).toBe('openai/gpt-oss-120b');
+    expect(capturedModel).toBe('qwen/qwen3.8-27b');
 
     const msgBody = (await msgRes.json()) as {
       content: Array<{ type: string; thinking?: string; text?: string }>;
@@ -665,7 +665,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     };
     expect(allJson.connected_providers).toEqual(['groq']);
 
-    const groqModel = allJson.data.find((m) => m.id === 'openai/gpt-oss-120b');
+    const groqModel = allJson.data.find((m) => m.id === 'qwen/qwen3.8-27b');
     expect(groqModel?.x_accessible).toBe(true);
     expect(groqModel?.x_zdr).toBe(true);
     expect(groqModel?.x_reset_schedule).toBe('Rolling 24h');
@@ -691,7 +691,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     };
     expect(connJson.data.every((m) => m.x_accessible === true)).toBe(true);
     const nonAliasIds = connJson.data.filter((m) => !m.is_alias).map((m) => m.id).sort();
-    expect(nonAliasIds).toEqual(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    expect(nonAliasIds).toEqual(['qwen/qwen3.8-27b']);
 
     // 3. GET /v1/status computes honest live fallback (`trustScore: null`, `'catalog-live'` / `'offline'`, quantization preserved)
     const statusRes = await app.request('http://api.wireseal.dev/v1/status', {}, env);

@@ -228,7 +228,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(trivialRes.headers.get(WIRESEAL_HEADERS.ROUTE_REASON)).toBe('short_simple_prompt');
       const trivialServed = trivialRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED);
       expect([
-        'openai/gpt-oss-120b',
+        'qwen/qwen3.8-27b',
+        'scaledown/toolcall:free',
         'qwen/qwen4-35b-a3b',
         'google/gemma-4-31b-it:free',
         'google/gemini-3.8-flash',
@@ -591,7 +592,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           slug: 'multi-step',
           name: 'Multi-Provider Step 1',
           steps: [
-            { modelId: 'openai/gpt-oss-120b' }, // has groq + sambanova + openrouter routes
+            { modelId: 'qwen/qwen3.8-27b' }, // has groq + cloudflare-workers-ai + modelscope routes
             { modelId: 'z-ai/glm-5.3:free' },
           ],
           zdrOnly: false,
@@ -611,6 +612,11 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           { provider: 'nvidia-nim', apiKey: 'nvapi-test-key', quotaSource: 'byok' },
           { provider: 'openrouter', apiKey: 'sk-or-v1-fast-key', quotaSource: 'oauth-openrouter' },
           { provider: 'groq', apiKey: 'gsk_fast_groq_key', quotaSource: 'byok' },
+          {
+            provider: 'cloudflare-workers-ai',
+            apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_fast_token_1234',
+            quotaSource: 'byok',
+          },
           { provider: 'sambanova', apiKey: 'samba_fast_key', quotaSource: 'byok' },
           { provider: 'pollinations-byop', apiKey: 'sk_fast_poll_key', quotaSource: 'oauth-pollinations' },
         ],
@@ -666,13 +672,13 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       );
       expect(reasoningFastRes.status).toBe(200);
       expect(reasoningFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).not.toBe(
-        'openai/gpt-oss-120b',
+        'qwen/qwen3.8-27b',
       );
       expect(reasoningFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).not.toBe(
         'google/gemma-4-31b-it:free',
       );
 
-      // 3. wireseal/combo/multi-step:fast preserves Step 1 (openai/gpt-oss-120b) and picks fastest provider (groq) within Step 1
+      // 3. wireseal/combo/multi-step:fast preserves Step 1 (qwen/qwen3.8-27b) and picks fastest provider (groq) within Step 1
       const comboFastRes = await app.request(
         'http://api.wireseal.dev/v1/chat/completions',
         {
@@ -680,7 +686,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           headers: {
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
-            'X-Wireseal-Provider': 'openrouter',
+            'X-Wireseal-Provider': 'cloudflare-workers-ai',
           },
           body: JSON.stringify({
             model: 'wireseal/combo/multi-step:fast',
@@ -690,7 +696,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         env,
       );
       expect(comboFastRes.status).toBe(200);
-      expect(comboFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-oss-120b');
+      expect(comboFastRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('qwen/qwen3.8-27b');
       expect(comboFastRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
     });
 
@@ -735,7 +741,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         fetchImpl: async (url, init) => {
           const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
           attemptedProviders.push(String(url));
-          return makeOpenAiCompletion(body.model ?? 'openai/gpt-oss-120b', 'healthy groq fallback');
+          return makeOpenAiCompletion(body.model ?? 'qwen/qwen3.8-27b', 'healthy groq fallback');
         },
         now: () => nowMs,
       });
@@ -905,7 +911,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           callCount++;
           // Call 1: succeeds but reports remaining-requests: 0, reset: 12s -> proactive cooldown!
           if (callCount === 1) {
-            return makeOpenAiCompletion('openai/gpt-oss-120b', 'proactive ok', {
+            return makeOpenAiCompletion('qwen/qwen3.8-27b', 'proactive ok', {
               'x-ratelimit-remaining-requests': '0',
               'x-ratelimit-reset-requests': '12s',
             });
@@ -917,7 +923,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
               headers: { 'Content-Type': 'application/json', 'Retry-After': '2' },
             });
           }
-          return makeOpenAiCompletion('openai/gpt-oss-120b', 'micro-queue succeeded');
+          return makeOpenAiCompletion('qwen/qwen3.8-27b', 'micro-queue succeeded');
         },
         now: () => currentNowMs,
       });
@@ -930,7 +936,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           method: 'POST',
           headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model: 'openai/gpt-oss-120b',
+            model: 'qwen/qwen3.8-27b',
             messages: [{ role: 'user', content: 'first' }],
           }),
         },
@@ -965,7 +971,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           method: 'POST',
           headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model: 'openai/gpt-oss-120b',
+            model: 'qwen/qwen3.8-27b',
             messages: [{ role: 'user', content: 'second' }],
           }),
         },
@@ -994,7 +1000,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         sleepImpl: async (ms) => {
           recordedSleeps.push(ms);
         },
-        fetchImpl: async () => makeOpenAiCompletion('openai/gpt-oss-120b', 'pre-queued ok'),
+        fetchImpl: async () => makeOpenAiCompletion('qwen/qwen3.8-27b', 'pre-queued ok'),
         now: () => t3Base + 9_000, // 3s left on a 12s cooldown!
       });
 
@@ -1013,7 +1019,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           method: 'POST',
           headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model: 'openai/gpt-oss-120b',
+            model: 'qwen/qwen3.8-27b',
             messages: [{ role: 'user', content: 'third' }],
           }),
         },

@@ -324,7 +324,8 @@ function cooldownKey(provider: string, keyLabel: string): string {
 }
 
 const TRIVIAL_BOOST_MODELS = new Set<string>([
-  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
+  'scaledown/toolcall:free',
   'qwen/qwen4-35b-a3b',
   'google/gemma-4-31b-it:free',
   'google/gemini-3.8-flash',
@@ -332,7 +333,8 @@ const TRIVIAL_BOOST_MODELS = new Set<string>([
 
 const STANDARD_BOOST_MODELS = new Set<string>([
   'z-ai/glm-5.3:free',
-  'openai/gpt-5.3-codex',
+  'openai/gpt-6.1-sol',
+  'deepseek/deepseek-v4-pro',
   'prime-intellect/intellect-4:free',
   'google/gemini-4-hydrogen',
 ]);
@@ -346,7 +348,8 @@ const FRONTIER_BOOST_MODELS = new Set<string>([
 ]);
 
 const AUTO_CODE_TRIVIAL_MODELS = new Set<string>([
-  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
+  'scaledown/toolcall:free',
   'qwen/qwen4-35b-a3b',
   'google/gemma-4-31b-it:free',
   'google/gemini-3.8-flash',
@@ -355,7 +358,8 @@ const AUTO_CODE_TRIVIAL_MODELS = new Set<string>([
 
 const AUTO_CODE_STANDARD_MODELS = new Set<string>([
   'z-ai/glm-5.3:free',
-  'openai/gpt-5.3-codex',
+  'openai/gpt-6.1-sol',
+  'deepseek/deepseek-v4-pro',
   'deepseek/deepseek-v4.1-flash-1017',
   'prime-intellect/intellect-4:free',
 ]);
@@ -417,6 +421,7 @@ function computeLiveLatencyBonus(
   }
   if (
     aliasId !== 'wireseal/fast' &&
+    aliasId !== 'wireseal/subagent' &&
     aliasId !== 'wireseal/auto' &&
     aliasId !== 'wireseal/auto-code'
   ) {
@@ -533,6 +538,17 @@ function scoreModelForSemanticAlias(
         (model.scores.reasoning + model.scores.coding) / 2 +
         (isTarget ? 5 : 0) +
         flagshipBonus
+      );
+    case 'wireseal/subagent':
+      return (
+        (model.isSubagent ? 28 : 0) +
+        (model.supportsTools ? 12 : -25) +
+        model.scores.speed * 0.5 +
+        model.scores.coding * 0.35 +
+        model.scores.reasoning * 0.15 +
+        Math.min(18, model.typicalTokPerSec / 25) +
+        (isTarget ? 6 : 0) +
+        liveBonus
       );
     case 'wireseal/fast':
       return (

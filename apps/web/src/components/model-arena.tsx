@@ -118,7 +118,7 @@ function createInitialPanes(): ArenaPaneState[] {
     },
     {
       slotIndex: 2,
-      modelId: 'openai/gpt-oss-120b',
+      modelId: 'qwen/qwen3.8-27b',
       status: 'idle',
       output: '',
       error: null,

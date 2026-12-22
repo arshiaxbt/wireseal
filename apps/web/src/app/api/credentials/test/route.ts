@@ -307,7 +307,7 @@ async function probeProviderCredential(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'gpt-oss-120b',
+          model: 'GLM-5.3',
           messages: [{ role: 'user', content: 'hi' }],
           max_tokens: 1,
         }),

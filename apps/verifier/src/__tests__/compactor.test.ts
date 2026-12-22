@@ -140,7 +140,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
           },
         },
         models: {
-          'cohere/command-a': {
+          'qwen/qwen3.8-27b': {
             liveAvailable: false,
           },
         },
@@ -309,7 +309,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(trafficModel.latestReceiptId).not.toBeNull();
 
     // (d) liveAvailable === false -> 'offline' with trustScore: null
-    const offlineDirect = parsedById.get('cohere/command-a')!;
+    const offlineDirect = parsedById.get('qwen/qwen3.8-27b')!;
     expect(offlineDirect.liveAvailable).toBe(false);
     expect(offlineDirect.verificationState).toBe('offline');
     expect(offlineDirect.trustScore).toBeNull();

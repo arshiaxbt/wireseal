@@ -44,6 +44,7 @@ export const zh: Messages = {
     subtitleTemplate: '{models} 个实测免费模型 · {providers} 家免信用卡供应商 · 零静默偷换。',
     categoryAll: '全部',
     categoryFlagship: '旗舰',
+    categorySubagent: '子代理',
     categoryReasoning: '推理',
     categoryCoding: '编程',
     categoryVision: '多模态',

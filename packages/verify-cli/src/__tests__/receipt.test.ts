@@ -492,7 +492,7 @@ describe('wireseal-verify receipt', () => {
     const cases: Array<Partial<WiresealReceiptPayload>> = [
       { modelRequested: 'wireseal/auto', modelServed: 'openai/gpt-6.2-astra' },
       { modelRequested: 'wireseal/coding', modelServed: 'openai/gpt-6.2-sol' },
-      { modelRequested: 'claude-3-5-haiku-20241022', modelServed: 'openai/gpt-oss-120b' },
+      { modelRequested: 'claude-3-5-haiku-20241022', modelServed: 'qwen/qwen3.8-27b' },
       {
         modelRequested: 'z-ai/glm-5.3:free',
         modelServed: 'prime-intellect/intellect-4:free',

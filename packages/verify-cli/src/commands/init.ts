@@ -314,7 +314,8 @@ function buildOpenCodeConfig(
         models: {
           'wireseal/auto-code': { name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)' },
           'wireseal/reasoning': { name: 'Wireseal Reasoning (Nemotron 3 Ultra)' },
-          'wireseal/fast': { name: 'Wireseal Fast (GPT-OSS 120B)' },
+          'wireseal/subagent': { name: 'Wireseal Subagent (Tool Calling & Agents)' },
+          'wireseal/fast': { name: 'Wireseal Fast (Qwen3.8 27B · 450 t/s)' },
         },
       },
     },

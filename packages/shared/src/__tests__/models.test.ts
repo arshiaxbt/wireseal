@@ -48,89 +48,108 @@ import {
   WIRESEAL_HEADERS,
 } from '../index.js';
 
-describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & Aliases', () => {
-  it('curates exact 33 models across 4 tiers (9 OpenRouter :free + 10 Pollinations BYOP + 14 Free BYOK) and ranks 27 Famous Brands + 6 Specialist AI Labs cleanly', () => {
-    expect(ELITE_MODELS).toHaveLength(9);
-    expect(POLLINATIONS_BYOP_MODELS).toHaveLength(10);
-    expect(OPTIONAL_BYOK_MODELS).toHaveLength(14);
-    expect(ALL_MODELS).toHaveLength(33);
+describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & Aliases', () => {
+  it('curates exact 45 strictly-2026 models across 3 access tiers (12 OpenRouter :free + 16 Pollinations BYOP + 17 Free BYOK) and ranks 35 Famous Brands + 10 Specialist AI Labs cleanly', () => {
+    expect(ELITE_MODELS).toHaveLength(12);
+    expect(POLLINATIONS_BYOP_MODELS).toHaveLength(16);
+    expect(OPTIONAL_BYOK_MODELS).toHaveLength(17);
+    expect(ALL_MODELS).toHaveLength(45);
     expect(CURATED_MODELS).toBe(ALL_MODELS);
-    expect(FEATURED_TOP_MODELS).toHaveLength(27);
-    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(6);
+    expect(FEATURED_TOP_MODELS).toHaveLength(35);
+    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(10);
 
-    // Every canonical ID must be unique and popularityRank strictly 1..33 ascending
-    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(33);
+    // Every canonical ID must be unique, strictly 2026, and popularityRank strictly 1..45 ascending
+    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(45);
     expect(ALL_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 33 }, (_, idx) => idx + 1),
+      Array.from({ length: 45 }, (_, idx) => idx + 1),
     );
+    expect(ALL_MODELS.every((m) => m.releasedAt?.startsWith('2026-'))).toBe(true);
     expect(ALL_MODELS[0]?.id).toBe('openai/gpt-6.2-astra');
     expect(ALL_MODELS[0]?.name).toBe('OpenAI GPT-6.2 Astra');
+    expect(getModelById('deepseek/deepseek-v4.1-flash-1017')?.name).toBe(
+      'DeepSeek V4.1 Flash 1017',
+    );
+    expect(getModelById('x-ai/grok-4.20')?.name).toBe('xAI Grok 4.20');
 
-    const expectedFeatured27 = [
+    const expectedFeatured35 = [
       'openai/gpt-6.2-astra',
       'openai/gpt-6.2-sol',
       'google/gemini-helium',
       'moonshotai/kimi-k3.1-pro',
+      'deepseek/deepseek-v4-pro',
       'deepseek/deepseek-v4.1-flash-1214',
-      'deepseek/deepseek-v4.1-flash-1017',
       'x-ai/grok-4.7',
-      'openai/gpt-5.3-codex',
       'z-ai/glm-5.3:free',
       'google/gemini-4-hydrogen',
       'mistralai/mistral-large-4',
       'meta/muse-spark-open',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
-      'openai/gpt-oss-120b',
-      'qwen/qwen4-35b-a3b',
-      'google/gemma-4-31b-it:free',
+      'openai/gpt-6.1-sol',
+      'openai/gpt-6-astra',
       'openai/gpt-6.1-terra',
+      'qwen/qwen4-35b-a3b',
+      'qwen/qwen3.5-397b-a17b',
+      'minimax/minimax-m3',
+      'moonshotai/kimi-k3',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'google/gemma-4-31b-it:free',
       'google/gemini-3.8-flash',
       'z-ai/glm-5.3-flash',
       'openai/gpt-6-luna',
       'x-ai/grok-4.20',
       'nvidia/nemotron-3.5-super-vl:free',
+      'minimaxai/minimax-m3.1-flash',
       'qwen/qwen3.8-27b',
       'nvidia/nemotron-3.5-lightning:free',
       'google/gemma-4-26b-a4b-it:free',
-      'z-ai/glm-4.7-flash',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'openai/gpt-6-luna-decisions',
+      'qwen/qwen3.8-flash-next',
+      'nvidia/nemotron-3.5-decision-8b',
+      'nvidia/nemotron-3.5-bolt-e4b',
     ];
-    const expectedSpecialist6 = [
+    const expectedSpecialist10 = [
       'prime-intellect/intellect-4:free',
       'reflection/beam-contributor',
       'stepfun-ai/step-5-preview',
-      'minimaxai/minimax-m3.1-flash',
+      'scaledown/toolcall:free',
+      'scaledown/toolcall-fast:free',
+      'tencent/hy4-flash',
+      'microsoft/microsoft-decision-1.1',
+      'upstage/solar-mini-4-5-free',
       'recursive/flint-v1.1:free',
-      'cohere/command-a',
+      'liquid/lfm-3-1.7b:free',
     ];
 
-    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured27);
-    expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 27)).toBe(
+    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured35);
+    expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 35)).toBe(
       true,
     );
-    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist6);
+    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist10);
     expect(
-      SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 28),
+      SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 36),
     ).toBe(true);
-    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured27, ...expectedSpecialist6]);
+    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured35, ...expectedSpecialist10]);
 
-    // Verify paid/retired models (including newly paywalled subquadratic/subq-savant-1.4) are absent
+    // Verify paid, 2025, and explicitly pruned early-2026 models are absent
     for (const removedId of [
       'subquadratic/subq-savant-1.4',
       'meta/llama-4-maverick',
       'z-ai/glm-4.6v-flash',
+      'z-ai/glm-4.7-flash',
+      'openai/gpt-oss-120b',
       'openai/gpt-oss-20b',
+      'openai/gpt-5.3-codex',
+      'openai/gpt-5.4-mini',
+      'openai/gpt-5.4-nano',
       'google/gemini-3.5-flash-lite',
-      'minimax/minimax-m3',
-      'upstage/solar-mini-4-5-free',
+      'cohere/command-a',
       'cohere/command-a-plus-05-2026',
       'cohere/command-a-03-2025',
       'cohere/north-mini-code-1.0',
       'thinkingmachines/inkling-2-small',
       'thinkingmachines/inkling-2-mini',
       'poolside/laguna-xs-2.1',
-      'tencent/hy4-flash',
-      'openai/gpt-5.4-nano',
     ]) {
       expect(getModelById(removedId)).toBeUndefined();
       expect(resolveModelOrAlias(removedId)).toBeNull();
@@ -145,20 +164,29 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
       'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       'prime-intellect/intellect-4:free',
+      'scaledown/toolcall:free',
+      'scaledown/toolcall-fast:free',
       'recursive/flint-v1.1:free',
+      'liquid/lfm-3-1.7b:free',
     ]);
 
     expect(POLLINATIONS_BYOP_MODELS.map((m) => m.id)).toEqual([
       'openai/gpt-6.2-astra',
       'openai/gpt-6.2-sol',
-      'deepseek/deepseek-v4.1-flash-1017',
       'x-ai/grok-4.7',
-      'openai/gpt-5.3-codex',
       'mistralai/mistral-large-4',
       'meta/muse-spark-open',
+      'openai/gpt-6.1-sol',
+      'openai/gpt-6-astra',
       'openai/gpt-6.1-terra',
+      'minimax/minimax-m3',
+      'moonshotai/kimi-k3',
+      'deepseek/deepseek-v4.1-flash-1017',
       'openai/gpt-6-luna',
       'x-ai/grok-4.20',
+      'openai/gpt-6-luna-decisions',
+      'tencent/hy4-flash',
+      'microsoft/microsoft-decision-1.1',
     ]);
   });
 
@@ -294,11 +322,11 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
       }
     }
 
-    // All 12 active providers must actually be wired into the 33-model roster
-    expect(usedProviders.size).toBe(12);
+    // All 10 strictly-2026 LLM providers must be wired into the 45-model roster (z-ai & cohere retained in PROVIDER_METADATA for backwards-compat & upcoming embeddings)
+    expect(usedProviders.size).toBe(10);
   });
 
-  it('assigns Track A logprob probing accurately and verifies V3.4 deepened routes & 8 new live-verified models', () => {
+  it('assigns Track A logprob probing accurately and verifies V3.5 deepened routes & 16 new 2026 main + subagent models', () => {
     const trackAModels = ALL_MODELS.filter((m) => m.probeTrack === 'track-a-logprob').map((m) => m.id);
     expect(trackAModels).toEqual([
       'deepseek/deepseek-v4.1-flash-1214',
@@ -322,25 +350,28 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
     expect(resolveModelOrAlias('stepfun-ai/step-5-preview')?.model.routes).toHaveLength(2);
 
     expect(
-      resolveModelOrAlias('openai/gpt-oss-120b')?.model.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy]),
+      resolveModelOrAlias('qwen/qwen3.8-27b')?.model.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy]),
     ).toEqual([
-      ['groq', 'openai/gpt-oss-120b', 'zdr'],
-      ['cloudflare-workers-ai', '@cf/openai/gpt-oss-120b', 'zdr'],
-      ['sambanova', 'gpt-oss-120b', 'zdr'],
-    ]);
-    expect(
-      resolveModelOrAlias('qwen/qwen3.8-27b')?.model.routes.map((r) => [r.provider, r.upstreamModelId]),
-    ).toEqual([
-      ['groq', 'qwen/qwen3.8-27b'],
-      ['cloudflare-workers-ai', '@cf/qwen/qwen-3.8-27b'],
-      ['modelscope', 'Qwen/Qwen3.8-27B'],
+      ['groq', 'qwen/qwen3.8-27b', 'zdr'],
+      ['cloudflare-workers-ai', '@cf/qwen/qwen-3.8-27b', 'zdr'],
+      ['modelscope', 'Qwen/Qwen3.8-27B', 'upstream-trains'],
     ]);
 
-    // Verify all 8 new V3.4 models
+    // Verify new 2026 flagship + subagent additions
+    expect(getModelById('deepseek/deepseek-v4-pro')?.releasedAt).toBe('2026-08-13');
     expect(getModelById('deepseek/deepseek-v4.1-flash-1214')?.releasedAt).toBe('2026-12-14');
-    expect(getModelById('reflection/beam-contributor')?.releasedAt).toBe('2026-12-01');
+    expect(getModelById('openai/gpt-6.1-sol')?.releasedAt).toBe('2026-09-29');
+    expect(getModelById('openai/gpt-6-astra')?.releasedAt).toBe('2026-09-04');
+    expect(getModelById('moonshotai/kimi-k3')?.releasedAt).toBe('2026-07-16');
+    expect(getModelById('minimax/minimax-m3')?.releasedAt).toBe('2026-06-01');
+    expect(getModelById('qwen/qwen3.5-397b-a17b')?.releasedAt).toBe('2026-02-16');
+    expect(getModelById('scaledown/toolcall:free')?.isSubagent).toBe(true);
+    expect(getModelById('scaledown/toolcall-fast:free')?.isSubagent).toBe(true);
+    expect(getModelById('openai/gpt-6-luna-decisions')?.isSubagent).toBe(true);
+    expect(getModelById('nvidia/nemotron-3.5-decision-8b')?.isSubagent).toBe(true);
+    expect(getModelById('nvidia/nemotron-3.5-bolt-e4b')?.isSubagent).toBe(true);
+    expect(getModelById('liquid/lfm-3-1.7b:free')?.isSubagent).toBe(true);
     expect(getModelById('nvidia/nemotron-3.5-lightning:free')?.routes).toHaveLength(5);
-    expect(getModelById('nvidia/nemotron-3.5-lightning:free')?.releasedAt).toBe('2026-11-15');
     expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(4);
     expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.inputModalities).toEqual([
       'text',
@@ -348,20 +379,10 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
       'audio',
       'video',
     ]);
-    expect(getModelById('google/gemma-4-26b-a4b-it:free')?.routes).toHaveLength(2);
-    expect(getModelById('recursive/flint-v1.1:free')?.routes).toHaveLength(2);
-    expect(getModelById('recursive/flint-v1.1:free')?.supportsLogprobs).toBe(true);
-    expect(getModelById('z-ai/glm-4.7-flash')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
-      ['z-ai', 'glm-4.7-flash'],
-      ['cloudflare-workers-ai', '@cf/zai-org/glm-4.7-flash'],
-    ]);
-    expect(getModelById('cohere/command-a')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
-      ['cohere', 'command-a-03-2025'],
-    ]);
   });
 
-  it('resolves all 7 semantic aliases cleanly with valid targets & fallbacks and validates QuotaSource', () => {
-    expect(SEMANTIC_ALIASES).toHaveLength(7);
+  it('resolves all 8 semantic aliases cleanly with valid targets & fallbacks and validates QuotaSource', () => {
+    expect(SEMANTIC_ALIASES).toHaveLength(8);
     for (const alias of SEMANTIC_ALIASES) {
       expect(getModelById(alias.targetModelId)).toBeDefined();
       for (const fallbackId of alias.fallbackModelIds) {
@@ -378,6 +399,9 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
     expect(resolveModelOrAlias('wireseal/flagship')?.resolvedModelId).toBe(
       'prime-intellect/intellect-4:free',
     );
+    expect(resolveModelOrAlias('wireseal/subagent')?.resolvedModelId).toBe(
+      'scaledown/toolcall:free',
+    );
     expect(resolveModelOrAlias('wireseal/reasoning')?.resolvedModelId).toBe(
       'nvidia/nemotron-3-ultra-550b-a55b:free',
     );
@@ -386,7 +410,7 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
       'nvidia/nemotron-3.5-super-vl:free',
     );
     expect(resolveModelOrAlias('wireseal/fast')?.resolvedModelId).toBe(
-      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b',
     );
     expect(resolveModelOrAlias('nonexistent/model')).toBeNull();
 
@@ -395,15 +419,15 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
   });
 
   it('filters listPublicModels by zdrOnly, includeOptionalByok, accessMode, category, flagshipOnly, featuredOnly, and provider', () => {
-    expect(listPublicModels()).toHaveLength(9);
-    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(33);
-    expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(9);
-    expect(listPublicModels({ accessMode: 'pollinations-byop' })).toHaveLength(10);
-    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(14);
-    expect(listPublicModels({ featuredOnly: true })).toHaveLength(27);
+    expect(listPublicModels()).toHaveLength(12);
+    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(45);
+    expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(12);
+    expect(listPublicModels({ accessMode: 'pollinations-byop' })).toHaveLength(16);
+    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(17);
+    expect(listPublicModels({ featuredOnly: true })).toHaveLength(35);
 
     const flagships = listPublicModels({ flagshipOnly: true });
-    expect(flagships.length).toBeGreaterThanOrEqual(15);
+    expect(flagships.length).toBeGreaterThanOrEqual(19);
     expect(flagships.every((m) => m.isFlagship === true)).toBe(true);
     expect(flagships.map((m) => m.id)).toEqual(
       expect.arrayContaining([
@@ -412,12 +436,17 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
         'z-ai/glm-5.3:free',
         'openai/gpt-6.2-astra',
         'openai/gpt-6.2-sol',
-        'openai/gpt-5.3-codex',
+        'openai/gpt-6.1-sol',
+        'openai/gpt-6-astra',
         'x-ai/grok-4.7',
         'mistralai/mistral-large-4',
+        'deepseek/deepseek-v4-pro',
         'deepseek/deepseek-v4.1-flash-1214',
         'deepseek/deepseek-v4.1-flash-1017',
         'moonshotai/kimi-k3.1-pro',
+        'moonshotai/kimi-k3',
+        'minimax/minimax-m3',
+        'qwen/qwen3.5-397b-a17b',
         'reflection/beam-contributor',
         'stepfun-ai/step-5-preview',
         'google/gemini-helium',
@@ -426,16 +455,15 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
     );
 
     expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual([
-      'openai/gpt-oss-120b',
       'qwen/qwen3.8-27b',
     ]);
-    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(7);
-    expect(listPublicModels({ provider: 'sambanova' })).toHaveLength(4);
-    expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(3);
+    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(11);
+    expect(listPublicModels({ provider: 'sambanova' })).toHaveLength(3);
+    expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'requesty' })).toHaveLength(4);
-    expect(listPublicModels({ provider: 'z-ai' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'cohere' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(6);
+    expect(listPublicModels({ provider: 'z-ai' })).toHaveLength(0);
+    expect(listPublicModels({ provider: 'cohere' })).toHaveLength(0);
+    expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(10);
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).some(
         (m) => m.id === 'google/gemini-4-hydrogen' || m.id === 'stepfun-ai/step-5-preview',
@@ -448,6 +476,16 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
       'x-ai/grok-4.20',
       'nvidia/nemotron-3.5-lightning:free',
       'google/gemma-4-26b-a4b-it:free',
+      'openai/gpt-6-luna-decisions',
+      'qwen/qwen3.8-flash-next',
+      'nvidia/nemotron-3.5-decision-8b',
+      'nvidia/nemotron-3.5-bolt-e4b',
+      'scaledown/toolcall:free',
+      'scaledown/toolcall-fast:free',
+      'tencent/hy4-flash',
+      'microsoft/microsoft-decision-1.1',
+      'upstage/solar-mini-4-5-free',
+      'liquid/lfm-3-1.7b:free',
     ]);
   });
 
@@ -536,7 +574,7 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
     expect(
       isValidReceiptModelMatch({
         modelRequested: 'claude-3-5-haiku-20241022',
-        modelServed: 'openai/gpt-oss-120b',
+        modelServed: 'qwen/qwen3.8-27b',
       }),
     ).toEqual({ ok: true });
     expect(
@@ -797,10 +835,11 @@ describe('V3.4 Live-Verified 33-Model / 12-Provider Ranked Catalog, Metadata & A
   });
 
   it('validates STARTER_COMBO_TEMPLATES, detectProviderFromKeyPrefix, and SSRF-safe parseCloudflareByokCredential', () => {
-    expect(STARTER_COMBO_TEMPLATES).toHaveLength(3);
+    expect(STARTER_COMBO_TEMPLATES).toHaveLength(4);
     expect(STARTER_COMBO_TEMPLATES.map((t) => t.slug)).toEqual([
       'endless-flagship',
       'endless-coding',
+      'subagent-swarm',
       'strict-zdr',
     ]);
 

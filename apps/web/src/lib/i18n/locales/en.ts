@@ -31,7 +31,7 @@ export const en: Messages = {
     connect: 'Connect',
     status: 'Live Status',
     quickSetup: 'Quick Setup',
-    search: '⌘K Search',
+    search: 'Search',
     theme: 'Theme',
     themeSystem: 'System',
     themeDark: 'Dark',

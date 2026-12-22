@@ -31,7 +31,7 @@ export const es: Messages = {
     connect: 'Conectar',
     status: 'Estado',
     quickSetup: 'Inicio rápido',
-    search: '⌘K Buscar',
+    search: 'Buscar',
     theme: 'Tema',
     themeSystem: 'Sistema',
     themeDark: 'Oscuro',

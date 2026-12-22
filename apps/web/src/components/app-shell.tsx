@@ -9,7 +9,6 @@ import {
   Activity,
   Code2,
   Columns2,
-  Command,
   Compass,
   Globe,
   KeyRound,
@@ -17,6 +16,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  Search,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
@@ -35,11 +35,18 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const reduceMotion = useReducedMotion();
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
+  const [shortcutHint, setShortcutHint] = React.useState('Ctrl+K');
   const langMenuRef = React.useRef<HTMLDivElement | null>(null);
   const hasMountedRef = React.useRef(false);
 
   React.useEffect(() => {
     hasMountedRef.current = true;
+    if (
+      typeof navigator !== 'undefined' &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    ) {
+      setShortcutHint('⌘K');
+    }
   }, []);
 
   React.useEffect(() => {
@@ -208,13 +215,16 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              aria-label={t.nav.search}
+              aria-label={`${t.nav.search} (${shortcutHint})`}
               className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
-              <Command className="size-4" />
+              <Search className="size-4" />
             </button>
-            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 font-mono text-[11px] font-medium text-foreground shadow-lg">
-              {t.nav.search}
+            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+              {t.nav.search}{' '}
+              <span className="ms-1 font-mono text-[10px] text-muted-foreground">
+                {shortcutHint}
+              </span>
             </span>
           </div>
 
@@ -331,10 +341,10 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            aria-label={t.nav.search}
+            aria-label={`${t.nav.search} (${shortcutHint})`}
             className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:text-foreground instrument-press"
           >
-            <Command className="size-3.5 shrink-0" />
+            <Search className="size-3.5 shrink-0" />
           </button>
         </div>
       </header>
@@ -401,6 +411,24 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                   {t.common.security}
                 </Link>
                 <span aria-hidden="true" className="h-3 w-px bg-border" />
+                <a
+                  href="https://x.com/Wireseal"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Wireseal on X"
+                  title="X"
+                  data-footer-x="true"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                    className="size-3.5"
+                  >
+                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                  </svg>
+                </a>
                 <a
                   href={githubRepoUrl}
                   target="_blank"

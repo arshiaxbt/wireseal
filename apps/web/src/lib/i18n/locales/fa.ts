@@ -31,7 +31,7 @@ export const fa: Messages = {
     connect: 'اتصال',
     status: 'وضعیت زنده',
     quickSetup: 'راه‌اندازی سریع',
-    search: 'جستجو ⌘K',
+    search: 'جستجو',
     theme: 'پوسته',
     themeSystem: 'سیستم',
     themeDark: 'تیره',

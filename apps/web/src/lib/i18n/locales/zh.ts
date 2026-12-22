@@ -31,7 +31,7 @@ export const zh: Messages = {
     connect: '接入指南',
     status: '实时状态',
     quickSetup: '快速配置',
-    search: '⌘K 搜索',
+    search: '搜索',
     theme: '主题',
     themeSystem: '跟随系统',
     themeDark: '深色',

@@ -94,37 +94,37 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'openai/gpt-6.1-sol',
       'openai/gpt-6-astra',
       'openai/gpt-6.1-terra',
-      'qwen/qwen4-35b-a3b',
       'qwen/qwen3.5-397b-a17b',
+      'qwen/qwen4-35b-a3b',
       'minimax/minimax-m3',
       'moonshotai/kimi-k3',
       'deepseek/deepseek-v4.1-flash-1017',
-      'google/gemma-4-31b-it:free',
       'google/gemini-3.8-flash',
+      'minimaxai/minimax-m3.1-flash',
       'z-ai/glm-5.3-flash',
       'openai/gpt-6-luna',
       'x-ai/grok-4.20',
       'nvidia/nemotron-3.5-super-vl:free',
-      'minimaxai/minimax-m3.1-flash',
+      'google/gemma-4-31b-it:free',
       'qwen/qwen3.8-27b',
       'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
-      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'nvidia/nemotron-3.5-decision-8b',
       'openai/gpt-6-luna-decisions',
       'qwen/qwen3.8-flash-next',
-      'nvidia/nemotron-3.5-decision-8b',
+      'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3.5-bolt-e4b',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     ];
     const expectedSpecialist10 = [
-      'prime-intellect/intellect-4:free',
       'reflection/beam-contributor',
+      'prime-intellect/intellect-4:free',
       'stepfun-ai/step-5-preview',
-      'scaledown/toolcall:free',
-      'scaledown/toolcall-fast:free',
       'tencent/hy4-flash',
-      'microsoft/microsoft-decision-1.1',
-      'upstage/solar-mini-4-5-free',
       'recursive/flint-v1.1:free',
+      'scaledown/toolcall:free',
+      'upstage/solar-mini-4-5-free',
+      'scaledown/toolcall-fast:free',
+      'microsoft/microsoft-decision-1.1',
       'liquid/lfm-3-1.7b:free',
     ];
 
@@ -165,17 +165,36 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     expect(ELITE_MODELS.map((m) => m.id)).toEqual([
       'z-ai/glm-5.3:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
-      'google/gemma-4-31b-it:free',
       'nvidia/nemotron-3.5-super-vl:free',
+      'google/gemma-4-31b-it:free',
       'nvidia/nemotron-3.5-lightning:free',
       'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       'prime-intellect/intellect-4:free',
+      'recursive/flint-v1.1:free',
       'scaledown/toolcall:free',
       'scaledown/toolcall-fast:free',
-      'recursive/flint-v1.1:free',
       'liquid/lfm-3-1.7b:free',
     ]);
+
+    // Invariant: within every featured brand, popularityRank must strictly follow intelligence (R+C)/2 descending
+    const byVendor = new Map<string, typeof FEATURED_TOP_MODELS[number][]>();
+    for (const model of FEATURED_TOP_MODELS) {
+      const vendor = model.id.split('/')[0] === 'minimaxai' ? 'minimax' : (model.id.split('/')[0] ?? '');
+      const list = byVendor.get(vendor) ?? [];
+      list.push(model);
+      byVendor.set(vendor, list);
+    }
+    for (const [, vendorModels] of byVendor) {
+      const sorted = [...vendorModels].sort((a, b) => a.popularityRank - b.popularityRank);
+      for (let i = 1; i < sorted.length; i++) {
+        const prev = sorted[i - 1]!;
+        const curr = sorted[i]!;
+        const prevIntel = (prev.scores.reasoning + prev.scores.coding) / 2;
+        const currIntel = (curr.scores.reasoning + curr.scores.coding) / 2;
+        expect(prevIntel).toBeGreaterThanOrEqual(currIntel);
+      }
+    }
 
     expect(POLLINATIONS_BYOP_MODELS.map((m) => m.id)).toEqual([
       'openai/gpt-6.2-astra',
@@ -497,16 +516,16 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'openai/gpt-6-luna',
       'x-ai/grok-4.20',
       'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
+      'nvidia/nemotron-3.5-decision-8b',
       'openai/gpt-6-luna-decisions',
       'qwen/qwen3.8-flash-next',
-      'nvidia/nemotron-3.5-decision-8b',
+      'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3.5-bolt-e4b',
-      'scaledown/toolcall:free',
-      'scaledown/toolcall-fast:free',
       'tencent/hy4-flash',
-      'microsoft/microsoft-decision-1.1',
+      'scaledown/toolcall:free',
       'upstage/solar-mini-4-5-free',
+      'scaledown/toolcall-fast:free',
+      'microsoft/microsoft-decision-1.1',
       'liquid/lfm-3-1.7b:free',
     ]);
   });

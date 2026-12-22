@@ -14,9 +14,10 @@ import {
   Copy,
   Loader2,
   Search,
+  ShieldCheck,
   X,
 } from 'lucide-react';
-import type { ModelCategory } from '@wireseal/shared/models';
+import { PROVIDER_METADATA, type ModelCategory } from '@wireseal/shared/models';
 import {
   MEDIA_MODELS,
   type MediaTabGroup,
@@ -64,13 +65,16 @@ function isMediaTab(cat: CategoryFilter): cat is MediaTabGroup {
 
 /**
  * Secondary models tucked behind a per-brand "+N more" toggle ONLY for genuinely
- * lightweight/subagent models inside large brands (OpenAI Luna +2, NVIDIA +4, Qwen +2).
- * Famous flagships (GPT-6.1 Sol, GPT-6 Astra, all 3 DeepSeek models, all 5 Google models)
+ * lightweight/open-weight subagent models inside large brands:
+ * OpenAI Luna (+2), Google Gemma 4 (+2), NVIDIA (+4), and Qwen (+2).
+ * All flagship tiers (all 5 OpenAI flagships, all 3 Gemini models, all 3 DeepSeek models)
  * stay immediately visible — and no brand ever shows an awkward "+1 more".
  */
 const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
   'openai/gpt-6-luna',
   'openai/gpt-6-luna-decisions',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'nvidia/nemotron-3.5-decision-8b',
@@ -87,10 +91,7 @@ const LLM_CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'all' },
   { id: 'flagship' },
   { id: 'subagent' },
-  { id: 'reasoning' },
   { id: 'coding' },
-  { id: 'vision' },
-  { id: 'fast' },
 ];
 
 const MEDIA_CATEGORIES: readonly { readonly id: MediaTabGroup }[] = [
@@ -316,6 +317,7 @@ export function BeamSplitModels() {
   const defaultModelId = allModels[0]?.model.id ?? '';
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
+  const [zdrOnly, setZdrOnly] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [sortKey, setSortKey] = React.useState<SortKey | null>(null);
   const [sortDir, setSortDir] = React.useState<SortDir>('desc');
@@ -429,6 +431,12 @@ export function BeamSplitModels() {
     const q = searchQuery.trim().toLowerCase();
     return MEDIA_MODELS.filter((m) => {
       if (m.tabGroup !== category) return false;
+      if (
+        zdrOnly &&
+        !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+      ) {
+        return false;
+      }
       if (q) {
         const hit =
           m.name.toLowerCase().includes(q) ||
@@ -445,7 +453,7 @@ export function BeamSplitModels() {
       }
       return true;
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, searchQuery]);
+  }, [category, searchQuery, zdrOnly]);
 
   const mediaBrandGroups = React.useMemo(
     () => groupMediaByBrand(filteredMediaModels),
@@ -469,6 +477,13 @@ export function BeamSplitModels() {
           return false;
         }
 
+        if (
+          zdrOnly &&
+          !entry.model.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+        ) {
+          return false;
+        }
+
         if (q) {
           const maker = formatModelMaker(entry.model).toLowerCase();
           const ctxLabel = formatContextLength(entry.model.contextLength).toLowerCase();
@@ -488,9 +503,9 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [allModels, category, searchQuery]);
+  }, [allModels, category, searchQuery, zdrOnly]);
 
-  const isDefaultUnfilteredView = category === 'all' && searchQuery.trim() === '';
+  const isDefaultUnfilteredView = category === 'all' && !zdrOnly && searchQuery.trim() === '';
   const isSortedFlatView = sortKey !== null;
 
   const featuredModels = React.useMemo(
@@ -1395,35 +1410,56 @@ export function BeamSplitModels() {
             </div>
           </LayoutGroup>
 
-          <div className="flex w-full items-center gap-2 pb-2.5 sm:w-64">
-            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label={formatMessage(t.home.searchPlaceholder, {
-                count: activeMediaView ? MEDIA_MODELS.length : directory.models.length,
-              })}
-              placeholder={formatMessage(t.home.searchPlaceholder, {
-                count: activeMediaView ? MEDIA_MODELS.length : directory.models.length,
-              })}
-              className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            {searchQuery ? (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="cursor-pointer text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            ) : (
-              <span aria-hidden="true" className="font-mono text-xs text-muted-foreground/65">
-                /
-              </span>
-            )}
+          <div className="flex w-full items-center gap-3 pb-2.5 sm:w-auto">
+            <button
+              type="button"
+              data-filter-zdr="true"
+              aria-pressed={zdrOnly}
+              title={t.common.zdr}
+              onClick={() => setZdrOnly((prev) => !prev)}
+              className={cn(
+                'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
+                zdrOnly
+                  ? 'border-verified/60 bg-verified/12 text-verified'
+                  : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+              )}
+            >
+              <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
+              <span>ZDR</span>
+            </button>
+
+            <span aria-hidden="true" className="hidden h-3.5 w-px shrink-0 bg-border sm:inline-block" />
+
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:w-60 sm:flex-none">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label={formatMessage(t.home.searchPlaceholder, {
+                  count: activeMediaView ? MEDIA_MODELS.length : directory.models.length,
+                })}
+                placeholder={formatMessage(t.home.searchPlaceholder, {
+                  count: activeMediaView ? MEDIA_MODELS.length : directory.models.length,
+                })}
+                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="cursor-pointer text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : (
+                <span aria-hidden="true" className="font-mono text-xs text-muted-foreground/65">
+                  /
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1436,6 +1472,7 @@ export function BeamSplitModels() {
                 type="button"
                 onClick={() => {
                   setCategory('all');
+                  setZdrOnly(false);
                   setSearchQuery('');
                 }}
                 className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
@@ -1881,6 +1918,7 @@ export function BeamSplitModels() {
               type="button"
               onClick={() => {
                 setCategory('all');
+                setZdrOnly(false);
                 setSearchQuery('');
                 setSortKey(null);
               }}

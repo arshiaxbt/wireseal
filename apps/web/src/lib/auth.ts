@@ -100,10 +100,17 @@ export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
 
 function buildAuthInstance(config: RuntimeAuthConfig) {
   const db = config.databaseUrl ? createNeonHttpDb(config.databaseUrl) : null;
+  const trustedOrigins = new Set<string>(['https://wireseal.dev']);
+  try {
+    trustedOrigins.add(new URL(config.baseURL).origin);
+  } catch {
+    // Ignore malformed baseURL fallback
+  }
 
   return betterAuth({
     appName: 'Wireseal',
     baseURL: config.baseURL,
+    trustedOrigins: Array.from(trustedOrigins),
     secret: config.secret,
     ...(db
       ? {

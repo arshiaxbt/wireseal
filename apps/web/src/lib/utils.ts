@@ -146,6 +146,16 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'OpenMOSS';
     case 'pollinations':
       return 'Pollinations';
+    case 'cloudflare':
+      return 'Cloudflare';
+    case 'perplexity':
+      return 'Perplexity';
+    case 'langchain':
+      return 'LangChain';
+    case 'respan':
+      return 'Respan';
+    case 'antdigital':
+      return 'Ant Digital';
     default:
       return prefix ? prefix.charAt(0).toUpperCase() + prefix.slice(1) : 'Open Weights';
   }

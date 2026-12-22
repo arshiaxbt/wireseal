@@ -11,7 +11,7 @@ body:
     id: model_id
     attributes:
       label: Requested Model ID
-      placeholder: e.g. openai/gpt-oss-120b or wireseal/auto-code
+      placeholder: e.g. moonshotai/kimi-k3.1-pro or wireseal/auto-code
     validations:
       required: true
   - type: input

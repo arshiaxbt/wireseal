@@ -12,7 +12,7 @@ The following names, phrases, logos, domains, and package namespaces
 (collectively, the **"Wireseal Marks"**) are reserved by the Wireseal project:
 
 - **Wordmarks:** `Wireseal`, `Wireseal Gateway`, `Wireseal Verified`, `Wireseal Sealed`
-- **Visual Marks:** The **Emerald-Core Seal Prism** SVG logo, wordmark lockups,
+- **Visual Marks:** The **Stepped Harness Seal** SVG logo, wordmark lockups,
   favicons, and official brand badges
 - **Domains & Official Endpoints:** `wireseal.dev`, `api.wireseal.dev`, and any
   subdomains thereof
@@ -45,7 +45,7 @@ third-party hosted instance (commercial or non-commercial):
    and package scope that is not confusingly similar to `Wireseal`. Do not
    register domains or npm scopes containing `wireseal` to offer competing
    hosted gateways.
-2. **Remove Official Logos and Branding:** Replace the Emerald-Core Seal Prism
+2. **Remove Official Logos and Branding:** Replace the Stepped Harness Seal
    SVG logo, brand favicons, and `Wireseal Verified` / `Wireseal Sealed` trust
    badges with your own visual identity so users are never misled into
    believing your instance is attested by `wireseal.dev`.

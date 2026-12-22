@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  DECISION_MODELS,
   MEDIA_MODELS,
   MEDIA_SEMANTIC_ALIASES,
   WIRESEAL_HEADERS,
@@ -71,6 +72,32 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     };
     expect(imgOnlyBody.data.filter((m) => !m.is_alias)).toHaveLength(7);
     expect(imgOnlyBody.data.some((m) => m.id === 'wireseal/image')).toBe(true);
+
+    const decisionRes = await app.request(
+      'http://api.wireseal.dev/v1/models?modality=decision',
+      {},
+      env,
+    );
+    expect(decisionRes.status).toBe(200);
+    const decisionBody = (await decisionRes.json()) as {
+      data: Array<{ id: string; modality?: string; tab_group?: string; is_alias?: boolean }>;
+    };
+    expect(decisionBody.data.filter((m) => !m.is_alias)).toHaveLength(DECISION_MODELS.length);
+    expect(decisionBody.data.some((m) => m.id === 'wireseal/decision')).toBe(true);
+    expect(decisionBody.data.some((m) => m.id === 'google/gemini-decision-2')).toBe(true);
+    expect(decisionBody.data.some((m) => m.id === 'cloudflare/clef-2')).toBe(true);
+
+    const decisionTabRes = await app.request(
+      'http://api.wireseal.dev/v1/models?tab_group=decision',
+      {},
+      env,
+    );
+    expect(decisionTabRes.status).toBe(200);
+    const decisionTabBody = (await decisionTabRes.json()) as {
+      data: Array<{ id: string; tab_group?: string; is_alias?: boolean }>;
+    };
+    expect(decisionTabBody.data.filter((m) => !m.is_alias)).toHaveLength(15);
+    expect(decisionTabBody.data.some((m) => m.id === 'wireseal/decision')).toBe(true);
   });
 
   it('routes POST /v1/images/generations across Pollinations, NVIDIA FLUX.3 Klein, and Cloudflare Workers AI with HTTP 402 auto-failover & Ed25519 signatures', async () => {
@@ -462,5 +489,374 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     expect(vidRes.status).toBe(200);
     expect(vidRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(vidRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
+  });
+
+  it('routes POST /v1/decisions across Google AI Studio, OpenRouter, Cloudflare Workers AI, Pollinations BYOP, and NVIDIA NIM with translation, 402/429 failover, ZDR gating, and Ed25519 receipts', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_decisions_key';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_decisions' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const cfAcc = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const capturedCalls: Array<{
+      url: string;
+      headers: Record<string, string | null>;
+      body: Record<string, unknown>;
+    }> = [];
+    let openRouterShouldRateLimit = false;
+
+    const app = createGatewayApp({
+      resolveUserCredentials: async () => [
+        { provider: 'google-ai-studio', keyLabel: 'primary', apiKey: 'AIzaDecisionFreeKey123', quotaSource: 'byok' },
+        { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-v1-dec-free-123', quotaSource: 'oauth-openrouter' },
+        { provider: 'cloudflare-workers-ai', keyLabel: 'primary', apiKey: `${cfAcc}:cf_clef_tok_12345`, quotaSource: 'byok' },
+        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_poll_dec_123', quotaSource: 'oauth-pollinations' },
+        { provider: 'nvidia-nim', keyLabel: 'primary', apiKey: 'nvapi-dec-12345', quotaSource: 'byok' },
+      ],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        capturedCalls.push({
+          url,
+          headers: {
+            authorization: h.get('authorization'),
+            xGoogApiKey: h.get('x-goog-api-key'),
+          },
+          body,
+        });
+
+        if (url === 'https://generativelanguage.googleapis.com/v1beta/decisions') {
+          return new Response(
+            JSON.stringify({
+              answers: { is_damaged: { type: 'noul', noul: 0.99, confidence: 0.99 } },
+              usage: { total_input_tokens: 42, total_output_tokens: 0, total_tokens: 42 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json', 'x-goog-request-id': 'goog-dec-1' } },
+          );
+        }
+
+        if (url === 'https://openrouter.ai/api/v1/decisions') {
+          if (openRouterShouldRateLimit) {
+            return new Response(JSON.stringify({ error: { message: 'Rate limit exceeded' } }), {
+              status: 429,
+              headers: { 'Content-Type': 'application/json', 'retry-after': '30' },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              id: 'gen-dec-or-1',
+              model: body.model,
+              provider: 'Perplexity',
+              answers: { urgent: { type: 'noul', noul: 0.94, confidence: 0.94 } },
+              usage: { input_tokens: 35, output_tokens: 0, cost: 0 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json', 'x-request-id': 'or-dec-1' } },
+          );
+        }
+
+        if (url === `https://api.cloudflare.com/client/v4/accounts/${cfAcc}/ai/run/@cf/cloudflare/clef-2`) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              result: {
+                answers: { team: { type: 'choice', choice: 'billing', probabilities: { billing: 0.98, tech: 0.02 }, confidence: 0.98 } },
+                usage: { input_tokens: 28, output_tokens: 0 },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json', 'cf-ray': 'cf-dec-1' } },
+          );
+        }
+
+        if (url === 'https://gen.pollinations.ai/alpha/decisions') {
+          return new Response(
+            JSON.stringify({
+              id: 'poll-dec-1',
+              model: body.model,
+              answers: { is_safe: { type: 'noul', noul: 0.97, confidence: 0.97 } },
+              usage: { input_tokens: 20, output_tokens: 0 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json', 'x-request-id': 'poll-dec-1' } },
+          );
+        }
+
+        if (url === 'https://integrate.api.nvidia.com/v1/decisions') {
+          return new Response(
+            JSON.stringify({
+              model: body.model,
+              answers: { urgent: { type: 'noul', noul: 0.91, confidence: 0.91 } },
+              usage: { input_tokens: 31, output_tokens: 0 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json', 'nvcf-reqid': 'nim-dec-1' } },
+          );
+        }
+
+        return new Response('Not found', { status: 404 });
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. Google Gemini Decision 2: translates `state` -> `input` + `true`/`false` -> `true_description`/`false_description` + header-only x-goog-api-key!
+    const googleRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'google/gemini-decision-2',
+          state: 'The ceramic mug arrived cracked.',
+          questions: {
+            is_damaged: {
+              type: 'noul',
+              instructions: 'Did the item arrive damaged?',
+              criteria: { true: 'Broken or cracked.', false: 'Intact.' },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(googleRes.status).toBe(200);
+    expect(googleRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('google-ai-studio');
+    expect(googleRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
+    const googleJson = (await googleRes.json()) as {
+      model: string;
+      answers: { is_damaged: { noul: number } };
+    };
+    expect(googleJson.model).toBe('google/gemini-decision-2');
+    expect(googleJson.answers.is_damaged.noul).toBe(0.99);
+    const googleCall = capturedCalls[0]!;
+    expect(googleCall.url).toBe('https://generativelanguage.googleapis.com/v1beta/decisions');
+    expect(googleCall.url).not.toContain('key=');
+    expect(googleCall.headers.xGoogApiKey).toBe('AIzaDecisionFreeKey123');
+    expect(googleCall.body.input).toBe('The ceramic mug arrived cracked.');
+    expect(googleCall.body.state).toBeUndefined();
+    expect((googleCall.body.questions as Record<string, { criteria: Record<string, string> }>).is_damaged?.criteria).toEqual({
+      true_description: 'Broken or cracked.',
+      false_description: 'Intact.',
+    });
+
+    // 2. Cloudflare Clef 2: unwraps `{ result: { answers } }` and enforces ZDR!
+    const cfRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.ZDR_ONLY]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'cloudflare/clef-2',
+          state: 'Charged twice on my invoice.',
+          questions: {
+            team: {
+              type: 'choice',
+              instructions: 'Which team?',
+              criteria: { billing: 'Invoices and refunds', tech: 'Outages' },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(cfRes.status).toBe(200);
+    expect(cfRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
+    expect(cfRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    const cfJson = (await cfRes.json()) as {
+      model: string;
+      answers: { team: { choice: string } };
+    };
+    expect(cfJson.model).toBe('cloudflare/clef-2');
+    expect(cfJson.answers.team.choice).toBe('billing');
+    expect(capturedCalls[1]!.body.model).toBe('clef-2');
+
+    // 3. Pollinations BYOP GPT-6 Luna Decisions -> /alpha/decisions
+    const pollRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-6-luna-decisions',
+          state: 'Approve harmless read-only query.',
+          questions: { is_safe: { type: 'noul', instructions: 'Is this safe?' } },
+        }),
+      },
+      env,
+    );
+    expect(pollRes.status).toBe(200);
+    expect(pollRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
+    expect(capturedCalls[2]!.url).toBe('https://gen.pollinations.ai/alpha/decisions');
+
+    // 4. Multi-pool 429 failover on `perplexity/pplx-decider-v1.3:free`: OpenRouter 429 -> seamless failover to NVIDIA NIM `perplexity-ai/pplx-decider-v1.3`!
+    openRouterShouldRateLimit = true;
+    const failoverRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'perplexity/pplx-decider-v1.3:free',
+          state: 'Checkout down for all users.',
+          questions: { urgent: { type: 'noul', instructions: 'Is this urgent?' } },
+        }),
+      },
+      env,
+    );
+    expect(failoverRes.status).toBe(200);
+    expect(failoverRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    expect(failoverRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
+    expect(failoverRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
+
+    // 5. Semantic alias `wireseal/decision` under strict ZDR + OpenRouter cooled -> skips non-ZDR Google/NIM and routes cleanly to ZDR Cloudflare Clef 2!
+    const zdrAliasRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.ZDR_ONLY]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'wireseal/decision',
+          state: 'Invoice charged twice.',
+          questions: {
+            team: {
+              type: 'choice',
+              instructions: 'Which team?',
+              criteria: { billing: 'Billing', tech: 'Tech' },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(zdrAliasRes.status).toBe(200);
+    expect(zdrAliasRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
+    expect(zdrAliasRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('cloudflare/clef-2');
+    expect(zdrAliasRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+
+    // 6. Validation errors (missing state/input or empty questions)
+    const badRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'wireseal/decision', state: 'hi', questions: {} }),
+      },
+      env,
+    );
+    expect(badRes.status).toBe(400);
+  });
+
+  it('enforces 401 authentication BEFORE 400 body validation across POST /v1/decisions and all /v1/* media endpoints', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_media_auth_order_key';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_media_auth_order' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const app = createGatewayApp();
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. Unauthenticated POST /v1/decisions with empty {} or partial {"model":"wireseal/decision"} -> 401 (not 400)
+    for (const payload of [{}, { model: 'wireseal/decision' }]) {
+      const unauthRes = await app.request(
+        'http://api.wireseal.dev/v1/decisions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        env,
+      );
+      expect(unauthRes.status).toBe(401);
+      const unauthJson = (await unauthRes.json()) as { error: { type: string; code: string } };
+      expect(unauthJson.error.type).toBe('authentication_error');
+      expect(unauthJson.error.code).toBe('missing_api_key');
+
+      const invalidBearerRes = await app.request(
+        'http://api.wireseal.dev/v1/decisions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer wsl_live_invalid_nonexistent_key',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        },
+        env,
+      );
+      expect(invalidBearerRes.status).toBe(401);
+      const invalidJson = (await invalidBearerRes.json()) as { error: { type: string; code: string } };
+      expect(invalidJson.error.type).toBe('authentication_error');
+      expect(invalidJson.error.code).toBe('invalid_api_key');
+    }
+
+    // 2. All other authenticated media routes must also short-circuit with 401 before 400 body validation
+    const otherMediaPaths = [
+      '/v1/images/generations',
+      '/v1/audio/speech',
+      '/v1/audio/transcriptions',
+      '/v1/embeddings',
+      '/v1/rerank',
+      '/v1/ocr',
+      '/v1/3d/generations',
+      '/v1/videos/generations',
+    ] as const;
+
+    for (const path of otherMediaPaths) {
+      const unauthRes = await app.request(
+        `http://api.wireseal.dev${path}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        },
+        env,
+      );
+      expect(unauthRes.status, `unauthenticated ${path} should return 401`).toBe(401);
+      const unauthJson = (await unauthRes.json()) as { error: { type: string; code: string } };
+      expect(unauthJson.error.code).toBe('missing_api_key');
+
+      const badBearerRes = await app.request(
+        `http://api.wireseal.dev${path}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer wsl_live_invalid_nonexistent_key',
+            'Content-Type': 'application/json',
+          },
+          body: '{}',
+        },
+        env,
+      );
+      expect(badBearerRes.status, `invalid bearer ${path} should return 401`).toBe(401);
+      const badBearerJson = (await badBearerRes.json()) as { error: { type: string; code: string } };
+      expect(badBearerJson.error.code).toBe('invalid_api_key');
+    }
+
+    // 3. Authenticated POST /v1/decisions with {} still returns 400 (missing_decision_state)
+    const authedEmptyRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: '{}',
+      },
+      env,
+    );
+    expect(authedEmptyRes.status).toBe(400);
+    const authedEmptyJson = (await authedEmptyRes.json()) as { error: { code: string } };
+    expect(authedEmptyJson.error.code).toBe('missing_decision_state');
   });
 });

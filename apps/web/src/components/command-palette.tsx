@@ -20,6 +20,7 @@ import {
   Sun,
   Terminal,
 } from 'lucide-react';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -81,15 +82,17 @@ export function CommandPalette() {
     activeEl?.scrollIntoView({ block: 'nearest' });
   }, [paletteOpen, selectedIndex]);
 
+  const totalModelsCount = directory.models.length + MEDIA_MODELS.length;
+
   const actions = React.useMemo<PaletteAction[]>(() => {
     const baseUrl = `${apiBaseUrl}/v1`;
     const list: PaletteAction[] = [
       {
         id: 'nav-models',
         group: 'Navigate',
-        label: `Models (${directory.models.length} Free Models)`,
+        label: `Models (${totalModelsCount} Free Models)`,
         hint: '/',
-        keywords: `home directory models compare beam split free ${directory.models.length} frontier flagship`,
+        keywords: `home directory models compare beam split free ${totalModelsCount} frontier flagship decision image audio 3d rag`,
         icon: ArrowRight,
         run: () => router.push('/'),
       },
@@ -134,7 +137,7 @@ export function CommandPalette() {
       {
         id: 'nav-status',
         group: 'Navigate',
-        label: `Live Status (${directory.models.length} Models)`,
+        label: `Live Status (${directory.models.length} LLMs · ${totalModelsCount} Catalog)`,
         hint: '/status',
         keywords:
           'status registry live uptime quantization zdr limits reset schedule table sparkline',
@@ -263,11 +266,53 @@ export function CommandPalette() {
       });
     }
 
+    for (const media of MEDIA_MODELS) {
+      const providersText = media.routes
+        .map((r) => `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`)
+        .join(' ');
+      const primaryProvider = media.routes[0]?.provider ?? 'openrouter';
+
+      list.push({
+        id: `media-open-${media.id}`,
+        group: 'Navigate',
+        label: `${media.name} (${media.modality})`,
+        hint: `${media.specLabel} · ${formatProviderShort(primaryProvider)}`,
+        keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} decision multimodal media`,
+        icon: ArrowRight,
+        run: () => {
+          const targetUrl = `/?tab=${encodeURIComponent(media.tabGroup)}&model=${encodeURIComponent(media.id)}`;
+          if (typeof window !== 'undefined' && window.location.pathname === '/') {
+            window.dispatchEvent(
+              new CustomEvent('wireseal:select-model', {
+                detail: { modelId: media.id, tabGroup: media.tabGroup },
+              }),
+            );
+          } else {
+            router.push(targetUrl);
+          }
+        },
+      });
+
+      list.push({
+        id: `media-key-${media.id}`,
+        group: 'Get Key',
+        label: `Get Key — ${media.name}`,
+        hint: `${media.modality} · ${formatProviderShort(primaryProvider)}`,
+        keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} key`,
+        icon: KeyRound,
+        run: () => {
+          setActiveModelId(media.id);
+          openKeyModal(media.id);
+        },
+      });
+    }
+
     return list;
   }, [
     apiBaseUrl,
     directory.models,
     directory.providers.length,
+    totalModelsCount,
     openKeyModal,
     openProofForModel,
     openWizard,
@@ -344,7 +389,7 @@ export function CommandPalette() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             aria-label="Search models, providers, or routes"
-            placeholder={`Search ${directory.models.length} verified free models, providers, or routes...`}
+            placeholder={`Search ${totalModelsCount} verified free models, providers, or routes...`}
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">

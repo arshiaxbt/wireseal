@@ -5,7 +5,35 @@ import Link from 'next/link';
 export const metadata: Metadata = {
   title: 'Terms of Service',
   description:
-    'Terms for using the Wireseal zero-card AI gateway, user-owned provider credentials, and upstream ToS compliance.',
+    'Terms for using the Wireseal Zero-Operator-AI-Spend gateway, user-owned zero-card OAuth & BYOK credentials, and upstream provider ToS compliance.',
+  alternates: {
+    canonical: '/terms',
+  },
+  openGraph: {
+    type: 'website',
+    url: '/terms',
+    siteName: 'Wireseal',
+    title: 'Terms of Service · Wireseal',
+    description:
+      'User-owned zero-card AI gateway terms, Zero-Operator-AI-Spend boundaries, and upstream free-tier provider compliance.',
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Wireseal Terms of Service',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    site: '@Wireseal',
+    creator: '@Wireseal',
+    title: 'Terms of Service · Wireseal',
+    description:
+      'User-owned zero-card AI gateway terms, Zero-Operator-AI-Spend boundaries, and upstream provider compliance.',
+    images: ['/og-image.png'],
+  },
 };
 
 export default function TermsPage() {

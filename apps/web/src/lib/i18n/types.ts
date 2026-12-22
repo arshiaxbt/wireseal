@@ -75,6 +75,10 @@ export interface Messages {
     readonly themeLight: string;
     readonly language: string;
     readonly getFreeKey: string;
+    readonly expandSidebar: string;
+    readonly collapseSidebar: string;
+    readonly homeAriaLabel: string;
+    readonly themeSwitchTemplate: string;
   };
   readonly home: {
     readonly title: string;
@@ -86,6 +90,7 @@ export interface Messages {
     readonly categoryCoding: string;
     readonly categoryVision: string;
     readonly categoryFast: string;
+    readonly categoryDecision: string;
     readonly categoryImage: string;
     readonly categoryAudio: string;
     readonly category3dVideo: string;
@@ -119,6 +124,28 @@ export interface Messages {
     readonly showSpecialist: string;
     readonly hideSpecialist: string;
     readonly liveStatus: string;
+    readonly freeSources: string;
+    readonly signedBadge: string;
+    readonly verifiedReplies: string;
+    readonly autoSwitchChain: string;
+    readonly authenticity: string;
+    readonly exactOriginalWeights: string;
+    readonly checkingEd25519: string;
+    readonly upstreamOffline: string;
+    readonly checkLive: string;
+    readonly runAgain: string;
+    readonly signedReceipt: string;
+    readonly autoFailoverPools: string;
+    readonly copiedModelId: string;
+    readonly autoSwitch: string;
+    readonly viewCode: string;
+    readonly hideCode: string;
+    readonly getApiKey: string;
+    readonly poolSingular: string;
+    readonly poolPlural: string;
+    readonly endpointAndReceipt: string;
+    readonly zeroCardPools: string;
+    readonly decisionAndMultimodalMatches: string;
   };
   readonly keys: {
     readonly title: string;

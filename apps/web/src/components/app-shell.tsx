@@ -25,7 +25,7 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
-import { LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
+import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 
@@ -124,6 +124,12 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
         ? t.nav.themeLight
         : t.nav.themeSystem;
 
+  const themeAriaLabel = formatMessage(t.nav.themeSwitchTemplate, {
+    theme: t.nav.theme,
+    current: themeLabel,
+    next: nextThemeLabel,
+  });
+
   const activeNavIndex = React.useMemo(() => {
     return navItems.findIndex((item) =>
       item.href === '/'
@@ -167,8 +173,8 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           type="button"
           data-sidebar-toggle="true"
           aria-expanded={sidebarExpanded}
-          aria-label={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
-          title={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          aria-label={sidebarExpanded ? t.nav.collapseSidebar : t.nav.expandSidebar}
+          title={sidebarExpanded ? t.nav.collapseSidebar : t.nav.expandSidebar}
           onClick={toggleSidebarExpanded}
           className="absolute -end-[11px] top-1/2 z-40 flex h-[42px] w-[22px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-rail text-muted-foreground shadow-md transition-colors hover:border-verified hover:text-verified instrument-press"
         >
@@ -185,7 +191,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           {/* Brand Logo + Wordmark */}
           <Link
             href="/"
-            aria-label="Wireseal Home"
+            aria-label={t.nav.homeAriaLabel}
             className="flex h-10 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2 text-foreground instrument-press"
           >
             <WiresealLogo size={28} />
@@ -442,7 +448,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleThemeClick}
-              aria-label={`${t.nav.theme}: ${themeLabel}. Switch to ${nextThemeLabel}`}
+              aria-label={themeAriaLabel}
               className="flex h-9 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
               <span className="shrink-0">

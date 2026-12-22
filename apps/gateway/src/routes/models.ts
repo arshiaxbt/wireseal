@@ -3,6 +3,7 @@ import {
   ALL_MODELS,
   COMBO_MODEL_PREFIX,
   ELITE_MODELS,
+  getMediaModelById,
   getModelById,
   MEDIA_MODELS,
   MEDIA_SEMANTIC_ALIASES,
@@ -11,6 +12,7 @@ import {
   SEMANTIC_ALIASES,
   UPSTREAM_PROVIDER_IDS,
   type MediaModality,
+  type MediaTabGroup,
   type ModelAccessMode,
   type ModelCategory,
   type QuantizationSummary,
@@ -195,6 +197,9 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const includeMedia = c.req.query('include_media')?.toLowerCase() === 'true';
   const modalityFilter = c.req.query('modality')?.trim().toLowerCase() as MediaModality | undefined;
+  const tabGroupFilter = c.req.query('tab_group')?.trim().toLowerCase() as
+    | MediaTabGroup
+    | undefined;
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
   const subagentOnly = c.req.query('subagent_only')?.toLowerCase() === 'true';
@@ -502,9 +507,10 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
   const mediaEntries =
-    includeMedia || modalityFilter
+    includeMedia || modalityFilter || tabGroupFilter
       ? MEDIA_MODELS.filter((m) => {
           if (modalityFilter && m.modality !== modalityFilter) return false;
+          if (tabGroupFilter && m.tabGroup !== tabGroupFilter) return false;
           if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
           if (flagshipOnly && !m.isFlagship) return false;
           if (providerFilter && !m.routes.some((r) => r.provider === providerFilter)) return false;
@@ -542,28 +548,34 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       : [];
 
   const mediaAliasEntries =
-    includeMedia || modalityFilter
-      ? MEDIA_SEMANTIC_ALIASES.filter((a) => !modalityFilter || a.modality === modalityFilter).map(
-          (a) => ({
-            id: a.id,
-            object: 'model' as const,
-            created: CATALOG_CREATED_EPOCH,
-            owned_by: 'wireseal',
-            name: a.id,
-            modality: a.modality,
-            endpoint: a.endpoint,
-            target_model_id: a.targetModelId,
-            fallback_model_ids: a.fallbackModelIds,
-            is_media: true,
-            is_alias: true,
-            description: a.description,
-          }),
-        )
+    includeMedia || modalityFilter || tabGroupFilter
+      ? MEDIA_SEMANTIC_ALIASES.filter((a) => {
+          if (modalityFilter && a.modality !== modalityFilter) return false;
+          if (tabGroupFilter) {
+            const target = getMediaModelById(a.targetModelId);
+            if (!target || target.tabGroup !== tabGroupFilter) return false;
+          }
+          return true;
+        }).map((a) => ({
+          id: a.id,
+          object: 'model' as const,
+          created: CATALOG_CREATED_EPOCH,
+          owned_by: 'wireseal',
+          name: a.id,
+          modality: a.modality,
+          endpoint: a.endpoint,
+          target_model_id: a.targetModelId,
+          fallback_model_ids: a.fallbackModelIds,
+          is_media: true,
+          is_alias: true,
+          description: a.description,
+        }))
       : [];
 
-  const responseData = modalityFilter
-    ? [...mediaEntries, ...mediaAliasEntries]
-    : [...modelEntries, ...aliasEntries, ...comboEntries, ...mediaEntries, ...mediaAliasEntries];
+  const responseData =
+    modalityFilter || tabGroupFilter
+      ? [...mediaEntries, ...mediaAliasEntries]
+      : [...modelEntries, ...aliasEntries, ...comboEntries, ...mediaEntries, ...mediaAliasEntries];
 
   const response = new Response(
     JSON.stringify({

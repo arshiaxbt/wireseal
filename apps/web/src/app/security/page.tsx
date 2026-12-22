@@ -3,9 +3,37 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 export const metadata: Metadata = {
-  title: 'Security',
+  title: 'Security Architecture',
   description:
-    'Wireseal cryptographic verification architecture: Ed25519 receipts, C2SP Merkle tiles, Anti-StealC tool firewall, and SSRF controls.',
+    'Wireseal cryptographic verification architecture: Ed25519 receipts, RFC 6962 C2SP Merkle tlog-tiles, Anti-StealC tool-call schema firewall, AES-256-GCM BYOK vault, and SSRF controls.',
+  alternates: {
+    canonical: '/security',
+  },
+  openGraph: {
+    type: 'website',
+    url: '/security',
+    siteName: 'Wireseal',
+    title: 'Security Architecture · Wireseal',
+    description:
+      'Independent Ed25519 receipt verification, 15-minute C2SP Merkle tlog-tiles, Anti-StealC tool-call firewall, and fail-closed SSRF & :zdr controls.',
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Wireseal Security Architecture',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    site: '@Wireseal',
+    creator: '@Wireseal',
+    title: 'Security Architecture · Wireseal',
+    description:
+      'Ed25519 receipts, C2SP Merkle tlog-tiles, Anti-StealC tool firewall, AES-256-GCM BYOK vault, and fail-closed SSRF controls.',
+    images: ['/og-image.png'],
+  },
 };
 
 export default function SecurityPage() {

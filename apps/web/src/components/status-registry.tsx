@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { PROVIDER_METADATA, type ProviderMetadata } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
@@ -139,7 +140,8 @@ export function StatusRegistry() {
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {formatMessage(t.status.subtitleTemplate, {
-              models: directory.models.length,
+              models: directory.models.length + MEDIA_MODELS.length,
+              llms: directory.models.length,
               providers: directory.providers.length,
             })}
           </p>

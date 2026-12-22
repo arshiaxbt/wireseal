@@ -17,9 +17,10 @@ export type MediaModality =
   | 'video'
   | 'embeddings'
   | 'rerank'
-  | 'ocr';
+  | 'ocr'
+  | 'decision';
 
-export type MediaTabGroup = 'image' | 'audio' | '3d-video' | 'rag-ocr';
+export type MediaTabGroup = 'image' | 'audio' | 'decision' | '3d-video' | 'rag-ocr';
 
 export type MediaEndpointPath =
   | '/v1/images/generations'
@@ -30,7 +31,8 @@ export type MediaEndpointPath =
   | '/v1/videos/generations'
   | '/v1/embeddings'
   | '/v1/rerank'
-  | '/v1/ocr';
+  | '/v1/ocr'
+  | '/v1/decisions';
 
 export type MediaSemanticAliasId =
   | 'wireseal/image'
@@ -39,7 +41,8 @@ export type MediaSemanticAliasId =
   | 'wireseal/embed'
   | 'wireseal/rerank'
   | 'wireseal/3d'
-  | 'wireseal/ocr';
+  | 'wireseal/ocr'
+  | 'wireseal/decision';
 
 export interface MediaUpstreamRoute {
   readonly provider: UpstreamProviderId;
@@ -91,8 +94,8 @@ export interface MediaSemanticAlias {
 }
 
 /**
- * Curated 2026-ONLY live-verified free Multimodal Catalog (35 models across Image, Audio,
- * 3D/Video, and RAG/OCR) — strictly Zero-Card and 100% Zero-Operator-AI-Spend.
+ * Curated 2026-ONLY live-verified free Multimodal & Decision Catalog (50 models across Image,
+ * Audio, Decision, 3D/Video, and RAG/OCR) — strictly Zero-Card and 100% Zero-Operator-AI-Spend.
  */
 export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
   // =========================================================================
@@ -1276,7 +1279,518 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     description:
       'Compact 1B 32K-context embedding model for high-volume subagent RAG with 2-pool failover (OpenRouter :free + NIM).',
   },
+
+  // =========================================================================
+  // CALIBRATED DECISION / SYSTEM ONE MODELS (15 strictly-2026 models)
+  // =========================================================================
+  {
+    id: 'google/gemini-decision-2',
+    name: 'Google Gemini Decision 2',
+    family: 'google',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '5-Modal · DI 79 Flagship',
+    powerScore: 98,
+    specLabel: '262K · 10K RPD',
+    speedLabel: '~70ms',
+    accessMode: 'free-byok',
+    resetSchedule: 'Midnight PT',
+    license: 'Google AI Studio Free',
+    releasedAt: '2026-12-15',
+    popularityRank: 36,
+    isFlagship: true,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'google-geo',
+    routes: [
+      {
+        provider: 'google-ai-studio',
+        upstreamModelId: 'gemini-decision-2',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'google-geo',
+        priority: 1,
+      },
+    ],
+    description:
+      'Flagship Dec 2026 Google Decisions API model (#1 Decision Index 79) evaluating up to 1,000 parallel noul/choice/score questions over text, image, audio, video & PDF with 0 output tokens (200 RPM / 10,000 RPD free).',
+  },
+  {
+    id: 'perplexity/pplx-decider-v1.3:free',
+    name: 'Perplexity Decider V1.3',
+    family: 'perplexity',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '27B ZDR · 2-Pool Judge',
+    powerScore: 95,
+    specLabel: '262K · T+I · ZDR',
+    speedLabel: '~90ms',
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    license: 'Apache-2.0',
+    releasedAt: '2026-11-12',
+    popularityRank: 37,
+    isFlagship: true,
+    privacyPolicy: 'zdr',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'perplexity/pplx-decider-v1.3:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      {
+        provider: 'nvidia-nim',
+        upstreamModelId: 'perplexity-ai/pplx-decider-v1.3',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'nim-non-commercial',
+        priority: 2,
+      },
+    ],
+    description:
+      'Open-weight Apache-2.0 27B multimodal decision model (Decision Index 70, 262K ctx) supporting noul, choice, score & locate spans with automatic 2-pool failover across OpenRouter ZDR and NVIDIA NIM.',
+  },
+  {
+    id: 'cloudflare/clef-2',
+    name: 'Cloudflare Clef 2',
+    family: 'cloudflare',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: 'Qwen4 MoE · 32-Img ZDR',
+    powerScore: 94,
+    specLabel: '65K · 32-Img ZDR',
+    speedLabel: '~75ms',
+    accessMode: 'free-byok',
+    resetSchedule: '00:00 UTC',
+    license: 'Apache-2.0',
+    releasedAt: '2026-12-11',
+    popularityRank: 38,
+    isFlagship: true,
+    privacyPolicy: 'zdr',
+    routes: [
+      {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/cloudflare/clef-2',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+    ],
+    description:
+      'Dec 2026 second-generation Cloudflare Qwen4 MoE multimodal decision model (up to 32 images + JSON/text, Apache-2.0, ZDR) running on your own 10,000 Neurons/day Workers AI free tier.',
+  },
+  {
+    id: 'microsoft/microsoft-decision-1.1',
+    name: 'Microsoft Decision 1.1',
+    family: 'microsoft',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '1-Click Calibrated Router',
+    powerScore: 93,
+    specLabel: '32K · DI 68 · ZDR',
+    speedLabel: '~55ms',
+    accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    license: 'Proprietary (Free BYOP)',
+    releasedAt: '2026-11-17',
+    popularityRank: 39,
+    isFlagship: true,
+    isSubagent: true,
+    privacyPolicy: 'zdr',
+    complianceGate: 'pollinations-quest-balance',
+    routes: [
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'microsoft/microsoft-decision-1.1',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
+        priority: 1,
+      },
+    ],
+    description:
+      'Nov 2026 Microsoft System One decision model (Decision Index 68) returning calibrated option probabilities for fast agent routing and classification via 1-Click Pollinations BYOP.',
+  },
+  {
+    id: 'langchain/raven-1:free',
+    name: 'LangChain Raven-1',
+    family: 'langchain',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '5M Agent Trajectory Judge',
+    powerScore: 92,
+    specLabel: '5M Ctx · Traces',
+    speedLabel: '~140ms',
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    license: 'Proprietary (Free Tier)',
+    releasedAt: '2026-12-08',
+    popularityRank: 40,
+    isFlagship: true,
+    privacyPolicy: 'upstream-trains',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'langchain/raven-1:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        priority: 1,
+      },
+    ],
+    description:
+      'Dec 2026 LangChain trajectory judge with a massive 5,000,000-token context scoring full multi-turn agent message, tool-call, and tool-result traces via 1-Click OpenRouter :free.',
+  },
+  {
+    id: 'nvidia/nemotron-3.5-decision-8b',
+    name: 'NVIDIA Nemotron 3.5 Decision 8B',
+    family: 'nvidia',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '8B Open · 2-Pool Guard',
+    powerScore: 91,
+    specLabel: '131K · 8B · 2-Pool',
+    speedLabel: '~45ms',
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    license: 'OpenMDW-1.1',
+    releasedAt: '2026-11-06',
+    popularityRank: 41,
+    isFlagship: true,
+    isSubagent: true,
+    privacyPolicy: 'upstream-trains',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'nvidia/nemotron-3.5-decision-8b:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        priority: 1,
+      },
+      {
+        provider: 'nvidia-nim',
+        upstreamModelId: 'nvidia/nemotron-3.5-decision-8b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'nim-non-commercial',
+        priority: 2,
+      },
+    ],
+    description:
+      'Top sub-10B open-weight decision model (131K ctx, up to 512 parallel questions) for agent tool pre-selection and safety checks with 2-pool failover across OpenRouter :free and NVIDIA NIM.',
+  },
+  {
+    id: 'google/gemini-decision-1',
+    name: 'Google Gemini Decision 1',
+    family: 'google',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '5-Modal · 10K RPD Free',
+    powerScore: 90,
+    specLabel: '262K · 10K RPD',
+    speedLabel: '~85ms',
+    accessMode: 'free-byok',
+    resetSchedule: 'Midnight PT',
+    license: 'Google AI Studio Free',
+    releasedAt: '2026-11-11',
+    popularityRank: 42,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'google-geo',
+    routes: [
+      {
+        provider: 'google-ai-studio',
+        upstreamModelId: 'gemini-decision-1',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'google-geo',
+        priority: 1,
+      },
+    ],
+    description:
+      'Nov 2026 multimodal Google Decisions API model (Decision Index 66) with separate 200 RPM / 10,000 RPD free quota across text, image, audio, video, and PDF inputs.',
+  },
+  {
+    id: 'perplexity/pplx-decider-flash-v1.3:free',
+    name: 'Perplexity Decider Flash V1.3',
+    family: 'perplexity',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '4B Fast Multimodal ZDR',
+    powerScore: 89,
+    specLabel: '262K · 4B · ZDR',
+    speedLabel: '~45ms',
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    license: 'Proprietary (Free Tier)',
+    releasedAt: '2026-11-12',
+    popularityRank: 43,
+    isSubagent: true,
+    privacyPolicy: 'zdr',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'perplexity/pplx-decider-flash-v1.3:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+    ],
+    description:
+      'Ultra-fast 4B multimodal sibling of Perplexity Decider V1.3 (Decision Index 64, 262K ctx, ZDR) supporting text + image decisions and span extraction via 1-Click OpenRouter :free.',
+  },
+  {
+    id: 'openai/gpt-6-luna-decisions',
+    name: 'OpenAI GPT-6 Luna Decisions',
+    family: 'openai',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '1M Context Calibrated Judge',
+    powerScore: 89,
+    specLabel: '1M Ctx · ZDR',
+    speedLabel: '~80ms',
+    accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    license: 'Proprietary (Free BYOP)',
+    releasedAt: '2026-10-06',
+    popularityRank: 44,
+    isFlagship: true,
+    isSubagent: true,
+    privacyPolicy: 'zdr',
+    complianceGate: 'pollinations-quest-balance',
+    routes: [
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'openai/gpt-6-luna-decisions',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
+        priority: 1,
+      },
+    ],
+    description:
+      'OpenAI Oct 2026 GPT-6 Luna Decisions API model (1.05M context, 0 output tokens, ZDR) returning calibrated choice, score & noul probabilities via 1-Click Pollinations BYOP.',
+  },
+  {
+    id: 'microsoft/microsoft-decision-1',
+    name: 'Microsoft Decision 1',
+    family: 'microsoft',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: 'Fast Fixed-List Router',
+    powerScore: 88,
+    specLabel: '32K · DI 62 · ZDR',
+    speedLabel: '~50ms',
+    accessMode: 'pollinations-byop',
+    resetSchedule: 'Quest / Starter Pollen',
+    license: 'Proprietary (Free BYOP)',
+    releasedAt: '2026-10-09',
+    popularityRank: 45,
+    isSubagent: true,
+    privacyPolicy: 'zdr',
+    complianceGate: 'pollinations-quest-balance',
+    routes: [
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'microsoft/microsoft-decision-1',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
+        priority: 1,
+      },
+    ],
+    description:
+      'Compact Oct 2026 Microsoft decision specialist estimating calibrated probabilities across fixed choice lists via 1-Click Pollinations BYOP.',
+  },
+  {
+    id: 'cloudflare/clef',
+    name: 'Cloudflare Clef 27B',
+    family: 'cloudflare',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: '27B Edge Vision & Video',
+    powerScore: 88,
+    specLabel: '65K · 27B · ZDR',
+    speedLabel: '~90ms',
+    accessMode: 'free-byok',
+    resetSchedule: '00:00 UTC',
+    license: 'Apache-2.0',
+    releasedAt: '2026-10-01',
+    popularityRank: 46,
+    privacyPolicy: 'zdr',
+    routes: [
+      {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/cloudflare/clef',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+    ],
+    description:
+      'Apache-2.0 27B Qwen3.8 multimodal decision model on Cloudflare Workers AI (10,000 Neurons/day ZDR free tier) evaluating text, JSON, images, and video.',
+  },
+  {
+    id: 'cloudflare/clef-omni',
+    name: 'Cloudflare Clef Omni',
+    family: 'cloudflare',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: 'Audio + Video + Image ZDR',
+    powerScore: 87,
+    specLabel: '64K · A/V · ZDR',
+    speedLabel: '~85ms',
+    accessMode: 'free-byok',
+    resetSchedule: '00:00 UTC',
+    license: 'Apache-2.0',
+    releasedAt: '2026-10-09',
+    popularityRank: 47,
+    privacyPolicy: 'zdr',
+    routes: [
+      {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/cloudflare/clef-omni',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+    ],
+    description:
+      'Apache-2.0 30B MoE (3B active) omnimodal decision model reading text, JSON, images, audio clips, and video on Cloudflare Workers AI ZDR free tier.',
+  },
+  {
+    id: 'cloudflare/clef-flash',
+    name: 'Cloudflare Clef Flash 9B',
+    family: 'cloudflare',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: 'Ultra-Low-Latency Edge',
+    powerScore: 86,
+    specLabel: '24K · 9B · ZDR',
+    speedLabel: '~35ms',
+    accessMode: 'free-byok',
+    resetSchedule: '00:00 UTC',
+    license: 'Apache-2.0',
+    releasedAt: '2026-10-01',
+    popularityRank: 48,
+    isSubagent: true,
+    privacyPolicy: 'zdr',
+    routes: [
+      {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/cloudflare/clef-flash',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+    ],
+    description:
+      'Sub-40ms Apache-2.0 9B edge decision model tuned for high-throughput subagent routing and vision checks on Cloudflare Workers AI ZDR free tier.',
+  },
+  {
+    id: 'antdigital/lingdt-decision-fast-1.0:free',
+    name: 'Ant Digital LingDT Decision Fast',
+    family: 'antdigital',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: 'SWE & Code Judge',
+    powerScore: 85,
+    specLabel: '32K · SWE Judge',
+    speedLabel: '~60ms',
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    license: 'Open Weights (Free)',
+    releasedAt: '2026-11-26',
+    popularityRank: 49,
+    isSubagent: true,
+    privacyPolicy: 'upstream-trains',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'antdigital/lingdt-decision-fast-1.0:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        priority: 1,
+      },
+    ],
+    description:
+      'Nov 2026 open-weight Ling-architecture decision model specialized for software engineering classification, code-review triage, and structured judgments on OpenRouter :free.',
+  },
+  {
+    id: 'respan/span-01-lite:free',
+    name: 'Respan Span-01 Lite',
+    family: 'respan',
+    modality: 'decision',
+    tabGroup: 'decision',
+    endpoint: '/v1/decisions',
+    bestFor: 'Behavior Guard · 2-Pool',
+    powerScore: 84,
+    specLabel: 'Guard · 2-Pool',
+    speedLabel: '~50ms',
+    accessMode: 'openrouter-free',
+    resetSchedule: '00:00 UTC',
+    license: 'Proprietary (Free Tier)',
+    releasedAt: '2026-09-25',
+    popularityRank: 50,
+    isSubagent: true,
+    privacyPolicy: 'upstream-trains',
+    routes: [
+      {
+        provider: 'openrouter',
+        upstreamModelId: 'respan/span-01-lite:free',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        priority: 1,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'respan/span-01-lite',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        privacyPolicy: 'upstream-trains',
+        complianceGate: 'pollinations-quest-balance',
+        priority: 2,
+      },
+    ],
+    description:
+      'Lightweight conversation-span behavior scorer and guardrail judge evaluating plain-text yes/no checks with 2-pool failover across OpenRouter :free and Pollinations BYOP.',
+  },
 ] as const;
+
+/** All 15 live-verified strictly-2026 calibrated Decision / System One models (`tabGroup: 'decision'`). */
+export const DECISION_MODELS: readonly WiresealMediaModel[] = MEDIA_MODELS.filter(
+  (m) => m.tabGroup === 'decision',
+);
 
 export const MEDIA_SEMANTIC_ALIASES: readonly MediaSemanticAlias[] = [
   {
@@ -1350,6 +1864,21 @@ export const MEDIA_SEMANTIC_ALIASES: readonly MediaSemanticAlias[] = [
     modality: 'ocr',
     endpoint: '/v1/ocr',
     description: 'Best available 2026 free document & table OCR model.',
+  },
+  {
+    id: 'wireseal/decision',
+    targetModelId: 'perplexity/pplx-decider-v1.3:free',
+    fallbackModelIds: [
+      'google/gemini-decision-2',
+      'cloudflare/clef-2',
+      'microsoft/microsoft-decision-1.1',
+      'nvidia/nemotron-3.5-decision-8b',
+      'openai/gpt-6-luna-decisions',
+    ],
+    modality: 'decision',
+    endpoint: '/v1/decisions',
+    description:
+      'Best available 2026 free calibrated Decision / System One model with 5-provider failover.',
   },
 ] as const;
 

@@ -14,7 +14,25 @@ const nextConfig: NextConfig = {
         { key: 'X-Content-Type-Options', value: 'nosniff' },
         { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
       ],
+    },
+  ],
+  redirects: async () => [
+    {
+      source: '/:path*',
+      has: [{ type: 'host', value: 'www.wireseal.dev' }],
+      destination: 'https://wireseal.dev/:path*',
+      statusCode: 301,
+    },
+    {
+      source: '/:path*',
+      has: [
+        { type: 'host', value: 'wireseal.dev' },
+        { type: 'header', key: 'x-forwarded-proto', value: 'http' },
+      ],
+      destination: 'https://wireseal.dev/:path*',
+      statusCode: 301,
     },
   ],
 };

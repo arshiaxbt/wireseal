@@ -8,6 +8,7 @@ import {
   COMBO_MODEL_PREFIX,
   COMBO_SLUG_REGEX,
   CURATED_MODELS,
+  DECISION_MODELS,
   detectProviderFromKeyPrefix,
   ELITE_MODELS,
   estimateListPriceSavingsUsd,
@@ -57,20 +58,20 @@ import {
   WIRESEAL_HEADERS,
 } from '../index.js';
 
-describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & Aliases', () => {
-  it('curates exact 45 strictly-2026 models across 3 access tiers (12 OpenRouter :free + 16 Pollinations BYOP + 17 Free BYOK) and ranks 35 Famous Brands + 10 Specialist AI Labs cleanly', () => {
+describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model Multimodal/Decision Catalog, Metadata & Aliases', () => {
+  it('curates exact 42 strictly-2026 LLM models across 3 access tiers (12 OpenRouter :free + 14 Pollinations BYOP + 16 Free BYOK) and ranks 33 Famous Brands + 9 Specialist AI Labs cleanly', () => {
     expect(ELITE_MODELS).toHaveLength(12);
-    expect(POLLINATIONS_BYOP_MODELS).toHaveLength(16);
-    expect(OPTIONAL_BYOK_MODELS).toHaveLength(17);
-    expect(ALL_MODELS).toHaveLength(45);
+    expect(POLLINATIONS_BYOP_MODELS).toHaveLength(14);
+    expect(OPTIONAL_BYOK_MODELS).toHaveLength(16);
+    expect(ALL_MODELS).toHaveLength(42);
     expect(CURATED_MODELS).toBe(ALL_MODELS);
-    expect(FEATURED_TOP_MODELS).toHaveLength(35);
-    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(10);
+    expect(FEATURED_TOP_MODELS).toHaveLength(33);
+    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(9);
 
-    // Every canonical ID must be unique, strictly 2026, and popularityRank strictly 1..45 ascending
-    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(45);
+    // Every canonical ID must be unique, strictly 2026, and popularityRank strictly 1..42 ascending
+    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(42);
     expect(ALL_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 45 }, (_, idx) => idx + 1),
+      Array.from({ length: 42 }, (_, idx) => idx + 1),
     );
     expect(ALL_MODELS.every((m) => m.releasedAt?.startsWith('2026-'))).toBe(true);
     expect(ALL_MODELS[0]?.id).toBe('openai/gpt-6.2-astra');
@@ -80,7 +81,7 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     );
     expect(getModelById('x-ai/grok-4.20')?.name).toBe('xAI Grok 4.20');
 
-    const expectedFeatured35 = [
+    const expectedFeatured33 = [
       'openai/gpt-6.2-astra',
       'openai/gpt-6.2-sol',
       'google/gemini-helium',
@@ -110,14 +111,12 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'google/gemma-4-31b-it:free',
       'qwen/qwen3.8-27b',
       'nvidia/nemotron-3.5-lightning:free',
-      'nvidia/nemotron-3.5-decision-8b',
-      'openai/gpt-6-luna-decisions',
       'qwen/qwen3.8-flash-next',
       'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3.5-bolt-e4b',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     ];
-    const expectedSpecialist10 = [
+    const expectedSpecialist9 = [
       'reflection/beam-contributor',
       'prime-intellect/intellect-4:free',
       'stepfun-ai/step-5-preview',
@@ -126,19 +125,18 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'scaledown/toolcall:free',
       'upstage/solar-mini-4-5-free',
       'scaledown/toolcall-fast:free',
-      'microsoft/microsoft-decision-1.1',
       'liquid/lfm-3-1.7b:free',
     ];
 
-    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured35);
-    expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 35)).toBe(
+    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured33);
+    expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 33)).toBe(
       true,
     );
-    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist10);
+    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist9);
     expect(
-      SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 36),
+      SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 34),
     ).toBe(true);
-    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured35, ...expectedSpecialist10]);
+    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured33, ...expectedSpecialist9]);
 
     // Verify paid, 2025, and explicitly pruned early-2026 models are absent
     for (const removedId of [
@@ -212,9 +210,7 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'deepseek/deepseek-v4.1-flash-1017',
       'openai/gpt-6-luna',
       'x-ai/grok-4.20',
-      'openai/gpt-6-luna-decisions',
       'tencent/hy4-flash',
-      'microsoft/microsoft-decision-1.1',
     ]);
   });
 
@@ -410,8 +406,8 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     expect(getModelById('qwen/qwen3.5-397b-a17b')?.releasedAt).toBe('2026-02-16');
     expect(getModelById('scaledown/toolcall:free')?.isSubagent).toBe(true);
     expect(getModelById('scaledown/toolcall-fast:free')?.isSubagent).toBe(true);
-    expect(getModelById('openai/gpt-6-luna-decisions')?.isSubagent).toBe(true);
-    expect(getModelById('nvidia/nemotron-3.5-decision-8b')?.isSubagent).toBe(true);
+    expect(getMediaModelById('openai/gpt-6-luna-decisions')?.isSubagent).toBe(true);
+    expect(getMediaModelById('nvidia/nemotron-3.5-decision-8b')?.isSubagent).toBe(true);
     expect(getModelById('nvidia/nemotron-3.5-bolt-e4b')?.isSubagent).toBe(true);
     expect(getModelById('liquid/lfm-3-1.7b:free')?.isSubagent).toBe(true);
     expect(getModelById('nvidia/nemotron-3.5-lightning:free')?.routes).toHaveLength(5);
@@ -463,11 +459,11 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
 
   it('filters listPublicModels by zdrOnly, includeOptionalByok, accessMode, category, flagshipOnly, featuredOnly, and provider', () => {
     expect(listPublicModels()).toHaveLength(12);
-    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(45);
+    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(42);
     expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(12);
-    expect(listPublicModels({ accessMode: 'pollinations-byop' })).toHaveLength(16);
-    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(17);
-    expect(listPublicModels({ featuredOnly: true })).toHaveLength(35);
+    expect(listPublicModels({ accessMode: 'pollinations-byop' })).toHaveLength(14);
+    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(16);
+    expect(listPublicModels({ featuredOnly: true })).toHaveLength(33);
 
     const flagships = listPublicModels({ flagshipOnly: true });
     expect(flagships.length).toBeGreaterThanOrEqual(19);
@@ -518,8 +514,6 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'openai/gpt-6-luna',
       'x-ai/grok-4.20',
       'nvidia/nemotron-3.5-lightning:free',
-      'nvidia/nemotron-3.5-decision-8b',
-      'openai/gpt-6-luna-decisions',
       'qwen/qwen3.8-flash-next',
       'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3.5-bolt-e4b',
@@ -527,7 +521,6 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'scaledown/toolcall:free',
       'upstage/solar-mini-4-5-free',
       'scaledown/toolcall-fast:free',
-      'microsoft/microsoft-decision-1.1',
       'liquid/lfm-3-1.7b:free',
     ]);
   });
@@ -939,27 +932,71 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     expect(detectProviderFromKeyPrefix('generic-opaque-key-1234567890')).toBeNull();
   });
 
-  it('curates 35 strictly-2026 multimodal models & 7 media aliases across Image, Audio, 3D/Video, and RAG/OCR with 100% Zero-Operator-AI-Spend', () => {
-    expect(MEDIA_MODELS).toHaveLength(35);
-    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(35);
+  it('curates 50 strictly-2026 multimodal & decision models (incl. 15 Decision models) & 8 aliases across Image, Audio, Decision, 3D/Video, and RAG/OCR with zero duplicate IDs and 100% Zero-Operator-AI-Spend', () => {
+    expect(MEDIA_MODELS).toHaveLength(50);
+    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(50);
     expect(MEDIA_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 35 }, (_, idx) => idx + 1),
+      Array.from({ length: 50 }, (_, idx) => idx + 1),
     );
     expect(MEDIA_MODELS.every((m) => m.releasedAt.startsWith('2026-'))).toBe(true);
     expect(listMediaModels({ tabGroup: 'image' })).toHaveLength(7);
     expect(listMediaModels({ tabGroup: 'audio' })).toHaveLength(14);
     expect(listMediaModels({ tabGroup: '3d-video' })).toHaveLength(4);
     expect(listMediaModels({ tabGroup: 'rag-ocr' })).toHaveLength(10);
+    expect(listMediaModels({ tabGroup: 'decision' })).toHaveLength(15);
+    expect(DECISION_MODELS).toHaveLength(15);
+    expect(DECISION_MODELS.every((m) => m.modality === 'decision' && m.endpoint === '/v1/decisions')).toBe(
+      true,
+    );
+
+    // Strictly ZERO duplicate IDs between ALL_MODELS (42 LLMs) and MEDIA_MODELS (50 Multimodal/Decision)
+    const llmIds = new Set(ALL_MODELS.map((m) => m.id));
+    for (const media of MEDIA_MODELS) {
+      expect(llmIds.has(media.id)).toBe(false);
+    }
+
+    // Verify key 2026 Decision models and multi-pool failover routes
+    expect(getMediaModelById('google/gemini-decision-2')?.routes[0]?.provider).toBe('google-ai-studio');
+    expect(getMediaModelById('perplexity/pplx-decider-v1.3:free')?.routes.map((r) => r.provider)).toEqual([
+      'openrouter',
+      'nvidia-nim',
+    ]);
+    expect(getMediaModelById('nvidia/nemotron-3.5-decision-8b')?.routes.map((r) => r.provider)).toEqual([
+      'openrouter',
+      'nvidia-nim',
+    ]);
+    expect(getMediaModelById('respan/span-01-lite:free')?.routes.map((r) => r.provider)).toEqual([
+      'openrouter',
+      'pollinations-byop',
+    ]);
+    expect(getMediaModelById('cloudflare/clef-2')?.routes[0]?.upstreamModelId).toBe('@cf/cloudflare/clef-2');
+    expect(getMediaModelById('langchain/raven-1:free')?.routes[0]?.provider).toBe('openrouter');
+    expect(getMediaModelById('openai/gpt-6-luna-decisions')?.routes[0]?.provider).toBe('pollinations-byop');
+    expect(getMediaModelById('microsoft/microsoft-decision-1.1')?.routes[0]?.provider).toBe('pollinations-byop');
 
     for (const model of MEDIA_MODELS) {
       expect(model.routes.length).toBeGreaterThan(0);
       for (const route of model.routes) {
         expect(route.requiresUserCredential).toBe(true);
         expect(UPSTREAM_PROVIDER_IDS).toContain(route.provider);
+        if (route.provider === 'google-ai-studio') {
+          expect(route.privacyPolicy).toBe('upstream-trains');
+          expect(route.complianceGate).toBe('google-geo');
+        }
+        if (route.provider === 'nvidia-nim') {
+          expect(route.privacyPolicy).toBe('upstream-trains');
+          expect(route.complianceGate).toBe('nim-non-commercial');
+        }
+        if (route.provider === 'pollinations-byop') {
+          expect(route.complianceGate).toBe('pollinations-quest-balance');
+        }
+        if (route.provider === 'cloudflare-workers-ai') {
+          expect(route.privacyPolicy).toBe('zdr');
+        }
       }
     }
 
-    expect(MEDIA_SEMANTIC_ALIASES).toHaveLength(7);
+    expect(MEDIA_SEMANTIC_ALIASES).toHaveLength(8);
     for (const alias of MEDIA_SEMANTIC_ALIASES) {
       expect(getMediaModelById(alias.targetModelId)).toBeDefined();
       for (const fb of alias.fallbackModelIds) {
@@ -967,6 +1004,22 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       }
       expect(resolveMediaModelOrAlias(alias.id)?.model.id).toBe(alias.targetModelId);
     }
+    expect(resolveMediaModelOrAlias('wireseal/decision')?.model.id).toBe(
+      'perplexity/pplx-decider-v1.3:free',
+    );
+
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/decision',
+        modelServed: 'google/gemini-decision-2',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'cloudflare/clef-2',
+        modelServed: 'cloudflare/clef-2',
+      }),
+    ).toEqual({ ok: true });
 
     expect(
       isValidReceiptModelMatch({

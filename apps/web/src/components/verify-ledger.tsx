@@ -25,6 +25,7 @@ import {
   verifyReceiptMerkleInclusionInBrowser,
   type BrowserMerkleVerifyResult,
 } from '@/lib/verify-client';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
@@ -304,7 +305,9 @@ export function VerifyLedger({
             {t.verify.title}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            {formatMessage(t.verify.subtitleTemplate, { models: directory.models.length })}
+            {formatMessage(t.verify.subtitleTemplate, {
+              models: directory.models.length + MEDIA_MODELS.length,
+            })}
           </p>
         </div>
 

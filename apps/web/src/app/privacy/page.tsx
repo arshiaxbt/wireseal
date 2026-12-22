@@ -5,7 +5,35 @@ import Link from 'next/link';
 export const metadata: Metadata = {
   title: 'Privacy Policy',
   description:
-    'How Wireseal handles prompts, encrypted BYOK credentials, digest-only Ed25519 receipts, and upstream ZDR policies.',
+    'Zero prompt logging, AES-256-GCM encrypted BYOK credentials, 7-day digest-only Ed25519 receipts, and fail-closed :zdr upstream routing guarantees on Wireseal.',
+  alternates: {
+    canonical: '/privacy',
+  },
+  openGraph: {
+    type: 'website',
+    url: '/privacy',
+    siteName: 'Wireseal',
+    title: 'Privacy Policy · Wireseal',
+    description:
+      'How Wireseal enforces zero prompt logging, ciphertext-only BYOK vault storage, digest-only Ed25519 receipts, and fail-closed :zdr routing.',
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Wireseal Privacy Policy',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    site: '@Wireseal',
+    creator: '@Wireseal',
+    title: 'Privacy Policy · Wireseal',
+    description:
+      'Zero prompt logging, AES-256-GCM BYOK vault storage, digest-only Ed25519 receipts, and fail-closed :zdr routing.',
+    images: ['/og-image.png'],
+  },
 };
 
 export default function PrivacyPage() {

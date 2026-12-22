@@ -36,7 +36,12 @@ export type BrandKey =
   | 'sandflow'
   | 'jina'
   | 'openmoss'
-  | 'pollinations';
+  | 'pollinations'
+  | 'cloudflare'
+  | 'perplexity'
+  | 'langchain'
+  | 'respan'
+  | 'antdigital';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -215,6 +220,31 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Pollinations',
     tagline: 'Symbolic MIDI & Open Media',
   },
+  cloudflare: {
+    key: 'cloudflare',
+    name: 'Cloudflare',
+    tagline: 'Clef System One Decision Models',
+  },
+  perplexity: {
+    key: 'perplexity',
+    name: 'Perplexity',
+    tagline: 'Calibrated Multimodal Deciders',
+  },
+  langchain: {
+    key: 'langchain',
+    name: 'LangChain',
+    tagline: '5M-Context Agent Trajectory Judges',
+  },
+  respan: {
+    key: 'respan',
+    name: 'Respan',
+    tagline: 'Real-Time Agent Guardrails',
+  },
+  antdigital: {
+    key: 'antdigital',
+    name: 'Ant Digital',
+    tagline: 'Fast Open-Weight SWE Judges',
+  },
 };
 
 const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
@@ -329,6 +359,25 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   pollinations: {
     d: 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z',
   },
+  cloudflare: {
+    d: 'M16.6 17.5H6.2a3.7 3.7 0 0 1-.4-7.38A5.2 5.2 0 0 1 15.8 8.7a4.3 4.3 0 0 1 5.7 4.05c0 2.62-2.18 4.75-4.9 4.75Zm2.2-7.15a2.1 2.1 0 0 0-2.05 1.65l-.35 1.4h4.2a1.75 1.75 0 0 0-1.8-3.05Z',
+  },
+  perplexity: {
+    fillRule: 'evenodd',
+    d: 'M11.15 2h1.7v6.1l4.4-4.2v4.85h3.5v6.5h-3.5v4.85l-4.4-4.2V22h-1.7v-6.1l-4.4 4.2v-4.85h-3.5v-6.5h3.5V3.9l4.4 4.2V2Zm0 8.45H4.95v3.1h6.2v-3.1Zm1.7 0v3.1h6.2v-3.1h-6.2Zm-4.4-2.55v.85h2.4l-2.4-2.3v1.45Zm7.1 0V6.45l-2.4 2.3h2.4v-.85Zm-7.1 8.2v-1.45l2.4 2.3h-2.4v-.85Zm7.1 0v.85h-2.4l2.4-2.3v1.45Z',
+  },
+  langchain: {
+    fillRule: 'evenodd',
+    d: 'M9.2 5a4.8 4.8 0 0 0 0 9.6h2.2v-2.4H9.2a2.4 2.4 0 1 1 0-4.8h3.4V5H9.2Zm5.6 4.4h-2.2v2.4h2.2a2.4 2.4 0 1 1 0 4.8h-3.4V19h3.4a4.8 4.8 0 0 0 0-9.6Z',
+  },
+  respan: {
+    fillRule: 'evenodd',
+    d: 'M3 6.5h18v2.6H3V6.5Zm2.5 4.2h13v2.6h-13v-2.6ZM3 14.9h18v2.6H3v-2.6Z',
+  },
+  antdigital: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5L20.5 7.4v9.2L12 21.5 3.5 16.6V7.4L12 2.5Zm0 3.7L7.5 16h2.4l.9-2.2h2.4l.9 2.2h2.4L12 6.2Zm0 3.8l-.8 2h1.6l-.8-2Z',
+  },
 };
 
 export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): BrandKey {
@@ -401,6 +450,16 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'openmoss';
     case 'pollinations':
       return 'pollinations';
+    case 'cloudflare':
+      return 'cloudflare';
+    case 'perplexity':
+      return 'perplexity';
+    case 'langchain':
+      return 'langchain';
+    case 'respan':
+      return 'respan';
+    case 'antdigital':
+      return 'antdigital';
     case 'openrouter':
     default:
       return 'openrouter';

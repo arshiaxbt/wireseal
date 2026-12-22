@@ -6,7 +6,7 @@ import {
   SEMANTIC_ALIASES,
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -24,7 +24,7 @@ export async function GET() {
     info: {
       title: 'Wireseal V3.5 Public Multimodal Gateway, MCP & Authenticity API',
       version: '3.5.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} strictly-2026 verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal/RAG) across ${PROVIDER_LIST.length} zero-card providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, and HTTP 402/429 failover.`,
+      description: `Zero-KYC, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} strictly-2026 verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, and HTTP 402/429 failover.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -135,7 +135,48 @@ export async function GET() {
     paths: {
       '/v1/models': {
         get: {
-          summary: `List all ${ALL_MODELS.length} live-verified free frontier models across ${PROVIDER_LIST.length} zero-card providers and ${SEMANTIC_ALIASES.length} semantic aliases`,
+          summary: `List all ${ALL_MODELS.length + MEDIA_MODELS.length} live-verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision) across ${PROVIDER_LIST.length} zero-card providers`,
+          parameters: [
+            {
+              name: 'include_media',
+              in: 'query',
+              required: false,
+              schema: { type: 'boolean', default: false },
+              description: 'Include Multimodal & Decision models alongside LLMs.',
+            },
+            {
+              name: 'modality',
+              in: 'query',
+              required: false,
+              schema: {
+                type: 'string',
+                enum: [
+                  'decision',
+                  'image',
+                  'audio-tts',
+                  'audio-s2s',
+                  'audio-stt',
+                  'music-midi',
+                  '3d',
+                  'video',
+                  'embeddings',
+                  'rerank',
+                  'ocr',
+                ],
+              },
+              description: 'Filter by specific media or decision modality (e.g. modality=decision).',
+            },
+            {
+              name: 'tab_group',
+              in: 'query',
+              required: false,
+              schema: {
+                type: 'string',
+                enum: ['decision', 'image', 'audio', '3d-video', 'rag-ocr'],
+              },
+              description: 'Filter by portal tab group (e.g. tab_group=decision returns all 15 Decision models and wireseal/decision).',
+            },
+          ],
           responses: {
             '200': {
               description:
@@ -386,6 +427,53 @@ export async function GET() {
           summary: 'Public Ed25519 JWK Set for offline browser & CLI receipt verification',
           responses: {
             '200': { description: 'RFC 7517 JWK Set containing Ed25519 verification keys.' },
+          },
+        },
+      },
+      '/v1/decisions': {
+        post: {
+          summary: `Unified 2026 Calibrated Decision / System One API across ${DECISION_MODELS.length} zero-card models (Google AI Studio, OpenRouter, Cloudflare Clef, Pollinations BYOP, NVIDIA NIM)`,
+          security: [{ BearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['questions'],
+                  properties: {
+                    model: {
+                      type: 'string',
+                      default: 'wireseal/decision',
+                      enum: [...DECISION_MODELS.map((m) => m.id), 'wireseal/decision'],
+                    },
+                    input: {
+                      description: 'Text, JSON, or multimodal state to evaluate (alias of "state").',
+                    },
+                    state: {
+                      description: 'Text, JSON, or multimodal state to evaluate (alias of "input").',
+                    },
+                    questions: {
+                      type: 'object',
+                      description:
+                        'Non-empty map of question IDs to calibrated schemas (noul/predicate, choice, score, locate). Wireseal translates criteria fields automatically per upstream provider.',
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description:
+                'Calibrated decision verdict JSON sealed with Ed25519 X-Wireseal-* receipt headers.',
+            },
+            '422': {
+              description: 'Fail-closed ZDR rejection when no Zero-Data-Retention route exists.',
+            },
+            '429': {
+              description: 'Honest upstream rate limit after automatic 402/429 failover attempts.',
+            },
           },
         },
       },

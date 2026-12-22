@@ -1001,6 +1001,6 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: false },
       'openai/gpt-6.3-astra': { live: true, paidOnly: true },
     });
-    expect(ALL_MODELS.length).toBe(45);
+    expect(ALL_MODELS.length).toBe(42);
   });
 });

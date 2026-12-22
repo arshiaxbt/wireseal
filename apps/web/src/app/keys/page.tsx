@@ -13,8 +13,34 @@ import { KeysConsole } from '@/components/keys-console';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'API Keys & Provider Hub',
-  description: `Get a live wsl_live_ API key in 1 click via Pollinations or OpenRouter OAuth 2.1 PKCE (zero card), or sign in with Email Magic Link or GitHub across ${UPSTREAM_PROVIDER_IDS.length} zero-card free providers.`,
+  title: 'API Keys & Encrypted BYOK Vault',
+  description: `Get a live wsl_live_ API key in 1 click via Pollinations or OpenRouter OAuth 2.1 PKCE (zero card), manage up to 54 AES-256-GCM BYOK slots with rotation, and build custom failover combos across ${UPSTREAM_PROVIDER_IDS.length} zero-card free providers.`,
+  alternates: {
+    canonical: '/keys',
+  },
+  openGraph: {
+    type: 'website',
+    url: '/keys',
+    siteName: 'Wireseal',
+    title: 'API Keys & Encrypted BYOK Vault · Wireseal',
+    description: `Issue a free wsl_live_ key via 1-click OAuth PKCE or connect up to 54 zero-card BYOK slots across ${UPSTREAM_PROVIDER_IDS.length} providers with 0% markup forever.`,
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Wireseal API Keys & Encrypted BYOK Vault',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    site: '@Wireseal',
+    creator: '@Wireseal',
+    title: 'API Keys & Encrypted BYOK Vault · Wireseal',
+    description: `Issue a free wsl_live_ key via 1-click OAuth PKCE or connect up to 54 zero-card BYOK slots across ${UPSTREAM_PROVIDER_IDS.length} providers with 0% markup forever.`,
+    images: ['/og-image.png'],
+  },
 };
 
 export default async function KeysPage() {

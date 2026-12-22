@@ -392,7 +392,12 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
     name: media.name,
     family: media.family,
     bestFor: media.bestFor,
-    category: media.isSubagent ? 'fast' : 'vision',
+    category:
+      media.modality === 'decision'
+        ? 'reasoning'
+        : media.isSubagent
+          ? 'fast'
+          : 'vision',
     scores: { reasoning: media.powerScore, coding: media.powerScore, speed: media.powerScore },
     typicalTokPerSec: 100,
     accessMode: media.accessMode,

@@ -19,6 +19,7 @@ import {
   authenticateRequest,
   incrementApiKeyUsageAsync,
   resolveAllUserProviderCredentials,
+  type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
 } from '../lib/auth.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
@@ -358,25 +359,37 @@ async function buildMediaCandidates(options: {
   return { ok: true, candidates };
 }
 
+async function requireMediaAuth(
+  c: Context<AppEnv>,
+): Promise<
+  | { readonly ok: true; readonly principal: AuthenticatedPrincipal; readonly startMs: number }
+  | { readonly ok: false; readonly response: Response }
+> {
+  const startMs = c.get('runtime').now();
+  const auth = await authenticateRequest(c);
+  if (!auth.ok) {
+    return {
+      ok: false,
+      response: c.json(
+        { error: { message: auth.message, type: 'authentication_error', code: auth.code } },
+        auth.status,
+      ),
+    };
+  }
+  return { ok: true, principal: auth.principal, startMs };
+}
+
 async function runMediaPipeline(options: {
   readonly c: Context<AppEnv>;
+  readonly principal: AuthenticatedPrincipal;
+  readonly startMs: number;
   readonly requestedModel: string;
   readonly expectedModalities: readonly MediaModality[];
   readonly requestBytes: Uint8Array;
   readonly invoker: (candidate: MediaCandidate) => Promise<MediaUpstreamOutput>;
 }): Promise<Response> {
-  const { c, requestedModel, expectedModalities, requestBytes, invoker } = options;
+  const { c, principal, startMs, requestedModel, expectedModalities, requestBytes, invoker } = options;
   const runtime = c.get('runtime');
-  const startMs = runtime.now();
-
-  const auth = await authenticateRequest(c);
-  if (!auth.ok) {
-    return c.json(
-      { error: { message: auth.message, type: 'authentication_error', code: auth.code } },
-      auth.status,
-    );
-  }
-  const principal = auth.principal;
   const zdrOnly =
     principal.zdrOnly || c.req.header(WIRESEAL_HEADERS.ZDR_ONLY)?.toLowerCase() === 'true';
   const allowFallback =
@@ -597,6 +610,9 @@ export const mediaRoute = new Hono<AppEnv>();
 // 1. POST /v1/images/generations (OpenAI-compatible Image Generation & Editing)
 // ============================================================================
 mediaRoute.post('/v1/images/generations', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -614,6 +630,8 @@ mediaRoute.post('/v1/images/generations', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['image'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -749,6 +767,9 @@ mediaRoute.post('/v1/images/generations', async (c) => {
 // 2. POST /v1/audio/speech (OpenAI-compatible TTS & Voice Cloning)
 // ============================================================================
 mediaRoute.post('/v1/audio/speech', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -766,6 +787,8 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['audio-tts'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -928,6 +951,9 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
 // 3. POST /v1/audio/transcriptions (OpenAI Whisper-compatible STT)
 // ============================================================================
 mediaRoute.post('/v1/audio/transcriptions', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const contentLength = Number(c.req.header('content-length') ?? '0');
   if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_UPLOAD_BYTES) {
     return c.json(
@@ -974,6 +1000,8 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['audio-stt'],
     requestBytes: fileBytes,
@@ -1087,6 +1115,9 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
 // 4. POST /v1/embeddings (OpenAI-compatible Multimodal & Text Embeddings)
 // ============================================================================
 mediaRoute.post('/v1/embeddings', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -1103,6 +1134,8 @@ mediaRoute.post('/v1/embeddings', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['embeddings'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -1195,6 +1228,9 @@ mediaRoute.post('/v1/embeddings', async (c) => {
 // 5. POST /v1/rerank (Cohere / Jina-compatible Cross-Encoder Reranking)
 // ============================================================================
 mediaRoute.post('/v1/rerank', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -1214,6 +1250,8 @@ mediaRoute.post('/v1/rerank', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['rerank'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -1294,6 +1332,9 @@ mediaRoute.post('/v1/rerank', async (c) => {
 // 6. POST /v1/ocr (Document, Table & Layout OCR)
 // ============================================================================
 mediaRoute.post('/v1/ocr', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -1316,6 +1357,8 @@ mediaRoute.post('/v1/ocr', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['ocr'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -1401,6 +1444,9 @@ mediaRoute.post('/v1/ocr', async (c) => {
 // 7. POST /v1/3d/generations (Text/Image-to-3D .glb Mesh Generation)
 // ============================================================================
 mediaRoute.post('/v1/3d/generations', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -1418,6 +1464,8 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['3d'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -1481,6 +1529,9 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
 // 8. POST /v1/videos/generations (NVIDIA Cosmos 3 World Video Generation)
 // ============================================================================
 mediaRoute.post('/v1/videos/generations', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
@@ -1498,6 +1549,8 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
 
   return runMediaPipeline({
     c,
+    principal: auth.principal,
+    startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['video'],
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -1531,6 +1584,282 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
         provider,
         code: 'unsupported_video_provider',
         message: `Provider "${provider}" is not supported for video generation.`,
+      });
+    },
+  });
+});
+
+// ============================================================================
+// 9. POST /v1/decisions (Unified 2026 Calibrated Decision / System One API)
+//    Routes seamlessly across Google AI Studio (v1beta/decisions), OpenRouter
+//    (/api/v1/decisions), Cloudflare Workers AI (Clef), Pollinations BYOP
+//    (/alpha/decisions), and NVIDIA NIM (/v1/decisions).
+// ============================================================================
+function normalizeDecisionQuestionsForProvider(
+  questions: Record<string, unknown>,
+  targetStyle: 'google' | 'standard',
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, rawQ] of Object.entries(questions)) {
+    if (!rawQ || typeof rawQ !== 'object' || Array.isArray(rawQ)) {
+      out[key] = rawQ;
+      continue;
+    }
+    const q = rawQ as Record<string, unknown>;
+    const qType = typeof q.type === 'string' ? q.type.toLowerCase() : '';
+    const isBinary = qType === 'noul' || qType === 'predicate';
+    if (isBinary && q.criteria && typeof q.criteria === 'object' && !Array.isArray(q.criteria)) {
+      const crit = q.criteria as Record<string, unknown>;
+      if (targetStyle === 'google') {
+        const trueDesc = crit.true_description ?? crit.true;
+        const falseDesc = crit.false_description ?? crit.false;
+        const googleCrit: Record<string, unknown> = { ...crit };
+        delete googleCrit.true;
+        delete googleCrit.false;
+        if (trueDesc !== undefined) googleCrit.true_description = trueDesc;
+        if (falseDesc !== undefined) googleCrit.false_description = falseDesc;
+        out[key] = { ...q, type: 'noul', criteria: googleCrit };
+        continue;
+      }
+      const trueVal = crit.true ?? crit.true_description;
+      const falseVal = crit.false ?? crit.false_description;
+      const stdCrit: Record<string, unknown> = { ...crit };
+      delete stdCrit.true_description;
+      delete stdCrit.false_description;
+      if (trueVal !== undefined) stdCrit.true = trueVal;
+      if (falseVal !== undefined) stdCrit.false = falseVal;
+      out[key] = { ...q, criteria: stdCrit };
+      continue;
+    }
+    if (targetStyle === 'google' && qType === 'predicate') {
+      out[key] = { ...q, type: 'noul' };
+      continue;
+    }
+    out[key] = rawQ;
+  }
+  return out;
+}
+
+mediaRoute.post('/v1/decisions', async (c) => {
+  const auth = await requireMediaAuth(c);
+  if (!auth.ok) return auth.response;
+
+  const jsonBody = await readJsonMediaBody(c);
+  if (!jsonBody.ok) return jsonBody.response;
+  const { text: rawBodyText, parsed } = jsonBody;
+
+  const effectiveState = parsed.state !== undefined ? parsed.state : parsed.input;
+  if (effectiveState === undefined || effectiveState === null) {
+    return c.json(
+      {
+        error: {
+          message: 'Field "state" (or "input") is required for /v1/decisions.',
+          type: 'invalid_request_error',
+          code: 'missing_decision_state',
+        },
+      },
+      400,
+    );
+  }
+
+  const rawQuestions = parsed.questions;
+  if (
+    !rawQuestions ||
+    typeof rawQuestions !== 'object' ||
+    Array.isArray(rawQuestions) ||
+    Object.keys(rawQuestions as Record<string, unknown>).length === 0
+  ) {
+    return c.json(
+      {
+        error: {
+          message: 'Field "questions" must be a non-empty object mapping question IDs to schemas.',
+          type: 'invalid_request_error',
+          code: 'missing_decision_questions',
+        },
+      },
+      400,
+    );
+  }
+  const questions = rawQuestions as Record<string, unknown>;
+
+  const requestedModel =
+    typeof parsed.model === 'string' && parsed.model.trim()
+      ? parsed.model.trim()
+      : 'wireseal/decision';
+  const runtime = c.get('runtime');
+
+  const passthroughExtras: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (k !== 'model' && k !== 'state' && k !== 'input' && k !== 'questions') {
+      passthroughExtras[k] = v;
+    }
+  }
+
+  return runMediaPipeline({
+    c,
+    principal: auth.principal,
+    startMs: auth.startMs,
+    requestedModel,
+    expectedModalities: ['decision'],
+    requestBytes: new TextEncoder().encode(rawBodyText),
+    invoker: async (candidate) => {
+      const { provider, upstreamModelId } = candidate.route;
+
+      if (provider === 'google-ai-studio') {
+        const endpoint = 'https://generativelanguage.googleapis.com/v1beta/decisions';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            'x-goog-api-key': candidate.apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            ...passthroughExtras,
+            model: upstreamModelId,
+            input: effectiveState,
+            questions: normalizeDecisionQuestionsForProvider(questions, 'google'),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as Record<string, unknown>;
+        const normalized = JSON.stringify({
+          model: candidate.model.id,
+          provider: 'google-ai-studio',
+          ...json,
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://generativelanguage.googleapis.com',
+          upstreamRequestId: res.headers.get('x-goog-request-id') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'openrouter') {
+        const endpoint = 'https://openrouter.ai/api/v1/decisions';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://wireseal.dev',
+            'X-Title': 'Wireseal',
+          },
+          body: JSON.stringify({
+            ...passthroughExtras,
+            model: upstreamModelId,
+            state: effectiveState,
+            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://openrouter.ai',
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'pollinations-byop') {
+        const endpoint = 'https://gen.pollinations.ai/alpha/decisions';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            ...passthroughExtras,
+            model: upstreamModelId,
+            state: effectiveState,
+            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://gen.pollinations.ai',
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'nvidia-nim') {
+        const endpoint = 'https://integrate.api.nvidia.com/v1/decisions';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            ...passthroughExtras,
+            model: upstreamModelId,
+            state: effectiveState,
+            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://integrate.api.nvidia.com',
+          upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'cloudflare-workers-ai') {
+        const cf = parseCloudflareByokCredential(candidate.apiKey);
+        if (!cf) {
+          throw new MediaUpstreamError({
+            status: 400,
+            provider,
+            code: 'invalid_cloudflare_credential',
+            message: 'Cloudflare Workers AI requires "<32-hex-accountId>:<apiToken>".',
+          });
+        }
+        const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
+        const shortSlug = upstreamModelId.split('/').pop() ?? upstreamModelId;
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cf.apiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            ...passthroughExtras,
+            model: shortSlug,
+            state: effectiveState,
+            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+          }),
+        });
+        await assertUpstreamOk(res, provider, cf.apiToken);
+        const json = (await res.json()) as {
+          result?: Record<string, unknown>;
+          answers?: unknown;
+        };
+        const unwrapped =
+          json.result && typeof json.result === 'object' ? json.result : (json as Record<string, unknown>);
+        const normalized = JSON.stringify({
+          model: candidate.model.id,
+          provider: 'cloudflare-workers-ai',
+          ...unwrapped,
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.cloudflare.com',
+          upstreamRequestId: res.headers.get('cf-ray'),
+        };
+      }
+
+      throw new MediaUpstreamError({
+        status: 400,
+        provider,
+        code: 'unsupported_decision_provider',
+        message: `Provider "${provider}" is not supported for /v1/decisions.`,
       });
     },
   });

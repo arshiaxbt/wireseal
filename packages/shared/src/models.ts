@@ -536,9 +536,9 @@ export interface WiresealModel {
   readonly license: string;
   /** ISO date (`YYYY-MM-DD`) of model release for freshness sorting and badges. */
   readonly releasedAt?: string;
-  /** Strictly unique ascending popularity/utility rank (1..45 across the curated 2026 roster). */
+  /** Strictly unique ascending popularity/utility rank (1..42 across the curated 2026 LLM roster). */
   readonly popularityRank: number;
-  /** True for the 35 featured models across 11 famous brands (popularityRank 1..35); false for 10 specialist AI lab models (36..45). */
+  /** True for the 33 featured models across 11 famous brands (popularityRank 1..33); false for 9 specialist AI lab models (34..42). */
   readonly isFeaturedTop: boolean;
   /** True for Tier-1 1-Click OpenRouter :free roster models. */
   readonly isElite: boolean;
@@ -836,7 +836,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       maxOutputTokens: 131_072,
       license: 'MIT',
       releasedAt: '2026-12-19',
-      popularityRank: 37,
+      popularityRank: 35,
       isFeaturedTop: false,
       isElite: true,
     isFlagship: true,
@@ -1241,7 +1241,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 65_536,
     license: 'OpenMDW-1.1',
     releasedAt: '2026-04-28',
-    popularityRank: 35,
+    popularityRank: 33,
     isFeaturedTop: true,
     isElite: true,
     isSubagent: true,
@@ -1312,7 +1312,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 32_768,
     license: 'Apache-2.0',
     releasedAt: '2026-04-02',
-    popularityRank: 33,
+    popularityRank: 31,
     isFeaturedTop: true,
     isElite: true,
     isSubagent: true,
@@ -1363,7 +1363,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 65_536,
     license: 'Apache-2.0',
     releasedAt: '2026-12-02',
-    popularityRank: 40,
+    popularityRank: 38,
     isFeaturedTop: false,
     isElite: true,
     isSubagent: true,
@@ -1413,7 +1413,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 131_072,
     license: 'Proprietary',
     releasedAt: '2026-12-01',
-    popularityRank: 41,
+    popularityRank: 39,
     isFeaturedTop: false,
     isElite: true,
     isSubagent: true,
@@ -1463,7 +1463,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 65_536,
     license: 'Proprietary',
     releasedAt: '2026-12-15',
-    popularityRank: 43,
+    popularityRank: 41,
     isFeaturedTop: false,
     isElite: true,
     isSubagent: true,
@@ -1513,7 +1513,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 8_192,
     license: 'LFM-Open-1.0',
     releasedAt: '2026-11-06',
-    popularityRank: 45,
+    popularityRank: 42,
     isFeaturedTop: false,
     isElite: true,
     isSubagent: true,
@@ -1798,48 +1798,6 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
       {
         provider: 'pollinations-byop',
         upstreamModelId: 'openai/gpt-6-astra',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-    ],
-  },
-  {
-    id: 'openai/gpt-6-luna-decisions',
-    name: 'OpenAI GPT-6 Luna Decisions',
-    family: 'gpt-6',
-    bestFor: 'Calibrated Judge',
-    category: 'fast',
-    scores: { reasoning: 85, coding: 82, speed: 94 },
-    typicalTokPerSec: 160,
-    accessMode: 'pollinations-byop',
-    resetSchedule: 'Quest / Starter Pollen',
-    estimatedListPricePer1M: { input: 0.3, output: 1.2 },
-    contextLength: 1_048_576,
-    maxOutputTokens: 32_768,
-    license: 'Proprietary',
-    releasedAt: '2026-10-07',
-    popularityRank: 31,
-    isFeaturedTop: true,
-    isElite: false,
-    isSubagent: true,
-    supportsLogprobs: false,
-    supportsTools: false,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'zdr',
-    complianceGate: 'pollinations-quest-balance',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'OpenAI Oct 2026 calibrated decision and confidence-scoring model (1M context) for orchestrator routing and subagent verification.',
-    routes: [
-      {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'openai/gpt-6-luna-decisions',
         zeroKyc: true,
         requiresUserCredential: true,
         supportsLogprobs: false,
@@ -2182,7 +2140,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 65_536,
     license: 'Tencent-Community',
     releasedAt: '2026-11-16',
-    popularityRank: 39,
+    popularityRank: 37,
     isFeaturedTop: false,
     isElite: false,
     isSubagent: true,
@@ -2199,48 +2157,6 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
       {
         provider: 'pollinations-byop',
         upstreamModelId: 'tencent/hy4-flash',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-    ],
-  },
-  {
-    id: 'microsoft/microsoft-decision-1.1',
-    name: 'Microsoft Decision 1.1',
-    family: 'microsoft-decision',
-    bestFor: 'Subagent Router',
-    category: 'fast',
-    scores: { reasoning: 83, coding: 78, speed: 97 },
-    typicalTokPerSec: 260,
-    accessMode: 'pollinations-byop',
-    resetSchedule: 'Quest / Starter Pollen',
-    estimatedListPricePer1M: { input: 0.08, output: 0.24 },
-    contextLength: 32_768,
-    maxOutputTokens: 4_096,
-    license: 'Proprietary',
-    releasedAt: '2026-11-17',
-    popularityRank: 44,
-    isFeaturedTop: false,
-    isElite: false,
-    isSubagent: true,
-    supportsLogprobs: false,
-    supportsTools: false,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'zdr',
-    complianceGate: 'pollinations-quest-balance',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Nov 2026 ultra-fast intent classifier and calibrated agent router returning option probabilities for multi-agent orchestration.',
-    routes: [
-      {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'microsoft/microsoft-decision-1.1',
         zeroKyc: true,
         requiresUserCredential: true,
         supportsLogprobs: false,
@@ -2425,7 +2341,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 131_072,
     license: 'Apache-2.0',
     releasedAt: '2026-12-01',
-    popularityRank: 36,
+    popularityRank: 34,
     isFeaturedTop: false,
     isElite: false,
     isFlagship: true,
@@ -2465,7 +2381,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 131_072,
     license: 'Apache-2.0',
     releasedAt: '2026-09-20',
-    popularityRank: 38,
+    popularityRank: 36,
     isFeaturedTop: false,
     isElite: false,
     isFlagship: true,
@@ -2778,7 +2694,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 32_768,
     license: 'Apache-2.0',
     releasedAt: '2026-08-26',
-    popularityRank: 32,
+    popularityRank: 30,
     isFeaturedTop: true,
     isElite: false,
     isSubagent: true,
@@ -2806,48 +2722,6 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     ],
   },
   {
-    id: 'nvidia/nemotron-3.5-decision-8b',
-    name: 'Nemotron 3.5 Decision 8B',
-    family: 'nemotron-3.5',
-    bestFor: 'Agent Routing 8B',
-    category: 'fast',
-    scores: { reasoning: 82, coding: 78, speed: 97 },
-    typicalTokPerSec: 290,
-    accessMode: 'free-byok',
-    resetSchedule: 'Rolling 24h',
-    estimatedListPricePer1M: { input: 0.05, output: 0.15 },
-    contextLength: 131_072,
-    maxOutputTokens: 16_384,
-    license: 'OpenMDW-1.1',
-    releasedAt: '2026-10-15',
-    popularityRank: 30,
-    isFeaturedTop: true,
-    isElite: false,
-    isSubagent: true,
-    supportsLogprobs: false,
-    supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
-    privacyPolicy: 'upstream-trains',
-    complianceGate: 'nim-non-commercial',
-    probeTrack: 'track-b-behavioral',
-    description:
-      'Compact 8B NVIDIA Nemotron 3.5 decision and routing specialist for fast multi-agent dispatch via NVIDIA NIM Free BYOK.',
-    routes: [
-      {
-        provider: 'nvidia-nim',
-        upstreamModelId: 'nvidia/nemotron-3.5-decision-8b',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'upstream-trains',
-        complianceGate: 'nim-non-commercial',
-        priority: 1,
-      },
-    ],
-  },
-  {
     id: 'nvidia/nemotron-3.5-bolt-e4b',
     name: 'Nemotron 3.5 Bolt E4B',
     family: 'nemotron-3.5',
@@ -2862,7 +2736,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 16_384,
     license: 'OpenMDW-1.1',
     releasedAt: '2026-10-15',
-    popularityRank: 34,
+    popularityRank: 32,
     isFeaturedTop: true,
     isElite: false,
     isSubagent: true,
@@ -2904,7 +2778,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     maxOutputTokens: 65_536,
     license: 'Proprietary',
     releasedAt: '2026-11-24',
-    popularityRank: 42,
+    popularityRank: 40,
     isFeaturedTop: false,
     isElite: false,
     isSubagent: true,
@@ -3061,7 +2935,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
   ] satisfies readonly WiresealModel[]
 ).slice().sort((a, b) => a.popularityRank - b.popularityRank);
 
-/** Complete Curated 45-model 2026-only roster (Main Flagships + Subagents) across zero-card single-credential providers, ranked by popularityRank ascending. */
+/** Complete Curated 42-model 2026-only LLM roster (Main Flagships + Subagents; calibrated System One Decision models live in `MEDIA_MODELS` under `tabGroup: 'decision'`) across zero-card single-credential providers, ranked by popularityRank ascending. */
 export const ALL_MODELS: readonly WiresealModel[] = [
   ...ELITE_MODELS,
   ...POLLINATIONS_BYOP_MODELS,
@@ -3071,12 +2945,12 @@ export const ALL_MODELS: readonly WiresealModel[] = [
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
 export const CURATED_MODELS: readonly CuratedModel[] = ALL_MODELS;
 
-/** Featured 35 models across 11 famous AI brands (`popularityRank` 1..35). */
+/** Featured 33 models across 11 famous AI brands (`popularityRank` 1..33). */
 export const FEATURED_TOP_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
   (m) => m.isFeaturedTop,
 );
 
-/** Remaining 10 specialist AI lab models (`popularityRank` 36..45). */
+/** Remaining 9 specialist AI lab models (`popularityRank` 34..42). */
 export const SPECIALIST_EXTRA_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
   (m) => !m.isFeaturedTop,
 );

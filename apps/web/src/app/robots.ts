@@ -1,18 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { MetadataRoute } from 'next';
+import { headers } from 'next/headers';
+import { readRuntimeEnvVar } from '@/lib/runtime-env';
 
-const BASE_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://wireseal.dev').replace(/\/+$/, '');
+export const dynamic = 'force-dynamic';
 
-export default function robots(): MetadataRoute.Robots {
+const PRODUCTION_APP_URL = 'https://wireseal.dev';
+
+const EXPLICIT_AI_AND_SEARCH_CRAWLERS = [
+  'Googlebot',
+  'Bingbot',
+  'OAI-SearchBot',
+  'ChatGPT-User',
+  'GPTBot',
+  'ClaudeBot',
+  'anthropic-ai',
+  'PerplexityBot',
+  'Google-Extended',
+] as const;
+
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  const [envName, runtimeAppUrl, reqHeaders] = await Promise.all([
+    readRuntimeEnvVar('ENVIRONMENT'),
+    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
+    headers(),
+  ]);
+
+  const rawAppUrl = (
+    runtimeAppUrl ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    PRODUCTION_APP_URL
+  ).replace(/\/+$/, '');
+  const reqHost = (reqHeaders.get('x-forwarded-host') || reqHeaders.get('host') || '').toLowerCase();
+
+  const isStaging =
+    (envName ?? process.env.ENVIRONMENT ?? '').trim().toLowerCase() === 'staging' ||
+    rawAppUrl.toLowerCase().includes('.workers.dev') ||
+    reqHost.includes('.workers.dev');
+
+  if (isStaging) {
+    return {
+      rules: [
+        {
+          userAgent: '*',
+          disallow: '/',
+        },
+      ],
+    };
+  }
+
   return {
     rules: [
       {
         userAgent: '*',
-        allow: ['/', '/keys', '/verify', '/connect', '/llms.txt', '/openapi.json'],
+        allow: '/',
         disallow: ['/api/'],
       },
+      ...EXPLICIT_AI_AND_SEARCH_CRAWLERS.map((userAgent) => ({
+        userAgent,
+        allow: '/',
+        disallow: ['/api/'],
+      })),
     ],
-    sitemap: `${BASE_URL}/sitemap.xml`,
-    host: BASE_URL,
+    sitemap: `${rawAppUrl}/sitemap.xml`,
+    host: rawAppUrl,
   };
 }

@@ -899,7 +899,7 @@ export function KeysConsole({
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {formatMessage(t.keys.subtitleTemplate, {
-              models: directory.models.length,
+              models: directory.models.length + MEDIA_MODELS.length,
               providers: PROVIDER_LIST.length,
             })}
           </p>

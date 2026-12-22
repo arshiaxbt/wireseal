@@ -393,7 +393,7 @@ ${GEIST_FONT_LINK}
       <div class="stats-grid">
         <div class="stat">
           <div class="stat-k">Free 2026 Models</div>
-          <div class="stat-v">80 live</div>
+          <div class="stat-v">92 live</div>
         </div>
         <div class="stat">
           <div class="stat-k">Zero-Card Sources</div>
@@ -620,7 +620,7 @@ ${GEIST_FONT_LINK}
     <div>
       <h1>Curated free models.<br/>Cryptographically sealed.</h1>
       <p class="sub">
-        OpenAI, Anthropic &amp; MCP gateway with Ed25519 receipts, C2SP Merkle anti-swap proofs, and Anti-StealC firewall — zero operator spend, 0% BYOK markup.
+        OpenAI, Anthropic, Decision &amp; MCP gateway for 92 verified free models across 18 zero-card providers — Ed25519 receipts, C2SP Merkle proofs &amp; 0% BYOK markup.
       </p>
       <div class="cta-row">
         <div class="cmd-pill">$ npx wireseal-verify log-verify</div>
@@ -630,15 +630,269 @@ ${GEIST_FONT_LINK}
     <div>
       ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
       <div class="mini-bars">
-        <div class="mini-stat"><div class="mini-k">Zero-Card Sources</div><div class="mini-v">12 providers</div></div>
+        <div class="mini-stat"><div class="mini-k">Verified Models</div><div class="mini-v">92 live</div></div>
+        <div class="mini-stat"><div class="mini-k">Zero-Card Pools</div><div class="mini-v">18 providers</div></div>
         <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v">0.00%</div></div>
-        <div class="mini-stat"><div class="mini-k">Verifier Deps</div><div class="mini-v">0 runtime</div></div>
       </div>
     </div>
   </div>
   <div class="footer">
     <div>Ed25519 · RFC 6962 C2SP tlog-tiles · Anti-StealC · ZDR-Only</div>
     <div>wireseal.dev</div>
+  </div>
+</body>
+</html>`;
+}
+
+function webOgImageHtml() {
+  const t = tokensFor('dark');
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+${GEIST_FONT_LINK}
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1200px;
+    height: 630px;
+    background: ${t.canvas};
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    color: ${t.text};
+    position: relative;
+    padding: 50px 60px 44px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+  .top-ribbon {
+    position: absolute;
+    top: 0;
+    left: 18%;
+    right: 18%;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent, ${t.emeraldStroke} 50%, transparent);
+    opacity: 0.78;
+  }
+  .mesh-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .header {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .brand-name {
+    font-size: 27px;
+    font-weight: 680;
+    letter-spacing: -0.038em;
+    color: ${t.text};
+  }
+  .header-pills {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pill {
+    font-family: 'Geist Mono', ui-monospace, monospace;
+    font-size: 12.5px;
+    color: ${t.textSec};
+    background: ${t.surface};
+    border: 1px solid ${t.border};
+    padding: 7px 14px;
+    border-radius: 999px;
+  }
+  .pill.em {
+    color: ${t.verified};
+    background: ${t.verifiedBg};
+    border-color: ${t.verifiedBorder};
+  }
+  .split {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 1.04fr 1.02fr;
+    gap: 40px;
+    align-items: center;
+  }
+  h1 {
+    font-size: 52px;
+    font-weight: 680;
+    line-height: 1.07;
+    letter-spacing: -0.044em;
+    color: ${t.text};
+    margin-bottom: 18px;
+  }
+  .sub {
+    font-size: 18px;
+    line-height: 1.52;
+    color: ${t.textSec};
+    max-width: 520px;
+    margin-bottom: 26px;
+  }
+  .sub strong {
+    color: ${t.text};
+    font-weight: 560;
+  }
+  .cta-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .cmd-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    background: ${t.ctaBg};
+    color: ${t.ctaInk};
+    font-family: 'Geist Mono', ui-monospace, monospace;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 11px 18px;
+    border-radius: 10px;
+  }
+  .sec-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: ${t.surface};
+    color: ${t.textSec};
+    border: 1px solid ${t.borderStrong};
+    font-family: 'Geist Mono', ui-monospace, monospace;
+    font-size: 13px;
+    padding: 11px 16px;
+    border-radius: 10px;
+  }
+  .dot-em {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: ${t.emeraldStroke};
+  }
+  .ledger-card {
+    border-top: 1px solid ${t.borderStrong};
+    border-bottom: 1px solid ${t.borderStrong};
+    padding: 18px 6px;
+  }
+  .ledger-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 13px;
+    border-bottom: 1px dashed ${t.border};
+  }
+  .ledger-title-group { display: flex; align-items: baseline; gap: 10px; }
+  .ledger-model { font-size: 16px; font-weight: 600; color: ${t.text}; letter-spacing: -0.015em; }
+  .ledger-role { font-size: 12px; color: ${t.muted}; }
+  .ledger-specs {
+    display: flex; align-items: center; gap: 14px;
+    font-family: 'Geist Mono', ui-monospace, monospace; font-size: 11.5px; color: ${t.muted};
+  }
+  .ledger-specs .hi { color: ${t.textSec}; }
+  .ledger-cols { display: grid; grid-template-columns: 0.92fr 1.22fr; gap: 14px; padding: 16px 0; }
+  .ledger-col.sep { border-left: 1px solid ${t.border}; padding-left: 14px; }
+  .lc-k { font-size: 11px; color: ${t.muted}; margin-bottom: 5px; }
+  .lc-v { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500; color: ${t.text}; white-space: nowrap; }
+  .lc-v.em { color: ${t.verified}; }
+  .lc-sub { margin-top: 4px; font-size: 11px; color: ${t.muted}; }
+  .lc-sub.mono { font-family: 'Geist Mono', ui-monospace, monospace; }
+  .ledger-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-top: 13px; border-top: 1px solid ${t.border};
+  }
+  .lf-meta { font-size: 11.5px; color: ${t.muted}; }
+  .lf-cta {
+    font-size: 11.5px; font-weight: 600;
+    background: ${t.ctaBg}; color: ${t.ctaInk};
+    padding: 6px 15px; border-radius: 999px;
+  }
+  .mini-bars {
+    margin-top: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 6px;
+  }
+  .mini-stat { display: flex; flex-direction: column; gap: 3px; }
+  .mini-k { font-size: 11px; color: ${t.muted}; }
+  .mini-v {
+    font-family: 'Geist Mono', ui-monospace, monospace;
+    font-size: 14px;
+    font-weight: 600;
+    color: ${t.text};
+    font-variant-numeric: tabular-nums;
+  }
+  .mini-v.em { color: ${t.verified}; }
+  .footer {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid ${t.border};
+    padding-top: 16px;
+    font-family: 'Geist Mono', ui-monospace, monospace;
+    font-size: 12.5px;
+    color: ${t.muted};
+  }
+  .footer-url {
+    color: ${t.textSec};
+    font-weight: 500;
+  }
+</style>
+</head>
+<body>
+  <div class="top-ribbon"></div>
+  ${livingCanvasBgSvg(t)}
+  <div class="header">
+    <div class="brand">
+      ${wiresealMarkSvg(t, 36)}
+      <div class="brand-name">Wireseal</div>
+    </div>
+    <div class="header-pills">
+      <div class="pill em">0% BYOK Markup</div>
+      <div class="pill">OpenAI · Anthropic · MCP</div>
+    </div>
+  </div>
+  <div class="split">
+    <div>
+      <h1>Free AI APIs.<br/>Cryptographically sealed.</h1>
+      <p class="sub">
+        <strong>92 verified free models</strong> across LLMs, Decision, Image, Audio, 3D &amp; RAG — with Ed25519 receipts, C2SP Merkle logs &amp; inline auto-switch failover.
+      </p>
+      <div class="cta-row">
+        <div class="cmd-pill">$ npx wireseal-verify log-verify</div>
+        <div class="sec-pill"><span class="dot-em"></span>0 silent swaps</div>
+      </div>
+    </div>
+    <div>
+      ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
+      <div class="mini-bars">
+        <div class="mini-stat"><div class="mini-k">Verified Catalog</div><div class="mini-v">92 models</div></div>
+        <div class="mini-stat"><div class="mini-k">Zero-Card Pools</div><div class="mini-v">18 providers</div></div>
+        <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v em">0.00%</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="footer">
+    <div>Ed25519 Receipts · RFC 6962 C2SP tlog-tiles · Anti-StealC · Fail-Closed :zdr</div>
+    <div class="footer-url">https://wireseal.dev</div>
   </div>
 </body>
 </html>`;
@@ -927,7 +1181,7 @@ ${GEIST_FONT_LINK}
     <div class="chrome">
       <div class="brand-mini">${wiresealMarkSvg(t, 16)}<span>Wireseal</span></div>
       <div class="url">${urlLabel}</div>
-      <div class="live-chip"><i></i>80 live</div>
+      <div class="live-chip"><i></i>92 live</div>
     </div>
     <div class="viewport"><img src="${dataUrl}" alt="Wireseal Portal UI" /></div>
   </div>
@@ -953,66 +1207,73 @@ async function main() {
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   });
 
+  const onlySocial = process.argv.includes('--only-social');
+  const onlyBanners = process.argv.includes('--only-banners');
+
   try {
-    // 1. Official Animated L6 Logo Stack (static PNG + transparent GIF)
-    console.log('[1/5] Rendering animated Emerald-Core Seal Prism logo stack...');
-    const recipeMod = await import(pathToFileURL(path.join(assetsDir, 'wireseal-logo-animation.mjs')).href);
-    const recipe = recipeMod.default;
-    const sourceSvg = await fs.readFile(path.join(repoRoot, recipe.source), 'utf8');
-    const logoFramesDir = path.join(tmpDir, 'logo');
-    await fs.mkdir(logoFramesDir, { recursive: true });
+    if (!onlySocial && !onlyBanners) {
+      // 1. Official Animated L5 Logo Stack (static PNG + transparent GIF)
+      console.log('[1/5] Rendering animated Stepped Harness Seal (L5) logo stack...');
+      const recipeMod = await import(pathToFileURL(path.join(assetsDir, 'wireseal-logo-animation.mjs')).href);
+      const recipe = recipeMod.default;
+      const sourceSvg = await fs.readFile(path.join(repoRoot, recipe.source), 'utf8');
+      const logoFramesDir = path.join(tmpDir, 'logo');
+      await fs.mkdir(logoFramesDir, { recursive: true });
 
-    const logoCtx = await browser.newContext({
-      viewport: { width: recipe.width, height: recipe.height },
-      deviceScaleFactor: 1,
-    });
-    const logoPage = await logoCtx.newPage();
-
-    for (let i = 0; i < recipe.frameCount; i++) {
-      const svg = recipe.renderFrame({
-        sourceSvg,
-        frameIndex: i,
-        timeSeconds: i / recipe.fps,
-        width: recipe.width,
-        height: recipe.height,
-        fps: recipe.fps,
-        frameCount: recipe.frameCount,
+      const logoCtx = await browser.newContext({
+        viewport: { width: recipe.width, height: recipe.height },
+        deviceScaleFactor: 1,
       });
-      await logoPage.setContent(
-        `<!doctype html><html><body style="margin:0;padding:0;background:transparent;overflow:hidden;">${svg}</body></html>`,
-      );
-      const framePath = path.join(logoFramesDir, `frame_${String(i).padStart(3, '0')}.png`);
-      await logoPage.screenshot({ path: framePath, omitBackground: true });
-      if (i === 0) {
-        await fs.copyFile(framePath, path.join(repoRoot, recipe.staticOutput));
+      const logoPage = await logoCtx.newPage();
+
+      for (let i = 0; i < recipe.frameCount; i++) {
+        const svg = recipe.renderFrame({
+          sourceSvg,
+          frameIndex: i,
+          timeSeconds: i / recipe.fps,
+          width: recipe.width,
+          height: recipe.height,
+          fps: recipe.fps,
+          frameCount: recipe.frameCount,
+        });
+        await logoPage.setContent(
+          `<!doctype html><html><body style="margin:0;padding:0;background:transparent;overflow:hidden;">${svg}</body></html>`,
+        );
+        const framePath = path.join(logoFramesDir, `frame_${String(i).padStart(3, '0')}.png`);
+        await logoPage.screenshot({ path: framePath, omitBackground: true });
+        if (i === 0) {
+          await fs.copyFile(framePath, path.join(repoRoot, recipe.staticOutput));
+        }
+      }
+      await logoCtx.close();
+
+      await encodeGifFromFrames({
+        framesPattern: path.join(logoFramesDir, 'frame_%03d.png'),
+        fps: recipe.fps,
+        outPath: path.join(repoRoot, recipe.animatedOutput),
+        maxColors: recipe.gifMaxColors,
+        transparent: true,
+      });
+    }
+
+    if (!onlySocial) {
+      // 2. Dark & Light Adaptive Hero Banners (Design B Beam Split + SealVisualizer)
+      console.log('[2/5] Rendering Design B dark & light hero banners...');
+      for (const theme of ['dark', 'light']) {
+        const ctx = await browser.newContext({
+          viewport: { width: 1200, height: 330 },
+          deviceScaleFactor: 2,
+        });
+        const page = await ctx.newPage();
+        await page.setContent(heroHtml(theme), { waitUntil: 'networkidle' });
+        await waitFonts(page);
+        await page.screenshot({ path: path.join(assetsDir, `hero-${theme}.png`) });
+        await ctx.close();
       }
     }
-    await logoCtx.close();
 
-    await encodeGifFromFrames({
-      framesPattern: path.join(logoFramesDir, 'frame_%03d.png'),
-      fps: recipe.fps,
-      outPath: path.join(repoRoot, recipe.animatedOutput),
-      maxColors: recipe.gifMaxColors,
-      transparent: true,
-    });
-
-    // 2. Dark & Light Adaptive Hero Banners (Design B Beam Split + SealVisualizer)
-    console.log('[2/5] Rendering Design B dark & light hero banners...');
-    for (const theme of ['dark', 'light']) {
-      const ctx = await browser.newContext({
-        viewport: { width: 1200, height: 330 },
-        deviceScaleFactor: 2,
-      });
-      const page = await ctx.newPage();
-      await page.setContent(heroHtml(theme), { waitUntil: 'networkidle' });
-      await waitFonts(page);
-      await page.screenshot({ path: path.join(assetsDir, `hero-${theme}.png`) });
-      await ctx.close();
-    }
-
-    // 3. GitHub Social Preview (1280x640 Design B Beam Split)
-    console.log('[3/5] Rendering Design B 1280x640 social preview...');
+    // 3. GitHub Social Preview (1280x640) & Web OpenGraph Card (1200x630)
+    console.log('[3/5] Rendering 1280x640 social preview & 1200x630 web OG image...');
     {
       const ctx = await browser.newContext({
         viewport: { width: 1280, height: 640 },
@@ -1024,8 +1285,20 @@ async function main() {
       await page.screenshot({ path: path.join(assetsDir, 'social-preview.png') });
       await ctx.close();
     }
+    {
+      const ctx = await browser.newContext({
+        viewport: { width: 1200, height: 630 },
+        deviceScaleFactor: 1,
+      });
+      const page = await ctx.newPage();
+      await page.setContent(webOgImageHtml(), { waitUntil: 'networkidle' });
+      await waitFonts(page);
+      await page.screenshot({ path: path.join(repoRoot, 'apps', 'web', 'public', 'og-image.png') });
+      await ctx.close();
+    }
 
-    // 4. Design B Proof Inspector Console GIFs (Dark + Light)
+    if (!onlySocial && !onlyBanners) {
+      // 4. Design B Proof Inspector Console GIFs (Dark + Light)
     console.log('[4/5] Rendering Design B terminal verification demos (dark & light)...');
     const cmdLen = 'npx wireseal-verify receipt rcpt_01JWG8K4Q9 --api https://api.wireseal.dev'.length;
     const timeline = [];
@@ -1126,6 +1399,7 @@ async function main() {
         await framePage.screenshot({ path: path.join(assetsDir, `preview-${theme}.png`) });
         await frameCtx.close();
       }
+    }
     }
   } finally {
     await browser.close();

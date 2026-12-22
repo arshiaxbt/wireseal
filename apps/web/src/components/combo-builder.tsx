@@ -29,7 +29,6 @@ import {
   type UserRoutingPresetStep,
 } from '@wireseal/shared/models';
 import { useI18n } from '@/lib/i18n/context';
-import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
 import { cn, formatProviderShort } from '@/lib/utils';
 
@@ -382,32 +381,21 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
   );
 
   return (
-    <div className="space-y-5">
-      {/* 1-Click Starter Combos (Single Border + Hairline Dividers) */}
-      <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
-        <div className="border-b border-border px-5 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-semibold text-foreground">
-                {t.keys.starterCombosTitle}
-              </h2>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                {t.keys.starterCombosSub}
-              </p>
-            </div>
-            <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
-              {STARTER_COMBO_TEMPLATES.length} presets
-            </span>
-          </div>
+    <div className="space-y-9">
+      {/* 1-Click Starter Combos — Borderless Hairline Grid on Canvas */}
+      <section className="space-y-4 border-b border-border pb-8">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">{t.keys.starterCombosTitle}</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t.keys.starterCombosSub}</p>
           {starterError && (
-            <div className="mt-2 rounded-lg border border-failed-border bg-failed-bg px-3 py-1.5 text-[11px] text-failed">
+            <div className="mt-2 border-s-2 border-failed ps-3 text-xs text-failed">
               {starterError}
             </div>
           )}
         </div>
 
-        <div className="grid divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
-          {STARTER_COMBO_TEMPLATES.map((template) => {
+        <div className="grid gap-6 md:grid-cols-3">
+          {STARTER_COMBO_TEMPLATES.map((template, idx) => {
             const existing = combosBySlug.get(template.slug);
             const fullSlug = `${COMBO_MODEL_PREFIX}${template.slug}`;
             const chain = formatStarterChainPreview(template.steps);
@@ -415,41 +403,40 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
             const atLimit = !existing && combos.length >= MAX_USER_ROUTING_PRESETS;
 
             return (
-              <div key={template.slug} className="flex flex-col justify-between gap-3 p-4">
+              <div
+                key={template.slug}
+                className={cn(
+                  'flex flex-col justify-between gap-4',
+                  idx > 0 && 'md:border-s md:border-border md:ps-6',
+                )}
+              >
                 <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-xs font-semibold text-foreground">{template.name}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-foreground">{template.name}</span>
                     {template.zdrOnly && (
-                      <Badge variant="verified" className="font-mono text-[9.5px]">
-                        {t.common.zdrOnly}
-                      </Badge>
+                      <span className="font-mono text-[10px] text-verified">{t.common.zdrOnly}</span>
                     )}
                   </div>
-                  <div>
-                    <code
-                      dir="ltr"
-                      className="inline-block rounded bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
-                    >
-                      {fullSlug}
-                    </code>
-                  </div>
+                  <code dir="ltr" className="block font-mono text-[11px] text-verified">
+                    {fullSlug}
+                  </code>
                   <p
                     dir="ltr"
                     title={chain.full}
-                    className="font-mono text-[10px] leading-relaxed text-muted-foreground"
+                    className="font-mono text-[11px] leading-relaxed text-muted-foreground"
                   >
                     {chain.compact}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   {existing ? (
                     <>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-verified">
-                        <Check className="size-3 shrink-0" />
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-verified">
+                        <Check className="size-3.5 shrink-0" />
                         <span>{t.keys.savedCheck.replace(/\s*✓$/, '')}</span>
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-3 text-xs">
                         <CopyButton
                           value={fullSlug}
                           label={t.common.copy}
@@ -458,10 +445,9 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                         <button
                           type="button"
                           onClick={() => openEditEditor(existing)}
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-border bg-inset px-2 text-[10.5px] font-medium text-foreground hover:border-border-strong instrument-press"
+                          className="cursor-pointer font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                         >
-                          <Pencil className="size-3" />
-                          <span>{t.keys.edit}</span>
+                          {t.keys.edit}
                         </button>
                       </div>
                     </>
@@ -470,7 +456,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                       type="button"
                       disabled={adding || atLimit}
                       onClick={() => void handleAddStarterCombo(template)}
-                      className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
                     >
                       {adding ? (
                         <Loader2 className="size-3 animate-spin" />
@@ -487,317 +473,298 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
         </div>
       </section>
 
-      {/* Custom Combos Section */}
-      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <GitBranch className="size-3.5 text-verified" />
-            <h2 className="text-xs font-semibold text-foreground">
-              {t.keys.customCombos} ({combos.length}/{MAX_USER_ROUTING_PRESETS})
-            </h2>
+      {/* Custom Combos Section — Direct on Canvas */}
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <GitBranch className="size-4 text-verified" />
+              <h2 className="text-sm font-semibold text-foreground">
+                {t.keys.customCombos}{' '}
+                <span className="font-mono font-normal text-muted-foreground">
+                  ({combos.length}/{MAX_USER_ROUTING_PRESETS})
+                </span>
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t.keys.customCombosSub}</p>
           </div>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{t.keys.customCombosSub}</p>
+
+          <button
+            type="button"
+            onClick={openNewEditor}
+            disabled={combos.length >= MAX_USER_ROUTING_PRESETS && !editorOpen}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+          >
+            <Plus className="size-3.5" />
+            <span>{t.keys.newCombo}</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={openNewEditor}
-          disabled={combos.length >= MAX_USER_ROUTING_PRESETS && !editorOpen}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
-        >
-          <Plus className="size-3.5" />
-          <span>{t.keys.newCombo}</span>
-        </button>
-      </div>
-
-      {/* Inline Editor Drawer */}
-      {editorOpen && (
-        <form
-          onSubmit={handleSave}
-          className="space-y-3 rounded-xl border border-border-strong bg-inset p-4"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">
-              {editingId ? (
-                <span dir="ltr" className="font-mono">
-                  {COMBO_MODEL_PREFIX}
-                  {slug}
-                </span>
-              ) : (
-                t.keys.comboCreateTitle
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={closeEditor}
-              aria-label={t.common.close}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-[10.5px] text-muted-foreground">{t.keys.comboDisplayName}</span>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setName(val);
-                  if (!editingId && !slugManuallyEditedRef.current) {
-                    setSlug(slugifyComboName(val));
-                  }
-                }}
-                placeholder="Coding ZDR Chain"
-                className="h-9 rounded-lg border border-border bg-surface-solid px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="text-[10.5px] text-muted-foreground">
-                {t.keys.comboSlug} (<code dir="ltr">{COMBO_MODEL_PREFIX}&lt;slug&gt;</code>)
-              </span>
-              <input
-                type="text"
-                required
-                dir="ltr"
-                value={slug}
-                onChange={(e) => {
-                  const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
-                  slugManuallyEditedRef.current = cleaned.length > 0;
-                  setSlug(cleaned);
-                }}
-                placeholder="coding-zdr"
-                className="h-9 rounded-lg border border-border bg-surface-solid px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-              />
-              {name.trim().length > 0 && !slug.trim() && (
-                <span className="text-[10.5px] text-degraded">{t.keys.comboNonAsciiHint}</span>
-              )}
-            </label>
-          </div>
-
-          {/* Ordered Fallback Steps */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-              <span>
-                {t.keys.comboOrderedSteps} ({steps.length}/{MAX_COMBO_STEPS})
+        {/* Inline Editor */}
+        {editorOpen && (
+          <form onSubmit={handleSave} className="space-y-4 border-y border-border py-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                {editingId ? (
+                  <span dir="ltr" className="font-mono">
+                    {COMBO_MODEL_PREFIX}
+                    {slug}
+                  </span>
+                ) : (
+                  t.keys.comboCreateTitle
+                )}
               </span>
               <button
                 type="button"
-                onClick={addStep}
-                disabled={steps.length >= MAX_COMBO_STEPS}
-                className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline disabled:opacity-40"
+                onClick={closeEditor}
+                aria-label={t.common.close}
+                className="inline-flex size-6 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground"
               >
-                <Plus className="size-3" />
-                {t.keys.comboAddStep}
+                <X className="size-3.5" />
               </button>
             </div>
 
-            <div className="space-y-1.5">
-              {steps.map((step, idx) => {
-                const modelObj = ALL_MODELS.find((m) => m.id === step.modelId);
-                return (
-                  <div
-                    key={`${idx}-${step.modelId}`}
-                    className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-surface p-2"
-                  >
-                    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-inset font-mono text-[10px] font-semibold text-muted-foreground">
-                      {idx + 1}
-                    </span>
-                    <select
-                      dir="ltr"
-                      aria-label={`Step ${idx + 1} model`}
-                      value={step.modelId}
-                      onChange={(e) => updateStepModel(idx, e.target.value)}
-                      className="h-8 min-w-44 flex-1 rounded-md border border-border bg-surface-solid px-2 text-xs text-foreground focus:border-border-strong focus:outline-none"
-                    >
-                      {ALL_MODELS.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.id})
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label={`Step ${idx + 1} optional provider override`}
-                      value={step.provider ?? ''}
-                      onChange={(e) => updateStepProvider(idx, e.target.value)}
-                      className="h-8 w-36 rounded-md border border-border bg-surface-solid px-2 font-mono text-[11px] text-foreground focus:border-border-strong focus:outline-none"
-                    >
-                      <option value="">{t.keys.comboAutoProvider}</option>
-                      {(modelObj?.routes ?? []).map((r) => (
-                        <option key={r.provider} value={r.provider}>
-                          {formatProviderShort(r.provider)}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-0.5">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">{t.keys.comboDisplayName}</span>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setName(val);
+                    if (!editingId && !slugManuallyEditedRef.current) {
+                      setSlug(slugifyComboName(val));
+                    }
+                  }}
+                  placeholder="Coding Backup Chain"
+                  className="h-9 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">
+                  {t.keys.comboSlug} (<code dir="ltr">{COMBO_MODEL_PREFIX}&lt;slug&gt;</code>)
+                </span>
+                <input
+                  type="text"
+                  required
+                  dir="ltr"
+                  value={slug}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+                    slugManuallyEditedRef.current = cleaned.length > 0;
+                    setSlug(cleaned);
+                  }}
+                  placeholder="coding-chain"
+                  className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                />
+                {name.trim().length > 0 && !slug.trim() && (
+                  <span className="text-[11px] text-degraded">{t.keys.comboNonAsciiHint}</span>
+                )}
+              </label>
+            </div>
+
+            {/* Ordered Fallback Steps */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  {t.keys.comboOrderedSteps} ({steps.length}/{MAX_COMBO_STEPS})
+                </span>
+                <button
+                  type="button"
+                  onClick={addStep}
+                  disabled={steps.length >= MAX_COMBO_STEPS}
+                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline disabled:opacity-40"
+                >
+                  <Plus className="size-3" />
+                  {t.keys.comboAddStep}
+                </button>
+              </div>
+
+              <div className="divide-y divide-border/70">
+                {steps.map((step, idx) => {
+                  const modelObj = ALL_MODELS.find((m) => m.id === step.modelId);
+                  return (
+                    <div key={`${idx}-${step.modelId}`} className="flex flex-wrap items-center gap-2.5 py-2">
+                      <span className="w-5 font-mono text-xs text-muted-foreground">{idx + 1}.</span>
+                      <select
+                        dir="ltr"
+                        aria-label={`Step ${idx + 1} model`}
+                        value={step.modelId}
+                        onChange={(e) => updateStepModel(idx, e.target.value)}
+                        className="h-8 min-w-44 flex-1 border-b border-border bg-background px-1 text-xs text-foreground focus:border-foreground focus:outline-none"
+                      >
+                        {ALL_MODELS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.id})
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`Step ${idx + 1} optional provider override`}
+                        value={step.provider ?? ''}
+                        onChange={(e) => updateStepProvider(idx, e.target.value)}
+                        className="h-8 w-36 border-b border-border bg-background px-1 font-mono text-[11px] text-foreground focus:border-foreground focus:outline-none"
+                      >
+                        <option value="">{t.keys.comboAutoProvider}</option>
+                        {(modelObj?.routes ?? []).map((r) => (
+                          <option key={r.provider} value={r.provider}>
+                            {formatProviderShort(r.provider)}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveStep(idx, -1)}
+                          aria-label={`Move step ${idx + 1} up`}
+                          className="inline-flex size-7 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === steps.length - 1}
+                          onClick={() => moveStep(idx, 1)}
+                          aria-label={`Move step ${idx + 1} down`}
+                          className="inline-flex size-7 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={steps.length <= 1}
+                          onClick={() => removeStep(idx)}
+                          aria-label={`Remove step ${idx + 1}`}
+                          className="inline-flex size-7 cursor-pointer items-center justify-center text-muted-foreground hover:text-failed disabled:opacity-30"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+              <input
+                type="checkbox"
+                checked={zdrOnly}
+                onChange={(e) => setZdrOnly(e.target.checked)}
+                className="size-3.5 accent-emerald-500"
+              />
+              <Shield className="size-3.5 text-verified" />
+              <span>{t.keys.comboEnforceZdr}</span>
+            </label>
+
+            {error && (
+              <div className="border-s-2 border-failed ps-3 text-xs text-failed">{error}</div>
+            )}
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={closeEditor}
+                className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {saving && <Loader2 className="size-3 animate-spin" />}
+                <span>{t.common.save}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Existing Combos List — Clean Hairline Rows */}
+        {loading && combos.length === 0 ? (
+          <div className="py-6 text-center text-xs text-muted-foreground">{t.common.loading}</div>
+        ) : combos.length === 0 ? (
+          <div className="border-t border-border py-8 text-center text-xs text-muted-foreground">
+            {t.keys.comboNoCombos}
+          </div>
+        ) : (
+          <div className="divide-y divide-border border-t border-border">
+            {combos.map((combo) => {
+              const comboModelSlug = `${COMBO_MODEL_PREFIX}${combo.slug}`;
+              const copied = copiedTemplateId === combo.id;
+              return (
+                <div key={combo.id} className="flex flex-col gap-2 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-sm font-semibold text-foreground">{combo.name}</span>
+                      <code dir="ltr" className="font-mono text-xs text-verified">
+                        {comboModelSlug}
+                      </code>
+                      {combo.zdrOnly && (
+                        <span className="font-mono text-[10.5px] text-verified">
+                          {t.common.zdrOnly}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <CopyButton
+                        value={comboModelSlug}
+                        label={t.keys.comboCopySlug}
+                        copiedLabel={t.common.copied}
+                      />
                       <button
                         type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveStep(idx, -1)}
-                        aria-label={`Move step ${idx + 1} up`}
-                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground hover:text-foreground disabled:opacity-35"
+                        onClick={() => void handleCopyTemplateUrl(combo)}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1 font-medium instrument-press',
+                          copied ? 'text-verified' : 'text-muted-foreground hover:text-foreground',
+                        )}
                       >
-                        <ArrowUp className="size-3" />
+                        {copied ? <Check className="size-3" /> : <Link2 className="size-3" />}
+                        <span>{copied ? t.common.copied : t.keys.comboShareUrl}</span>
                       </button>
                       <button
                         type="button"
-                        disabled={idx === steps.length - 1}
-                        onClick={() => moveStep(idx, 1)}
-                        aria-label={`Move step ${idx + 1} down`}
-                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground hover:text-foreground disabled:opacity-35"
+                        onClick={() => openEditEditor(combo)}
+                        aria-label={`Edit ${combo.name}`}
+                        className="cursor-pointer text-muted-foreground hover:text-foreground"
                       >
-                        <ArrowDown className="size-3" />
+                        <Pencil className="size-3.5" />
                       </button>
                       <button
                         type="button"
-                        disabled={steps.length <= 1}
-                        onClick={() => removeStep(idx)}
-                        aria-label={`Remove step ${idx + 1}`}
-                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground hover:text-failed disabled:opacity-35"
+                        disabled={deletingId === combo.id}
+                        onClick={() => void handleDelete(combo)}
+                        aria-label={`Delete ${combo.name}`}
+                        className="cursor-pointer text-muted-foreground hover:text-failed disabled:opacity-45"
                       >
-                        <Trash2 className="size-3" />
+                        <Trash2 className="size-3.5" />
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
 
-          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-[11px]">
-            <span className="flex items-center gap-1.5 text-foreground">
-              <Shield className="size-3.5 text-verified" />
-              <span>{t.keys.comboEnforceZdr}</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={zdrOnly}
-              onChange={(e) => setZdrOnly(e.target.checked)}
-              className="size-3.5 accent-emerald-500"
-            />
-          </label>
-
-          {error && (
-            <div className="rounded-lg border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={closeEditor}
-              className="h-8 cursor-pointer rounded-lg border border-border px-3 text-xs text-muted-foreground hover:text-foreground"
-            >
-              {t.common.cancel}
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-            >
-              {saving && <Loader2 className="size-3 animate-spin" />}
-              <span>{t.common.save}</span>
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Existing Combos List */}
-      {loading && combos.length === 0 ? (
-        <div className="rounded-xl border border-border bg-inset px-4 py-5 text-center text-xs text-muted-foreground">
-          {t.common.loading}
-        </div>
-      ) : combos.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border bg-inset px-4 py-5 text-center text-xs text-muted-foreground">
-          {t.keys.comboNoCombos}
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {combos.map((combo) => {
-            const comboModelSlug = `${COMBO_MODEL_PREFIX}${combo.slug}`;
-            const copied = copiedTemplateId === combo.id;
-            return (
-              <div
-                key={combo.id}
-                className="flex flex-col gap-2.5 rounded-xl border border-border bg-inset p-3.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-semibold text-foreground">{combo.name}</span>
-                    <code
-                      dir="ltr"
-                      className="rounded border border-border bg-surface-solid px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
-                    >
-                      {comboModelSlug}
-                    </code>
-                    {combo.zdrOnly && (
-                      <Badge variant="verified" className="font-mono text-[9.5px]">
-                        {t.common.zdrOnly}
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <CopyButton
-                      value={comboModelSlug}
-                      label={t.keys.comboCopySlug}
-                      copiedLabel={t.common.copied}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyTemplateUrl(combo)}
-                      className={cn(
-                        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[10.5px] font-medium instrument-press',
-                        copied
-                          ? 'border-verified-border bg-verified-bg text-verified'
-                          : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                      )}
-                    >
-                      {copied ? <Check className="size-3" /> : <Link2 className="size-3" />}
-                      <span>{copied ? t.common.copied : t.keys.comboShareUrl}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditEditor(combo)}
-                      aria-label={`Edit ${combo.name}`}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground"
-                    >
-                      <Pencil className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === combo.id}
-                      onClick={() => void handleDelete(combo)}
-                      aria-label={`Delete ${combo.name}`}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-failed-border bg-failed-bg text-failed hover:opacity-90 disabled:opacity-45"
-                    >
-                      <Trash2 className="size-3" />
-                    </button>
+                  <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                    {combo.steps.map((step, i) => (
+                      <React.Fragment key={`${combo.id}-${i}-${step.modelId}`}>
+                        {i > 0 && <span>→</span>}
+                        <span className="text-secondary-foreground">
+                          {step.modelId}
+                          {step.provider ? ` (${formatProviderShort(step.provider)})` : ''}
+                        </span>
+                      </React.Fragment>
+                    ))}
                   </div>
                 </div>
-
-                <div dir="ltr" className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
-                  {combo.steps.map((step, i) => (
-                    <React.Fragment key={`${combo.id}-${i}-${step.modelId}`}>
-                      {i > 0 && <span className="text-muted-foreground">→</span>}
-                      <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-secondary-foreground">
-                        {i + 1}. {step.modelId}
-                        {step.provider ? ` (${formatProviderShort(step.provider)})` : ''}
-                      </span>
-                    </React.Fragment>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

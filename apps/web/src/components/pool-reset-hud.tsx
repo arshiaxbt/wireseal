@@ -222,15 +222,11 @@ export function PoolResetHud({
   const probeEntries = Object.keys(probeResults);
 
   return (
-    <section
-      aria-label={t.keys.poolResetHud}
-      className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl"
-    >
-      {/* Single-Row Compact Status Strip (~50px desktop, crisp wrap on mobile) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 md:min-h-[50px] md:flex-nowrap md:px-4">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] md:gap-x-0 md:divide-x md:divide-border/70">
-          <div className="flex items-center gap-1.5 whitespace-nowrap md:pe-3">
-            <span className="text-muted-foreground">Pool:</span>
+    <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted-foreground">Connected</span>
             <span
               dir="ltr"
               className={cn(
@@ -242,15 +238,15 @@ export function PoolResetHud({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 whitespace-nowrap md:px-3">
-            <span className="text-muted-foreground">Today:</span>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted-foreground">Today</span>
             <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
               {telemetry?.requestsToday ?? 0} req
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 whitespace-nowrap md:px-3">
-            <span className="text-muted-foreground">Dodged:</span>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-muted-foreground">Failovers</span>
             <span
               dir="ltr"
               className={cn(
@@ -258,55 +254,42 @@ export function PoolResetHud({
                 (telemetry?.failoversDodgedToday ?? 0) > 0 ? 'text-verified' : 'text-foreground',
               )}
             >
-              {telemetry?.failoversDodgedToday ?? 0} 429s
+              {telemetry?.failoversDodgedToday ?? 0}
             </span>
           </div>
 
           <div
-            className="flex items-center gap-1.5 whitespace-nowrap md:px-3"
+            className="flex items-center gap-1.5 whitespace-nowrap"
             title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
           >
-            <span className="text-muted-foreground">Resets:</span>
+            <span className="text-muted-foreground">Resets</span>
             <span
               dir="ltr"
               suppressHydrationWarning
               className="font-mono font-medium text-foreground tabular-nums"
             >
-              UTC {formatHm(utcSec)} / PT {formatHm(ptSec)}
+              UTC {formatHm(utcSec)} · PT {formatHm(ptSec)}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 whitespace-nowrap md:px-3">
-            {!telemetryAvailable ? (
-              <span className="font-mono text-[10.5px] text-muted-foreground">
-                {t.keys.telemetryUnavailable}
-              </span>
-            ) : activeCooldowns.length === 0 ? (
-              <>
-                <span className="text-muted-foreground">Cooldowns:</span>
-                <span dir="ltr" className="font-mono font-semibold text-verified tabular-nums">
-                  0
-                </span>
-              </>
-            ) : (
-              <span
-                dir="ltr"
-                className="font-mono font-semibold text-degraded tabular-nums"
-                title={activeCooldowns
-                  .map((cd) => `${cd.provider}:${cd.keyLabel} (${cd.liveRemainingSec}s)`)
-                  .join(', ')}
-              >
-                Cooldowns: {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
-              </span>
-            )}
-          </div>
+          {telemetryAvailable && activeCooldowns.length > 0 && (
+            <span
+              dir="ltr"
+              className="font-mono text-[11px] font-semibold text-degraded tabular-nums"
+              title={activeCooldowns
+                .map((cd) => `${cd.provider}:${cd.keyLabel} (${cd.liveRemainingSec}s)`)
+                .join(', ')}
+            >
+              Cooldowns: {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
+            </span>
+          )}
 
           {pollinationsExpiry && (
-            <div className="flex items-center gap-1.5 whitespace-nowrap md:ps-3">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
               <span
                 dir="ltr"
                 className={cn(
-                  'font-mono text-[10.5px] font-semibold tabular-nums',
+                  'font-mono text-[11px] font-semibold tabular-nums',
                   pollinationsExpiry.tone === 'verified'
                     ? 'text-verified'
                     : pollinationsExpiry.tone === 'degraded'
@@ -314,7 +297,7 @@ export function PoolResetHud({
                       : 'text-failed',
                 )}
               >
-                Pollinations:{' '}
+                Pollinations{' '}
                 {pollinationsExpiry.expired
                   ? t.keys.expired
                   : pollinationsExpiry.daysLeft >= 1
@@ -324,7 +307,7 @@ export function PoolResetHud({
               {pollinationsExpiry.tone !== 'verified' && (
                 <a
                   href="/api/oauth/pollinations/start"
-                  className="text-[10.5px] font-medium text-foreground underline underline-offset-4"
+                  className="text-[11px] font-medium text-foreground underline underline-offset-4"
                 >
                   {t.keys.renewOneClick}
                 </a>
@@ -337,29 +320,27 @@ export function PoolResetHud({
           type="button"
           onClick={() => void handleTestAllKeys()}
           disabled={testingAll || credentials.length === 0}
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-inset px-2.5 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
         >
           {testingAll ? (
             <Loader2 className="size-3 animate-spin" />
           ) : (
             <FlaskConical className="size-3 text-verified" />
           )}
-          <span>
-            {testingAll ? t.keys.testingAllKeys : `Test Keys (${credentials.length})`}
-          </span>
+          <span>{testingAll ? t.keys.testingAllKeys : `Test keys (${credentials.length})`}</span>
         </button>
       </div>
 
-      {/* Hairline-Separated Per-Key Probe Results (rendered only after clicking Test Keys) */}
+      {/* Hairline Per-Key Probe Results */}
       {probeEntries.length > 0 && (
-        <div className="divide-y divide-border/60 border-t border-border bg-inset/50">
+        <div className="mt-3 divide-y divide-border/60 border-t border-border/70">
           {credentials.map((cred) => {
             const outcome = probeResults[cred.id];
             if (!outcome) return null;
             return (
               <div
                 key={cred.id}
-                className="flex items-center justify-between gap-3 px-4 py-2 text-[11px]"
+                className="flex items-center justify-between gap-3 py-2 text-xs"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   {outcome.status === 'testing' ? (
@@ -371,7 +352,7 @@ export function PoolResetHud({
                   ) : (
                     <XCircle className="size-3.5 shrink-0 text-failed" />
                   )}
-                  <span className="shrink-0 font-semibold text-foreground">
+                  <span className="shrink-0 font-medium text-foreground">
                     {formatProviderShort(cred.provider)} · {cred.keyLabel}
                   </span>
                   <span
@@ -393,7 +374,7 @@ export function PoolResetHud({
                 {outcome.latencyMs !== undefined && (
                   <span
                     dir="ltr"
-                    className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                    className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
                   >
                     {outcome.latencyMs}ms
                   </span>

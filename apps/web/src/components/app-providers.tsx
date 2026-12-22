@@ -7,6 +7,7 @@ import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
 import { DEFAULT_LOCALE, type Locale } from '@/lib/i18n';
 import { I18nProvider } from '@/lib/i18n/context';
+import { getPublicApiBaseUrl } from '@/lib/utils';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 export type ThemeMode = 'dark' | 'light';
@@ -18,6 +19,7 @@ export interface ProofDrawerTarget {
 
 interface WiresealContextValue {
   readonly directory: WiresealDirectoryPayload;
+  readonly apiBaseUrl: string;
   readonly theme: ThemeMode;
   readonly themePreference: ThemePreference;
   readonly setThemePreference: (pref: ThemePreference) => void;
@@ -102,12 +104,15 @@ function applyMintedReceiptToEntry(
 export function AppProviders({
   directory: initialDirectory,
   initialLocale = DEFAULT_LOCALE,
+  apiBaseUrl: initialApiBaseUrl,
   children,
 }: {
   readonly directory: WiresealDirectoryPayload;
   readonly initialLocale?: Locale;
+  readonly apiBaseUrl?: string;
   readonly children: React.ReactNode;
 }) {
+  const apiBaseUrl = initialApiBaseUrl ?? getPublicApiBaseUrl();
   const defaultModelId =
     initialDirectory.models[0]?.model.id ?? initialDirectory.eliteModels[0]?.model.id ?? '';
   const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
@@ -309,6 +314,7 @@ export function AppProviders({
   const value = React.useMemo<WiresealContextValue>(
     () => ({
       directory,
+      apiBaseUrl,
       theme,
       themePreference,
       setThemePreference,
@@ -338,6 +344,7 @@ export function AppProviders({
     }),
     [
       directory,
+      apiBaseUrl,
       theme,
       themePreference,
       setThemePreference,

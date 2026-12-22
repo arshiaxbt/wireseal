@@ -25,13 +25,11 @@ import {
   COMBO_SLUG_REGEX,
   type UserRoutingPreset,
 } from '@wireseal/shared/models';
-import { formatMessage } from '@/lib/i18n';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
-import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -42,7 +40,6 @@ import {
   formatModelUnlockHint,
   formatProviderShort,
   getModelDirectOAuthStart,
-  getPublicApiBaseUrl,
   isModelOAuthAccessible,
   truncateMiddle,
 } from '@/lib/utils';
@@ -61,17 +58,17 @@ type ConnectTarget =
   | 'curl';
 
 const TARGET_TABS: readonly { readonly id: ConnectTarget; readonly label: string }[] = [
-  { id: 'cli', label: 'CLI (npx)' },
   { id: 'python', label: 'Python' },
   { id: 'javascript', label: 'JavaScript' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'claude', label: 'Claude Code' },
-  { id: 'mcp', label: 'MCP Server' },
+  { id: 'curl', label: 'cURL' },
+  { id: 'cli', label: 'CLI (npx)' },
   { id: 'cline', label: 'Cline' },
   { id: 'kilo', label: 'Kilo Code' },
+  { id: 'mcp', label: 'MCP Server' },
   { id: 'openwebui', label: 'OpenWebUI' },
   { id: 'n8n', label: 'n8n' },
-  { id: 'curl', label: 'cURL' },
 ];
 
 interface DecodedComboTemplate {
@@ -333,7 +330,8 @@ interface DirectTestResult {
 
 export function ConnectGuide() {
   const searchParams = useSearchParams();
-  const { directory, openKeyModal, openProofForModel, lastMintedKey, zdrOnly } = useWireseal();
+  const { directory, apiBaseUrl, openKeyModal, openProofForModel, lastMintedKey, zdrOnly } =
+    useWireseal();
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
 
@@ -356,12 +354,13 @@ export function ConnectGuide() {
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
-  const [target, setTarget] = React.useState<ConnectTarget>('cli');
+  const [target, setTarget] = React.useState<ConnectTarget>('python');
   const [targetDirection, setTargetDirection] = React.useState<1 | -1>(1);
   const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
     sharedComboTemplate?.zdrOnly ?? zdrOnly,
   );
   const [slugModifier, setSlugModifier] = React.useState<'' | ':zdr' | ':fast' | ':fallback'>('');
+  const [optionsOpen, setOptionsOpen] = React.useState(false);
 
   const handleTargetChange = React.useCallback(
     (next: ConnectTarget) => {
@@ -504,7 +503,7 @@ export function ConnectGuide() {
   const selectedEntry = directory.models.find((m) => m.model.id === selectedModelId);
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
   const selectedCombo = userCombos.find((c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId);
-  const apiBase = getPublicApiBaseUrl();
+  const apiBase = apiBaseUrl;
   // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
   const requiresByokHeader = Boolean(selectedEntry && !isModelOAuthAccessible(selectedEntry.model));
   const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
@@ -686,27 +685,26 @@ export function ConnectGuide() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
             {t.connect.title}
           </h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             {t.connect.subtitlePrefix}{' '}
             <span dir="ltr" className="inline-block font-medium text-foreground">
               {selectedEntry?.model.name ?? selectedCombo?.name ?? selectedAlias?.id ?? effectiveModelId}
             </span>
-            .
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-4">
           <button
             type="button"
             onClick={handleDownloadEnv}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground instrument-press"
           >
             <Download className="size-3.5" />
             {t.connect.downloadEnv}
@@ -714,7 +712,7 @@ export function ConnectGuide() {
           <button
             type="button"
             onClick={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
             <KeyRound className="size-3.5" />
             {t.common.getFreeKey}
@@ -724,35 +722,32 @@ export function ConnectGuide() {
 
       {/* Read-Only Shared Combo Template Banner (?combo=...) */}
       {sharedComboTemplate && (
-        <section className="space-y-2.5 rounded-2xl border border-verified-border bg-verified-bg/60 p-4">
+        <section className="space-y-2 border-s-2 border-verified ps-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <GitBranch className="size-3.5 text-verified" />
-              <span className="text-xs font-semibold text-foreground">
-                {t.connect.comboTemplateTitle}: {sharedComboTemplate.name}
-              </span>
-              <code
-                dir="ltr"
-                className="rounded border border-border bg-surface-solid px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
-              >
+              <span className="font-semibold text-foreground">{sharedComboTemplate.name}</span>
+              <code dir="ltr" className="font-mono text-verified">
                 {COMBO_MODEL_PREFIX}
                 {sharedComboTemplate.slug}
               </code>
-              {sharedComboTemplate.zdrOnly && <Badge variant="verified">ZDR-Only</Badge>}
+              {sharedComboTemplate.zdrOnly && (
+                <span className="font-mono text-[10.5px] text-verified">ZDR</span>
+              )}
             </div>
             <Link
               href={comboParam ? `/keys?combo=${encodeURIComponent(comboParam)}` : '/keys'}
-              className="text-xs font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+              className="text-xs font-semibold text-foreground hover:underline underline-offset-4"
             >
               {t.connect.comboTemplateSave}
             </Link>
           </div>
-          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
             {sharedComboTemplate.steps.map((step, idx) => (
               <React.Fragment key={`${idx}-${step.modelId}`}>
-                {idx > 0 && <span className="text-muted-foreground">→</span>}
-                <span className="rounded border border-border bg-surface-solid px-2 py-0.5 text-foreground">
-                  {idx + 1}. {step.modelId}
+                {idx > 0 && <span>→</span>}
+                <span className="text-secondary-foreground">
+                  {step.modelId}
                   {step.provider ? ` (${formatProviderShort(step.provider)})` : ''}
                 </span>
               </React.Fragment>
@@ -761,43 +756,29 @@ export function ConnectGuide() {
         </section>
       )}
 
-      {/* Unified Target Model (+ Inline Slug Modifiers) & Base URL Bar (1-Border-Per-Region) */}
-      <section className="grid divide-y divide-border rounded-2xl border border-border bg-surface backdrop-blur-xl sm:grid-cols-12 sm:divide-x sm:divide-y-0">
+      {/* Flush Model & Base URL Strip (Direct on Canvas — Zero Gray Box) */}
+      <section className="grid gap-6 border-b border-border pb-6 sm:grid-cols-12">
         <div
           ref={pickerRef}
           className={cn(
-            'relative z-30 flex min-w-0 flex-col gap-2 p-4 sm:col-span-7',
+            'relative z-30 flex min-w-0 flex-col gap-2 sm:col-span-7',
             pickerOpen && 'z-40',
           )}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              {formatMessage(t.connect.targetModelLabel, { count: directory.models.length })}
-            </span>
-            <div
-              dir="ltr"
-              role="group"
-              aria-label={t.connect.slugModifiersTitle}
-              className="flex shrink-0 items-center gap-1 font-mono text-[10.5px]"
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">Model</span>
+            <button
+              type="button"
+              onClick={() => setOptionsOpen((prev) => !prev)}
+              className={cn(
+                'cursor-pointer text-[11px] font-medium transition-colors',
+                optionsOpen || slugModifier
+                  ? 'text-verified'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
             >
-              {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
-                <button
-                  key={mod || 'none'}
-                  type="button"
-                  dir={mod ? 'ltr' : undefined}
-                  aria-pressed={slugModifier === mod}
-                  onClick={() => setSlugModifier(mod)}
-                  className={cn(
-                    'cursor-pointer rounded-md border px-1.5 py-0.5 transition-colors',
-                    slugModifier === mod
-                      ? 'border-verified-border bg-verified-bg text-verified'
-                      : 'border-border bg-inset text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {mod || t.connect.defaultModifier}
-                </button>
-              ))}
-            </div>
+              {slugModifier ? `Option: ${slugModifier}` : optionsOpen ? 'Hide options' : 'Routing options'}
+            </button>
           </div>
 
           <button
@@ -805,7 +786,7 @@ export function ConnectGuide() {
             onClick={() => setPickerOpen((prev) => !prev)}
             aria-expanded={pickerOpen}
             aria-haspopup="listbox"
-            className="flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 text-start text-xs text-foreground hover:border-border-strong focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/60"
+            className="flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 border-b border-border pb-1.5 text-start text-sm text-foreground hover:border-border-strong focus:border-foreground focus:outline-none"
           >
             <span className="flex min-w-0 items-center gap-2">
               <span
@@ -820,7 +801,7 @@ export function ConnectGuide() {
               </span>
               <span
                 dir="ltr"
-                className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline"
+                className="hidden shrink-0 font-mono text-[11px] text-muted-foreground sm:inline"
               >
                 {selectedEntry
                   ? formatContextLength(selectedEntry.model.contextLength)
@@ -838,6 +819,32 @@ export function ConnectGuide() {
               }}
             />
           </button>
+
+          {(optionsOpen || slugModifier !== '') && (
+            <div
+              dir="ltr"
+              role="group"
+              aria-label={t.connect.slugModifiersTitle}
+              className="flex flex-wrap items-center gap-3 pt-1 font-mono text-[11px]"
+            >
+              {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
+                <button
+                  key={mod || 'none'}
+                  type="button"
+                  aria-pressed={slugModifier === mod}
+                  onClick={() => setSlugModifier(mod)}
+                  className={cn(
+                    'cursor-pointer transition-colors',
+                    slugModifier === mod
+                      ? 'font-semibold text-verified underline underline-offset-4'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {mod || t.connect.defaultModifier}
+                </button>
+              ))}
+            </div>
+          )}
 
           <AnimatePresence>
             {pickerOpen && (
@@ -999,18 +1006,14 @@ export function ConnectGuide() {
           </AnimatePresence>
         </div>
 
-        <div className="flex min-w-0 flex-col justify-between gap-2 p-4 sm:col-span-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              {t.connect.gatewayBaseUrl}
-            </span>
+        <div className="flex min-w-0 flex-col justify-between gap-2 sm:col-span-5 sm:border-s sm:border-border sm:ps-6">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">Base URL</span>
             {lastMintedKey && (
-              <span className="font-mono text-[10px] text-verified">
-                {t.connect.keyPreFilledBadge}
-              </span>
+              <span className="font-mono text-[11px] text-verified">Key ready</span>
             )}
           </div>
-          <div className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl bg-inset px-3">
+          <div className="flex h-9 min-w-0 items-center justify-between gap-2 border-b border-border pb-1.5">
             <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
               {apiBase}/v1
             </code>
@@ -1132,68 +1135,43 @@ export function ConnectGuide() {
           </AnimatePresence>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           {unlockHint ? (
             <span>
-              <strong dir="ltr" className="inline-block font-medium text-foreground">
-                {unlockHint.headline}:
-              </strong>{' '}
               {directOAuth ? (
                 <a
                   href={directOAuth.startPath}
-                  className="text-foreground underline underline-offset-4"
+                  className="font-medium text-foreground underline underline-offset-4"
                 >
-                  Start in 1 Click
+                  Connect free in 1 click
                 </a>
               ) : (
                 <Link
                   href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
-                  className="text-foreground underline underline-offset-4"
+                  className="font-medium text-foreground underline underline-offset-4"
                 >
-                  Setup in /keys
+                  Connect {formatProviderShort(unlockHint.primaryProvider)} in Keys
                 </Link>
-              )}{' '}
-              {requiresByokHeader && (
-                <>
-                  or pass{' '}
-                  <code dir="ltr" className="text-foreground">
-                    X-Provider-Key
-                  </code>
-                  .
-                </>
               )}
             </span>
           ) : (
-            <span>
-              Every response emits{' '}
-              <code dir="ltr" className="text-foreground">
-                X-Wireseal-Receipt-Id
-              </code>{' '}
-              &amp;{' '}
-              <code dir="ltr" className="text-foreground">
-                X-Wireseal-Model-Served
-              </code>
-              .
-            </span>
+            <span>OpenAI-compatible · every reply is cryptographically signed.</span>
           )}
-          <span className="font-mono text-verified">{t.connect.zeroSilentSwaps}</span>
+          <span className="font-mono text-[11px] text-verified">{t.connect.zeroSilentSwaps}</span>
         </div>
       </section>
 
-      {/* Collapsible "Test Your Own Key" — Direct Browser Call to Gateway */}
-      <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
+      {/* Collapsible "Test Your Key" — Clean Hairline Section on Canvas */}
+      <section className="border-t border-border pt-5">
         <button
           type="button"
           onClick={() => setTesterOpen((prev) => !prev)}
           aria-expanded={testerOpen}
-          className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-start transition-colors hover:bg-surface-hover"
+          className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-start transition-colors"
         >
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">{t.connect.testOwnKey}</span>
-              <Badge variant="verified">{t.connect.testOwnKeyBadge}</Badge>
-            </div>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.connect.testOwnKeyDesc}</p>
+            <span className="text-sm font-semibold text-foreground">{t.connect.testOwnKey}</span>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t.connect.testOwnKeyDesc}</p>
           </div>
           <ChevronDown
             aria-hidden="true"
@@ -1222,13 +1200,10 @@ export function ConnectGuide() {
               }
               className="overflow-hidden"
             >
-              <form
-                onSubmit={handleRunDirectGatewayTest}
-                className="space-y-4 border-t border-border p-5"
-              >
-                <div className="grid gap-3 sm:grid-cols-2">
+              <form onSubmit={handleRunDirectGatewayTest} className="space-y-4 pt-5">
+                <div className="grid gap-5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t.connect.yourWiresealKey}
                     </span>
                     <input
@@ -1238,12 +1213,12 @@ export function ConnectGuide() {
                       value={userApiKey}
                       onChange={(e) => setUserApiKey(e.target.value)}
                       placeholder="wsl_live_..."
-                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                      className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                     />
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t.connect.optionalProviderKey}
                     </span>
                     <input
@@ -1251,25 +1226,25 @@ export function ConnectGuide() {
                       dir="ltr"
                       value={statelessProviderKey}
                       onChange={(e) => setStatelessProviderKey(e.target.value)}
-                      placeholder="sk-or-v1-... / sk_... / nvapi-... (optional)"
-                      className="h-9 rounded-xl border border-border bg-inset px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                      placeholder="Optional"
+                      className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                     />
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-3">
                   <input
                     type="text"
                     value={testPrompt}
                     onChange={(e) => setTestPrompt(e.target.value)}
                     aria-label="Test prompt"
-                    placeholder="Short verification prompt..."
-                    className="h-9 min-w-52 flex-1 rounded-xl border border-border bg-inset px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                    placeholder="Say hello..."
+                    className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={testingCall || !userApiKey.trim()}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
                   >
                     {testingCall ? (
                       <Loader2 className="size-3.5 animate-spin" />
@@ -1301,18 +1276,19 @@ export function ConnectGuide() {
                       }
                       className="overflow-hidden"
                     >
-                      <div className="space-y-3 rounded-xl border border-border bg-inset p-4 text-xs">
+                      <div className="space-y-3 border-t border-dashed border-border pt-4 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            {testResult.ok ? (
-                              <Badge variant="verified">HTTP {testResult.httpStatus} OK</Badge>
-                            ) : (
-                              <Badge variant="failed">
-                                {testResult.httpStatus
-                                  ? `HTTP ${testResult.httpStatus}`
-                                  : 'Network Error'}
-                              </Badge>
-                            )}
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={cn(
+                                'font-mono font-semibold',
+                                testResult.ok ? 'text-verified' : 'text-failed',
+                              )}
+                            >
+                              {testResult.httpStatus
+                                ? `HTTP ${testResult.httpStatus}`
+                                : 'Network Error'}
+                            </span>
                             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                               {testResult.durationMs}ms
                             </span>
@@ -1330,8 +1306,7 @@ export function ConnectGuide() {
                               {testResult.verifiedReceipt.webCryptoOk ? (
                                 <>
                                   <CheckCircle2 className="size-3.5" />
-                                  Ed25519 Verified Locally ({testResult.verifiedReceipt.webCryptoMs}
-                                  ms)
+                                  Verified ({testResult.verifiedReceipt.webCryptoMs}ms)
                                 </>
                               ) : (
                                 <>
@@ -1344,55 +1319,60 @@ export function ConnectGuide() {
                         </div>
 
                         {testResult.replyText && (
-                          <div className="rounded-lg border border-border bg-surface-solid p-3 font-mono text-xs text-foreground">
+                          <div className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground">
                             {testResult.replyText}
                           </div>
                         )}
 
                         {testResult.errorText && (
-                          <div className="rounded-lg border border-failed-border bg-failed-bg p-3 text-xs text-failed">
+                          <div className="border-s-2 border-failed ps-3 text-xs text-failed">
                             {testResult.errorText}
                           </div>
                         )}
 
-                        <div className="divide-y divide-border rounded-lg border border-border bg-surface-solid font-mono text-[11px]">
-                          <HeaderLine
-                            name="X-Wireseal-Receipt-Id"
-                            value={testResult.headers.receiptId ?? '—'}
-                          />
-                          <HeaderLine
-                            name="X-Wireseal-Model-Served"
-                            value={testResult.headers.modelServed ?? '—'}
-                          />
-                          <HeaderLine
-                            name="X-Wireseal-Upstream-Provider"
-                            value={testResult.headers.upstreamProvider ?? '—'}
-                          />
-                          <HeaderLine
-                            name={WIRESEAL_HEADERS.QUOTA_SOURCE}
-                            value={testResult.headers.quotaSource ?? '—'}
-                          />
-                          <HeaderLine
-                            name={WIRESEAL_HEADERS.ZDR_ENFORCED}
-                            value={testResult.headers.zdrEnforced ?? '—'}
-                          />
-                          <HeaderLine
-                            name={WIRESEAL_HEADERS.TOOL_SAFETY}
-                            value={testResult.headers.toolSafety ?? '—'}
-                          />
-                          <HeaderLine
-                            name={WIRESEAL_HEADERS.FAILOVER_COUNT}
-                            value={testResult.headers.failoverCount ?? '0'}
-                          />
-                          <HeaderLine
-                            name={WIRESEAL_HEADERS.SIGNATURE}
-                            value={
-                              testResult.headers.signature
-                                ? truncateMiddle(testResult.headers.signature, 16, 10)
-                                : '—'
-                            }
-                          />
-                        </div>
+                        <details className="text-xs">
+                          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                            Response headers
+                          </summary>
+                          <div className="mt-2 divide-y divide-border/70 border-y border-border/70 font-mono text-[11px]">
+                            <HeaderLine
+                              name="X-Wireseal-Receipt-Id"
+                              value={testResult.headers.receiptId ?? '—'}
+                            />
+                            <HeaderLine
+                              name="X-Wireseal-Model-Served"
+                              value={testResult.headers.modelServed ?? '—'}
+                            />
+                            <HeaderLine
+                              name="X-Wireseal-Upstream-Provider"
+                              value={testResult.headers.upstreamProvider ?? '—'}
+                            />
+                            <HeaderLine
+                              name={WIRESEAL_HEADERS.QUOTA_SOURCE}
+                              value={testResult.headers.quotaSource ?? '—'}
+                            />
+                            <HeaderLine
+                              name={WIRESEAL_HEADERS.ZDR_ENFORCED}
+                              value={testResult.headers.zdrEnforced ?? '—'}
+                            />
+                            <HeaderLine
+                              name={WIRESEAL_HEADERS.TOOL_SAFETY}
+                              value={testResult.headers.toolSafety ?? '—'}
+                            />
+                            <HeaderLine
+                              name={WIRESEAL_HEADERS.FAILOVER_COUNT}
+                              value={testResult.headers.failoverCount ?? '0'}
+                            />
+                            <HeaderLine
+                              name={WIRESEAL_HEADERS.SIGNATURE}
+                              value={
+                                testResult.headers.signature
+                                  ? truncateMiddle(testResult.headers.signature, 16, 10)
+                                  : '—'
+                              }
+                            />
+                          </div>
+                        </details>
 
                         {testResult.verifiedReceipt?.receipt && (
                           <button
@@ -1403,7 +1383,7 @@ export function ConnectGuide() {
                                 testResult.verifiedReceipt!.receipt,
                               )
                             }
-                            className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4"
                           >
                             <ShieldCheck className="size-3.5" />
                             {t.connect.inspectReceiptDrawer}

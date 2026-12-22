@@ -5,7 +5,7 @@ import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
 import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import './globals.css';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
-import { getPublicAppUrl } from '@/lib/utils';
+import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import {
   DEFAULT_LOCALE,
   getLocaleDirection,
@@ -94,7 +94,7 @@ export default async function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${vazirmatn.variable} font-sans antialiased`}
       >
-        <AppProviders directory={directory} initialLocale={locale}>
+        <AppProviders directory={directory} initialLocale={locale} apiBaseUrl={getPublicApiBaseUrl()}>
           <a
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:border focus:border-border-strong focus:bg-surface-solid focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground"

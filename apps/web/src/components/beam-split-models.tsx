@@ -22,7 +22,6 @@ import {
   formatContextLength,
   formatModelMaker,
   formatProviderShort,
-  getPublicApiBaseUrl,
 } from '@/lib/utils';
 
 const LazyCompareDrawer = dynamic(
@@ -131,6 +130,7 @@ interface LiveCheckState {
 export function BeamSplitModels() {
   const {
     directory,
+    apiBaseUrl,
     activeModelId,
     setActiveModelId,
     openKeyModal,
@@ -508,14 +508,14 @@ export function BeamSplitModels() {
     [t.home],
   );
 
-  const baseUrl = `${getPublicApiBaseUrl()}/v1`;
+  const baseUrl = `${apiBaseUrl}/v1`;
   const displayKey = lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
   const heroModelId = expandedId ?? selectedEntry?.model.id ?? defaultModelId;
   const heroSeed = React.useMemo(() => hashSeed(heroModelId), [heroModelId]);
 
   return (
     <>
-      <div className="mx-auto w-full max-w-[1040px] px-5 py-6 pb-16 sm:px-8">
+      <div className="mx-auto w-full max-w-[1360px] px-5 py-6 pb-16 sm:px-8 lg:px-10">
         {/* A3 Precision Strip Hero — Pure Obsidian/Porcelain GPU WebGL Silk Ribbon */}
         <section
           aria-label="Wireseal catalog overview"
@@ -547,19 +547,11 @@ export function BeamSplitModels() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => openProofForModel(heroModelId)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/55 px-3.5 text-xs font-medium text-foreground backdrop-blur-md hover:bg-background/80 instrument-press"
-              >
-                <WiresealLogo size={15} />
-                <span>{t.nav.verify}</span>
-              </button>
+            <div className="flex items-center">
               <button
                 type="button"
                 onClick={() => openKeyModal(heroModelId)}
-                className="inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                className="inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
               >
                 {t.common.getFreeKey}
               </button>

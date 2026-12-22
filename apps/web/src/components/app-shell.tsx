@@ -368,14 +368,10 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           <footer
             aria-label="Legal and security links"
             className={cn(
-              'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8',
-              pathname === '/'
-                ? 'max-w-[1040px]'
-                : pathname === '/status' || pathname === '/playground'
-                  ? 'max-w-7xl'
-                  : pathname === '/privacy' || pathname === '/terms' || pathname === '/security'
-                    ? 'max-w-3xl'
-                    : 'max-w-4xl',
+              'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8 lg:px-10',
+              pathname === '/privacy' || pathname === '/terms' || pathname === '/security'
+                ? 'max-w-3xl'
+                : 'max-w-[1360px]',
             )}
           >
               <span className="font-mono text-[10.5px]">Wireseal</span>

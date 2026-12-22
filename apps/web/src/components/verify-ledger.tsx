@@ -26,7 +26,6 @@ import {
   type BrowserMerkleVerifyResult,
 } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
-import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -276,80 +275,39 @@ export function VerifyLedger({
   );
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 p-5 sm:p-8">
-      {/* Header */}
-      <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-          {t.verify.title}
-        </h1>
-        <p className="text-xs text-muted-foreground">
-          {formatMessage(t.verify.subtitleTemplate, { models: directory.models.length })}
-        </p>
+    <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+      {/* Header + Quiet 24h Health Status */}
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+        <div>
+          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
+            {t.verify.title}
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {formatMessage(t.verify.subtitleTemplate, { models: directory.models.length })}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs">
+          {incidents.length === 0 ? (
+            <span className="inline-flex items-center gap-1.5 font-mono text-verified">
+              <CheckCircle2 className="size-3.5 shrink-0" />
+              <span>{t.verify.noSwaps24h}</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 font-mono text-failed">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>{incidents.length} issues (24h)</span>
+            </span>
+          )}
+        </div>
       </header>
 
-      {/* Live Cryptographic Checkpoint Strip (replaces 3 static marketing pillar cards) */}
-      <section
-        aria-label="Live cryptographic checkpoint status"
-        className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl"
-      >
-        <div className="grid grid-cols-2 divide-y divide-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="px-4 py-3">
-            <div className="text-[10.5px] text-muted-foreground">Tree Size</div>
-            <div dir="ltr" className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
-              {directory.checkpoint ? `#${directory.checkpoint.treeSize}` : 'Pending'}
-            </div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="text-[10.5px] text-muted-foreground">Root Hash</div>
-            <div
-              dir="ltr"
-              className="mt-0.5 truncate font-mono text-xs font-medium text-foreground"
-              title={directory.checkpoint?.rootHashBase64}
-            >
-              {directory.checkpoint
-                ? truncateMiddle(directory.checkpoint.rootHashBase64, 10, 6)
-                : 'Awaiting compaction'}
-            </div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="text-[10.5px] text-muted-foreground">JWKS Key ID</div>
-            <div dir="ltr" className="mt-0.5 truncate font-mono text-xs font-medium text-foreground">
-              {directory.keyId ?? '—'}
-            </div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="text-[10.5px] text-muted-foreground">24h Incidents</div>
-            <div
-              dir="ltr"
-              className={cn(
-                'mt-0.5 font-mono text-sm font-semibold tabular-nums',
-                incidents.length === 0 ? 'text-verified' : 'text-failed',
-              )}
-            >
-              {incidents.length === 0 ? '0 · All clear' : `${incidents.length} detected`}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-inset/50 px-4 py-2 font-mono text-[10.5px] text-muted-foreground">
-          <span>Ed25519 signed SHA-256 digests · RFC 6962 C2SP tiles (15m) · Anti-StealC</span>
-          <a dir="ltr" href="/api/jwks" className="text-foreground hover:underline underline-offset-4">
-            /api/jwks
-          </a>
-        </div>
-      </section>
-
-      {/* Receipt Lookup by ID (rcpt_...) + True RFC 6962 Tile Verification (ABOVE THE FOLD) */}
-      <section className="space-y-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Borderless Receipt Lookup Bar (Direct on Canvas — Zero Gray Box) */}
+      <section className="space-y-4 border-b border-border pb-7">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h2 className="text-xs font-semibold text-foreground">
-              {t.verify.lookupTitle} (
-              <code dir="ltr" className="font-mono text-verified">
-                rcpt_...
-              </code>
-              )
-            </h2>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.lookupSubtitle}</p>
+            <h2 className="text-sm font-semibold text-foreground">{t.verify.lookupTitle}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t.verify.lookupSubtitle}</p>
           </div>
           {latestRealReceiptId && (
             <button
@@ -358,7 +316,7 @@ export function VerifyLedger({
                 setLookupId(latestRealReceiptId);
                 void runReceiptLookup(latestRealReceiptId);
               }}
-              className="cursor-pointer rounded-lg border border-border bg-inset px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+              className="cursor-pointer font-mono text-xs text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
             >
               {t.verify.tryLatest} (
               <span dir="ltr">{truncateMiddle(latestRealReceiptId, 10, 4)}</span>)
@@ -366,9 +324,9 @@ export function VerifyLedger({
           )}
         </div>
 
-        <form onSubmit={handleLookupSubmit} className="flex flex-wrap items-center gap-2">
-          <div className="flex h-9 min-w-52 flex-1 items-center gap-2 rounded-xl border border-border bg-inset px-3 focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50">
-            <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
+        <form onSubmit={handleLookupSubmit} className="flex flex-wrap items-center gap-3">
+          <div className="flex h-10 min-w-56 flex-1 items-center gap-2.5 border-b border-border px-1 focus-within:border-foreground">
+            <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />
             <input
               type="text"
               value={lookupId}
@@ -382,7 +340,7 @@ export function VerifyLedger({
           <button
             type="submit"
             disabled={lookupState.status === 'loading' || !lookupId.trim()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
           >
             {lookupState.status === 'loading' ? (
               <Loader2 className="size-3.5 animate-spin" />
@@ -410,7 +368,7 @@ export function VerifyLedger({
               }
               className="overflow-hidden"
             >
-              <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+              <div className="flex items-center gap-2 border-s-2 border-failed ps-3 text-xs text-failed">
                 <AlertTriangle className="size-3.5 shrink-0" />
                 <span>{lookupState.message}</span>
               </div>
@@ -434,12 +392,12 @@ export function VerifyLedger({
                 }
                 className="overflow-hidden"
               >
-                <div className="space-y-3 rounded-xl border border-border bg-inset p-3.5 text-xs">
+                <div className="space-y-3 border-s-2 border-verified ps-4 pt-1 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {lookupState.status === 'verified' ? (
                       <span className="inline-flex items-center gap-1.5 font-medium text-verified">
                         <CheckCircle2 className="size-3.5" />
-                        Ed25519 Signature Valid ({lookupState.ed25519Ms}ms · {lookupState.kid})
+                        Signature valid ({lookupState.ed25519Ms}ms)
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-failed">
@@ -448,27 +406,24 @@ export function VerifyLedger({
                       </span>
                     )}
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-3">
                       {lookupState.merkle?.status === 'verified' ? (
-                        <Badge variant="verified" className="font-mono">
-                          RFC 6962 Tile Proven #{lookupState.merkle.merkleIndex}/
-                          {lookupState.merkle.treeSize} ({lookupState.merkle.durationMs}ms)
-                        </Badge>
+                        <span className="font-mono text-[11px] text-verified">
+                          Merkle #{lookupState.merkle.merkleIndex}/{lookupState.merkle.treeSize}
+                        </span>
                       ) : lookupState.merkle?.status === 'uncompacted' ? (
-                        <Badge variant="neutral" className="font-mono">
-                          Pending 15m C2SP Compaction
-                        </Badge>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          Pending log sync
+                        </span>
                       ) : (
-                        <Badge variant="failed" className="font-mono">
-                          Tile Proof Failed
-                        </Badge>
+                        <span className="font-mono text-[11px] text-failed">Merkle check failed</span>
                       )}
                       <button
                         type="button"
                         onClick={() =>
                           openProofForModel(lookupState.receipt!.modelServed, lookupState.receipt)
                         }
-                        className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
+                        className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-foreground hover:underline underline-offset-4"
                       >
                         {t.verify.fullProof}
                         <ArrowUpRight className="size-3 rtl:-scale-x-100" />
@@ -476,81 +431,34 @@ export function VerifyLedger({
                     </div>
                   </div>
 
-                  {/* V3.0 Signed Attestation Pills */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {lookupState.receipt.upstreamOrigin && (
-                      <Badge variant="verified" className="font-mono text-[10px]">
-                        Pinned Origin: {lookupState.receipt.upstreamOrigin.replace(/^https?:\/\//, '')}
-                      </Badge>
-                    )}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-secondary-foreground">
+                    <span>
+                      Model: <strong className="text-foreground">{lookupState.receipt.modelServed}</strong>
+                    </span>
+                    <span>
+                      Provider: {formatProviderShort(lookupState.receipt.upstreamProvider)}
+                    </span>
                     {(() => {
                       const matchRes = isValidReceiptModelMatch(lookupState.receipt);
                       return (
-                        <Badge
-                          variant={
+                        <span
+                          className={
                             lookupState.receipt.silentSwapDetected || !matchRes.ok
-                              ? 'failed'
-                              : 'verified'
+                              ? 'text-failed'
+                              : 'text-verified'
                           }
-                          className="font-mono text-[10px]"
                         >
                           {lookupState.receipt.silentSwapDetected
-                            ? 'Silent Swap Detected'
+                            ? 'Swap detected'
                             : matchRes.ok
-                              ? 'Model Match ✓'
-                              : 'Model Mismatch'}
-                        </Badge>
+                              ? 'Model matched ✓'
+                              : 'Model mismatch'}
+                        </span>
                       );
                     })()}
-                    <Badge
-                      variant={
-                        lookupState.receipt.toolCallSafety === 'blocked-undeclared'
-                          ? 'failed'
-                          : lookupState.receipt.toolCallSafety === 'malformed-json'
-                            ? 'degraded'
-                            : 'verified'
-                      }
-                      className="font-mono text-[10px]"
-                    >
-                      Anti-StealC Tool Guard: {lookupState.receipt.toolCallSafety ?? 'no-tools'}
-                    </Badge>
                     {lookupState.receipt.zdrEnforced && (
-                      <Badge variant="verified" className="font-mono text-[10px]">
-                        ZDR-Only
-                      </Badge>
+                      <span className="text-verified">ZDR</span>
                     )}
-                  </div>
-
-                  {lookupState.merkle && lookupState.merkle.status !== 'verified' && (
-                    <div className="rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground">
-                      Merkle status: {lookupState.merkle.reason}
-                    </div>
-                  )}
-
-                  <div className="grid gap-1.5 font-mono text-[11px] text-secondary-foreground sm:grid-cols-2">
-                    <div className="truncate">
-                      <span className="text-muted-foreground">Model: </span>
-                      {lookupState.receipt.modelRequested} → {lookupState.receipt.modelServed}
-                    </div>
-                    <div className="truncate">
-                      <span className="text-muted-foreground">Provider: </span>
-                      {formatProviderShort(lookupState.receipt.upstreamProvider)} ·{' '}
-                      {lookupState.receipt.quotaSource}
-                    </div>
-                    <div className="truncate">
-                      <span className="text-muted-foreground">Merkle Leaf: </span>
-                      {lookupState.merkle?.leafHashB64
-                        ? truncateMiddle(lookupState.merkle.leafHashB64, 14, 8)
-                        : '—'}
-                    </div>
-                    <div className="truncate">
-                      <span className="text-muted-foreground">Verified Root: </span>
-                      {lookupState.merkle?.status === 'verified'
-                        ? truncateMiddle(lookupState.merkle.rootHashB64, 14, 8)
-                        : lookupState.receipt.merkleRoot
-                          ? truncateMiddle(lookupState.receipt.merkleRoot, 14, 8)
-                          : 'Pending compaction'}
-                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -558,70 +466,35 @@ export function VerifyLedger({
         </AnimatePresence>
       </section>
 
-      {/* Live Cryptographic Drift, Quantization & Tool-Hijack Radar (+ RSS) */}
-      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xs font-semibold text-foreground">{t.verify.radarTitle}</h2>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.radarSubtitle}</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleRefreshRadar()}
-              disabled={refreshingRadar}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-inset px-2.5 text-[11px] font-medium text-foreground hover:border-border-strong disabled:opacity-50 instrument-press"
-            >
-              <RefreshCw className={cn('size-3', refreshingRadar && 'animate-spin')} />
-              {t.verify.refresh}
-            </button>
-            <a
-              href="/api/incidents?format=rss"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-inset px-2.5 font-mono text-[11px] font-medium text-foreground hover:border-border-strong instrument-press"
-            >
-              <Rss className="size-3 text-verified" />
-              {t.verify.rssFeed}
-            </a>
-          </div>
-        </div>
-
-        {incidents.length === 0 ? (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-verified-border bg-verified-bg px-4 py-3 text-xs text-verified">
-            <span className="flex items-center gap-2 font-medium">
-              <CheckCircle2 className="size-4 shrink-0" />
-              {t.verify.noSwaps24h}
-            </span>
-            <span className="hidden font-mono text-[10.5px] sm:inline">{t.verify.allClear}</span>
-          </div>
-        ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-inset">
+      {/* Active Incidents (Only rendered when >0 incidents exist) */}
+      {incidents.length > 0 && (
+        <section className="space-y-3 border-b border-border pb-7">
+          <h2 className="text-sm font-semibold text-failed">Recent alerts (24h)</h2>
+          <div className="divide-y divide-border">
             {incidents.map((inc) => (
               <div
                 key={inc.id}
-                className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      variant={
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={cn(
+                        'font-mono text-[11px] font-semibold',
                         inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
-                          ? 'failed'
-                          : 'degraded'
-                      }
+                          ? 'text-failed'
+                          : 'text-degraded',
+                      )}
                     >
                       {incidentBadgeLabel(inc.type)}
-                    </Badge>
-                    <span className="font-mono text-[11px] font-medium text-foreground">
-                      {inc.modelId}
                     </span>
-                    <span className="font-mono text-[10.5px] text-muted-foreground">
+                    <span className="font-mono text-foreground">{inc.modelId}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
                       · {formatProviderShort(inc.provider)} ·{' '}
                       <span suppressHydrationWarning>{formatRelativeTime(inc.createdAt)}</span>
                     </span>
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{inc.detail}</p>
+                  <p className="text-xs text-muted-foreground">{inc.detail}</p>
                 </div>
                 {inc.receiptId && (
                   <button
@@ -630,199 +503,132 @@ export function VerifyLedger({
                       setLookupId(inc.receiptId!);
                       void runReceiptLookup(inc.receiptId!);
                     }}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 font-mono text-[10.5px] text-foreground hover:border-border-strong"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4"
                   >
-                    <ShieldCheck className="size-3 text-verified" />
+                    <ShieldCheck className="size-3.5" />
                     {truncateMiddle(inc.receiptId, 10, 4)}
                   </button>
                 )}
               </div>
             ))}
           </div>
-        )}
+        </section>
+      )}
 
-        {/* OpenRouter /endpoints Quantization Radar */}
-        {quantizationEntries.length > 0 && (
-          <div className="space-y-2 border-t border-border pt-3">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-foreground">
-                Live Endpoint Quantization Breakdown (OpenRouter /endpoints)
-              </span>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {quantizationEntries.length} models reporting
-              </span>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {quantizationEntries.slice(0, 6).map(({ modelId, modelName, summary }) => (
-                <div
-                  key={modelId}
-                  className="rounded-xl border border-border bg-inset px-3 py-2 text-[11px]"
-                >
-                  <div dir="ltr" className="truncate font-medium text-foreground">
-                    {modelName}
-                  </div>
-                  <div
-                    dir="ltr"
-                    className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted-foreground tabular-nums"
-                  >
-                    <span className="text-verified">FP8+ {Math.round(summary.fp8PlusPct)}%</span>
-                    <span>4-bit {Math.round(summary.fourBitPct)}%</span>
-                    <span>Unk {Math.round(summary.unknownPct)}%</span>
-                    {summary.uptime30mPct !== null && (
-                      <span>{summary.uptime30mPct}% 30m</span>
+      {/* Curated Models Verification List — Matches Home 3C Hairline Style (Zero Gray Boxes) */}
+      <section className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
+          <LayoutGroup id="verify-access-tabs">
+            <div className="flex max-w-full items-center gap-6 overflow-x-auto text-xs">
+              {(
+                [
+                  { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
+                  { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
+                  {
+                    id: 'pollinations-byop',
+                    label: `Pollinations (${directory.pollinationsModels.length})`,
+                  },
+                  { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
+                ] as const
+              ).map((tab) => {
+                const active = accessFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setAccessFilter(tab.id)}
+                    className={cn(
+                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                     )}
-                  </div>
-                </div>
-              ))}
+                  >
+                    {tab.label}
+                    {active && (
+                      <motion.span
+                        layoutId="verify-access-pill"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          </div>
-        )}
-      </section>
+          </LayoutGroup>
 
-      {/* Borderless Flush Filter Bar for All Curated Models (Zero Gray Container Boxes) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
-        <LayoutGroup id="verify-access-tabs">
-          <div className="flex flex-wrap items-center gap-6 text-xs">
-            {(
-              [
-                { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
-                { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
-                {
-                  id: 'pollinations-byop',
-                  label: `Pollinations (${directory.pollinationsModels.length})`,
-                },
-                { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
-              ] as const
-            ).map((tab) => {
-              const active = accessFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setAccessFilter(tab.id)}
-                  className={cn(
-                    'relative cursor-pointer pb-3 text-xs font-medium transition-colors duration-150',
-                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {tab.label}
-                  {active && (
-                    <motion.span
-                      layoutId="verify-access-pill"
-                      aria-hidden="true"
-                      transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                      className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
-                    />
-                  )}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2 pb-2.5">
+            <Search className="size-3.5 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Filter verified models"
+              placeholder={formatMessage(t.verify.filterModelsPlaceholder, {
+                count: directory.models.length,
+              })}
+              className="w-48 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
           </div>
-        </LayoutGroup>
-
-        <div className="flex items-center gap-2 pb-2.5">
-          <Search className="size-3.5 text-muted-foreground" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Filter verified models"
-            placeholder={formatMessage(t.verify.filterModelsPlaceholder, {
-              count: directory.models.length,
-            })}
-            className="w-44 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
         </div>
-      </div>
 
-      {/* All Curated Models Honest Verification Table */}
-      <section className="overflow-hidden rounded-2xl border border-border bg-surface backdrop-blur-xl">
-        <div className="divide-y divide-border">
+        <div className="divide-y divide-border/80">
           {filteredModels.map((entry) => {
             const check = rowStates[entry.model.id];
             const receipt = check?.receipt ?? entry.latestReceipt;
             return (
               <div
                 key={entry.model.id}
-                className="flex flex-col gap-3 px-5 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2.5 px-2 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="inline-flex items-center gap-2">
                     <span
                       className={cn(
-                        'size-1.5 rounded-full',
+                        'size-1.5 shrink-0 rounded-full',
                         entry.liveAvailable ? 'bg-verified' : 'bg-failed',
                       )}
                       aria-hidden="true"
                     />
-                    <span className="text-sm font-semibold text-foreground">
+                    <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
                       {entry.model.name}
                     </span>
-                    <span className="font-mono text-[10.5px] text-muted-foreground">
-                      {formatProviderShort(entry.activeProvider)}
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {formatProviderShort(entry.activeProvider)}
+                  </span>
+                  {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') && (
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
+                      <Shield className="size-2.5" />
+                      ZDR
                     </span>
-                    <span
-                      className={cn(
-                        'rounded border px-1.5 py-0.5 font-mono text-[9.5px]',
-                        !entry.liveAvailable
-                          ? 'border-failed-border bg-failed-bg text-failed'
-                          : entry.verificationState === 'challenge-verified'
-                            ? 'border-verified-border bg-verified-bg text-verified'
-                            : entry.verificationState === 'traffic-observed'
-                              ? 'border-verified-border bg-verified-bg text-verified'
-                              : 'border-border bg-inset text-muted-foreground',
-                      )}
-                    >
-                      {!entry.liveAvailable
-                        ? 'Offline'
-                        : entry.verificationState === 'challenge-verified'
-                          ? `Verified ${entry.trustScore?.total ?? ''}/100`
-                          : entry.verificationState === 'traffic-observed'
-                            ? `${entry.passive.observedCalls24h} calls (24h)`
-                            : 'Catalog Live'}
-                    </span>
-                    {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') && (
-                      <span className="inline-flex items-center gap-0.5 font-mono text-[9.5px] text-verified">
-                        <Shield className="size-2.5" />
-                        ZDR
-                      </span>
-                    )}
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {receipt ? (
-                      <>
-                        ed25519:{truncateMiddle(receipt.signature, 6, 4)} ·{' '}
-                        {receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
-                          ? `Merkle #${receipt.merkleIndex}`
-                          : 'Merkle pending'}{' '}
-                        · {entry.passive.observedCalls24h} calls (24h)
-                      </>
-                    ) : (
-                      <>
-                        No persisted receipt yet ·{' '}
-                        {entry.passive.p50TtftMs !== null
-                          ? `p50 TTFT ${Math.round(entry.passive.p50TtftMs)}ms`
-                          : 'Run BYOK proof to mint first receipt'}
-                      </>
-                    )}
-                  </div>
+                  )}
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {!entry.liveAvailable
+                      ? 'Offline'
+                      : receipt
+                        ? `Signed · ed25519:${truncateMiddle(receipt.signature, 6, 4)}`
+                        : entry.passive.observedCalls24h > 0
+                          ? `${entry.passive.observedCalls24h} calls (24h)`
+                          : 'Signed on call'}
+                  </span>
                   {check?.status === 'error' && check.message && (
-                    <div className="text-[11px] text-failed">{check.message}</div>
+                    <span className="text-xs text-failed">{check.message}</span>
                   )}
                 </div>
 
-                {/* Actions: Real Local WebCrypto Verify (if receipt exists) or Open Proof Drawer */}
-                <div className="flex shrink-0 items-center gap-2">
+                {/* Quiet Inline Actions */}
+                <div className="flex shrink-0 items-center gap-4 text-xs">
                   {receipt ? (
                     <button
                       type="button"
                       disabled={check?.status === 'checking'}
                       onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
                       className={cn(
-                        'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 font-mono text-[11px] font-medium instrument-press',
+                        'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
                         check?.status === 'verified'
-                          ? 'border-verified-border bg-verified-bg text-verified'
-                          : 'border-border-strong bg-inset text-foreground hover:bg-surface-hover',
+                          ? 'text-verified'
+                          : 'text-foreground',
                       )}
                     >
                       {check?.status === 'checking' ? (
@@ -832,21 +638,18 @@ export function VerifyLedger({
                         </>
                       ) : check?.status === 'verified' ? (
                         <>
-                          <CheckCircle2 className="size-3" />
-                          Verified {check.durationMs}ms ✓
+                          <CheckCircle2 className="size-3.5" />
+                          Verified ({check.durationMs}ms)
                         </>
                       ) : (
-                        <>
-                          <ShieldCheck className="size-3" />
-                          {t.verify.verifyReceipt}
-                        </>
+                        t.verify.verifyReceipt
                       )}
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => openProofForModel(entry.model.id)}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-inset px-3 font-mono text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                      className="cursor-pointer font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
                       {t.verify.runByokProof}
                     </button>
@@ -856,7 +659,7 @@ export function VerifyLedger({
                     type="button"
                     onClick={() => openProofForModel(entry.model.id, receipt ?? undefined)}
                     aria-label={`${t.verify.proof} — ${entry.model.name}`}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                    className="inline-flex cursor-pointer items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                   >
                     {t.verify.proof}
                     <ArrowUpRight className="size-3 rtl:-scale-x-100" />
@@ -867,181 +670,240 @@ export function VerifyLedger({
           })}
 
           {filteredModels.length === 0 && (
-            <div className="px-5 py-8 text-center text-xs text-muted-foreground">
+            <div className="py-10 text-center text-xs text-muted-foreground">
               {t.verify.noMatchingModels}
             </div>
           )}
         </div>
       </section>
 
-      {/* Independent CLI + Public JWKS / Checkpoint */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Independent CLI Verification */}
-        <section className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Terminal className="size-3.5 text-foreground" />
-              <h2 className="text-xs font-semibold text-foreground">
-                {t.verify.independentCliTitle}
-              </h2>
-            </div>
-            <p className="text-xs text-muted-foreground">{t.verify.independentCliSub}</p>
+      {/* Collapsible Technical Proof & Audit Tools (Keeps 100% of Deep Crypto/CLI/Simulator Features Zero-Clutter) */}
+      <details className="group border-t border-border pt-5">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1 text-start [&::-webkit-details-marker]:hidden">
+          <div>
+            <span className="text-sm font-semibold text-foreground">
+              Technical proof &amp; audit tools
+            </span>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Merkle log checkpoint, public Ed25519 keys, CLI verifier, quantization data, and failover simulator.
+            </p>
           </div>
+          <ChevronDown
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+          />
+        </summary>
 
-          <div className="space-y-2">
-            {CLI_COMMANDS.map((item) => (
-              <div
-                key={item.cmd}
-                className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-inset px-3 py-2"
-              >
-                <span className="text-[11px] text-muted-foreground">{item.label}</span>
-                <div className="flex min-w-0 items-center justify-between gap-2">
-                  <code
+        <div className="mt-6 space-y-8 border-t border-dashed border-border pt-6">
+          {/* Merkle Checkpoint & Feeds */}
+          <div className="space-y-4 border-b border-border pb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-4">
+                <div>
+                  <div className="text-[11px] text-muted-foreground">Tree Size</div>
+                  <div dir="ltr" className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+                    {directory.checkpoint ? `#${directory.checkpoint.treeSize}` : 'Pending'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">Root Hash</div>
+                  <div
                     dir="ltr"
-                    className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground"
+                    className="mt-0.5 truncate font-mono text-xs text-foreground"
+                    title={directory.checkpoint?.rootHashBase64}
                   >
-                    {item.cmd}
-                  </code>
-                  <CopyButton value={item.cmd} iconOnly ariaLabel={`Copy ${item.label}`} />
+                    {directory.checkpoint
+                      ? truncateMiddle(directory.checkpoint.rootHashBase64, 10, 6)
+                      : 'Pending'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">Signing Key ID</div>
+                  <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
+                    {directory.keyId ?? '—'}
+                  </div>
+                </div>
+                <div className="flex items-end gap-4 font-mono text-xs">
+                  <a dir="ltr" href="/api/jwks" className="text-foreground hover:underline underline-offset-4">
+                    /api/jwks
+                  </a>
+                  <a
+                    href="/api/incidents?format=rss"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                  >
+                    <Rss className="size-3 text-verified" />
+                    {t.verify.rssFeed}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshRadar()}
+                    disabled={refreshingRadar}
+                    className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  >
+                    <RefreshCw className={cn('size-3', refreshingRadar && 'animate-spin')} />
+                    {t.verify.refresh}
+                  </button>
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
+            </div>
 
-        {/* Public JWKS & Signed C2SP Checkpoint */}
-        <section className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-          <div className="flex items-center justify-between gap-2">
-            <LayoutGroup id="verify-crypto-tabs">
-              <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-inset p-1 text-[11px]">
-                {(
-                  [
-                    { id: 'jwks', label: 'Ed25519 JWKS' },
-                    { id: 'checkpoint', label: 'C2SP Checkpoint' },
-                  ] as const
-                ).map((tab) => {
-                  const active = cryptoTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setCryptoTab(tab.id)}
-                      className={cn(
-                        'relative cursor-pointer rounded-lg px-2.5 py-1 font-medium transition-colors duration-150',
-                        active
-                          ? 'text-primary-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
+            {quantizationEntries.length > 0 && (
+              <div className="space-y-2.5 pt-2">
+                <div className="text-xs font-medium text-muted-foreground">
+                  OpenRouter endpoint quantization ({quantizationEntries.length} models)
+                </div>
+                <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {quantizationEntries.slice(0, 6).map(({ modelId, modelName, summary }) => (
+                    <div
+                      key={modelId}
+                      className="flex items-baseline justify-between gap-2 border-b border-border/60 py-1.5 text-xs"
                     >
-                      {active && (
-                        <motion.span
-                          layoutId="verify-crypto-pill"
-                          aria-hidden="true"
-                          transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                          className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
-                        />
-                      )}
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
+                      <span dir="ltr" className="truncate font-medium text-foreground">
+                        {modelName}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+                      >
+                        <span className="text-verified">FP8+ {Math.round(summary.fp8PlusPct)}%</span>
+                        {' · '}4-bit {Math.round(summary.fourBitPct)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </LayoutGroup>
-
-            <CopyButton
-              value={
-                cryptoTab === 'jwks'
-                  ? JSON.stringify(directory.jwks, null, 2)
-                  : directory.checkpoint?.note ?? 'No C2SP checkpoint published yet.'
-              }
-              label="Copy"
-              copiedLabel="Copied"
-            />
+            )}
           </div>
 
-          <div className="relative flex-1 overflow-hidden rounded-xl border border-border bg-inset">
-            <AnimatePresence mode="popLayout" initial={false}>
-              <motion.pre
-                key={cryptoTab}
-                initial={
-                  reduceMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, transform: 'translateY(4px)', filter: 'blur(1.5px)' }
-                }
-                animate={{
-                  opacity: 1,
-                  transform: 'translateY(0px)',
-                  filter: 'blur(0px)',
-                  transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
-                }}
-                exit={
-                  reduceMotion
-                    ? { opacity: 0, transition: { duration: 0.08 } }
-                    : {
-                        opacity: 0,
-                        transform: 'translateY(-4px)',
-                        filter: 'blur(1.5px)',
-                        transition: { duration: 0.12, ease: EASE_OUT },
-                      }
-                }
+          {/* Independent CLI + Public JWKS / Checkpoint */}
+          <div className="grid gap-8 border-b border-border pb-7 lg:grid-cols-2">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Terminal className="size-3.5 text-foreground" />
+                <h3 className="text-xs font-semibold text-foreground">
+                  {t.verify.independentCliTitle}
+                </h3>
+              </div>
+              <div className="divide-y divide-border/70">
+                {CLI_COMMANDS.map((item) => (
+                  <div key={item.cmd} className="space-y-1 py-2.5">
+                    <span className="block text-[11px] text-muted-foreground">{item.label}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <code
+                        dir="ltr"
+                        className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                      >
+                        {item.cmd}
+                      </code>
+                      <CopyButton value={item.cmd} iconOnly ariaLabel={`Copy ${item.label}`} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3 lg:border-s lg:border-border lg:ps-8">
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                <LayoutGroup id="verify-crypto-tabs">
+                  <div className="flex items-center gap-5 text-xs">
+                    {(
+                      [
+                        { id: 'jwks', label: 'Ed25519 JWKS' },
+                        { id: 'checkpoint', label: 'C2SP Checkpoint' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = cryptoTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setCryptoTab(tab.id)}
+                          className={cn(
+                            'relative cursor-pointer pb-1 font-medium transition-colors',
+                            active
+                              ? 'text-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <span>{tab.label}</span>
+                          {active && (
+                            <motion.span
+                              layoutId="verify-crypto-pill"
+                              aria-hidden="true"
+                              transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                              className="pointer-events-none absolute inset-x-0 -bottom-[9px] h-[1.5px] bg-verified"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </LayoutGroup>
+
+                <CopyButton
+                  value={
+                    cryptoTab === 'jwks'
+                      ? JSON.stringify(directory.jwks, null, 2)
+                      : directory.checkpoint?.note ?? 'No C2SP checkpoint published yet.'
+                  }
+                  label="Copy"
+                  copiedLabel="Copied"
+                />
+              </div>
+
+              <pre
                 dir="ltr"
                 tabIndex={0}
                 role="region"
                 aria-label={
                   cryptoTab === 'jwks' ? 'Public Ed25519 JWKS JSON' : 'C2SP Signed Merkle Checkpoint'
                 }
-                className="max-h-52 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-secondary-foreground"
+                className="max-h-52 overflow-auto rounded-lg border border-border bg-inset p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
               >
                 {cryptoTab === 'jwks'
                   ? JSON.stringify(directory.jwks, null, 2)
                   : directory.checkpoint?.note ??
-                    '# No C2SP Merkle checkpoint has been published yet.\n# Compaction publishes every 15 minutes once real receipts are persisted.'}
-              </motion.pre>
-            </AnimatePresence>
-          </div>
-        </section>
-      </div>
-
-      {/* Collapsed Routing & Failover Simulator Disclosure (below live ledger) */}
-      {(() => {
-        const simEntry =
-          directory.models.find((m) => m.model.id === simModelId) ?? directory.models[0];
-        if (!simEntry) return null;
-        return (
-          <details className="group rounded-2xl border border-border bg-surface backdrop-blur-xl">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 text-start [&::-webkit-details-marker]:hidden">
-              <div>
-                <span className="text-xs font-semibold text-foreground">
-                  {t.verify.simulatorTitle}
-                </span>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">{t.verify.simulatorSub}</p>
-              </div>
-              <ChevronDown
-                aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
-              />
-            </summary>
-            <div className="space-y-3 border-t border-border p-5">
-              <div className="flex justify-end">
-                <select
-                  aria-label="Select model to simulate failover"
-                  value={simEntry.model.id}
-                  onChange={(e) => setSimModelId(e.target.value)}
-                  className="h-8 rounded-lg border border-border bg-inset px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
-                >
-                  {directory.models.map((m) => (
-                    <option key={m.model.id} value={m.model.id}>
-                      {m.model.name} ({m.model.routes.length}{' '}
-                      {m.model.routes.length === 1 ? 'route' : 'routes'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <RoutingSimulator entry={simEntry} compact />
+                    '# No C2SP Merkle checkpoint published yet.\n# Compacts every 15 minutes once receipts are persisted.'}
+              </pre>
             </div>
-          </details>
-        );
-      })()}
+          </div>
+
+          {/* Routing & Failover Simulator */}
+          {(() => {
+            const simEntry =
+              directory.models.find((m) => m.model.id === simModelId) ?? directory.models[0];
+            if (!simEntry) return null;
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground">
+                      {t.verify.simulatorTitle}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{t.verify.simulatorSub}</p>
+                  </div>
+                  <select
+                    aria-label="Select model to simulate failover"
+                    value={simEntry.model.id}
+                    onChange={(e) => setSimModelId(e.target.value)}
+                    className="h-8 border-b border-border bg-background px-2 text-xs text-foreground focus:border-foreground focus:outline-none"
+                  >
+                    {directory.models.map((m) => (
+                      <option key={m.model.id} value={m.model.id}>
+                        {m.model.name} ({m.model.routes.length}{' '}
+                        {m.model.routes.length === 1 ? 'route' : 'routes'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <RoutingSimulator entry={simEntry} compact />
+              </div>
+            );
+          })()}
+        </div>
+      </details>
     </div>
   );
 }

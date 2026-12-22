@@ -397,12 +397,12 @@ ${GEIST_FONT_LINK}
       </p>
       <div class="stats-grid">
         <div class="stat">
-          <div class="stat-k">Free Models</div>
-          <div class="stat-v">45 live</div>
+          <div class="stat-k">Free 2026 Models</div>
+          <div class="stat-v">80 live</div>
         </div>
         <div class="stat">
           <div class="stat-k">Zero-Card Sources</div>
-          <div class="stat-v">12 providers</div>
+          <div class="stat-v">18 providers</div>
         </div>
         <div class="stat">
           <div class="stat-k">BYOK Markup</div>
@@ -932,7 +932,7 @@ ${GEIST_FONT_LINK}
     <div class="chrome">
       <div class="brand-mini">${wiresealMarkSvg(t, 16)}<span>Wireseal</span></div>
       <div class="url">${urlLabel}</div>
-      <div class="live-chip"><i></i>45 live</div>
+      <div class="live-chip"><i></i>80 live</div>
     </div>
     <div class="viewport"><img src="${dataUrl}" alt="Wireseal Portal UI" /></div>
   </div>

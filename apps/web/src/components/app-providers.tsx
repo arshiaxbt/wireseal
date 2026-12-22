@@ -13,6 +13,10 @@ import {
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
+import {
+  resolveMediaModelOrAlias,
+  type WiresealMediaModel,
+} from '@wireseal/shared/media-models';
 import type { PassiveModelMetrics } from '@wireseal/shared';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type {
@@ -382,14 +386,76 @@ export function AppProviders({
     [directory.models, directory.eliteModels, directory.optionalByokModels],
   );
 
+function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
+  const adaptedModel: WiresealModel = {
+    id: media.id,
+    name: media.name,
+    family: media.family,
+    bestFor: media.bestFor,
+    category: media.isSubagent ? 'fast' : 'vision',
+    scores: { reasoning: media.powerScore, coding: media.powerScore, speed: media.powerScore },
+    typicalTokPerSec: 100,
+    accessMode: media.accessMode,
+    resetSchedule: media.resetSchedule,
+    contextLength: 131_072,
+    maxOutputTokens: 8192,
+    license: media.license,
+    releasedAt: media.releasedAt,
+    popularityRank: 100 + media.popularityRank,
+    isFeaturedTop: Boolean(media.isFlagship),
+    isElite: media.accessMode === 'openrouter-free',
+    isFlagship: Boolean(media.isFlagship),
+    isSubagent: Boolean(media.isSubagent),
+    supportsLogprobs: false,
+    supportsTools: false,
+    supportsVision: media.modality === 'image' || media.modality === 'ocr',
+    inputModalities:
+      media.modality === 'image' || media.modality === 'ocr'
+        ? ['text', 'image']
+        : media.modality.startsWith('audio')
+          ? ['text', 'audio']
+          : ['text'],
+    privacyPolicy: media.privacyPolicy,
+    ...(media.complianceGate ? { complianceGate: media.complianceGate } : {}),
+    probeTrack: 'track-b-behavioral',
+    routes: media.routes.map((r) => ({
+      ...r,
+      supportsLogprobs: false,
+      probeTrack: 'track-b-behavioral' as const,
+    })),
+    description: media.description,
+  };
+  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(adaptedModel);
+  return {
+    id: media.id,
+    modelId: media.id,
+    model: adaptedModel,
+    aliasIds: [],
+    activeProvider,
+    quotaBadge,
+    quotaSource,
+    liveAvailable: true,
+    verificationState: 'catalog-live',
+    trustScore: null,
+    passive: EMPTY_PASSIVE_METRICS,
+    hourly24h: [],
+    quantization: null,
+    latestReceiptId: null,
+    latestReceiptAt: null,
+    latestReceipt: null,
+  };
+}
+
   const resolveEntry = React.useCallback(
     (modelId?: string): EnrichedModelEntry | undefined => {
       const targetId = modelId ?? activeModelId;
-      return (
+      const llm =
         allModels.find((m) => m.model.id === targetId) ??
-        allModels.find((m) => m.aliasIds.includes(targetId)) ??
-        allModels[0]
-      );
+        allModels.find((m) => m.aliasIds.includes(targetId));
+      if (llm) return llm;
+      const mediaMatch = resolveMediaModelOrAlias(targetId);
+      if (mediaMatch) return adaptMediaModelToEntry(mediaMatch.model);
+      return allModels[0];
     },
     [allModels, activeModelId],
   );

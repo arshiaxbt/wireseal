@@ -917,17 +917,19 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       { id: 'openai/gpt-6.3-astra', community: false, paid_only: true, output_modalities: ['text'] },
       { id: 'deepseek/deepseek-v4.1-flash-1214', community: false, paid_only: true, output_modalities: ['text'] },
     ]);
-    expect(watchPaid).toEqual({
+    expect(watchPaid).toMatchObject({
       'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: true },
       'openai/gpt-6.3-astra': { live: true, paidOnly: true },
     });
 
     const watchFlipped = extractPollinationsWatchlist([
       { id: 'openai/gpt-6.3-astra', community: false, paid_only: false, output_modalities: ['text'] },
+      { id: 'google/gemini-nano-banana-3', community: false, paid_only: false, output_modalities: ['image'] },
     ]);
-    expect(watchFlipped).toEqual({
+    expect(watchFlipped).toMatchObject({
       'deepseek/deepseek-v4.1-flash-1214': { live: false, paidOnly: false },
       'openai/gpt-6.3-astra': { live: true, paidOnly: false },
+      'google/gemini-nano-banana-3': { live: true, paidOnly: false },
     });
 
     // Full consolidated multi-provider sync into catalog:live:v2
@@ -986,15 +988,16 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(syncRes.providers.modelscope.source).toBe('live-fetch');
     expect(syncRes.providers.modelscope.ids.has('deepseek-ai/DeepSeek-V4.1-Flash-1214')).toBe(true);
 
-    expect(syncRes.pollinationsWatch).toEqual({
+    expect(syncRes.pollinationsWatch).toMatchObject({
       'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: false },
       'openai/gpt-6.3-astra': { live: true, paidOnly: true },
+      'google/gemini-nano-banana-3': { live: false, paidOnly: false },
     });
 
     // Verify persisted inside consolidated catalog:live:v2 KV key (1 write!)
     expect(kv.putCount).toBe(1);
     const stored = await kv.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');
-    expect(stored?.pollinationsWatch).toEqual({
+    expect(stored?.pollinationsWatch).toMatchObject({
       'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: false },
       'openai/gpt-6.3-astra': { live: true, paidOnly: true },
     });

@@ -6,6 +6,7 @@ import {
   SEMANTIC_ALIASES,
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -21,9 +22,9 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V3.4 Public Gateway, MCP & Authenticity API',
-      version: '3.4.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend dual-protocol (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages & Streamable HTTP MCP) free AI API gateway serving ${ALL_MODELS.length} live-verified frontier models across ${PROVIDER_LIST.length} zero-card providers with complexity routing (wireseal/auto-code), 1-click starter & custom failover combos (${STARTER_COMBO_TEMPLATES.map((c) => `wireseal/combo/${c.slug}`).join(', ')}), inline slug modifiers (:zdr, :fast, :fallback), OmniRoute 402/429 failover, Anti-StealC tool-call safety, Ed25519 signed receipts, and C2SP Merkle transparency logs.`,
+      title: 'Wireseal V3.5 Public Multimodal Gateway, MCP & Authenticity API',
+      version: '3.5.0',
+      description: `Zero-KYC, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} strictly-2026 verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal/RAG) across ${PROVIDER_LIST.length} zero-card providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, and HTTP 402/429 failover.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -386,6 +387,84 @@ export async function GET() {
           responses: {
             '200': { description: 'RFC 7517 JWK Set containing Ed25519 verification keys.' },
           },
+        },
+      },
+      '/v1/images/generations': {
+        post: {
+          summary: 'OpenAI-compatible 2026 image generation & editing with Ed25519 receipt',
+          security: [{ BearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['prompt'],
+                  properties: {
+                    model: {
+                      type: 'string',
+                      enum: [
+                        ...MEDIA_MODELS.filter((m) => m.modality === 'image').map((m) => m.id),
+                        'wireseal/image',
+                      ],
+                    },
+                    prompt: { type: 'string' },
+                    size: { type: 'string', default: '1024x1024' },
+                  },
+                },
+              },
+            },
+          },
+          responses: { '200': { description: 'OpenAI image response sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/audio/speech': {
+        post: {
+          summary: 'OpenAI-compatible 2026 TTS & zero-shot voice cloning with Ed25519 receipt',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Binary audio/mpeg or audio/wav sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/audio/transcriptions': {
+        post: {
+          summary: 'OpenAI Whisper-compatible 2026 STT (MAI-Transcribe 2.5, AssemblyAI Universal-3 Pro)',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'JSON transcription sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/embeddings': {
+        post: {
+          summary: 'OpenAI-compatible 2026 text & multimodal embeddings with Ed25519 receipt',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'OpenAI embeddings list sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/rerank': {
+        post: {
+          summary: 'Cross-encoder RAG reranking (Jina Reranker v3.5, Nemotron 3.5 Rerank 8B)',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Ranked document scores sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/ocr': {
+        post: {
+          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Jina OCR v1)',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'OCR text/layout JSON sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/3d/generations': {
+        post: {
+          summary: '2026 text/image-to-3D .glb mesh generation (Tripo3D v3.5, Sand3D Instant v1, Dust 9B)',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Binary .glb or task JSON sealed with Ed25519 headers.' } },
+        },
+      },
+      '/v1/videos/generations': {
+        post: {
+          summary: '2026 world/physics video generation (NVIDIA Cosmos 3)',
+          security: [{ BearerAuth: [] }],
+          responses: { '200': { description: 'Video response sealed with Ed25519 headers.' } },
         },
       },
       '/v1/transparency/checkpoint': {

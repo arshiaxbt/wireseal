@@ -4,10 +4,13 @@ import {
   COMBO_MODEL_PREFIX,
   ELITE_MODELS,
   getModelById,
+  MEDIA_MODELS,
+  MEDIA_SEMANTIC_ALIASES,
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
   UPSTREAM_PROVIDER_IDS,
+  type MediaModality,
   type ModelAccessMode,
   type ModelCategory,
   type QuantizationSummary,
@@ -190,6 +193,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
 
   const runtime = c.get('runtime');
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
+  const includeMedia = c.req.query('include_media')?.toLowerCase() === 'true';
+  const modalityFilter = c.req.query('modality')?.trim().toLowerCase() as MediaModality | undefined;
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
   const subagentOnly = c.req.query('subagent_only')?.toLowerCase() === 'true';
@@ -496,6 +501,70 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
+  const mediaEntries =
+    includeMedia || modalityFilter
+      ? MEDIA_MODELS.filter((m) => {
+          if (modalityFilter && m.modality !== modalityFilter) return false;
+          if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
+          if (flagshipOnly && !m.isFlagship) return false;
+          if (providerFilter && !m.routes.some((r) => r.provider === providerFilter)) return false;
+          return true;
+        }).map((m) => ({
+          id: m.id,
+          object: 'model' as const,
+          created: CATALOG_CREATED_EPOCH,
+          owned_by: m.family,
+          name: m.name,
+          best_for: m.bestFor,
+          modality: m.modality,
+          tab_group: m.tabGroup,
+          endpoint: m.endpoint,
+          power_score: m.powerScore,
+          spec_label: m.specLabel,
+          speed_label: m.speedLabel,
+          access_mode: m.accessMode,
+          released_at: m.releasedAt,
+          license: m.license,
+          is_media: true,
+          is_alias: false,
+          is_flagship: Boolean(m.isFlagship),
+          is_subagent: Boolean(m.isSubagent),
+          description: m.description,
+          routes: m.routes.map((r) => ({
+            provider: r.provider,
+            zero_kyc: r.zeroKyc,
+            requires_user_credential: r.requiresUserCredential,
+            privacy_policy: r.privacyPolicy,
+            compliance_gate: r.complianceGate ?? null,
+            priority: r.priority,
+          })),
+        }))
+      : [];
+
+  const mediaAliasEntries =
+    includeMedia || modalityFilter
+      ? MEDIA_SEMANTIC_ALIASES.filter((a) => !modalityFilter || a.modality === modalityFilter).map(
+          (a) => ({
+            id: a.id,
+            object: 'model' as const,
+            created: CATALOG_CREATED_EPOCH,
+            owned_by: 'wireseal',
+            name: a.id,
+            modality: a.modality,
+            endpoint: a.endpoint,
+            target_model_id: a.targetModelId,
+            fallback_model_ids: a.fallbackModelIds,
+            is_media: true,
+            is_alias: true,
+            description: a.description,
+          }),
+        )
+      : [];
+
+  const responseData = modalityFilter
+    ? [...mediaEntries, ...mediaAliasEntries]
+    : [...modelEntries, ...aliasEntries, ...comboEntries, ...mediaEntries, ...mediaAliasEntries];
+
   const response = new Response(
     JSON.stringify({
       object: 'list',
@@ -507,7 +576,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       },
       catalog_sync: catalogSync.summary,
       providers: PROVIDER_METADATA,
-      data: [...modelEntries, ...aliasEntries, ...comboEntries],
+      data: responseData,
     }),
     {
       status: 200,

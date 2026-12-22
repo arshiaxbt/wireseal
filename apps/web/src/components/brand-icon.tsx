@@ -25,7 +25,18 @@ export type BrandKey =
   | 'microsoft'
   | 'tencent'
   | 'scaledown'
-  | 'liquid';
+  | 'liquid'
+  | 'bfl'
+  | 'elevenlabs'
+  | 'cartesia'
+  | 'zyphra'
+  | 'inworld'
+  | 'assemblyai'
+  | 'tripo3d'
+  | 'sandflow'
+  | 'jina'
+  | 'openmoss'
+  | 'pollinations';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -149,6 +160,61 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Liquid AI',
     tagline: 'Ultra-Fast LFM Edge Models',
   },
+  bfl: {
+    key: 'bfl',
+    name: 'Black Forest Labs',
+    tagline: 'FLUX.3 & FLUX.2 Image Generation',
+  },
+  elevenlabs: {
+    key: 'elevenlabs',
+    name: 'ElevenLabs',
+    tagline: 'Expressive Flagship Voice TTS',
+  },
+  cartesia: {
+    key: 'cartesia',
+    name: 'Cartesia',
+    tagline: '45ms Sonic 3.6 Voice Agent TTS',
+  },
+  zyphra: {
+    key: 'zyphra',
+    name: 'Zyphra',
+    tagline: 'Open Zero-Shot Voice Cloning',
+  },
+  inworld: {
+    key: 'inworld',
+    name: 'Inworld AI',
+    tagline: 'Real-Time Character TTS',
+  },
+  assemblyai: {
+    key: 'assemblyai',
+    name: 'AssemblyAI',
+    tagline: 'Universal-3 Pro Speech-to-Text',
+  },
+  tripo3d: {
+    key: 'tripo3d',
+    name: 'Tripo3D',
+    tagline: 'PBR .glb 3D Mesh Generation',
+  },
+  sandflow: {
+    key: 'sandflow',
+    name: 'Sandflow',
+    tagline: '1-Click Instant 3D Models',
+  },
+  jina: {
+    key: 'jina',
+    name: 'Jina AI',
+    tagline: 'Omni Embeddings, Reranker & OCR',
+  },
+  openmoss: {
+    key: 'openmoss',
+    name: 'OpenMOSS',
+    tagline: 'Apache-2.0 Native-Res Image',
+  },
+  pollinations: {
+    key: 'pollinations',
+    name: 'Pollinations',
+    tagline: 'Symbolic MIDI & Open Media',
+  },
 };
 
 const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
@@ -225,6 +291,44 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
     fillRule: 'evenodd',
     d: 'M12 2.5C8.5 7.2 5 10.6 5 14.5a7 7 0 1 0 14 0c0-3.9-3.5-7.3-7-12Zm0 15.8a3.8 3.8 0 0 1-3.8-3.8c0-1.6 1.2-3.5 3.8-6.9 2.6 3.4 3.8 5.3 3.8 6.9a3.8 3.8 0 0 1-3.8 3.8Z',
   },
+  bfl: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5L21 19.5H3L12 2.5Zm0 5.6L7.5 16.8h9L12 8.1Z',
+  },
+  elevenlabs: {
+    d: 'M7 4h3.5v16H7V4Zm6.5 0H17v16h-3.5V4Z',
+  },
+  cartesia: {
+    d: 'M2 12c2.2-5 4.4-5 6.6 0s4.4 5 6.6 0 4.4-5 6.8 0v2.4c-2.2-4.8-4.5-4.8-6.8 0s-4.4 4.8-6.6 0-4.4-4.8-6.6 0V12Z',
+  },
+  zyphra: {
+    d: 'M4 5h16v3.2L9.4 15.8H20V19H4v-3.2l10.6-7.6H4V5Z',
+  },
+  inworld: {
+    fillRule: 'evenodd',
+    d: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 3.2a6.8 6.8 0 1 1 0 13.6 6.8 6.8 0 0 1 0-13.6Zm0 3.3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z',
+  },
+  assemblyai: {
+    fillRule: 'evenodd',
+    d: 'M12 3L3 20h3.6l1.7-3.4h7.4L17.4 20H21L12 3Zm0 6.2l2.3 4.6H9.7L12 9.2Z',
+  },
+  tripo3d: {
+    fillRule: 'evenodd',
+    d: 'M12 2L21 7.2v9.6L12 22 3 16.8V7.2L12 2Zm0 2.6L5.5 8.4v7.2l6.5 3.8 6.5-3.8V8.4L12 4.6Zm0 2.4l4.2 2.4v4.8L12 16.6l-4.2-2.4V9.4L12 7Z',
+  },
+  sandflow: {
+    d: 'M5 4h14v2.6L14 12l5 5.4V20H5v-2.6l5-5.4-5-5.4V4Zm3.8 3.2L12 10.6l3.2-3.4H8.8Zm0 9.6h6.4L12 13.4l-3.2 3.4Z',
+  },
+  jina: {
+    d: 'M7 14.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM11.5 4h4v10.5a5.5 5.5 0 0 1-5.5 5.5H8.5v-3.5H10a2 2 0 0 0 1.5-2V4Zm7 0H22v10.5h-3.5V4Z',
+  },
+  openmoss: {
+    fillRule: 'evenodd',
+    d: 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 3.4a5.6 5.6 0 1 1-5.6 5.6A5.6 5.6 0 0 1 12 6.4Zm-2 3.1v5h1.5v-2.8l1.7 2.8H14v-5h-1.5v2.8l-1.7-2.8H10Z',
+  },
+  pollinations: {
+    d: 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z',
+  },
 };
 
 export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): BrandKey {
@@ -274,6 +378,29 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'scaledown';
     case 'liquid':
       return 'liquid';
+    case 'black-forest-labs':
+      return 'bfl';
+    case 'elevenlabs':
+      return 'elevenlabs';
+    case 'cartesia':
+      return 'cartesia';
+    case 'zyphra':
+      return 'zyphra';
+    case 'inworld':
+      return 'inworld';
+    case 'assemblyai':
+      return 'assemblyai';
+    case 'tripo3d':
+      return 'tripo3d';
+    case 'sandflow':
+      return 'sandflow';
+    case 'jina':
+    case 'jina-ai':
+      return 'jina';
+    case 'openmoss':
+      return 'openmoss';
+    case 'pollinations':
+      return 'pollinations';
     case 'openrouter':
     default:
       return 'openrouter';

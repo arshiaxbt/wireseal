@@ -17,6 +17,13 @@ export const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1
 export const POLLINATIONS_WATCHLIST_MODELS = [
   'deepseek/deepseek-v4.1-flash-1214',
   'openai/gpt-6.3-astra',
+  'anthropic/claude-opus-5.6',
+  'google/gemini-nano-banana-3',
+  'openai/gpt-image-2.6-flare',
+  'black-forest-labs/flux-3-1-image',
+  'bytedance-seed/seedream-5-5',
+  'google/veo-3.1',
+  'kuaishou/kling-v4',
 ] as const;
 
 export interface PollinationsWatchEntry {

@@ -152,6 +152,28 @@ export async function POST(request: Request) {
     }
   } else if (provider === 'pollinations-byop') {
     complianceGate = 'pollinations-quest-balance';
+  } else if (provider === 'elevenlabs') {
+    complianceGate = 'elevenlabs-non-commercial';
+    if (!complianceAttested) {
+      return NextResponse.json(
+        {
+          error:
+            'ElevenLabs Free tier (10K credits/mo) requires attesting to non-commercial prototyping use.',
+        },
+        { status: 400 },
+      );
+    }
+  } else if (provider === 'cartesia') {
+    complianceGate = 'cartesia-non-commercial';
+    if (!complianceAttested) {
+      return NextResponse.json(
+        {
+          error:
+            'Cartesia Sonic Free tier (20K credits/mo) requires attesting to non-commercial development use.',
+        },
+        { status: 400 },
+      );
+    }
   }
 
   // Enforce per-user credential cap (updates to an existing provider:keyLabel slot are always allowed)

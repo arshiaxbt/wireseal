@@ -30,12 +30,14 @@ import {
 import {
   detectProviderFromKeyPrefix,
   MAX_CREDENTIALS_PER_USER,
+  MEDIA_ONLY_PROVIDER_IDS,
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
@@ -125,6 +127,9 @@ const REGIONAL_OPTIN_PROVIDER_IDS: readonly UpstreamProviderId[] = ['modelscope'
 const FREE_BYOK_PROVIDERS: readonly ProviderMetadata[] = FREE_BYOK_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
+const MEDIA_BYOK_PROVIDERS: readonly ProviderMetadata[] = MEDIA_ONLY_PROVIDER_IDS.map(
+  (id) => PROVIDER_METADATA[id],
+);
 const REGIONAL_OPTIN_PROVIDERS: readonly ProviderMetadata[] = REGIONAL_OPTIN_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
@@ -149,6 +154,16 @@ const COMPLIANCE_COPY: Partial<
     title: 'Cohere Trial Non-Commercial Attestation',
     body: 'Cohere Trial keys (20 RPM / 1,000 req/mo, zero card) are licensed strictly for non-commercial evaluation, research, and prototyping.',
     checkbox: 'I attest this Cohere Trial key is used strictly for non-commercial development.',
+  },
+  elevenlabs: {
+    title: 'ElevenLabs Free Tier Attestation',
+    body: 'ElevenLabs Free tier (10,000 credits/mo on eleven_v3, zero card) is licensed for non-commercial development and prototyping.',
+    checkbox: 'I attest this ElevenLabs free key is used for non-commercial development.',
+  },
+  cartesia: {
+    title: 'Cartesia Sonic Free Tier Attestation',
+    body: 'Cartesia Sonic 3.6 Free tier (20,000 credits/mo, zero card) is licensed for non-commercial voice-agent prototyping.',
+    checkbox: 'I attest this Cartesia free key is used for non-commercial development.',
   },
   modelscope: {
     title: 'ModelScope Regional CN KYC Notice',
@@ -257,6 +272,7 @@ export function KeysConsole({
 
   // Provider Vault & Multi-Key Rotation
   const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
+  const [mediaProvidersOpen, setMediaProvidersOpen] = React.useState(false);
   const [regionalOpen, setRegionalOpen] = React.useState(false);
   const [oauthBackupOpen, setOauthBackupOpen] = React.useState<Record<string, boolean>>({});
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
@@ -304,11 +320,13 @@ export function KeysConsole({
   const modelCountsByProvider = React.useMemo(() => {
     const counts = new Map<UpstreamProviderId, number>();
     for (const p of PROVIDER_LIST) {
-      counts.set(
-        p.id,
-        directory.models.filter((entry) => entry.model.routes.some((r) => r.provider === p.id))
-          .length,
-      );
+      const llmCount = directory.models.filter((entry) =>
+        entry.model.routes.some((r) => r.provider === p.id),
+      ).length;
+      const mediaCount = MEDIA_MODELS.filter((m) =>
+        m.routes.some((r) => r.provider === p.id),
+      ).length;
+      counts.set(p.id, llmCount + mediaCount);
     }
     return counts;
   }, [directory.models]);
@@ -748,6 +766,19 @@ export function KeysConsole({
       setBalances({});
     }
   }, [demoSignedIn, hasActiveOAuthBalanceTarget, isAuthenticated, loadBalances]);
+
+  const hasSavedMediaProvider = MEDIA_ONLY_PROVIDER_IDS.some(
+    (id) => (credsByProvider.get(id)?.length ?? 0) > 0,
+  );
+  React.useEffect(() => {
+    if (
+      (focusedProviderParam &&
+        (MEDIA_ONLY_PROVIDER_IDS as readonly string[]).includes(focusedProviderParam)) ||
+      hasSavedMediaProvider
+    ) {
+      setMediaProvidersOpen(true);
+    }
+  }, [focusedProviderParam, hasSavedMediaProvider]);
 
   React.useEffect(() => {
     if (focusedProviderParam === 'modelscope' || modelscopeCreds.length > 0) {
@@ -2052,6 +2083,97 @@ export function KeysConsole({
                               />
                             );
                           })}
+                        </div>
+
+                        {/* Image, Audio, 3D & RAG Zero-Card Providers (6) */}
+                        <div className="pt-2">
+                          <button
+                            type="button"
+                            aria-expanded={mediaProvidersOpen}
+                            onClick={() => setMediaProvidersOpen((prev) => !prev)}
+                            className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 py-2 text-start text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-secondary-foreground">
+                                Image, Audio, 3D &amp; RAG Providers ({MEDIA_BYOK_PROVIDERS.length})
+                              </span>
+                              <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                                ElevenLabs · Cartesia · Inworld · AssemblyAI · Jina AI · Tripo3D
+                              </span>
+                            </span>
+                            <ChevronDown
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0"
+                              style={{
+                                transform: mediaProvidersOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+                                transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
+                              }}
+                            />
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {mediaProvidersOpen && (
+                              <motion.div
+                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                animate={{
+                                  height: 'auto',
+                                  opacity: 1,
+                                  transition: { duration: reduceMotion ? 0.1 : 0.24, ease: EASE_OUT },
+                                }}
+                                exit={
+                                  reduceMotion
+                                    ? { opacity: 0, transition: { duration: 0.08 } }
+                                    : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                                }
+                                className="overflow-hidden"
+                              >
+                                <div className="grid gap-x-10 pt-2 md:grid-cols-2">
+                                  {MEDIA_BYOK_PROVIDERS.map((providerMeta) => {
+                                    const storedList = credsByProvider.get(providerMeta.id) ?? [];
+                                    return (
+                                      <ProviderVaultCard
+                                        key={providerMeta.id}
+                                        providerMeta={providerMeta}
+                                        modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                                        storedList={storedList}
+                                        highlighted={focusedProviderParam === providerMeta.id}
+                                        inputValue={providerInputs[providerMeta.id] ?? ''}
+                                        keyLabelValue={providerLabels[providerMeta.id] ?? ''}
+                                        suggestedLabel={suggestNextKeyLabel(storedList)}
+                                        attested={Boolean(providerAttested[providerMeta.id])}
+                                        saving={Boolean(providerSaving[providerMeta.id])}
+                                        feedback={providerFeedback[providerMeta.id]}
+                                        reduceMotion={reduceMotion}
+                                        onInputChange={(val) =>
+                                          setProviderInputs((prev) => ({
+                                            ...prev,
+                                            [providerMeta.id]: val,
+                                          }))
+                                        }
+                                        onKeyLabelChange={(val) =>
+                                          setProviderLabels((prev) => ({
+                                            ...prev,
+                                            [providerMeta.id]: val,
+                                          }))
+                                        }
+                                        onAttestChange={(checked) =>
+                                          setProviderAttested((prev) => ({
+                                            ...prev,
+                                            [providerMeta.id]: checked,
+                                          }))
+                                        }
+                                        onTest={() => void handleTestProviderKey(providerMeta.id)}
+                                        onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                        onRemove={(label) =>
+                                          void handleRemoveCredential(providerMeta.id, label)
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
 
                         {/* Regional Opt-In Provider (ModelScope) */}

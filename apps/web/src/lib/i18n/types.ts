@@ -86,6 +86,10 @@ export interface Messages {
     readonly categoryCoding: string;
     readonly categoryVision: string;
     readonly categoryFast: string;
+    readonly categoryImage: string;
+    readonly categoryAudio: string;
+    readonly category3dVideo: string;
+    readonly categoryRagOcr: string;
     readonly accessAll: string;
     readonly accessOAuth: string;
     readonly accessByok: string;

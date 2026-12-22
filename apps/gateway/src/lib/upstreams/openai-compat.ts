@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   parseCloudflareByokCredential,
-  type UpstreamProviderId,
+  type LlmUpstreamProviderId,
 } from '@wireseal/shared';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
@@ -15,7 +15,7 @@ import {
   type UpstreamInvocationResult,
 } from './types.js';
 
-export type OpenAiCompatProviderId = Exclude<UpstreamProviderId, 'google-ai-studio'>;
+export type OpenAiCompatProviderId = Exclude<LlmUpstreamProviderId, 'google-ai-studio'>;
 
 export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 15_000;
 export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 25_000;

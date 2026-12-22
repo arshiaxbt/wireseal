@@ -17,6 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import type { ModelCategory } from '@wireseal/shared/models';
+import {
+  MEDIA_MODELS,
+  type MediaTabGroup,
+  type WiresealMediaModel,
+} from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
@@ -41,25 +46,31 @@ const LazyCompareDrawer = dynamic(
   { ssr: false },
 );
 
-type CategoryFilter = 'all' | 'flagship' | 'subagent' | ModelCategory;
+type CategoryFilter = 'all' | 'flagship' | 'subagent' | ModelCategory | MediaTabGroup;
 type CodeLang = 'any' | 'python' | 'js' | 'curl';
 type SortKey = 'name' | 'pools' | 'context' | 'speed';
 type SortDir = 'asc' | 'desc';
 
+const MEDIA_TAB_GROUPS: ReadonlySet<CategoryFilter> = new Set<CategoryFilter>([
+  'image',
+  'audio',
+  '3d-video',
+  'rag-ocr',
+]);
+
+function isMediaTab(cat: CategoryFilter): cat is MediaTabGroup {
+  return MEDIA_TAB_GROUPS.has(cat);
+}
+
 /**
- * Secondary models tucked behind a per-brand "+N more" toggle ONLY inside
- * 3+ model brands (OpenAI, Google, DeepSeek, NVIDIA, Qwen). Two-model brands
- * (Moonshot, xAI, Z.ai, MiniMax) always show all 2 models so no brand is ever
- * reduced to 1 row. Searching, filtering by category, or sorting auto-reveals all.
+ * Secondary models tucked behind a per-brand "+N more" toggle ONLY for genuinely
+ * lightweight/subagent models inside large brands (OpenAI Luna +2, NVIDIA +4, Qwen +2).
+ * Famous flagships (GPT-6.1 Sol, GPT-6 Astra, all 3 DeepSeek models, all 5 Google models)
+ * stay immediately visible — and no brand ever shows an awkward "+1 more".
  */
 const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
-  'openai/gpt-6.1-sol',
-  'openai/gpt-6-astra',
   'openai/gpt-6-luna',
   'openai/gpt-6-luna-decisions',
-  'google/gemini-3.8-flash',
-  'google/gemma-4-26b-a4b-it:free',
-  'deepseek/deepseek-v4.1-flash-1017',
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'nvidia/nemotron-3.5-decision-8b',
@@ -72,7 +83,7 @@ function countUniquePools(entry: EnrichedModelEntry): number {
   return new Set(entry.model.routes.map((r) => formatProviderShort(r.provider))).size;
 }
 
-const CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
+const LLM_CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'all' },
   { id: 'flagship' },
   { id: 'subagent' },
@@ -80,6 +91,13 @@ const CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'coding' },
   { id: 'vision' },
   { id: 'fast' },
+];
+
+const MEDIA_CATEGORIES: readonly { readonly id: MediaTabGroup }[] = [
+  { id: 'image' },
+  { id: 'audio' },
+  { id: '3d-video' },
+  { id: 'rag-ocr' },
 ];
 
 const CODE_LANGS: readonly { readonly id: CodeLang; readonly label: string }[] = [
@@ -92,14 +110,19 @@ const CODE_LANGS: readonly { readonly id: CodeLang; readonly label: string }[] =
 const MAX_PINNED = 3;
 
 const REDUNDANT_BRAND_PREFIX_RE =
-  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid)\s+/i;
+  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid|Black Forest Labs|ElevenLabs|Cartesia|Zyphra|Inworld|AssemblyAI|Tripo3D|Sandflow|Jina|OpenMOSS)\s+/i;
 
 function splitBrandPrefix(name: string): { readonly prefix: string | null; readonly rest: string } {
   const match = REDUNDANT_BRAND_PREFIX_RE.exec(name);
   if (!match || match[0].length >= name.length) {
     return { prefix: null, rest: name };
   }
-  return { prefix: match[0], rest: name.slice(match[0].length) };
+  const rest = name.slice(match[0].length);
+  // Keep full name when stripping leaves a bare version or single generic word (e.g. "ElevenLabs v3", "Tripo3D v3.5", "OpenMOSS Image")
+  if (rest.length <= 5 || /^v\d/i.test(rest)) {
+    return { prefix: null, rest: name };
+  }
+  return { prefix: match[0], rest };
 }
 
 function hashSeed(id: string): number {
@@ -127,6 +150,111 @@ function buildUniversalSnippet(
     return `curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${modelId}","messages":[{"role":"user","content":"Hello"}]}'`;
   }
   return `Base URL   ${baseUrl}\nAPI Key    ${apiKey}\nModel ID   ${modelId}`;
+}
+
+function buildMediaSnippet(
+  media: WiresealMediaModel,
+  lang: CodeLang,
+  baseUrl: string,
+  apiKey: string,
+): string {
+  const fullEndpoint = `${baseUrl.replace(/\/v1$/, '')}${media.endpoint}`;
+  if (lang === 'any') {
+    return `Endpoint   POST ${fullEndpoint}\nAPI Key    ${apiKey}\nModel ID   ${media.id}`;
+  }
+  if (media.endpoint === '/v1/images/generations') {
+    if (lang === 'python') {
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nimg = client.images.generate(\n    model="${media.id}",\n    prompt="Minimal emerald prism on obsidian glass",\n    size="1024x1024",\n)\nprint(img.data[0].b64_json[:48])`;
+    }
+    if (lang === 'js') {
+      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });\nconst img = await client.images.generate({\n  model: "${media.id}",\n  prompt: "Minimal emerald prism on obsidian glass",\n  size: "1024x1024",\n});`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","prompt":"Minimal emerald prism","size":"1024x1024"}'`;
+  }
+  if (media.endpoint === '/v1/audio/speech') {
+    const voice = media.defaultVoice ?? 'alloy';
+    if (lang === 'python') {
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nwith client.audio.speech.with_streaming_response.create(\n    model="${media.id}",\n    voice="${voice}",\n    input="Hello from Wireseal verified free TTS.",\n) as res:\n    res.stream_to_file("speech.mp3")`;
+    }
+    if (lang === 'js') {
+      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });\nconst audio = await client.audio.speech.create({\n  model: "${media.id}",\n  voice: "${voice}",\n  input: "Hello from Wireseal verified free TTS.",\n});`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","voice":"${voice}","input":"Hello from Wireseal."}' \\\n  --output speech.mp3`;
+  }
+  if (media.endpoint === '/v1/audio/transcriptions') {
+    if (lang === 'python') {
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nwith open("audio.mp3", "rb") as f:\n    res = client.audio.transcriptions.create(model="${media.id}", file=f)\nprint(res.text)`;
+    }
+    if (lang === 'js') {
+      return `const form = new FormData();\nform.append("model", "${media.id}");\nform.append("file", audioBlob, "audio.mp3");\nconst res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}" },\n  body: form,\n}).then((r) => r.json());`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -F "model=${media.id}" \\\n  -F "file=@audio.mp3"`;
+  }
+  if (media.endpoint === '/v1/embeddings') {
+    if (lang === 'python') {
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nres = client.embeddings.create(model="${media.id}", input="Wireseal receipts")\nprint(len(res.data[0].embedding))`;
+    }
+    if (lang === 'js') {
+      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });\nconst res = await client.embeddings.create({\n  model: "${media.id}",\n  input: "Wireseal receipts",\n});`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","input":"Wireseal receipts"}'`;
+  }
+  if (media.endpoint === '/v1/rerank') {
+    if (lang === 'python') {
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={"model": "${media.id}", "query": "Ed25519 receipts", "documents": ["doc A", "Ed25519 signed receipts"]},\n).json()\nprint(res["results"][0])`;
+    }
+    if (lang === 'js') {
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "${media.id}", query: "Ed25519 receipts", documents: ["doc A", "Ed25519 signed receipts"] }),\n}).then((r) => r.json());`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","query":"Ed25519 receipts","documents":["doc A","Ed25519 signed receipts"]}'`;
+  }
+  if (media.endpoint === '/v1/ocr') {
+    if (lang === 'python') {
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={"model": "${media.id}", "image_url": "https://example.com/invoice.png"},\n).json()\nprint(res)`;
+    }
+    if (lang === 'js') {
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "${media.id}", image_url: "https://example.com/invoice.png" }),\n}).then((r) => r.json());`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","image_url":"https://example.com/invoice.png"}'`;
+  }
+  if (media.endpoint === '/v1/3d/generations' || media.endpoint === '/v1/videos/generations') {
+    if (lang === 'python') {
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={"model": "${media.id}", "prompt": "Futuristic emerald crystal prism"},\n)\nprint(res.status_code, res.headers.get("Content-Type"))`;
+    }
+    if (lang === 'js') {
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "${media.id}", prompt: "Futuristic emerald crystal prism" }),\n});`;
+    }
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","prompt":"Futuristic emerald crystal prism"}'`;
+  }
+  return buildUniversalSnippet(media.id, lang, baseUrl, apiKey);
+}
+
+interface MediaBrandGroup {
+  readonly brandKey: BrandKey;
+  readonly meta: BrandMeta;
+  readonly models: readonly WiresealMediaModel[];
+  readonly minRank: number;
+}
+
+function groupMediaByBrand(items: readonly WiresealMediaModel[]): readonly MediaBrandGroup[] {
+  const grouped = new Map<BrandKey, WiresealMediaModel[]>();
+  for (const item of items) {
+    const key = getModelBrandKey(item.id);
+    const list = grouped.get(key);
+    if (list) list.push(item);
+    else grouped.set(key, [item]);
+  }
+  return Array.from(grouped.entries())
+    .map(([brandKey, models]) => {
+      const sorted = [...models].sort((a, b) => a.popularityRank - b.popularityRank);
+      return {
+        brandKey,
+        meta: BRAND_META[brandKey],
+        models: sorted,
+        minRank: sorted[0]?.popularityRank ?? Number.MAX_SAFE_INTEGER,
+      };
+    })
+    .sort((a, b) => a.minRank - b.minRank);
 }
 
 interface BrandGroup {
@@ -296,7 +424,38 @@ export function BeamSplitModels() {
     }
   }, [activeModelId, pinnedIds]);
 
+  const filteredMediaModels = React.useMemo(() => {
+    if (!isMediaTab(category)) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return MEDIA_MODELS.filter((m) => {
+      if (m.tabGroup !== category) return false;
+      if (q) {
+        const hit =
+          m.name.toLowerCase().includes(q) ||
+          m.id.toLowerCase().includes(q) ||
+          m.bestFor.toLowerCase().includes(q) ||
+          m.specLabel.toLowerCase().includes(q) ||
+          m.endpoint.toLowerCase().includes(q) ||
+          m.routes.some(
+            (r) =>
+              r.provider.toLowerCase().includes(q) ||
+              formatProviderShort(r.provider).toLowerCase().includes(q),
+          );
+        if (!hit) return false;
+      }
+      return true;
+    }).sort((a, b) => a.popularityRank - b.popularityRank);
+  }, [category, searchQuery]);
+
+  const mediaBrandGroups = React.useMemo(
+    () => groupMediaByBrand(filteredMediaModels),
+    [filteredMediaModels],
+  );
+
+  const activeMediaView = isMediaTab(category);
+
   const filteredModels = React.useMemo(() => {
+    if (isMediaTab(category)) return [];
     const q = searchQuery.trim().toLowerCase();
     return allModels
       .filter((entry) => {
@@ -609,6 +768,14 @@ export function BeamSplitModels() {
           return t.home.categoryVision;
         case 'fast':
           return t.home.categoryFast;
+        case 'image':
+          return t.home.categoryImage;
+        case 'audio':
+          return t.home.categoryAudio;
+        case '3d-video':
+          return t.home.category3dVideo;
+        case 'rag-ocr':
+          return t.home.categoryRagOcr;
       }
     },
     [t.home],
@@ -1117,7 +1284,7 @@ export function BeamSplitModels() {
               <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
                 <span className="flex items-baseline gap-1.5">
                   <AnimatedNumber
-                    value={filteredModels.length}
+                    value={activeMediaView ? filteredMediaModels.length : filteredModels.length}
                     className="font-mono font-semibold text-foreground tabular-nums"
                   />
                   <span className="text-muted-foreground">{t.nav.models}</span>
@@ -1153,9 +1320,9 @@ export function BeamSplitModels() {
             <div
               role="tablist"
               aria-label="Filter models by category"
-              className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden"
+              className="no-scrollbar flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden"
             >
-              {CATEGORIES.map((cat) => {
+              {LLM_CATEGORIES.map((cat) => {
                 const active = category === cat.id;
                 return (
                   <button
@@ -1163,7 +1330,51 @@ export function BeamSplitModels() {
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setCategory(cat.id)}
+                    onClick={() => {
+                      setCategory(cat.id);
+                      setSortKey(null);
+                    }}
+                    className={cn(
+                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {getCategoryLabel(cat.id)}
+                    {active && (
+                      <motion.span
+                        layoutId="category-underline"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              <span
+                aria-hidden="true"
+                className="mb-3 h-3.5 w-px shrink-0 bg-border-strong/80"
+              />
+
+              {MEDIA_CATEGORIES.map((cat) => {
+                const active = category === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-media-tab={cat.id}
+                    onClick={() => {
+                      setCategory(cat.id);
+                      setSortKey(null);
+                      const firstMedia = MEDIA_MODELS.find((m) => m.tabGroup === cat.id);
+                      if (firstMedia) {
+                        setExpandedId(firstMedia.id);
+                        setCodeOpenFor(null);
+                      }
+                    }}
                     className={cn(
                       'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
                       active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
@@ -1192,10 +1403,10 @@ export function BeamSplitModels() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label={formatMessage(t.home.searchPlaceholder, {
-                count: directory.models.length,
+                count: activeMediaView ? MEDIA_MODELS.length : directory.models.length,
               })}
               placeholder={formatMessage(t.home.searchPlaceholder, {
-                count: directory.models.length,
+                count: activeMediaView ? MEDIA_MODELS.length : directory.models.length,
               })}
               className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
@@ -1216,6 +1427,360 @@ export function BeamSplitModels() {
           </div>
         </div>
 
+        {/* Clickable Sortable Column Header Bar (LLM tabs) OR Media Ledger Header (Media tabs) */}
+        {activeMediaView ? (
+          filteredMediaModels.length === 0 ? (
+            <div className="py-16 text-center text-xs text-muted-foreground">
+              <p>{t.home.noModels}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setCategory('all');
+                  setSearchQuery('');
+                }}
+                className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+              >
+                {t.home.resetFilters}
+              </button>
+            </div>
+          ) : (
+            <div key={`media-${category}`} className="space-y-9">
+              {mediaBrandGroups.map((group, groupIdx) => {
+                const collapsed = Boolean(collapsedBrands[group.brandKey]);
+                const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                return (
+                  <motion.section
+                    key={group.brandKey}
+                    aria-label={group.meta.name}
+                    initial={
+                      reduceMotion ? false : { opacity: 0, transform: 'translateY(8px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0 : 0.24,
+                        delay: waveDelay,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={!collapsed}
+                      onClick={() => toggleBrand(group.brandKey)}
+                      className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                    >
+                      <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                        <BrandIcon brandKey={group.brandKey} size={14} className="text-foreground" />
+                        <span>{group.meta.name}</span>
+                        <span className="font-mono font-normal text-muted-foreground tabular-nums">
+                          {group.models.length}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="size-3.5 text-muted-foreground transition-transform duration-200"
+                        style={{
+                          transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+                        }}
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {!collapsed && (
+                        <motion.div
+                          key={`${group.brandKey}-media-rows`}
+                          initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                          animate={{
+                            height: 'auto',
+                            opacity: 1,
+                            transition: { duration: reduceMotion ? 0.08 : 0.24, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.06 } }
+                              : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                          }
+                          className="overflow-hidden"
+                        >
+                          <div role="list">
+                            {group.models.map((media) => {
+                              const isOpen = expandedId === media.id;
+                              const showCode = codeOpenFor === media.id;
+                              const { rest } = splitBrandPrefix(media.name);
+                              const uniqueProviders = [
+                                ...new Set(media.routes.map((r) => formatProviderShort(r.provider))),
+                              ];
+                              const snippet = showCode
+                                ? buildMediaSnippet(media, codeLang, baseUrl, displayKey)
+                                : '';
+
+                              return (
+                                <div
+                                  key={media.id}
+                                  role="listitem"
+                                  data-media-row={media.id}
+                                  className="border-b border-border/60"
+                                >
+                                  <div
+                                    className={cn(
+                                      'group relative flex items-center justify-between gap-4 px-2.5 py-3.5 transition-colors duration-150',
+                                      isOpen
+                                        ? 'bg-verified/[0.04]'
+                                        : 'hover:bg-foreground/[0.025]',
+                                    )}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className={cn(
+                                        'pointer-events-none absolute inset-y-2 left-0 w-[2px] rounded-full bg-verified transition-opacity duration-150',
+                                        isOpen ? 'opacity-100' : 'opacity-0',
+                                      )}
+                                    />
+
+                                    <button
+                                      type="button"
+                                      aria-expanded={isOpen}
+                                      onClick={() => {
+                                        setExpandedId(isOpen ? null : media.id);
+                                        setCodeOpenFor(null);
+                                      }}
+                                      className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 text-start"
+                                    >
+                                      <span className="flex min-w-0 items-baseline gap-2.5">
+                                        <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+                                          {rest}
+                                        </span>
+                                        <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                                          {media.bestFor}
+                                        </span>
+                                      </span>
+
+                                      <span
+                                        dir="ltr"
+                                        className="flex shrink-0 items-center gap-5 font-mono text-xs text-muted-foreground tabular-nums"
+                                      >
+                                        <span className="hidden w-16 text-right md:inline">
+                                          {uniqueProviders.length}{' '}
+                                          {uniqueProviders.length === 1 ? 'pool' : 'pools'}
+                                        </span>
+                                        <span className="w-32 whitespace-nowrap text-right text-foreground/85">
+                                          {media.specLabel}
+                                        </span>
+                                        <span className="w-16 whitespace-nowrap text-right">
+                                          {media.speedLabel}
+                                        </span>
+                                      </span>
+                                    </button>
+
+                                    <div className="flex shrink-0 items-center gap-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openKeyModal(media.id)}
+                                        className={cn(
+                                          'hidden cursor-pointer whitespace-nowrap text-xs font-medium text-muted-foreground transition-opacity duration-150 hover:text-foreground sm:inline-block',
+                                          isOpen
+                                            ? 'pointer-events-none opacity-0'
+                                            : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                                        )}
+                                      >
+                                        {t.common.getKey}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-label={isOpen ? 'Collapse details' : 'Expand details'}
+                                        onClick={() => {
+                                          setExpandedId(isOpen ? null : media.id);
+                                          setCodeOpenFor(null);
+                                        }}
+                                        className="inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground"
+                                      >
+                                        <ChevronDown
+                                          aria-hidden="true"
+                                          className={cn(
+                                            'size-3.5 transition-transform duration-200',
+                                            isOpen && 'text-verified',
+                                          )}
+                                          style={{
+                                            transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                          }}
+                                        />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <AnimatePresence initial={false}>
+                                    {isOpen && (
+                                      <motion.div
+                                        key={`${media.id}-media-ledger`}
+                                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                        animate={{
+                                          height: 'auto',
+                                          opacity: 1,
+                                          transition: { duration: reduceMotion ? 0.08 : 0.24, ease: EASE_OUT },
+                                        }}
+                                        exit={
+                                          reduceMotion
+                                            ? { opacity: 0, transition: { duration: 0.06 } }
+                                            : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                                        }
+                                        className="overflow-hidden"
+                                      >
+                                        <div className="border-t border-dashed border-border/75 px-3 py-5 sm:px-5">
+                                          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                                            <div className="min-w-0 space-y-1.5">
+                                              <div className="text-[11px] font-medium text-muted-foreground">
+                                                Endpoint &amp; Receipt
+                                              </div>
+                                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                                <WiresealLogo size={14} />
+                                                <span className="font-mono font-medium text-foreground">
+                                                  POST {media.endpoint}
+                                                </span>
+                                                <span className="font-mono text-[11px] text-verified">
+                                                  Ed25519 · {media.powerScore}/100
+                                                </span>
+                                              </div>
+                                              <p className="max-w-lg text-[11.5px] text-muted-foreground">
+                                                {media.description}
+                                              </p>
+                                            </div>
+
+                                            <div className="min-w-0 space-y-1.5 lg:border-l lg:border-border/70 lg:pl-6">
+                                              <div className="text-[11px] font-medium text-muted-foreground">
+                                                Zero-card pools · {media.releasedAt}
+                                              </div>
+                                              <div className="text-xs font-medium text-foreground">
+                                                {uniqueProviders.join(' → ')}
+                                              </div>
+                                              <button
+                                                type="button"
+                                                onClick={() => copyText(media.id, `id:${media.id}`)}
+                                                className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                                              >
+                                                <span>{media.id}</span>
+                                                {copiedKey === `id:${media.id}` ? (
+                                                  <Check className="size-3 text-verified" />
+                                                ) : (
+                                                  <Copy className="size-3" />
+                                                )}
+                                              </button>
+                                            </div>
+
+                                            <div className="flex shrink-0 flex-wrap items-center gap-3">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setCodeOpenFor(showCode ? null : media.id)
+                                                }
+                                                className={cn(
+                                                  'cursor-pointer text-xs font-medium transition-colors',
+                                                  showCode
+                                                    ? 'text-foreground underline underline-offset-4'
+                                                    : 'text-muted-foreground hover:text-foreground',
+                                                )}
+                                              >
+                                                {showCode ? 'Hide code' : 'View code'}
+                                              </button>
+
+                                              <button
+                                                type="button"
+                                                onClick={() => openKeyModal(media.id)}
+                                                className="cta-glint inline-flex h-8 cursor-pointer items-center rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                                              >
+                                                Get API Key
+                                              </button>
+                                            </div>
+                                          </div>
+
+                                          <AnimatePresence initial={false}>
+                                            {showCode && (
+                                              <motion.div
+                                                key={`${media.id}-media-code`}
+                                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                                animate={{
+                                                  height: 'auto',
+                                                  opacity: 1,
+                                                  transition: { duration: reduceMotion ? 0.08 : 0.22, ease: EASE_OUT },
+                                                }}
+                                                exit={
+                                                  reduceMotion
+                                                    ? { opacity: 0, transition: { duration: 0.06 } }
+                                                    : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                                                }
+                                                className="overflow-hidden"
+                                              >
+                                                <div className="mt-5 border-t border-border/70 pt-4">
+                                                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-4">
+                                                      {CODE_LANGS.map((lang) => {
+                                                        const active = codeLang === lang.id;
+                                                        return (
+                                                          <button
+                                                            key={lang.id}
+                                                            type="button"
+                                                            onClick={() => setCodeLang(lang.id)}
+                                                            className={cn(
+                                                              'cursor-pointer text-xs font-medium transition-colors',
+                                                              active
+                                                                ? 'text-foreground underline decoration-verified decoration-2 underline-offset-4'
+                                                                : 'text-muted-foreground hover:text-foreground',
+                                                            )}
+                                                          >
+                                                            {lang.label}
+                                                          </button>
+                                                        );
+                                                      })}
+                                                    </div>
+
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => copyText(snippet, `code:${media.id}`)}
+                                                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                                    >
+                                                      {copiedKey === `code:${media.id}` ? (
+                                                        <>
+                                                          <Check className="size-3.5 text-verified" />
+                                                          <span className="text-verified">Copied</span>
+                                                        </>
+                                                      ) : (
+                                                        <>
+                                                          <Copy className="size-3.5" />
+                                                          <span>Copy</span>
+                                                        </>
+                                                      )}
+                                                    </button>
+                                                  </div>
+
+                                                  <pre
+                                                    dir="ltr"
+                                                    className="overflow-x-auto border-l-2 border-border-strong pl-4 font-mono text-xs leading-relaxed text-foreground/90"
+                                                  >
+                                                    <HighlightedCode code={snippet} />
+                                                  </pre>
+                                                </div>
+                                              </motion.div>
+                                            )}
+                                          </AnimatePresence>
+                                        </div>
+                                      </motion.div>
+                                    )}
+                                  </AnimatePresence>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </motion.section>
+                );
+              })}
+            </div>
+          )
+        ) : (
+          <>
         {/* Clickable Sortable Column Header Bar (pixel-aligned with precision rows) */}
         {visibleModels.length > 0 && (
           <div
@@ -1440,7 +2005,7 @@ export function BeamSplitModels() {
               );
             })}
 
-            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 33 models) */}
+            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 45 LLM models) */}
             {isDefaultUnfilteredView && extraModels.length > 0 && (
               <div className="flex justify-center pt-2">
                 <button
@@ -1462,6 +2027,8 @@ export function BeamSplitModels() {
               </div>
             )}
           </div>
+        )}
+          </>
         )}
       </div>
 

@@ -218,5 +218,14 @@ export async function dispatchToUpstream(
         nowMs,
       });
     }
+
+    default: {
+      throw new UpstreamHttpError({
+        status: 400,
+        message: `Provider "${route.provider}" does not serve chat completions; use its dedicated multimodal endpoint.`,
+        provider: route.provider,
+        code: 'provider_not_chat_compatible',
+      });
+    }
   }
 }

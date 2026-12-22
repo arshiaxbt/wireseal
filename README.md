@@ -82,7 +82,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 | Offline verifier CLI (`0` deps) | **Yes** (`Apache-2.0`) | No | No | No |
 | Anti-StealC tool-call firewall | **Yes** (built-in) | No | Plugin / EE | No |
 | BYOK markup / overage fee | **`0%` forever** | `5%` overage | `0%` (self-host) | `0%` (self-host) |
-| Zero-card pooling + `402`/`429` failover | **12 providers / 45 models** | Single hub | Manual | Manual |
+| Zero-card pooling + `402`/`429` failover | **18 providers / 80 models** | Single hub | Manual | Manual |
 | Runs on Cloudflare + Neon Free (`$0/mo`) | **Yes** (~`48K req/d`) | SaaS only | VPS / Docker | VPS / Docker |
 
 > [!IMPORTANT]
@@ -95,16 +95,16 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-light.png">
-  <img alt="Wireseal Portal — Curated 45 verified free 2026 models catalog with signature inspector" src="docs/assets/preview-dark.png" width="100%">
+  <img alt="Wireseal Portal — Curated 80 verified free 2026 models (LLMs, Image, Audio, 3D, RAG) with signature inspector" src="docs/assets/preview-dark.png" width="100%">
 </picture>
 
 - **Ed25519 Cryptographic Receipts:** Every response (sync header or SSE trailer) is sealed with a canonical Ed25519 signature binding requested model, served model, upstream provider, token counts, latency, and SHA-256 request/response digests — verifiable offline via `/.well-known/wireseal-jwks.json` with zero plaintext prompt storage.
 - **C2SP Merkle Transparency Log:** Receipt digests compact every 15 minutes into an append-only RFC 6962 `tlog-tiles` Merkle tree with signed checkpoints for independent inclusion proofs and equivocation checks.
 - **Anti-StealC Firewall & ZDR Guard:** Validates emitted agent tool calls against declared JSON schemas to block undeclared or injected invocations, blocks SSRF egress, and enforces `X-Wireseal-Zdr-Only: true` routing.
-- **12 Zero-Card Providers & Auto-Failover:** Unified OpenAI, Anthropic, Responses, and MCP routing across 45 strictly-2026 live-verified free models (main flagships + dedicated subagent routers) with multi-key rotation, proactive rate-limit steering, `HTTP 402/429` failover cooldowns, and custom combos (`wireseal/combo/*`).
+- **18 Zero-Card Providers & Multimodal Auto-Failover:** Unified OpenAI, Anthropic, Responses, MCP, Image (`/v1/images/generations`), Audio TTS/STT (`/v1/audio/speech`, `/v1/audio/transcriptions`), Embeddings (`/v1/embeddings`), Rerank (`/v1/rerank`), OCR (`/v1/ocr`), 3D (`/v1/3d/generations`), and Video (`/v1/videos/generations`) routing across **80 strictly-2026 live-verified free models** (`45` LLMs + `35` Image/Audio/3D/RAG) with multi-key rotation, proactive rate-limit steering, `HTTP 402/429` failover cooldowns, and custom combos (`wireseal/combo/*`).
 
 <details>
-<summary><strong>Supported zero-card providers &amp; virtual routes (12 providers)</strong></summary>
+<summary><strong>Supported zero-card providers &amp; virtual routes (18 providers)</strong></summary>
 
 <br />
 
@@ -122,8 +122,14 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 | **Z.ai International** | Free API Key (BYOK) | GLM flagship & flash models (`1302`/`1305` → `429` failover) |
 | **Cohere Trial** | Free Trial Key (BYOK) | Command-A multilingual & tool-use fallback |
 | **ModelScope** *(opt-in)* | Free Token (BYOK) | Opt-in regional access for new DeepSeek / Qwen checkpoints |
+| **ElevenLabs** | Free API Key (BYOK) | `eleven_v3` expressive TTS (`10K credits/mo`, non-commercial) |
+| **Cartesia** | Free API Key (BYOK) | `Sonic 3.6` 45ms Voice-Agent TTS (`20K credits/mo`, zero card) |
+| **Inworld AI** | Free Basic Key (BYOK) | `Inworld TTS-2` real-time character & conversational speech |
+| **AssemblyAI** | Free API Key (BYOK) | `Universal-3 Pro` STT + diarization (`$50` free starter credit) |
+| **Jina AI** | Free API Key (BYOK) | `v5.1 Omni` embeddings, `Reranker v3.5`, `OCR v1` (`10M` tokens ZDR) |
+| **Tripo3D v3** | Free API Key (BYOK) | `Tripo v3.5` PBR `.glb` 3D mesh generation (`200 credits/mo` forever) |
 
-**Virtual routes & modifiers:** `wireseal/auto`, `wireseal/auto-code`, `wireseal/subagent`, `wireseal/fast`, `wireseal/combo/<slug>`, plus `:zdr`, `:fast`, and `:fallback`.
+**Virtual routes & modifiers:** `wireseal/auto`, `wireseal/auto-code`, `wireseal/subagent`, `wireseal/fast`, `wireseal/image`, `wireseal/tts`, `wireseal/stt`, `wireseal/embed`, `wireseal/rerank`, `wireseal/3d`, `wireseal/ocr`, `wireseal/combo/<slug>`, plus `:zdr`, `:fast`, and `:fallback`.
 
 </details>
 
@@ -134,7 +140,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 ```mermaid
 flowchart LR
     Client["Client / Agent<br/>Claude Code · Cursor · SDK"] -->|"OpenAI / Anthropic / MCP"| Gateway["Wireseal Gateway<br/>Hono Worker · DO Limiter<br/>Anti-StealC · Ed25519"]
-    Gateway -->|"User BYOK / PKCE<br/>0% Markup"| Upstreams["12 Zero-Card Providers<br/>45 Verified Free Models"]
+    Gateway -->|"User BYOK / PKCE<br/>0% Markup"| Upstreams["18 Zero-Card Providers<br/>80 Verified Free 2026 Models"]
     Gateway -->|"Receipts + Telemetry"| Store["D1 + Neon Postgres<br/>C2SP tlog-tiles"]
     Verifier["Wireseal Verifier<br/>15m Merkle Compactor"] <-->|"RPC"| Store
     Gateway <-->|"Service Binding"| Verifier

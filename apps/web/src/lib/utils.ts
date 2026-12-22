@@ -123,6 +123,29 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'ScaleDown';
     case 'liquid':
       return 'Liquid AI';
+    case 'black-forest-labs':
+      return 'Black Forest Labs';
+    case 'elevenlabs':
+      return 'ElevenLabs';
+    case 'cartesia':
+      return 'Cartesia';
+    case 'zyphra':
+      return 'Zyphra';
+    case 'inworld':
+      return 'Inworld AI';
+    case 'assemblyai':
+      return 'AssemblyAI';
+    case 'tripo3d':
+      return 'Tripo3D';
+    case 'sandflow':
+      return 'Sandflow';
+    case 'jina':
+    case 'jina-ai':
+      return 'Jina AI';
+    case 'openmoss':
+      return 'OpenMOSS';
+    case 'pollinations':
+      return 'Pollinations';
     default:
       return prefix ? prefix.charAt(0).toUpperCase() + prefix.slice(1) : 'Open Weights';
   }

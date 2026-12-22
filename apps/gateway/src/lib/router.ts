@@ -372,7 +372,7 @@ const AUTO_CODE_FRONTIER_MODELS = new Set<string>([
   'google/gemini-helium',
 ]);
 
-const PROVIDER_STATIC_SPEED_RANK: Record<UpstreamProviderId, number> = {
+const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = {
   groq: 1,
   sambanova: 2,
   'cloudflare-workers-ai': 3,

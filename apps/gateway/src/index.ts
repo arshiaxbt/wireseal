@@ -18,6 +18,7 @@ import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { healthRoute } from './routes/health.js';
 import { jwksRoute } from './routes/jwks.js';
 import { mcpRoute } from './routes/mcp.js';
+import { mediaRoute } from './routes/media.js';
 import { messagesRoute } from './routes/messages.js';
 import { modelsRoute } from './routes/models.js';
 import { openaiResponsesRoute } from './routes/openai-responses.js';
@@ -82,7 +83,8 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', statusRoute)
     .route('/', jwksRoute)
     .route('/', transparencyRoute)
-    .route('/', mcpRoute);
+    .route('/', mcpRoute)
+    .route('/', mediaRoute);
 
   app.notFound((c) => {
     return c.json(

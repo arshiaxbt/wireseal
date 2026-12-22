@@ -16,10 +16,7 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-const OPENAI_COMPAT_ENDPOINTS: Record<
-  Exclude<UpstreamProviderId, 'google-ai-studio'>,
-  string
-> = {
+const OPENAI_COMPAT_ENDPOINTS: Partial<Record<UpstreamProviderId, string>> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   'pollinations-byop': 'https://gen.pollinations.ai/v1/chat/completions',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',

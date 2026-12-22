@@ -2,6 +2,8 @@
 import {
   ALL_MODELS,
   ELITE_MODELS,
+  MEDIA_MODELS,
+  MEDIA_SEMANTIC_ALIASES,
   OPTIONAL_BYOK_MODELS,
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
@@ -15,9 +17,9 @@ export async function GET() {
   const appUrl = getPublicAppUrl();
 
   const lines = [
-    `# Wireseal V3.4 — ${ALL_MODELS.length} Live-Verified Free Frontier AI Models Across ${PROVIDER_LIST.length} Zero-Card Providers`,
+    `# Wireseal V3.5 — ${ALL_MODELS.length + MEDIA_MODELS.length} Strictly-2026 Verified Free AI Models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Image/Audio/3D/RAG) Across ${PROVIDER_LIST.length} Zero-Card Providers`,
     '',
-    '> Dual-protocol (OpenAI `/v1/chat/completions`, `/v1/responses`, Anthropic `/v1/messages` + Streamable HTTP MCP `/mcp`) Zero-KYC, Zero-Operator-AI-Spend gateway with `wireseal/auto-code` complexity routing, custom failover combos (`wireseal/combo/<slug>`), inline slug modifiers (`:zdr`, `:fast`, `:fallback`), OmniRoute failover, Anti-StealC tool-call safety, Ed25519 cryptographic receipts, C2SP Merkle transparency logs, and strict Zero-Silent-Fallback.',
+    '> Unified OpenAI, Anthropic, MCP & Multimodal (`/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/embeddings`, `/v1/rerank`, `/v1/ocr`, `/v1/3d/generations`, `/v1/videos/generations`) Zero-KYC, Zero-Operator-AI-Spend gateway with Ed25519 cryptographic receipts, C2SP Merkle transparency logs, Anti-StealC tool-call safety, and HTTP 402/429 failover.',
     '',
     '## Base Endpoints',
     `- Portal: ${appUrl}`,
@@ -31,8 +33,16 @@ export async function GET() {
     `- OpenAI-compatible Base URL: ${apiBase}/v1`,
     `- Chat Completions (OpenAI): POST ${apiBase}/v1/chat/completions`,
     `- Messages API (Anthropic / Claude Code): POST ${apiBase}/v1/messages`,
+    `- Image Generation & Editing: POST ${apiBase}/v1/images/generations`,
+    `- Text-to-Speech & Voice Cloning: POST ${apiBase}/v1/audio/speech`,
+    `- Speech-to-Text Transcription: POST ${apiBase}/v1/audio/transcriptions`,
+    `- Multimodal & Text Embeddings: POST ${apiBase}/v1/embeddings`,
+    `- Cross-Encoder RAG Reranking: POST ${apiBase}/v1/rerank`,
+    `- Document & Layout OCR: POST ${apiBase}/v1/ocr`,
+    `- 3D .glb Mesh Generation: POST ${apiBase}/v1/3d/generations`,
+    `- World Video Generation: POST ${apiBase}/v1/videos/generations`,
     `- Streamable HTTP MCP Server: POST ${apiBase}/mcp`,
-    `- Model Directory: GET ${apiBase}/v1/models`,
+    `- Model Directory: GET ${apiBase}/v1/models (?include_media=true)`,
     `- Signed Receipt Lookup: GET ${apiBase}/v1/receipts/{receipt_id}`,
     `- Public Ed25519 JWKS: GET ${apiBase}/.well-known/wireseal-jwks.json`,
     `- C2SP Merkle Checkpoint: GET ${apiBase}/v1/transparency/checkpoint`,
@@ -88,7 +98,18 @@ export async function GET() {
         `- \`${m.id}\` (${m.name}) | bestFor=${m.bestFor} | category=${m.category} | providers=${m.routes.map((r) => r.provider).join(',')} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | privacy=${m.privacyPolicy}`,
     ),
     '',
-    `## Total Live-Verified Models: ${ALL_MODELS.length}`,
+    `## Multimodal, Audio, 3D, Video & RAG/OCR Models — Strictly 2026 (${MEDIA_MODELS.length})`,
+    ...MEDIA_MODELS.map(
+      (m) =>
+        `- \`${m.id}\` (${m.name}) | modality=${m.modality} | endpoint=POST ${m.endpoint} | score=${m.powerScore}/100 | providers=${m.routes.map((r) => r.provider).join(',')} | released=${m.releasedAt}`,
+    ),
+    '',
+    '## Media Semantic Aliases',
+    ...MEDIA_SEMANTIC_ALIASES.map(
+      (a) => `- \`${a.id}\` -> \`${a.targetModelId}\` (POST ${a.endpoint})`,
+    ),
+    '',
+    `## Total Live-Verified 2026 Models: ${ALL_MODELS.length + MEDIA_MODELS.length} (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal)`,
     '',
     '## 10-Second Auto Setup, Local MCP & Independent Verification CLI',
     '- Auto-configure Cursor / Claude Code / Cline / .env: `npx --package=wireseal-verify wireseal init`',

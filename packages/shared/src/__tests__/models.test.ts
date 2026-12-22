@@ -13,6 +13,7 @@ import {
   estimateListPriceSavingsUsd,
   extractComboSlug,
   FEATURED_TOP_MODELS,
+  getMediaModelById,
   getModelById,
   getProviderMetadata,
   HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
@@ -28,10 +29,15 @@ import {
   InMemoryReceiptStore,
   isComboModelId,
   isValidReceiptModelMatch,
+  LLM_PROVIDER_IDS,
+  listMediaModels,
   listPublicModels,
   MAX_COMBO_STEPS,
   MAX_CREDENTIALS_PER_USER,
   MAX_USER_ROUTING_PRESETS,
+  MEDIA_MODELS,
+  MEDIA_ONLY_PROVIDER_IDS,
+  MEDIA_SEMANTIC_ALIASES,
   OPTIONAL_BYOK_MODELS,
   parseCloudflareByokCredential,
   parseModelSlugModifiers,
@@ -39,6 +45,7 @@ import {
   PROVIDER_LIST,
   PROVIDER_METADATA,
   QuotaSourceSchema,
+  resolveMediaModelOrAlias,
   resolveModelOrAlias,
   SEMANTIC_ALIASES,
   SPECIALIST_EXTRA_MODELS,
@@ -190,8 +197,17 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     ]);
   });
 
-  it('exports PROVIDER_METADATA and getProviderMetadata for all 12 approved single-credential zero-card providers', () => {
-    expect(MAX_CREDENTIALS_PER_USER).toBe(36);
+  it('exports PROVIDER_METADATA and getProviderMetadata for all 18 approved single-credential zero-card providers (12 LLM + 6 Media/Audio/RAG/3D)', () => {
+    expect(MAX_CREDENTIALS_PER_USER).toBe(54);
+    expect(LLM_PROVIDER_IDS).toHaveLength(12);
+    expect(MEDIA_ONLY_PROVIDER_IDS).toEqual([
+      'elevenlabs',
+      'cartesia',
+      'inworld',
+      'assemblyai',
+      'jina',
+      'tripo3d',
+    ]);
     expect(UPSTREAM_PROVIDER_IDS).toEqual([
       'openrouter',
       'pollinations-byop',
@@ -205,9 +221,15 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
       'z-ai',
       'cohere',
       'modelscope',
+      'elevenlabs',
+      'cartesia',
+      'inworld',
+      'assemblyai',
+      'jina',
+      'tripo3d',
     ]);
-    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(12);
-    expect(PROVIDER_LIST).toHaveLength(12);
+    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(18);
+    expect(PROVIDER_LIST).toHaveLength(18);
 
     for (const id of UPSTREAM_PROVIDER_IDS) {
       expect(UpstreamProviderIdSchema.parse(id)).toBe(id);
@@ -884,6 +906,9 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     expect(detectProviderFromKeyPrefix('kilo_bot_abc123456')).toBe('kilo-gateway');
     expect(detectProviderFromKeyPrefix('rqsty-abc123456')).toBe('requesty');
     expect(detectProviderFromKeyPrefix('ms-abc123456')).toBe('modelscope');
+    expect(detectProviderFromKeyPrefix('jina_abc123456')).toBe('jina');
+    expect(detectProviderFromKeyPrefix('tsk_abc123456')).toBe('tripo3d');
+    expect(detectProviderFromKeyPrefix('sk_car_abc123456')).toBe('cartesia');
     expect(detectProviderFromKeyPrefix('sk_pollinations_123')).toBe('pollinations-byop');
     expect(detectProviderFromKeyPrefix(`${validCfAccount}:cf_live_token_123456`)).toBe(
       'cloudflare-workers-ai',
@@ -891,5 +916,52 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
     expect(detectProviderFromKeyPrefix(`${validCfAccount}.AbCdEfGh12345678`)).toBe('z-ai');
     expect(detectProviderFromKeyPrefix('')).toBeNull();
     expect(detectProviderFromKeyPrefix('generic-opaque-key-1234567890')).toBeNull();
+  });
+
+  it('curates 35 strictly-2026 multimodal models & 7 media aliases across Image, Audio, 3D/Video, and RAG/OCR with 100% Zero-Operator-AI-Spend', () => {
+    expect(MEDIA_MODELS).toHaveLength(35);
+    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(35);
+    expect(MEDIA_MODELS.map((m) => m.popularityRank)).toEqual(
+      Array.from({ length: 35 }, (_, idx) => idx + 1),
+    );
+    expect(MEDIA_MODELS.every((m) => m.releasedAt.startsWith('2026-'))).toBe(true);
+    expect(listMediaModels({ tabGroup: 'image' })).toHaveLength(7);
+    expect(listMediaModels({ tabGroup: 'audio' })).toHaveLength(14);
+    expect(listMediaModels({ tabGroup: '3d-video' })).toHaveLength(4);
+    expect(listMediaModels({ tabGroup: 'rag-ocr' })).toHaveLength(10);
+
+    for (const model of MEDIA_MODELS) {
+      expect(model.routes.length).toBeGreaterThan(0);
+      for (const route of model.routes) {
+        expect(route.requiresUserCredential).toBe(true);
+        expect(UPSTREAM_PROVIDER_IDS).toContain(route.provider);
+      }
+    }
+
+    expect(MEDIA_SEMANTIC_ALIASES).toHaveLength(7);
+    for (const alias of MEDIA_SEMANTIC_ALIASES) {
+      expect(getMediaModelById(alias.targetModelId)).toBeDefined();
+      for (const fb of alias.fallbackModelIds) {
+        expect(getMediaModelById(fb)).toBeDefined();
+      }
+      expect(resolveMediaModelOrAlias(alias.id)?.model.id).toBe(alias.targetModelId);
+    }
+
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/image',
+        modelServed: 'black-forest-labs/flux-3-image-klein',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'cartesia/sonic-3.6',
+        modelServed: 'cartesia/sonic-3.6',
+      }),
+    ).toEqual({ ok: true });
+
+    // Structural Zero-Zod invariant for client-safe media-models subpath
+    const mediaModelsSrc = readFileSync(resolve(import.meta.dirname, '../media-models.ts'), 'utf8');
+    expect(mediaModelsSrc).not.toMatch(/from\s+['"]zod['"]/);
   });
 });

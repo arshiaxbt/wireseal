@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PrivacyPolicy, ProbeTrack } from './headers.js';
+import { getMediaModelById, resolveMediaModelOrAlias } from './media-models.js';
 export type { HourlyMetricBucket, RouteComplexityTier } from './header-constants.js';
 
 /**
@@ -10,7 +11,7 @@ export type { HourlyMetricBucket, RouteComplexityTier } from './header-constants
  * - No client-locked OpenCode Zen free routes (`opencode-zen` removed).
  * - Every route requires a user-owned credential (1-Click OAuth PKCE or Free BYOK) with hard-stop free tiers.
  */
-export const UPSTREAM_PROVIDER_IDS = [
+export const LLM_PROVIDER_IDS = [
   'openrouter',
   'pollinations-byop',
   'nvidia-nim',
@@ -25,6 +26,24 @@ export const UPSTREAM_PROVIDER_IDS = [
   'modelscope',
 ] as const;
 
+export type LlmUpstreamProviderId = (typeof LLM_PROVIDER_IDS)[number];
+
+export const MEDIA_ONLY_PROVIDER_IDS = [
+  'elevenlabs',
+  'cartesia',
+  'inworld',
+  'assemblyai',
+  'jina',
+  'tripo3d',
+] as const;
+
+export type MediaOnlyProviderId = (typeof MEDIA_ONLY_PROVIDER_IDS)[number];
+
+export const UPSTREAM_PROVIDER_IDS = [
+  ...LLM_PROVIDER_IDS,
+  ...MEDIA_ONLY_PROVIDER_IDS,
+] as const;
+
 export type UpstreamProviderId = (typeof UPSTREAM_PROVIDER_IDS)[number];
 
 export type ComplianceGate =
@@ -32,13 +51,15 @@ export type ComplianceGate =
   | 'nim-non-commercial'
   | 'pollinations-quest-balance'
   | 'cohere-non-commercial'
-  | 'modelscope-cn-kyc';
+  | 'modelscope-cn-kyc'
+  | 'elevenlabs-non-commercial'
+  | 'cartesia-non-commercial';
 
 /** Alias of ComplianceGate for V3.4 consumers. */
 export type ComplianceGateId = ComplianceGate;
 
-/** Maximum encrypted BYOK / OAuth credential slots stored per user account across all 12 providers. */
-export const MAX_CREDENTIALS_PER_USER = 36;
+/** Maximum encrypted BYOK / OAuth credential slots stored per user account across all 18 providers. */
+export const MAX_CREDENTIALS_PER_USER = 54;
 
 export type ModelCategory = 'reasoning' | 'coding' | 'vision' | 'fast';
 
@@ -342,6 +363,122 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     hardStopGuaranteed: true,
     badgeLabel: 'Opt-in BYOK',
   },
+  elevenlabs: {
+    id: 'elevenlabs',
+    name: 'ElevenLabs Free TTS',
+    shortName: 'ElevenLabs',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.elevenlabs.io/v1',
+    signupUrl: 'https://elevenlabs.io/app/settings/api-keys',
+    keyPrefixHint: 'sk_...',
+    freeLimits: '10,000 credits/mo (~10 min TTS) on eleven_v3 (non-commercial, zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 40,
+    estimatedDailyTokens: 0,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'elevenlabs-non-commercial',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free Audio BYOK',
+  },
+  cartesia: {
+    id: 'cartesia',
+    name: 'Cartesia Sonic Free',
+    shortName: 'Cartesia',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.cartesia.ai',
+    signupUrl: 'https://play.cartesia.ai/keys',
+    keyPrefixHint: 'sk_car_...',
+    freeLimits: '20,000 credits/mo (~27 min ultra-low-latency Sonic 3.6, non-commercial, zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 80,
+    estimatedDailyTokens: 0,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'cartesia-non-commercial',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free Audio BYOK',
+  },
+  inworld: {
+    id: 'inworld',
+    name: 'Inworld AI TTS',
+    shortName: 'Inworld',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.inworld.ai',
+    signupUrl: 'https://platform.inworld.ai',
+    keyPrefixHint: 'base64-api-key',
+    freeLimits: 'Free developer sandbox for Inworld TTS-2 & Flash (zero card, Basic Auth key)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 60,
+    estimatedDailyTokens: 0,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free Audio BYOK',
+  },
+  assemblyai: {
+    id: 'assemblyai',
+    name: 'AssemblyAI STT',
+    shortName: 'AssemblyAI',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.assemblyai.com/v2',
+    signupUrl: 'https://www.assemblyai.com/app/account',
+    keyPrefixHint: '32-char-api-key',
+    freeLimits: '$50 free starter credit (~185 hrs Universal-3 Pro transcription, zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 100,
+    estimatedDailyTokens: 0,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free Audio BYOK',
+  },
+  jina: {
+    id: 'jina',
+    name: 'Jina AI Search & RAG',
+    shortName: 'Jina AI',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.jina.ai/v1',
+    signupUrl: 'https://jina.ai/api-dashboard/key-manager',
+    keyPrefixHint: 'jina_...',
+    freeLimits: '10M free tokens across Jina v5 Embeddings, Reranker v3.5 & OCR v1 (zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 500,
+    estimatedDailyTokens: 0,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free RAG BYOK',
+  },
+  tripo3d: {
+    id: 'tripo3d',
+    name: 'Tripo3D v3',
+    shortName: 'Tripo3D',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://openapi.tripo3d.ai/v3',
+    signupUrl: 'https://platform.tripo3d.ai/api-keys',
+    keyPrefixHint: 'tsk_...',
+    freeLimits: '200 credits/mo forever free for PBR .glb 3D mesh generation (zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 15,
+    estimatedDailyTokens: 0,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Free 3D BYOK',
+  },
 } as const;
 
 export const PROVIDER_LIST: readonly ProviderMetadata[] = UPSTREAM_PROVIDER_IDS.map(
@@ -520,6 +657,9 @@ export function detectProviderFromKeyPrefix(rawKey: string): UpstreamProviderId 
   if (trimmed.startsWith('kilo_pat_') || trimmed.startsWith('kilo_bot_')) return 'kilo-gateway';
   if (trimmed.startsWith('rqsty-')) return 'requesty';
   if (trimmed.startsWith('ms-')) return 'modelscope';
+  if (trimmed.startsWith('jina_')) return 'jina';
+  if (trimmed.startsWith('tsk_')) return 'tripo3d';
+  if (trimmed.startsWith('sk_car_')) return 'cartesia';
   if (trimmed.startsWith('sk_') || trimmed.startsWith('pk_')) return 'pollinations-byop';
   if (parseCloudflareByokCredential(trimmed) !== null) return 'cloudflare-workers-ai';
   if (ZAI_KEY_REGEX.test(trimmed)) return 'z-ai';
@@ -3160,15 +3300,18 @@ export function isValidReceiptModelMatch(
 
   const parsed = parseModelSlugModifiers(requested);
 
+  const mediaResolved = resolveMediaModelOrAlias(parsed.baseModelId);
+
   const isDynamicRouting =
     parsed.comboSlug !== null ||
     Boolean(getAliasById(parsed.baseModelId)) ||
+    Boolean(mediaResolved?.alias) ||
     CLAUDE_HAIKU_MODEL_REGEX.test(parsed.baseModelId) ||
     parsed.modifiers.fallback ||
     (typeof receipt.failoverCount === 'number' && receipt.failoverCount > 0);
 
   if (isDynamicRouting) {
-    if (getModelById(served) !== undefined) {
+    if (getModelById(served) !== undefined || getMediaModelById(served) !== undefined) {
       return { ok: true };
     }
     return {
@@ -3178,7 +3321,11 @@ export function isValidReceiptModelMatch(
   }
 
   const resolved = resolveModelOrAlias(parsed.baseModelId);
-  const expectedServed = resolved ? resolved.resolvedModelId : parsed.baseModelId;
+  const expectedServed = resolved
+    ? resolved.resolvedModelId
+    : mediaResolved
+      ? mediaResolved.model.id
+      : parsed.baseModelId;
   if (served === expectedServed) {
     return { ok: true };
   }

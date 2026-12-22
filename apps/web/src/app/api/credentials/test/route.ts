@@ -509,6 +509,124 @@ async function probeProviderCredential(
       }
       return { valid: false, error: `ModelScope check failed (HTTP ${res.status}).` };
     }
+
+    case 'elevenlabs': {
+      const res = await fetch('https://api.elevenlabs.io/v1/user', {
+        method: 'GET',
+        headers: { 'xi-api-key': apiKey },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'ElevenLabs API key authenticated live (10K credits/mo free tier).' };
+      }
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'ElevenLabs key authenticated (rate limited — HTTP 429).' };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid ElevenLabs API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `ElevenLabs check failed (HTTP ${res.status}).` };
+    }
+
+    case 'cartesia': {
+      const res = await fetch('https://api.cartesia.ai/voices?limit=1', {
+        method: 'GET',
+        headers: {
+          Authorization: apiKey,
+          'Cartesia-Version': '2026-08-14',
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Cartesia Sonic 3.6 key authenticated live (20K credits/mo free tier).' };
+      }
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'Cartesia key authenticated (rate limited — HTTP 429).' };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Cartesia API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Cartesia check failed (HTTP ${res.status}).` };
+    }
+
+    case 'inworld': {
+      const res = await fetch('https://api.inworld.ai/tts/v1/voices', {
+        method: 'GET',
+        headers: { Authorization: `Basic ${apiKey}` },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Inworld TTS-2 Basic API key authenticated live.' };
+      }
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'Inworld key authenticated (rate limited — HTTP 429).' };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Inworld Basic API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Inworld check failed (HTTP ${res.status}).` };
+    }
+
+    case 'assemblyai': {
+      const res = await fetch('https://api.assemblyai.com/v2/transcript?limit=1', {
+        method: 'GET',
+        headers: { Authorization: apiKey },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'AssemblyAI Universal-3 Pro key authenticated live ($50 free credit).' };
+      }
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'AssemblyAI key authenticated (rate limited — HTTP 429).' };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid AssemblyAI API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `AssemblyAI check failed (HTTP ${res.status}).` };
+    }
+
+    case 'jina': {
+      const res = await fetch('https://api.jina.ai/v1/embeddings', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'jina-embeddings-v5-text-small',
+          input: ['ok'],
+        }),
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Jina AI API key authenticated live (10M free tokens ZDR).' };
+      }
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'Jina AI key authenticated (rate limited — HTTP 429).' };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Jina AI API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Jina AI check failed (HTTP ${res.status}).` };
+    }
+
+    case 'tripo3d': {
+      const res = await fetch('https://openapi.tripo3d.ai/v3/user/balance', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Tripo3D v3 API key authenticated live (200 credits/mo free tier).' };
+      }
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'Tripo3D key authenticated (rate limited — HTTP 429).' };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Tripo3D API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Tripo3D check failed (HTTP ${res.status}).` };
+    }
   }
 }
 

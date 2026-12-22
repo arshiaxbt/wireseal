@@ -479,7 +479,7 @@ export function OnboardingWizard() {
                         GPT-6.2, Grok 4.7, DeepSeek, Kimi · Zero Card · ZDR
                       </p>
                     </div>
-                    <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
+                    <ArrowRight className="size-4 shrink-0" />
                   </a>
 
                   <a
@@ -495,7 +495,7 @@ export function OnboardingWizard() {
                         GLM-5.3, Nemotron 550B, INTELLECT-4, Gemma 4 · Resets 00:00 UTC
                       </p>
                     </div>
-                    <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
                   </a>
 
                   <Link
@@ -507,7 +507,7 @@ export function OnboardingWizard() {
                       <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
                       <span>{t.wizard.addByokInKeys}</span>
                     </span>
-                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
+                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
                   </Link>
                 </div>
               </motion.div>
@@ -657,7 +657,7 @@ export function OnboardingWizard() {
                         className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
                       >
                         <span>{t.wizard.goToStep2}</span>
-                        <ArrowRight className="size-3 rtl:rotate-180" />
+                        <ArrowRight className="size-3" />
                       </button>
                     </div>
                   )}
@@ -721,7 +721,7 @@ export function OnboardingWizard() {
                 onClick={() => goToStep(step === 3 ? 2 : 1)}
                 className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-border px-3 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
               >
-                <ArrowLeft className="size-3.5 rtl:rotate-180" />
+                <ArrowLeft className="size-3.5" />
                 <span>{t.wizard.back}</span>
               </button>
             )}
@@ -737,7 +737,7 @@ export function OnboardingWizard() {
               className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
               <span>{t.wizard.next}</span>
-              <ArrowRight className="size-3.5 rtl:rotate-180" />
+              <ArrowRight className="size-3.5" />
             </button>
           ) : (
             <button

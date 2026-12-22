@@ -4,7 +4,18 @@
 import * as React from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { Check, ChevronDown, Copy, Loader2, Search, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  ChevronDown,
+  Columns2,
+  Copy,
+  Loader2,
+  Search,
+  X,
+} from 'lucide-react';
 import type { ModelCategory } from '@wireseal/shared/models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
@@ -32,6 +43,28 @@ const LazyCompareDrawer = dynamic(
 
 type CategoryFilter = 'all' | 'flagship' | ModelCategory;
 type CodeLang = 'any' | 'python' | 'js' | 'curl';
+type SortKey = 'name' | 'pools' | 'context' | 'speed';
+type SortDir = 'asc' | 'desc';
+
+/**
+ * Secondary models tucked behind a per-brand "+N more" toggle ONLY inside
+ * 3+ model brands (OpenAI, Google, NVIDIA, Z.ai). Two-model brands (DeepSeek,
+ * xAI, Qwen) always show all 2 models so no brand is ever reduced to 1 row.
+ * Searching, filtering by category, or sorting auto-reveals all models.
+ */
+const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
+  'openai/gpt-oss-120b',
+  'openai/gpt-6-luna',
+  'google/gemini-3.8-flash',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'z-ai/glm-4.7-flash',
+]);
+
+function countUniquePools(entry: EnrichedModelEntry): number {
+  return new Set(entry.model.routes.map((r) => formatProviderShort(r.provider))).size;
+}
 
 const CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'all' },
@@ -149,9 +182,12 @@ export function BeamSplitModels() {
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [sortKey, setSortKey] = React.useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = React.useState<SortDir>('desc');
   const [showAllModels, setShowAllModels] = React.useState(false);
   const [expandedId, setExpandedId] = React.useState<string | null>(defaultModelId);
   const [collapsedBrands, setCollapsedBrands] = React.useState<Record<string, boolean>>({});
+  const [expandedBrandMore, setExpandedBrandMore] = React.useState<Record<string, boolean>>({});
   const [codeOpenFor, setCodeOpenFor] = React.useState<string | null>(null);
   const [codeLang, setCodeLang] = React.useState<CodeLang>('any');
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
@@ -194,6 +230,10 @@ export function BeamSplitModels() {
         setExpandedId(matched.model.id);
         if (!matched.model.isFeaturedTop) {
           setShowAllModels(true);
+        }
+        if (SECONDARY_MODEL_IDS.has(matched.model.id)) {
+          const bk = getModelBrandKey(matched.model);
+          setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
         }
       }
     }
@@ -283,6 +323,7 @@ export function BeamSplitModels() {
   }, [allModels, category, searchQuery]);
 
   const isDefaultUnfilteredView = category === 'all' && searchQuery.trim() === '';
+  const isSortedFlatView = sortKey !== null;
 
   const featuredModels = React.useMemo(
     () => filteredModels.filter((e) => e.model.isFeaturedTop),
@@ -294,19 +335,51 @@ export function BeamSplitModels() {
   );
 
   const visibleModels = React.useMemo(() => {
-    if (!isDefaultUnfilteredView) return filteredModels;
+    if (!isDefaultUnfilteredView || isSortedFlatView) return filteredModels;
     return showAllModels ? [...featuredModels, ...extraModels] : featuredModels;
-  }, [isDefaultUnfilteredView, filteredModels, showAllModels, featuredModels, extraModels]);
+  }, [isDefaultUnfilteredView, isSortedFlatView, filteredModels, showAllModels, featuredModels, extraModels]);
+
+  const sortedFlatModels = React.useMemo(() => {
+    if (!sortKey) return visibleModels;
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return [...visibleModels].sort((a, b) => {
+      let diff = 0;
+      if (sortKey === 'name') {
+        diff = a.model.name.localeCompare(b.model.name);
+      } else if (sortKey === 'pools') {
+        diff = countUniquePools(a) - countUniquePools(b);
+      } else if (sortKey === 'context') {
+        diff = a.model.contextLength - b.model.contextLength;
+      } else if (sortKey === 'speed') {
+        diff = a.model.typicalTokPerSec - b.model.typicalTokPerSec;
+      }
+      if (diff !== 0) return diff * mult;
+      return a.model.popularityRank - b.model.popularityRank;
+    });
+  }, [visibleModels, sortKey, sortDir]);
 
   const brandGroups = React.useMemo(() => groupModelsByBrand(visibleModels), [visibleModels]);
 
-  const navigableModels = React.useMemo(
-    () =>
-      brandGroups.flatMap((group) =>
-        collapsedBrands[group.brandKey] ? [] : group.models,
-      ),
-    [brandGroups, collapsedBrands],
-  );
+  const navigableModels = React.useMemo(() => {
+    if (isSortedFlatView) return sortedFlatModels;
+    return brandGroups.flatMap((group) => {
+      if (collapsedBrands[group.brandKey]) return [];
+      const primary = group.models.filter((e) => !SECONDARY_MODEL_IDS.has(e.model.id));
+      const secondary = group.models.filter((e) => SECONDARY_MODEL_IDS.has(e.model.id));
+      const canTuck = isDefaultUnfilteredView && primary.length >= 2 && secondary.length > 0;
+      if (canTuck && !expandedBrandMore[group.brandKey]) {
+        return primary;
+      }
+      return group.models;
+    });
+  }, [
+    isSortedFlatView,
+    sortedFlatModels,
+    brandGroups,
+    collapsedBrands,
+    isDefaultUnfilteredView,
+    expandedBrandMore,
+  ]);
 
   const selectedEntry = React.useMemo(() => {
     const exact = visibleModels.find((e) => e.model.id === activeModelId);
@@ -468,6 +541,27 @@ export function BeamSplitModels() {
     setCollapsedBrands((prev) => ({ ...prev, [brandKey]: !prev[brandKey] }));
   }, []);
 
+  const toggleBrandMore = React.useCallback((brandKey: BrandKey) => {
+    setExpandedBrandMore((prev) => ({ ...prev, [brandKey]: !prev[brandKey] }));
+  }, []);
+
+  const handleSortClick = React.useCallback(
+    (col: SortKey) => {
+      const initialDir: SortDir = col === 'name' ? 'asc' : 'desc';
+      const secondDir: SortDir = col === 'name' ? 'desc' : 'asc';
+      if (sortKey !== col) {
+        setSortKey(col);
+        setSortDir(initialDir);
+      } else if (sortDir === initialDir) {
+        setSortDir(secondDir);
+      } else {
+        setSortKey(null);
+        setSortDir('desc');
+      }
+    },
+    [sortKey, sortDir],
+  );
+
   const togglePin = React.useCallback((modelId: string) => {
     setPinnedIds((prev) => {
       if (prev.includes(modelId)) {
@@ -513,6 +607,487 @@ export function BeamSplitModels() {
   const displayKey = lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
   const heroModelId = expandedId ?? selectedEntry?.model.id ?? defaultModelId;
   const heroSeed = React.useMemo(() => hashSeed(heroModelId), [heroModelId]);
+
+  const renderSortIcon = (col: SortKey) => {
+    if (sortKey !== col) {
+      return (
+        <ArrowUpDown
+          aria-hidden="true"
+          className="size-3 opacity-35 transition-opacity group-hover:opacity-80"
+        />
+      );
+    }
+    return sortDir === 'asc' ? (
+      <ArrowUp aria-hidden="true" className="size-3 text-verified" />
+    ) : (
+      <ArrowDown aria-hidden="true" className="size-3 text-verified" />
+    );
+  };
+
+  const renderModelRow = (entry: EnrichedModelEntry, showBrandIcon: boolean) => {
+    const { model } = entry;
+    const isOpen = expandedId === model.id;
+    const isPinned = pinnedIds.includes(model.id);
+    const pinDisabled = !isPinned && pinnedIds.length >= MAX_PINNED;
+    const nameParts = splitBrandPrefix(model.name);
+    const displayName = showBrandIcon ? model.name : nameParts.rest;
+    const brandKey = getModelBrandKey(model);
+    const ctxLabel = formatContextLength(model.contextLength);
+    const uniquePools = Array.from(
+      new Set(model.routes.map((r) => formatProviderShort(r.provider))),
+    );
+    const checkState = liveChecks[model.id];
+    const isSweeping = sweepingId === model.id;
+    const isCodeOpen = codeOpenFor === model.id;
+    const slugCopied = copiedKey === `slug:${model.id}`;
+    const codeCopied = copiedKey === `code:${model.id}`;
+    const snippet = isCodeOpen
+      ? buildUniversalSnippet(model.id, codeLang, baseUrl, displayKey)
+      : '';
+
+    return (
+      <div
+        key={model.id}
+        role="listitem"
+        data-open={isOpen ? 'true' : 'false'}
+        className={cn(
+          'precision-row border-b transition-colors duration-150',
+          isOpen ? 'border-border-strong' : 'border-border/80',
+        )}
+      >
+        {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero React Re-renders) */}
+        <div
+          onPointerMove={(e) => {
+            if (reduceMotion) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+            e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+          }}
+          className={cn(
+            'precision-row-header flex items-center justify-between gap-4 px-2.5 py-3.5 transition-colors duration-150',
+            isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
+          )}
+        >
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => {
+              setActiveModelId(model.id);
+              setExpandedId((prev) => (prev === model.id ? null : model.id));
+              setCodeOpenFor(null);
+            }}
+            className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 text-start"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              {showBrandIcon && (
+                <BrandIcon
+                  brandKey={brandKey}
+                  size={13}
+                  className="shrink-0 text-muted-foreground"
+                />
+              )}
+              <div className="flex min-w-0 items-baseline gap-3.5">
+                <span
+                  dir="ltr"
+                  className={cn(
+                    'truncate text-[14px] tracking-[-0.01em] text-foreground',
+                    isOpen ? 'font-semibold' : 'font-medium',
+                  )}
+                >
+                  {displayName}
+                </span>
+                <span
+                  dir="ltr"
+                  className="hidden truncate text-xs text-muted-foreground sm:inline"
+                >
+                  {model.bestFor}
+                </span>
+                {!entry.liveAvailable && (
+                  <span className="shrink-0 font-mono text-[10px] text-failed">
+                    {t.common.offline}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div
+              dir="ltr"
+              className="flex shrink-0 items-center gap-5 font-mono text-xs tabular-nums"
+            >
+              <span className="hidden w-16 text-right text-muted-foreground md:inline">
+                {uniquePools.length} {uniquePools.length === 1 ? 'pool' : 'pools'}
+              </span>
+              <span className="w-16 text-right text-secondary-foreground">{ctxLabel}</span>
+              <span className="w-16 text-right text-muted-foreground">
+                {model.typicalTokPerSec} t/s
+              </span>
+            </div>
+          </button>
+
+          {/* Direct Inline Compare Icon + Fixed-width hover-only Get Key + Chevron */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              disabled={pinDisabled}
+              aria-pressed={isPinned}
+              data-pinned={isPinned ? 'true' : 'false'}
+              data-compare-toggle={model.id}
+              aria-label={
+                isPinned
+                  ? `Remove ${model.name} from compare`
+                  : pinDisabled
+                    ? `Max ${MAX_PINNED} models selected for compare`
+                    : `Compare ${model.name}`
+              }
+              title={
+                isPinned
+                  ? `${t.home.compare} ✓`
+                  : pinDisabled
+                    ? `Max ${MAX_PINNED}`
+                    : t.home.compare
+              }
+              onClick={() => togglePin(model.id)}
+              className={cn(
+                'row-compare-action inline-flex size-6 cursor-pointer items-center justify-center rounded-md border instrument-press disabled:cursor-not-allowed disabled:opacity-25',
+                isPinned
+                  ? 'border-verified/45 bg-verified/12 text-verified'
+                  : 'border-transparent text-muted-foreground hover:border-border hover:bg-surface-hover hover:text-foreground',
+              )}
+            >
+              {isPinned ? (
+                <Check className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Columns2 className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            <span className="hidden w-14 justify-end sm:inline-flex">
+              {!isOpen && (
+                <button
+                  type="button"
+                  onClick={() => openKeyModal(model.id)}
+                  className="row-hover-action cursor-pointer whitespace-nowrap text-xs font-medium text-foreground hover:underline underline-offset-4 instrument-press"
+                >
+                  {t.common.getKey}
+                </button>
+              )}
+            </span>
+
+            <button
+              type="button"
+              aria-label={isOpen ? `Collapse ${model.name}` : `Expand ${model.name}`}
+              onClick={() => {
+                setActiveModelId(model.id);
+                setExpandedId((prev) => (prev === model.id ? null : model.id));
+                setCodeOpenFor(null);
+              }}
+              className="inline-flex size-5 cursor-pointer items-center justify-center"
+            >
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'size-3.5 transition-transform duration-200',
+                  isOpen ? 'text-verified' : 'text-muted-foreground',
+                )}
+                style={{
+                  transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                }}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* 3C · Inline Ledger Expansion (ZERO Gray Card Box — Direct on Pure Canvas) */}
+        <AnimatePresence initial={false}>
+          {isOpen && (
+            <motion.div
+              key={`${model.id}-ledger`}
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={{
+                height: 'auto',
+                opacity: 1,
+                transition: {
+                  duration: reduceMotion ? 0.08 : 0.24,
+                  ease: EASE_OUT,
+                },
+              }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.06 } }
+                  : {
+                      height: 0,
+                      opacity: 0,
+                      transition: { duration: 0.17, ease: EASE_OUT },
+                    }
+              }
+              className="overflow-hidden"
+            >
+              <div className="relative px-2 pb-6 pt-3">
+                {isSweeping && (
+                  <div
+                    aria-hidden="true"
+                    className="verify-sweep pointer-events-none absolute inset-y-0 z-20 w-1/2 bg-gradient-to-r from-transparent via-emerald-500/15 to-transparent"
+                  />
+                )}
+
+                <div className="relative z-10 grid grid-cols-1 gap-5 border-t border-dashed border-border pt-4 text-xs md:grid-cols-12">
+                  {/* Col 1: Authenticity (Reading-order micro-wave beat 0) */}
+                  <motion.div
+                    initial={
+                      reduceMotion
+                        ? false
+                        : { opacity: 0, transform: 'translateY(5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0 : 0.2,
+                        delay: 0,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                    className="space-y-1.5 md:col-span-4"
+                  >
+                    <div className="text-muted-foreground">Authenticity</div>
+                    <div className="flex items-center gap-2">
+                      {checkState?.status === 'checking' ? (
+                        <Loader2 className="size-3.5 shrink-0 animate-spin text-verified" />
+                      ) : checkState?.status === 'verified' ? (
+                        <svg
+                          viewBox="0 0 16 16"
+                          className="size-4 shrink-0 text-verified"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <circle
+                            cx="8"
+                            cy="8"
+                            r="6.5"
+                            stroke="currentColor"
+                            strokeWidth="1.25"
+                            strokeOpacity="0.35"
+                          />
+                          <path
+                            d="M5 8.2L7.1 10.3L11.2 6"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="check-draw"
+                          />
+                        </svg>
+                      ) : (
+                        <WiresealLogo size={15} />
+                      )}
+                      <span
+                        className={cn(
+                          'font-medium',
+                          checkState?.status === 'verified'
+                            ? 'text-verified'
+                            : checkState?.status === 'error' || !entry.liveAvailable
+                              ? 'text-failed'
+                              : 'text-foreground',
+                        )}
+                      >
+                        {checkState?.status === 'checking'
+                          ? 'Checking Ed25519...'
+                          : checkState?.status === 'verified'
+                            ? `Matched · ${checkState.durationMs} ms`
+                            : checkState?.status === 'error'
+                              ? checkState.error
+                              : !entry.liveAvailable
+                                ? 'Upstream offline'
+                                : 'Exact original weights'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleRunLiveCheck(entry)}
+                        className="cursor-pointer text-secondary-foreground underline underline-offset-4 hover:text-foreground instrument-press"
+                      >
+                        {checkState?.status === 'verified' ? 'Run again' : 'Check live'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openProofForModel(model.id, checkState?.receipt)}
+                        className="cursor-pointer text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                      >
+                        Signed receipt
+                      </button>
+                    </div>
+                  </motion.div>
+
+                  {/* Col 2: Auto-Failover Pools & Model Slug (Beat 1: 35ms) */}
+                  <motion.div
+                    initial={
+                      reduceMotion
+                        ? false
+                        : { opacity: 0, transform: 'translateY(5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0 : 0.2,
+                        delay: reduceMotion ? 0 : 0.035,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                    className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5"
+                  >
+                    <div className="text-muted-foreground">Auto-failover pools</div>
+                    <div className="font-medium text-foreground">
+                      {uniquePools.join('  →  ')}
+                    </div>
+                    <button
+                      type="button"
+                      dir="ltr"
+                      onClick={() => copyText(model.id, `slug:${model.id}`)}
+                      className={cn(
+                        'inline-flex max-w-full cursor-pointer items-center gap-1.5 pt-0.5 font-mono hover:underline underline-offset-4 instrument-press',
+                        slugCopied
+                          ? 'text-verified'
+                          : 'text-secondary-foreground hover:text-foreground',
+                      )}
+                    >
+                      <span className="truncate">
+                        {slugCopied ? 'Copied model ID' : model.id}
+                      </span>
+                      {slugCopied ? (
+                        <Check className="size-3 shrink-0" />
+                      ) : (
+                        <Copy className="size-3 shrink-0 opacity-70" />
+                      )}
+                    </button>
+                  </motion.div>
+
+                  {/* Col 3: Clean Actions (Beat 2: 65ms — zero duplicate Compare button!) */}
+                  <motion.div
+                    initial={
+                      reduceMotion
+                        ? false
+                        : { opacity: 0, transform: 'translateY(5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0 : 0.2,
+                        delay: reduceMotion ? 0 : 0.065,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                    className="flex flex-wrap items-center gap-4 md:col-span-4 md:justify-end"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCodeOpenFor((prev) => (prev === model.id ? null : model.id))
+                      }
+                      className={cn(
+                        'cursor-pointer font-medium hover:underline underline-offset-4 instrument-press',
+                        isCodeOpen
+                          ? 'text-foreground'
+                          : 'text-secondary-foreground hover:text-foreground',
+                      )}
+                    >
+                      {isCodeOpen ? 'Hide code' : 'View code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openKeyModal(model.id)}
+                      className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                    >
+                      Get API Key
+                    </button>
+                  </motion.div>
+                </div>
+
+                {/* Optional Universal Code Drawer (Any App / Python / JS / cURL) */}
+                <AnimatePresence initial={false}>
+                  {isCodeOpen && (
+                    <motion.div
+                      key={`${model.id}-code`}
+                      initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                      animate={{
+                        height: 'auto',
+                        opacity: 1,
+                        transition: {
+                          duration: reduceMotion ? 0.08 : 0.2,
+                          ease: EASE_OUT,
+                        },
+                      }}
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.06 } }
+                          : {
+                              height: 0,
+                              opacity: 0,
+                              transition: {
+                                duration: 0.14,
+                                ease: EASE_OUT,
+                              },
+                            }
+                      }
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-4 border-t border-border pt-3.5 text-xs">
+                        <div className="mb-2.5 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-4">
+                            {CODE_LANGS.map((lang) => (
+                              <button
+                                key={lang.id}
+                                type="button"
+                                onClick={() => setCodeLang(lang.id)}
+                                className={cn(
+                                  'cursor-pointer font-medium transition-colors',
+                                  codeLang === lang.id
+                                    ? 'text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                {lang.label}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText(snippet, `code:${model.id}`)}
+                            className="inline-flex cursor-pointer items-center gap-1 font-mono text-verified hover:underline underline-offset-4 instrument-press"
+                          >
+                            {codeCopied ? (
+                              <>
+                                <Check className="size-3" />
+                                <span>{t.common.copied}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="size-3" />
+                                <span>{t.common.copy}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <pre
+                          dir="ltr"
+                          className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
+                        >
+                          <HighlightedCode code={snippet} />
+                        </pre>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
 
   return (
     <>
@@ -595,16 +1170,6 @@ export function BeamSplitModels() {
                   </button>
                 );
               })}
-
-              {pinnedIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCompareOpen(true)}
-                  className="shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium text-verified hover:underline underline-offset-4"
-                >
-                  {t.home.compare} ({pinnedIds.length})
-                </button>
-              )}
             </div>
           </LayoutGroup>
 
@@ -640,8 +1205,100 @@ export function BeamSplitModels() {
           </div>
         </div>
 
-        {/* Brand-Grouped Borderless Precision Rows + 3C Inline Ledger */}
-        {brandGroups.length === 0 ? (
+        {/* Clickable Sortable Column Header Bar (pixel-aligned with precision rows) */}
+        {visibleModels.length > 0 && (
+          <div
+            role="group"
+            aria-label="Sort models"
+            className="mb-4 flex items-center justify-between gap-4 border-b border-border/60 px-2.5 pb-2.5 text-[11px] font-medium text-muted-foreground"
+          >
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
+              <button
+                type="button"
+                data-sort-col="name"
+                aria-pressed={sortKey === 'name'}
+                onClick={() => handleSortClick('name')}
+                className={cn(
+                  'group inline-flex cursor-pointer items-center gap-1 transition-colors',
+                  sortKey === 'name' ? 'text-foreground' : 'hover:text-foreground',
+                )}
+              >
+                <span>{t.home.colModel}</span>
+                {renderSortIcon('name')}
+              </button>
+
+              <div dir="ltr" className="flex shrink-0 items-center gap-5">
+                <button
+                  type="button"
+                  data-sort-col="pools"
+                  aria-pressed={sortKey === 'pools'}
+                  onClick={() => handleSortClick('pools')}
+                  className={cn(
+                    'group hidden w-16 cursor-pointer items-center justify-end gap-1 transition-colors md:inline-flex',
+                    sortKey === 'pools' ? 'text-foreground' : 'hover:text-foreground',
+                  )}
+                >
+                  <span>{t.home.colPools}</span>
+                  {renderSortIcon('pools')}
+                </button>
+
+                <button
+                  type="button"
+                  data-sort-col="context"
+                  aria-pressed={sortKey === 'context'}
+                  onClick={() => handleSortClick('context')}
+                  className={cn(
+                    'group inline-flex w-16 cursor-pointer items-center justify-end gap-1 transition-colors',
+                    sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
+                  )}
+                >
+                  <span>{t.home.sortContext}</span>
+                  {renderSortIcon('context')}
+                </button>
+
+                <button
+                  type="button"
+                  data-sort-col="speed"
+                  aria-pressed={sortKey === 'speed'}
+                  onClick={() => handleSortClick('speed')}
+                  className={cn(
+                    'group inline-flex w-16 cursor-pointer items-center justify-end gap-1 transition-colors',
+                    sortKey === 'speed' ? 'text-foreground' : 'hover:text-foreground',
+                  )}
+                >
+                  <span>{t.home.sortSpeed}</span>
+                  {renderSortIcon('speed')}
+                </button>
+              </div>
+            </div>
+
+            {/* Mirrors right row action slot width (size-6 + gap-2.5 + w-14 + gap-2.5 + size-5) */}
+            <div className="flex shrink-0 items-center justify-end gap-2.5">
+              {sortKey !== null ? (
+                <button
+                  type="button"
+                  data-sort-reset="true"
+                  onClick={() => {
+                    setSortKey(null);
+                    setSortDir('desc');
+                  }}
+                  className="inline-flex h-5 w-[54px] cursor-pointer items-center justify-end text-[11px] font-medium text-verified hover:underline underline-offset-4 sm:w-[120px]"
+                >
+                  {t.common.reset}
+                </button>
+              ) : (
+                <>
+                  <span aria-hidden="true" className="inline-block size-6" />
+                  <span aria-hidden="true" className="hidden w-14 sm:inline-block" />
+                  <span aria-hidden="true" className="inline-block size-5" />
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Sorted Flat Leaderboard OR Brand-Grouped Precision Rows + 3C Inline Ledger */}
+        {visibleModels.length === 0 ? (
           <div className="py-16 text-center text-xs text-muted-foreground">
             <p>{t.home.noModels}</p>
             <button
@@ -649,17 +1306,30 @@ export function BeamSplitModels() {
               onClick={() => {
                 setCategory('all');
                 setSearchQuery('');
+                setSortKey(null);
               }}
               className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
             >
               {t.home.resetFilters}
             </button>
           </div>
+        ) : isSortedFlatView ? (
+          <div key={`sorted-${sortKey}-${sortDir}`} role="list" className="border-t border-border/60">
+            {sortedFlatModels.map((entry) => renderModelRow(entry, true))}
+          </div>
         ) : (
           <div key={category} className="space-y-9">
             {brandGroups.map((group, groupIdx) => {
               const collapsed = Boolean(collapsedBrands[group.brandKey]);
               const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+              const primaryModels = group.models.filter((e) => !SECONDARY_MODEL_IDS.has(e.model.id));
+              const secondaryModels = group.models.filter((e) => SECONDARY_MODEL_IDS.has(e.model.id));
+              const canTuckSecondary =
+                isDefaultUnfilteredView && primaryModels.length >= 2 && secondaryModels.length > 0;
+              const isMoreExpanded = Boolean(expandedBrandMore[group.brandKey]);
+              const displayedModels =
+                canTuckSecondary && !isMoreExpanded ? primaryModels : group.models;
+
               return (
                 <motion.section
                   key={group.brandKey}
@@ -723,471 +1393,35 @@ export function BeamSplitModels() {
                         className="overflow-hidden"
                       >
                         <div role="list">
-                          {group.models.map((entry) => {
-                            const { model } = entry;
-                            const isOpen = expandedId === model.id;
-                            const isPinned = pinnedIds.includes(model.id);
-                            const nameParts = splitBrandPrefix(model.name);
-                            const ctxLabel = formatContextLength(model.contextLength);
-                            const uniquePools = Array.from(
-                              new Set(model.routes.map((r) => formatProviderShort(r.provider))),
-                            );
-                            const checkState = liveChecks[model.id];
-                            const isSweeping = sweepingId === model.id;
-                            const isCodeOpen = codeOpenFor === model.id;
-                            const slugCopied = copiedKey === `slug:${model.id}`;
-                            const codeCopied = copiedKey === `code:${model.id}`;
-                            const snippet = isCodeOpen
-                              ? buildUniversalSnippet(model.id, codeLang, baseUrl, displayKey)
-                              : '';
-
-                            return (
-                              <div
-                                key={model.id}
-                                role="listitem"
-                                data-open={isOpen ? 'true' : 'false'}
-                                className={cn(
-                                  'precision-row border-b transition-colors duration-150',
-                                  isOpen ? 'border-border-strong' : 'border-border/80',
-                                )}
-                              >
-                                {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero React Re-renders) */}
-                                <div
-                                  onPointerMove={(e) => {
-                                    if (reduceMotion) return;
-                                    const rect = e.currentTarget.getBoundingClientRect();
-                                    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-                                    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-                                  }}
-                                  className={cn(
-                                    'precision-row-header flex items-center justify-between gap-4 px-2.5 py-3.5 transition-colors duration-150',
-                                    isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
-                                  )}
-                                >
-                                  <button
-                                    type="button"
-                                    aria-expanded={isOpen}
-                                    onClick={() => {
-                                      setActiveModelId(model.id);
-                                      setExpandedId((prev) => (prev === model.id ? null : model.id));
-                                      setCodeOpenFor(null);
-                                    }}
-                                    className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 text-start"
-                                  >
-                                    <div className="flex min-w-0 items-baseline gap-3.5">
-                                      <span
-                                        dir="ltr"
-                                        className={cn(
-                                          'truncate text-[14px] tracking-[-0.01em] text-foreground',
-                                          isOpen ? 'font-semibold' : 'font-medium',
-                                        )}
-                                      >
-                                        {nameParts.rest}
-                                      </span>
-                                      <span
-                                        dir="ltr"
-                                        className="hidden truncate text-xs text-muted-foreground sm:inline"
-                                      >
-                                        {model.bestFor}
-                                      </span>
-                                      {!entry.liveAvailable && (
-                                        <span className="shrink-0 font-mono text-[10px] text-failed">
-                                          {t.common.offline}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <div
-                                      dir="ltr"
-                                      className="flex shrink-0 items-center gap-5 font-mono text-xs tabular-nums"
-                                    >
-                                      <span className="hidden w-16 text-right text-muted-foreground md:inline">
-                                        {uniquePools.length}{' '}
-                                        {uniquePools.length === 1 ? 'pool' : 'pools'}
-                                      </span>
-                                      <span className="w-10 text-right text-secondary-foreground">
-                                        {ctxLabel}
-                                      </span>
-                                      <span className="w-14 text-right text-muted-foreground">
-                                        {model.typicalTokPerSec} t/s
-                                      </span>
-                                    </div>
-                                  </button>
-
-                                  {/* Fixed-width hover-only Get Key slot (empty when open -> zero duplicate buttons & straight columns!) */}
-                                  <div className="flex shrink-0 items-center gap-3">
-                                    <span className="hidden w-14 justify-end sm:inline-flex">
-                                      {!isOpen && (
-                                        <button
-                                          type="button"
-                                          onClick={() => openKeyModal(model.id)}
-                                          className="row-hover-action cursor-pointer whitespace-nowrap text-xs font-medium text-foreground hover:underline underline-offset-4 instrument-press"
-                                        >
-                                          {t.common.getKey}
-                                        </button>
-                                      )}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      aria-label={
-                                        isOpen
-                                          ? `Collapse ${model.name}`
-                                          : `Expand ${model.name}`
-                                      }
-                                      onClick={() => {
-                                        setActiveModelId(model.id);
-                                        setExpandedId((prev) =>
-                                          prev === model.id ? null : model.id,
-                                        );
-                                        setCodeOpenFor(null);
-                                      }}
-                                      className="inline-flex size-5 cursor-pointer items-center justify-center"
-                                    >
-                                      <ChevronDown
-                                        aria-hidden="true"
-                                        className={cn(
-                                          'size-3.5 transition-transform duration-200',
-                                          isOpen ? 'text-verified' : 'text-muted-foreground',
-                                        )}
-                                        style={{
-                                          transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                                        }}
-                                      />
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {/* 3C · Inline Ledger Expansion (ZERO Gray Card Box — Direct on Pure Canvas) */}
-                                <AnimatePresence initial={false}>
-                                  {isOpen && (
-                                    <motion.div
-                                      key={`${model.id}-ledger`}
-                                      initial={
-                                        reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
-                                      }
-                                      animate={{
-                                        height: 'auto',
-                                        opacity: 1,
-                                        transition: {
-                                          duration: reduceMotion ? 0.08 : 0.24,
-                                          ease: EASE_OUT,
-                                        },
-                                      }}
-                                      exit={
-                                        reduceMotion
-                                          ? { opacity: 0, transition: { duration: 0.06 } }
-                                          : {
-                                              height: 0,
-                                              opacity: 0,
-                                              transition: { duration: 0.17, ease: EASE_OUT },
-                                            }
-                                      }
-                                      className="overflow-hidden"
-                                    >
-                                      <div className="relative px-2 pb-6 pt-3">
-                                        {isSweeping && (
-                                          <div
-                                            aria-hidden="true"
-                                            className="verify-sweep pointer-events-none absolute inset-y-0 z-20 w-1/2 bg-gradient-to-r from-transparent via-emerald-500/15 to-transparent"
-                                          />
-                                        )}
-
-                                        <div className="relative z-10 grid grid-cols-1 gap-5 border-t border-dashed border-border pt-4 text-xs md:grid-cols-12">
-                                          {/* Col 1: Authenticity (Reading-order micro-wave beat 0) */}
-                                          <motion.div
-                                            initial={
-                                              reduceMotion
-                                                ? false
-                                                : { opacity: 0, transform: 'translateY(5px)' }
-                                            }
-                                            animate={{
-                                              opacity: 1,
-                                              transform: 'translateY(0px)',
-                                              transition: {
-                                                duration: reduceMotion ? 0 : 0.2,
-                                                delay: 0,
-                                                ease: EASE_OUT,
-                                              },
-                                            }}
-                                            className="space-y-1.5 md:col-span-4"
-                                          >
-                                            <div className="text-muted-foreground">Authenticity</div>
-                                            <div className="flex items-center gap-2">
-                                              {checkState?.status === 'checking' ? (
-                                                <Loader2 className="size-3.5 shrink-0 animate-spin text-verified" />
-                                              ) : checkState?.status === 'verified' ? (
-                                                <svg
-                                                  viewBox="0 0 16 16"
-                                                  className="size-4 shrink-0 text-verified"
-                                                  fill="none"
-                                                  aria-hidden="true"
-                                                >
-                                                  <circle
-                                                    cx="8"
-                                                    cy="8"
-                                                    r="6.5"
-                                                    stroke="currentColor"
-                                                    strokeWidth="1.25"
-                                                    strokeOpacity="0.35"
-                                                  />
-                                                  <path
-                                                    d="M5 8.2L7.1 10.3L11.2 6"
-                                                    stroke="currentColor"
-                                                    strokeWidth="1.6"
-                                                    strokeLinecap="round"
-                                                    strokeLinejoin="round"
-                                                    className="check-draw"
-                                                  />
-                                                </svg>
-                                              ) : (
-                                                <WiresealLogo size={15} />
-                                              )}
-                                              <span
-                                                className={cn(
-                                                  'font-medium',
-                                                  checkState?.status === 'verified'
-                                                    ? 'text-verified'
-                                                    : checkState?.status === 'error' ||
-                                                        !entry.liveAvailable
-                                                      ? 'text-failed'
-                                                      : 'text-foreground',
-                                                )}
-                                              >
-                                                {checkState?.status === 'checking'
-                                                  ? 'Checking Ed25519...'
-                                                  : checkState?.status === 'verified'
-                                                    ? `Matched · ${checkState.durationMs} ms`
-                                                    : checkState?.status === 'error'
-                                                      ? checkState.error
-                                                      : !entry.liveAvailable
-                                                        ? 'Upstream offline'
-                                                        : 'Exact original weights'}
-                                              </span>
-                                            </div>
-                                            <div className="flex items-center gap-3.5 pt-0.5">
-                                              <button
-                                                type="button"
-                                                onClick={() => void handleRunLiveCheck(entry)}
-                                                className="cursor-pointer text-secondary-foreground underline underline-offset-4 hover:text-foreground instrument-press"
-                                              >
-                                                {checkState?.status === 'verified'
-                                                  ? 'Run again'
-                                                  : 'Check live'}
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  openProofForModel(
-                                                    model.id,
-                                                    checkState?.receipt,
-                                                  )
-                                                }
-                                                className="cursor-pointer text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                                              >
-                                                Signed receipt
-                                              </button>
-                                            </div>
-                                          </motion.div>
-
-                                          {/* Col 2: Auto-Failover Pools & Model Slug (Beat 1: 35ms) */}
-                                          <motion.div
-                                            initial={
-                                              reduceMotion
-                                                ? false
-                                                : { opacity: 0, transform: 'translateY(5px)' }
-                                            }
-                                            animate={{
-                                              opacity: 1,
-                                              transform: 'translateY(0px)',
-                                              transition: {
-                                                duration: reduceMotion ? 0 : 0.2,
-                                                delay: reduceMotion ? 0 : 0.035,
-                                                ease: EASE_OUT,
-                                              },
-                                            }}
-                                            className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5"
-                                          >
-                                            <div className="text-muted-foreground">
-                                              Auto-failover pools
-                                            </div>
-                                            <div className="font-medium text-foreground">
-                                              {uniquePools.join('  →  ')}
-                                            </div>
-                                            <button
-                                              type="button"
-                                              dir="ltr"
-                                              onClick={() => copyText(model.id, `slug:${model.id}`)}
-                                              className={cn(
-                                                'inline-flex max-w-full cursor-pointer items-center gap-1.5 pt-0.5 font-mono hover:underline underline-offset-4 instrument-press',
-                                                slugCopied
-                                                  ? 'text-verified'
-                                                  : 'text-secondary-foreground hover:text-foreground',
-                                              )}
-                                            >
-                                              <span className="truncate">
-                                                {slugCopied ? 'Copied model ID' : model.id}
-                                              </span>
-                                              {slugCopied ? (
-                                                <Check className="size-3 shrink-0" />
-                                              ) : (
-                                                <Copy className="size-3 shrink-0 opacity-70" />
-                                              )}
-                                            </button>
-                                          </motion.div>
-
-                                          {/* Col 3: Clean Actions (Beat 2: 65ms) */}
-                                          <motion.div
-                                            initial={
-                                              reduceMotion
-                                                ? false
-                                                : { opacity: 0, transform: 'translateY(5px)' }
-                                            }
-                                            animate={{
-                                              opacity: 1,
-                                              transform: 'translateY(0px)',
-                                              transition: {
-                                                duration: reduceMotion ? 0 : 0.2,
-                                                delay: reduceMotion ? 0 : 0.065,
-                                                ease: EASE_OUT,
-                                              },
-                                            }}
-                                            className="flex flex-wrap items-center gap-4 md:col-span-4 md:justify-end"
-                                          >
-                                            <button
-                                              type="button"
-                                              disabled={!isPinned && pinnedIds.length >= MAX_PINNED}
-                                              onClick={() => {
-                                                if (isPinned) {
-                                                  setCompareOpen(true);
-                                                } else {
-                                                  togglePin(model.id);
-                                                }
-                                              }}
-                                              className={cn(
-                                                'cursor-pointer font-medium hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press',
-                                                isPinned
-                                                  ? 'text-verified'
-                                                  : 'text-muted-foreground hover:text-foreground',
-                                              )}
-                                            >
-                                              {isPinned ? `${t.home.compare} ✓` : t.home.compare}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setCodeOpenFor((prev) =>
-                                                  prev === model.id ? null : model.id,
-                                                )
-                                              }
-                                              className={cn(
-                                                'cursor-pointer font-medium hover:underline underline-offset-4 instrument-press',
-                                                isCodeOpen
-                                                  ? 'text-foreground'
-                                                  : 'text-secondary-foreground hover:text-foreground',
-                                              )}
-                                            >
-                                              {isCodeOpen ? 'Hide code' : 'View code'}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => openKeyModal(model.id)}
-                                              className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                                            >
-                                              Get API Key
-                                            </button>
-                                          </motion.div>
-                                        </div>
-
-                                        {/* Optional Universal Code Drawer (Any App / Python / JS / cURL) */}
-                                        <AnimatePresence initial={false}>
-                                          {isCodeOpen && (
-                                            <motion.div
-                                              key={`${model.id}-code`}
-                                              initial={
-                                                reduceMotion
-                                                  ? { opacity: 0 }
-                                                  : { height: 0, opacity: 0 }
-                                              }
-                                              animate={{
-                                                height: 'auto',
-                                                opacity: 1,
-                                                transition: {
-                                                  duration: reduceMotion ? 0.08 : 0.2,
-                                                  ease: EASE_OUT,
-                                                },
-                                              }}
-                                              exit={
-                                                reduceMotion
-                                                  ? { opacity: 0, transition: { duration: 0.06 } }
-                                                  : {
-                                                      height: 0,
-                                                      opacity: 0,
-                                                      transition: {
-                                                        duration: 0.14,
-                                                        ease: EASE_OUT,
-                                                      },
-                                                    }
-                                              }
-                                              className="overflow-hidden"
-                                            >
-                                              <div className="mt-4 border-t border-border pt-3.5 text-xs">
-                                                <div className="mb-2.5 flex items-center justify-between gap-2">
-                                                  <div className="flex items-center gap-4">
-                                                    {CODE_LANGS.map((lang) => (
-                                                      <button
-                                                        key={lang.id}
-                                                        type="button"
-                                                        onClick={() => setCodeLang(lang.id)}
-                                                        className={cn(
-                                                          'cursor-pointer font-medium transition-colors',
-                                                          codeLang === lang.id
-                                                            ? 'text-foreground'
-                                                            : 'text-muted-foreground hover:text-foreground',
-                                                        )}
-                                                      >
-                                                        {lang.label}
-                                                      </button>
-                                                    ))}
-                                                  </div>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                      copyText(snippet, `code:${model.id}`)
-                                                    }
-                                                    className="inline-flex cursor-pointer items-center gap-1 font-mono text-verified hover:underline underline-offset-4 instrument-press"
-                                                  >
-                                                    {codeCopied ? (
-                                                      <>
-                                                        <Check className="size-3" />
-                                                        <span>{t.common.copied}</span>
-                                                      </>
-                                                    ) : (
-                                                      <>
-                                                        <Copy className="size-3" />
-                                                        <span>{t.common.copy}</span>
-                                                      </>
-                                                    )}
-                                                  </button>
-                                                </div>
-
-                                                <pre
-                                                  dir="ltr"
-                                                  className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
-                                                >
-                                                  <HighlightedCode code={snippet} />
-                                                </pre>
-                                              </div>
-                                            </motion.div>
-                                          )}
-                                        </AnimatePresence>
-                                      </div>
-                                    </motion.div>
-                                  )}
-                                </AnimatePresence>
-                              </div>
-                            );
-                          })}
+                          {displayedModels.map((entry) => renderModelRow(entry, false))}
                         </div>
+
+                        {canTuckSecondary && (
+                          <div className="pt-2">
+                            <button
+                              type="button"
+                              data-brand-more={group.brandKey}
+                              aria-expanded={isMoreExpanded}
+                              onClick={() => toggleBrandMore(group.brandKey)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                            >
+                              <span>
+                                {isMoreExpanded
+                                  ? t.home.showLessBrand
+                                  : formatMessage(t.home.showMoreBrand, {
+                                      count: secondaryModels.length,
+                                    })}
+                              </span>
+                              <ChevronDown
+                                aria-hidden="true"
+                                className="size-3 transition-transform duration-200"
+                                style={{
+                                  transform: isMoreExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                }}
+                              />
+                            </button>
+                          </div>
+                        )}
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -1205,8 +1439,8 @@ export function BeamSplitModels() {
                 >
                   <span>
                     {showAllModels
-                      ? t.home.hideSpecialist
-                      : `${t.home.showSpecialist} (${extraModels.length})`}
+                      ? formatMessage(t.home.hideSpecialist, { count: extraModels.length })
+                      : formatMessage(t.home.showSpecialist, { count: extraModels.length })}
                   </span>
                   <ChevronDown
                     aria-hidden="true"
@@ -1219,6 +1453,77 @@ export function BeamSplitModels() {
           </div>
         )}
       </div>
+
+      {/* Floating Bottom Compare Dock (appears automatically when 1–3 models are selected inline) */}
+      <AnimatePresence>
+        {pinnedEntries.length > 0 && !compareOpen && (
+          <motion.div
+            key="compare-dock"
+            role="region"
+            aria-label="Compare selected models"
+            data-compare-dock="true"
+            initial={
+              reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(14px)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'translateY(0px)',
+              transition: { duration: reduceMotion ? 0.08 : 0.22, ease: EASE_OUT },
+            }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.06 } }
+                : {
+                    opacity: 0,
+                    transform: 'translateY(10px)',
+                    transition: { duration: 0.16, ease: EASE_OUT },
+                  }
+            }
+            className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-full border border-border-strong bg-surface-solid/95 px-3 py-2 shadow-2xl backdrop-blur-xl md:bottom-6"
+          >
+            <div className="hidden items-center gap-1.5 sm:flex">
+              {pinnedEntries.map((entry) => (
+                <span
+                  key={entry.model.id}
+                  dir="ltr"
+                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground"
+                >
+                  <span className="truncate">{splitBrandPrefix(entry.model.name).rest}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${entry.model.name}`}
+                    onClick={() => removePin(entry.model.id)}
+                    className="cursor-pointer text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              data-compare-launch="true"
+              onClick={() => setCompareOpen(true)}
+              className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              <Columns2 className="size-3.5" aria-hidden="true" />
+              <span>
+                {formatMessage(t.home.compareSelected, { count: pinnedEntries.length })}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Clear compare selection"
+              onClick={() => setPinnedIds([])}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground instrument-press"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* On-Demand Compare Drawer (Lazy-loaded ONLY when user opens compare) */}
       {(compareOpen || compareEverOpened) && (

@@ -16,7 +16,7 @@ export interface LocaleMeta {
 
 export const LOCALE_META: Readonly<Record<Locale, LocaleMeta>> = {
   en: { code: 'en', shortLabel: 'EN', nativeName: 'English', dir: 'ltr' },
-  fa: { code: 'fa', shortLabel: 'فا', nativeName: 'فارسی', dir: 'rtl' },
+  fa: { code: 'fa', shortLabel: 'فا', nativeName: 'فارسی', dir: 'ltr' },
   zh: { code: 'zh', shortLabel: '中文', nativeName: '简体中文', dir: 'ltr' },
   es: { code: 'es', shortLabel: 'ES', nativeName: 'Español', dir: 'ltr' },
 } as const;
@@ -25,12 +25,17 @@ export function isValidLocale(raw: unknown): raw is Locale {
   return typeof raw === 'string' && (SUPPORTED_LOCALES as readonly string[]).includes(raw);
 }
 
-export function isRtlLocale(locale: Locale): boolean {
-  return locale === 'fa';
+/**
+ * Page geometry stays LTR across all locales (including Persian) so navigation,
+ * sidebars, columns, and drawers never mirror; Persian text flows naturally RTL
+ * in place via CSS `unicode-bidi: plaintext`.
+ */
+export function isRtlLocale(_locale: Locale): boolean {
+  return false;
 }
 
-export function getLocaleDirection(locale: Locale): 'ltr' | 'rtl' {
-  return isRtlLocale(locale) ? 'rtl' : 'ltr';
+export function getLocaleDirection(_locale: Locale): 'ltr' | 'rtl' {
+  return 'ltr';
 }
 
 export interface Messages {
@@ -86,6 +91,11 @@ export interface Messages {
     readonly sortTop: string;
     readonly sortSpeed: string;
     readonly sortContext: string;
+    readonly colModel: string;
+    readonly colPools: string;
+    readonly showMoreBrand: string;
+    readonly showLessBrand: string;
+    readonly compareSelected: string;
     readonly searchPlaceholder: string;
     readonly compare: string;
     readonly pinned: string;

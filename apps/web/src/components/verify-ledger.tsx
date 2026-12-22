@@ -447,7 +447,7 @@ export function VerifyLedger({
                         className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-foreground hover:underline underline-offset-4"
                       >
                         {t.verify.fullProof}
-                        <ArrowUpRight className="size-3 rtl:-scale-x-100" />
+                        <ArrowUpRight className="size-3" />
                       </button>
                     </div>
                   </div>
@@ -683,7 +683,7 @@ export function VerifyLedger({
                     className="inline-flex cursor-pointer items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                   >
                     {t.verify.proof}
-                    <ArrowUpRight className="size-3 rtl:-scale-x-100" />
+                    <ArrowUpRight className="size-3" />
                   </button>
                 </div>
               </div>

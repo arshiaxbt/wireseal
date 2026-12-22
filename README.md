@@ -163,6 +163,20 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed the verifier
 
 ---
 
+## Roadmap & Community
+
+- [x] Dual-protocol OpenAI + Anthropic + Responses + MCP edge gateway with 0%-markup BYOK vault
+- [x] Ed25519 signed receipts, C2SP Merkle checkpoints, browser verifier & standalone `wireseal-verify` CLI
+- [x] Automatic `402/429` pool failover across 14 zero-card providers & custom `wireseal/combo/*` chains
+- [x] Inline catalog comparison, multi-column sorting (`Model`, `Pools`, `Context`, `Speed`), and EN/FA/ZH/ES localization
+- [ ] Custom production domain & public GitHub organization release
+- [ ] Additional community zero-card provider adapters & provider-health webhooks
+- [ ] Public self-hosted verifier mirrors & cross-witness C2SP cosigning
+
+Have a new zero-card free provider adapter, bug report, or verifier idea? Open an issue or pull request using the templates in [`.github/`](.github) and see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
 ## Self-Hosting
 
 The cost-hardened V3.5 architecture runs on **Cloudflare Free + Neon Free (`$0/mo` up to ~`48K req/day`)**.

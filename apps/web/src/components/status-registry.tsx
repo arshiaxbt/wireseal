@@ -457,7 +457,7 @@ export function StatusRegistry() {
               className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
             >
               <span>{t.status.connectInKeys}</span>
-              <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
+              <ArrowRight className="size-3 shrink-0" />
             </Link>
           </div>
 
@@ -499,7 +499,7 @@ export function StatusRegistry() {
                       <span>
                         {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
                       </span>
-                      <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
+                      <ArrowRight className="size-3 shrink-0" />
                     </Link>
                   </div>
                 </div>

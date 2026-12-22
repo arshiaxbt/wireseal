@@ -74,12 +74,14 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [cookieStore, fullDirectory, turnstileSiteKey, runtimeApiBaseUrl] = await Promise.all([
-    cookies(),
-    getWiresealDirectoryData(),
-    readRuntimeEnvVar('NEXT_PUBLIC_TURNSTILE_SITE_KEY'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-  ]);
+  const [cookieStore, fullDirectory, turnstileSiteKey, runtimeApiBaseUrl, runtimeGithubUrl] =
+    await Promise.all([
+      cookies(),
+      getWiresealDirectoryData(),
+      readRuntimeEnvVar('NEXT_PUBLIC_TURNSTILE_SITE_KEY'),
+      readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
+      readRuntimeEnvVar('NEXT_PUBLIC_GITHUB_URL'),
+    ]);
   const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
   const locale: Locale = isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE;
   const dir = getLocaleDirection(locale);
@@ -88,6 +90,7 @@ export default async function RootLayout({
   // Send compact dynamic-only directory state over RSC Flight (eliminates ~89% static/duplicate payload)
   const slimDirectory = toSlimDirectoryPayload(fullDirectory);
   const effectiveApiBaseUrl = (runtimeApiBaseUrl || getPublicApiBaseUrl()).replace(/\/+$/, '');
+  const effectiveGithubUrl = (runtimeGithubUrl || 'https://github.com/wireseal/wireseal').trim();
 
   return (
     <html lang={locale} dir={dir} data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
@@ -102,6 +105,7 @@ export default async function RootLayout({
           initialLocale={locale}
           initialMessages={messages}
           apiBaseUrl={effectiveApiBaseUrl}
+          githubRepoUrl={effectiveGithubUrl}
           turnstileSiteKey={turnstileSiteKey ?? null}
         >
           <a

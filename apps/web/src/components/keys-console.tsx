@@ -981,7 +981,7 @@ export function KeysConsole({
                     GPT-6.2 · Grok 4.7 · DeepSeek · Kimi
                   </p>
                 </div>
-                <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
+                <ArrowRight className="size-4 shrink-0" />
               </a>
 
               <a
@@ -997,7 +997,7 @@ export function KeysConsole({
                     GLM-5.3 · Nemotron 550B · Gemma 4
                   </p>
                 </div>
-                <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+                <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
               </a>
             </div>
           </div>
@@ -1225,7 +1225,7 @@ export function KeysConsole({
                       className="inline-flex items-center gap-1 font-medium text-foreground hover:underline underline-offset-4"
                     >
                       Open setup guide
-                      <ArrowRight className="size-3 rtl:rotate-180" />
+                      <ArrowRight className="size-3" />
                     </Link>
                   </div>
                 </motion.section>
@@ -1250,7 +1250,7 @@ export function KeysConsole({
                       className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                     >
                       {t.keys.setupGuide}
-                      <ArrowRight className="size-3 rtl:rotate-180" />
+                      <ArrowRight className="size-3" />
                     </Link>
                   </div>
 

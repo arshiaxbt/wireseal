@@ -812,7 +812,7 @@ export function ProofDrawer() {
                                 >
                                   <Zap className="size-3" />
                                   Connect {directOAuth.providerName} Free (1-Click)
-                                  <ArrowRight className="size-3 rtl:rotate-180" />
+                                  <ArrowRight className="size-3" />
                                 </a>
                               ) : (
                                 <Link
@@ -822,7 +822,7 @@ export function ProofDrawer() {
                                 >
                                   <KeyRound className="size-3" />
                                   Connect Free {formatProviderName(primaryProvider)} Key
-                                  <ArrowRight className="size-3 rtl:rotate-180" />
+                                  <ArrowRight className="size-3" />
                                 </Link>
                               )}
                             </div>

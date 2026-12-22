@@ -124,6 +124,7 @@ export interface ProofDrawerTarget {
 interface WiresealContextValue {
   readonly directory: WiresealDirectoryPayload;
   readonly apiBaseUrl: string;
+  readonly githubRepoUrl: string;
   readonly turnstileSiteKey: string | null;
   readonly theme: ThemeMode;
   readonly themePreference: ThemePreference;
@@ -215,6 +216,7 @@ export function AppProviders({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
   apiBaseUrl: initialApiBaseUrl,
+  githubRepoUrl = 'https://github.com/wireseal/wireseal',
   turnstileSiteKey = null,
   children,
 }: {
@@ -223,6 +225,7 @@ export function AppProviders({
   readonly initialLocale?: Locale;
   readonly initialMessages?: Messages;
   readonly apiBaseUrl?: string;
+  readonly githubRepoUrl?: string;
   readonly turnstileSiteKey?: string | null;
   readonly children: React.ReactNode;
 }) {
@@ -490,6 +493,7 @@ export function AppProviders({
     () => ({
       directory,
       apiBaseUrl,
+      githubRepoUrl,
       turnstileSiteKey,
       theme,
       themePreference,
@@ -521,6 +525,7 @@ export function AppProviders({
     [
       directory,
       apiBaseUrl,
+      githubRepoUrl,
       turnstileSiteKey,
       theme,
       themePreference,

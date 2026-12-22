@@ -5,7 +5,11 @@ import {
   purgeUserCredentialCache,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
-import { redirectToKeys, verifyPkceStateCookie } from '@/lib/oauth-pkce';
+import {
+  redirectToKeys,
+  redirectToValidatedPath,
+  verifyPkceStateCookie,
+} from '@/lib/oauth-pkce';
 import {
   completeOAuthLoginAndProvision,
   resolveOpenRouterIdentity,
@@ -131,6 +135,13 @@ export async function GET(request: Request) {
   if (!provisioned.actor.isDemo) {
     await purgeUserCredentialCache(provisioned.actor.userId);
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'openrouter', 'primary');
+  }
+
+  if (verified.returnTo) {
+    return redirectToValidatedPath(requestUrl, verified.returnTo, {
+      clearPkceCookie: true,
+      extraSetCookies: provisioned.setCookies,
+    });
   }
 
   const redirectParams: Record<string, string> = { connected: 'openrouter' };

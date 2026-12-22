@@ -1,5 +1,6 @@
 {
   "name": "wireseal-verify",
+  "mcpName": "dev.wireseal/gateway",
   "version": "3.4.0",
   "description": "Independent client-side cryptographic verifier for Wireseal AI API Gateway",
   "license": "Apache-2.0",

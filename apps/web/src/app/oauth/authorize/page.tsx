@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { getAuth } from '@/lib/auth';
+import {
+  isLocalDemoAllowed,
+  listUserCredentials,
+  readRuntimeEnvVar,
+  resolveCredentialActor,
+} from '@/lib/credentials-store';
+import {
+  resolveMcpOAuthOrigins,
+  validateMcpAuthorizeRequest,
+} from '@/lib/mcp-oauth';
+import {
+  McpOAuthConsent,
+  type McpConsentValidatedPayload,
+} from '@/components/mcp-oauth-consent';
+
+export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Authorize MCP Client',
+  description: 'Review and authorize an MCP OAuth 2.1 client to connect to your Wireseal vault.',
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+  },
+};
+
+function firstParam(value: string | string[] | undefined): string | null {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
+  return null;
+}
+
+function buildRequestUrlFromHeaders(
+  reqHeaders: Headers,
+  pathname: string,
+  searchParams: Record<string, string | string[] | undefined>,
+): URL {
+  const rawHost =
+    reqHeaders.get('x-forwarded-host')?.split(',')[0]?.trim() ||
+    reqHeaders.get('host')?.trim() ||
+    'wireseal.dev';
+  const rawProto = reqHeaders.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const isLocalHost = rawHost.startsWith('localhost') || rawHost.startsWith('127.0.0.1');
+  const proto =
+    rawProto === 'http' || rawProto === 'https'
+      ? rawProto
+      : isLocalHost
+        ? 'http'
+        : 'https';
+
+  const url = new URL(`${proto}://${rawHost}${pathname}`);
+  for (const [key, val] of Object.entries(searchParams)) {
+    const first = firstParam(val);
+    if (first !== null) {
+      url.searchParams.set(key, first);
+    }
+  }
+  return url;
+}
+
+export default async function McpOAuthAuthorizePage({
+  searchParams,
+}: {
+  readonly searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const [resolvedParams, reqHeaders, githubClientId, githubClientSecret] = await Promise.all([
+    searchParams,
+    headers(),
+    readRuntimeEnvVar('GITHUB_CLIENT_ID'),
+    readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+  ]);
+
+  const requestUrl = buildRequestUrlFromHeaders(reqHeaders, '/oauth/authorize', resolvedParams);
+  const currentAuthorizePath = `${requestUrl.pathname}${requestUrl.search}`;
+  const isGithubOAuthConfigured = Boolean(githubClientId && githubClientSecret);
+
+  const [{ mcpResource }, localDemoAllowed] = await Promise.all([
+    resolveMcpOAuthOrigins(requestUrl),
+    isLocalDemoAllowed(reqHeaders, requestUrl),
+  ]);
+
+  const rawParams = {
+    response_type: firstParam(resolvedParams.response_type),
+    client_id: firstParam(resolvedParams.client_id),
+    redirect_uri: firstParam(resolvedParams.redirect_uri),
+    code_challenge: firstParam(resolvedParams.code_challenge),
+    code_challenge_method: firstParam(resolvedParams.code_challenge_method),
+    scope: firstParam(resolvedParams.scope),
+    state: firstParam(resolvedParams.state),
+    resource: firstParam(resolvedParams.resource),
+  };
+
+  const validated = await validateMcpAuthorizeRequest(rawParams, mcpResource, {
+    allowDemoFallback: localDemoAllowed,
+  });
+
+  if (!validated.ok) {
+    return (
+      <McpOAuthConsent
+        validationError={{
+          code: validated.error,
+          description: validated.error_description,
+        }}
+        requestData={null}
+        currentAuthorizePath={currentAuthorizePath}
+        initialSignedIn={false}
+        initialUserEmail={null}
+        initialIsDemo={false}
+        connectedProviderCount={0}
+        isGithubOAuthConfigured={isGithubOAuthConfigured}
+        localDemoAllowed={localDemoAllowed}
+      />
+    );
+  }
+
+  let initialUserEmail: string | null = null;
+  try {
+    const authInstance = await getAuth(requestUrl);
+    const session = await authInstance.api.getSession({ headers: reqHeaders });
+    if (session?.user?.email) {
+      initialUserEmail = session.user.email;
+    }
+  } catch {
+    // Non-fatal: resolveCredentialActor handles session & local preview fallback cleanly
+  }
+
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  let connectedProviderCount = 0;
+  if (actor) {
+    try {
+      const creds = await listUserCredentials(actor);
+      const nowMs = Date.now();
+      connectedProviderCount = new Set(
+        creds
+          .filter((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs)
+          .map((c) => c.provider),
+      ).size;
+    } catch {
+      connectedProviderCount = 0;
+    }
+  }
+
+  const requestData: McpConsentValidatedPayload = {
+    clientId: validated.request.client.clientId,
+    clientName: validated.request.client.clientName,
+    source: validated.request.client.source,
+    redirectUri: validated.request.client.redirectUri,
+    redirectDisplayHost: validated.request.client.redirectDisplayHost,
+    isDesktopScheme: validated.request.client.isDesktopScheme,
+    isLoopback: validated.request.client.isLoopback,
+    verifiedDomain: validated.request.client.verifiedDomain,
+    scopes: validated.request.scopes,
+    scopeString: validated.request.scope,
+    resource: validated.request.resource,
+    canonicalResource: validated.request.canonicalResource,
+    rawParams: {
+      response_type: rawParams.response_type ?? 'code',
+      client_id: validated.request.client.clientId,
+      redirect_uri: validated.request.client.redirectUri,
+      code_challenge: validated.request.codeChallenge,
+      code_challenge_method: validated.request.codeChallengeMethod,
+      scope: validated.request.scope,
+      state: validated.request.state,
+      resource: validated.request.resource,
+    },
+  };
+
+  return (
+    <McpOAuthConsent
+      validationError={null}
+      requestData={requestData}
+      currentAuthorizePath={currentAuthorizePath}
+      initialSignedIn={Boolean(actor)}
+      initialUserEmail={initialUserEmail}
+      initialIsDemo={Boolean(actor?.isDemo)}
+      connectedProviderCount={connectedProviderCount}
+      isGithubOAuthConfigured={isGithubOAuthConfigured}
+      localDemoAllowed={localDemoAllowed}
+    />
+  );
+}

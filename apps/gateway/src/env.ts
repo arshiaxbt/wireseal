@@ -73,6 +73,7 @@ export interface GatewayBindings {
   RECEIPT_STORE_DRIVER?: string;
   readonly RECEIPT_PERSIST_SAMPLE_RATE?: string;
   WIRESEAL_ORIGIN?: string;
+  WEB_APP_URL?: string;
   WIRESEAL_ED25519_PRIVATE_KEY?: string;
   WIRESEAL_ED25519_KEY_ID?: string;
   WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS?: string;

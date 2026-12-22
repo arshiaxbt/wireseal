@@ -28,6 +28,7 @@ interface SealedPkceCookiePayload {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnModel: string | null;
+  readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
   readonly exp: number;
 }
@@ -58,6 +59,30 @@ export function sanitizeReturnModel(raw: string | null | undefined): string | nu
   }
 
   return null;
+}
+
+/**
+ * Strictly validates an optional same-origin relative `return_to` path for OAuth login callbacks.
+ * Only permits `/oauth/authorize` paths (e.g. preserving MCP OAuth 2.1 consent query params)
+ * so this parameter can never become an open redirect.
+ */
+export function sanitizeOAuthReturnTo(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  if (!trimmed.startsWith('/oauth/authorize')) return null;
+  if (trimmed.startsWith('//') || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://wireseal.dev');
+    if (parsed.origin !== 'https://wireseal.dev' || parsed.pathname !== '/oauth/authorize') {
+      return null;
+    }
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -140,11 +165,13 @@ export async function sealPkceStateCookie(input: {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnModel?: string | null;
+  readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
 }): Promise<string | null> {
   const masterKey = await getVaultMasterKey(input.isDemo);
   if (!masterKey) return null;
 
+  const safeReturnTo = sanitizeOAuthReturnTo(input.returnTo);
   const payload: SealedPkceCookiePayload = {
     v: 1,
     provider: input.provider,
@@ -152,6 +179,7 @@ export async function sealPkceStateCookie(input: {
     state: input.state,
     codeVerifier: input.codeVerifier,
     returnModel: sanitizeReturnModel(input.returnModel),
+    ...(safeReturnTo ? { returnTo: safeReturnTo } : {}),
     ...(input.zdrOnly ? { zdrOnly: true } : {}),
     exp: Date.now() + PKCE_COOKIE_TTL_MS,
   };
@@ -171,6 +199,7 @@ export type VerifyPkceCookieResult =
       readonly codeVerifier: string;
       readonly cookieUserId: string | null;
       readonly returnModel: string | null;
+      readonly returnTo: string | null;
       readonly zdrOnly: boolean;
     }
   | {
@@ -267,6 +296,9 @@ export async function verifyPkceStateCookie(input: {
       returnModel: sanitizeReturnModel(
         typeof parsed.returnModel === 'string' ? parsed.returnModel : null,
       ),
+      returnTo: sanitizeOAuthReturnTo(
+        typeof parsed.returnTo === 'string' ? parsed.returnTo : null,
+      ),
       zdrOnly: Boolean(parsed.zdrOnly),
     };
   } catch {
@@ -307,6 +339,33 @@ export function redirectToKeys(
   for (const [k, v] of Object.entries(params)) {
     target.searchParams.set(k, v);
   }
+  const response = NextResponse.redirect(target, { status: 303 });
+  response.headers.set('Cache-Control', 'no-store');
+  if (options?.clearPkceCookie) {
+    response.headers.append('Set-Cookie', buildPkceClearCookieHeader(requestUrl));
+  }
+  if (options?.extraSetCookies) {
+    for (const cookieHeader of options.extraSetCookies) {
+      response.headers.append('Set-Cookie', cookieHeader);
+    }
+  }
+  return response;
+}
+
+/**
+ * Redirects back to a validated same-origin relative path (such as `/oauth/authorize?...`)
+ * after 1-click Pollinations or OpenRouter OAuth sign-in, preserving session cookies.
+ */
+export function redirectToValidatedPath(
+  requestUrl: URL,
+  validatedRelativePath: string,
+  options?: {
+    readonly clearPkceCookie?: boolean;
+    readonly extraSetCookies?: readonly string[];
+  },
+): NextResponse {
+  const safePath = sanitizeOAuthReturnTo(validatedRelativePath) ?? '/keys';
+  const target = new URL(safePath, requestUrl.origin);
   const response = NextResponse.redirect(target, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
   if (options?.clearPkceCookie) {

@@ -21,7 +21,12 @@ import {
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+import {
+  resolveReceiptStore,
+  safeWaitUntil,
+  type AppEnv,
+  type GatewayBindings,
+} from '../env.js';
 import {
   authenticateRequest,
   hasAuthHeader,
@@ -63,7 +68,12 @@ import {
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_SERVER_NAME = 'wireseal-gateway';
-export const MCP_SERVER_VERSION = '3.2.0';
+export const MCP_SERVER_VERSION = '3.5.0';
+
+const DEFAULT_WEB_ORIGIN = 'https://wireseal.dev';
+const DEFAULT_STAGING_WEB_ORIGIN = 'https://staging.wireseal.dev';
+const DEFAULT_GATEWAY_ORIGIN = 'https://api.wireseal.dev';
+const MCP_OAUTH_SCOPES = ['mcp:read', 'mcp:inference'] as const;
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 const MAX_MCP_BATCH_SIZE = 50;
@@ -146,7 +156,14 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'wireseal_list_live_models',
     description:
-      'List live Wireseal curated free models, semantic aliases (including wireseal/auto-code), live availability, quantization, p50 TTFT, and p50 tokens/sec.',
+      'List live Wireseal free models, semantic aliases (including wireseal/auto-code), live availability, quantization, p50 TTFT, and p50 tokens/sec.',
+    annotations: {
+      title: 'List Live Verified Models',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -171,6 +188,13 @@ export const MCP_TOOL_DEFINITIONS = [
     name: 'wireseal_verify_receipt',
     description:
       'Cryptographically verify a Wireseal receipt ID (rcpt_...) against active Ed25519 JWKS, model-match rules, and C2SP Merkle inclusion proof when merklized.',
+    annotations: {
+      title: 'Verify Ed25519 Receipt',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -186,7 +210,14 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'wireseal_check_pool_health',
     description:
-      'Inspect your authenticated Wireseal pool health: connected providers, active DO 429 cooldowns, daily requests/tokens/USD saved/failovers dodged, custom combos count, and Pollinations token expiry alerts.',
+      'Inspect authenticated Wireseal pool health: connected providers, active 429 cooldowns, daily request and token totals, estimated USD saved, failover counts, custom combos, and credential expiry alerts.',
+    annotations: {
+      title: 'Check Connected Pool Health',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {},
@@ -196,7 +227,14 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'wireseal_delegate_subtask',
     description:
-      'Delegate a coding or reasoning subtask to Wireseal using your own connected free provider vault ($0 operator AI spend). Defaults to wireseal/auto-code and returns a signed receipt ID.',
+      'Run a coding or reasoning inference subtask through Wireseal using your connected provider credentials. Defaults to wireseal/auto-code and returns the response with a signed Ed25519 receipt ID.',
+    annotations: {
+      title: 'Delegate Subtask to Free Model',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -236,6 +274,83 @@ export const MCP_TOOL_DEFINITIONS = [
 
 type JsonRpcId = string | number | null | undefined;
 
+function getRequestOrigin(c: Context<AppEnv>): string {
+  try {
+    return new URL(c.req.url).origin;
+  } catch {
+    return DEFAULT_GATEWAY_ORIGIN;
+  }
+}
+
+export function resolveWebOriginForOAuth(requestOrigin: string, env: GatewayBindings): string {
+  const configured = env.WEB_APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // Fall through to host-based derivation
+    }
+  }
+
+  try {
+    const parsed = new URL(requestOrigin);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'api.wireseal.dev') {
+      return DEFAULT_WEB_ORIGIN;
+    }
+    if (host.startsWith('wireseal-gateway-staging.')) {
+      return `${parsed.protocol}//wireseal-web-staging.${host.slice('wireseal-gateway-staging.'.length)}${parsed.port ? `:${parsed.port}` : ''}`;
+    }
+    if (host.startsWith('api-staging.')) {
+      return `https://staging.${host.slice('api-staging.'.length)}`;
+    }
+    if (host.startsWith('staging-api.')) {
+      return `https://staging.${host.slice('staging-api.'.length)}`;
+    }
+    if (host.startsWith('api.staging.')) {
+      return `https://${host.slice('api.'.length)}`;
+    }
+    if (host.includes('staging')) {
+      return DEFAULT_STAGING_WEB_ORIGIN;
+    }
+  } catch {
+    // Fall through to environment / default check
+  }
+
+  if (env.ENVIRONMENT?.trim().toLowerCase() === 'staging') {
+    return DEFAULT_STAGING_WEB_ORIGIN;
+  }
+
+  return DEFAULT_WEB_ORIGIN;
+}
+
+function buildMcpWwwAuthenticateHeader(c: Context<AppEnv>): string {
+  const origin = getRequestOrigin(c);
+  return `Bearer realm="wireseal-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource", scope="${MCP_OAUTH_SCOPES.join(' ')}"`;
+}
+
+function handleOAuthProtectedResourceMetadata(c: Context<AppEnv>): Response {
+  const origin = getRequestOrigin(c);
+  const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+  return new Response(
+    JSON.stringify({
+      resource: `${origin}/mcp`,
+      authorization_servers: [webOrigin],
+      scopes_supported: MCP_OAUTH_SCOPES,
+      bearer_methods_supported: ['header'],
+      resource_name: 'Wireseal Verified Free AI MCP Server',
+      resource_documentation: 'https://wireseal.dev/connect',
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+      },
+    },
+  );
+}
+
 function jsonRpcResult(
   id: JsonRpcId,
   result: unknown,
@@ -265,6 +380,7 @@ function jsonRpcError(
   message: string,
   status: 200 | 400 | 401 | 403 | 404 | 422 | 429 | 500 | 502 | 503 = 200,
   data?: unknown,
+  extraHeaders?: Record<string, string>,
 ): Response {
   return new Response(
     JSON.stringify({
@@ -281,8 +397,26 @@ function jsonRpcError(
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        ...(extraHeaders ?? {}),
       },
     },
+  );
+}
+
+function mcpUnauthorizedError(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  message: string,
+  code: string,
+  status: 401 | 403 = 401,
+): Response {
+  return jsonRpcError(
+    id,
+    -32001,
+    message,
+    status,
+    { code },
+    status === 401 ? { 'WWW-Authenticate': buildMcpWwwAuthenticateHeader(c) } : undefined,
   );
 }
 
@@ -302,19 +436,36 @@ function mcpToolPayload(payload: unknown, isError = false) {
 async function requireAuthenticatedApiKey(
   c: Context<AppEnv>,
   id: JsonRpcId,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
 ): Promise<
   | { readonly ok: true; readonly principal: AuthenticatedPrincipal }
   | { readonly ok: false; readonly response: Response }
 > {
+  if (preAuthenticatedPrincipal) {
+    if (preAuthenticatedPrincipal.isPlayground) {
+      return {
+        ok: false,
+        response: mcpUnauthorizedError(
+          c,
+          id,
+          'This MCP tool requires a personal Wireseal API key (Authorization: Bearer wsl_live_...). Playground tokens are not permitted.',
+          'api_key_required',
+          401,
+        ),
+      };
+    }
+    return { ok: true, principal: preAuthenticatedPrincipal };
+  }
+
   if (!hasAuthHeader(c.req.raw.headers)) {
     return {
       ok: false,
-      response: jsonRpcError(
+      response: mcpUnauthorizedError(
+        c,
         id,
-        -32001,
         'Authentication required. Supply Authorization: Bearer wsl_live_... to invoke this MCP tool.',
+        'missing_api_key',
         401,
-        { code: 'missing_api_key' },
       ),
     };
   }
@@ -322,20 +473,24 @@ async function requireAuthenticatedApiKey(
   if (!auth.ok) {
     return {
       ok: false,
-      response: jsonRpcError(id, -32001, auth.message, auth.status === 403 ? 403 : 401, {
-        code: auth.code,
-      }),
+      response: mcpUnauthorizedError(
+        c,
+        id,
+        auth.message,
+        auth.code,
+        auth.status === 403 ? 403 : 401,
+      ),
     };
   }
   if (auth.principal.isPlayground) {
     return {
       ok: false,
-      response: jsonRpcError(
+      response: mcpUnauthorizedError(
+        c,
         id,
-        -32001,
         'This MCP tool requires a personal Wireseal API key (Authorization: Bearer wsl_live_...). Playground tokens are not permitted.',
+        'api_key_required',
         401,
-        { code: 'api_key_required' },
       ),
     };
   }
@@ -346,6 +501,7 @@ async function handleListLiveModelsTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
   rawArgs: Record<string, unknown>,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
 ): Promise<Response> {
   const parsed = ListLiveModelsArgsSchema.safeParse(rawArgs);
   if (!parsed.success) {
@@ -360,22 +516,26 @@ async function handleListLiveModelsTool(
   const runtime = c.get('runtime');
   const nowMs = runtime.now();
 
-  let principal: AuthenticatedPrincipal | null = null;
-  if (hasAuthHeader(c.req.raw.headers)) {
+  let principal: AuthenticatedPrincipal | null = preAuthenticatedPrincipal ?? null;
+  if (!principal && hasAuthHeader(c.req.raw.headers)) {
     const auth = await authenticateRequest(c);
     if (!auth.ok) {
-      return jsonRpcError(id, -32001, auth.message, auth.status === 403 ? 403 : 401, {
-        code: auth.code,
-      });
+      return mcpUnauthorizedError(
+        c,
+        id,
+        auth.message,
+        auth.code,
+        auth.status === 403 ? 403 : 401,
+      );
     }
     principal = auth.principal;
-  } else if (args.connected_only) {
-    return jsonRpcError(
+  } else if (!principal && args.connected_only) {
+    return mcpUnauthorizedError(
+      c,
       id,
-      -32001,
       'connected_only=true requires Authorization: Bearer wsl_live_...',
+      'missing_api_key',
       401,
-      { code: 'missing_api_key' },
     );
   }
 
@@ -692,8 +852,12 @@ async function handleVerifyReceiptTool(
   );
 }
 
-async function handleCheckPoolHealthTool(c: Context<AppEnv>, id: JsonRpcId): Promise<Response> {
-  const authCheck = await requireAuthenticatedApiKey(c, id);
+async function handleCheckPoolHealthTool(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
+): Promise<Response> {
+  const authCheck = await requireAuthenticatedApiKey(c, id, preAuthenticatedPrincipal);
   if (!authCheck.ok) {
     return authCheck.response;
   }
@@ -797,8 +961,9 @@ async function handleDelegateSubtaskTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
   rawArgs: Record<string, unknown>,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
 ): Promise<Response> {
-  const authCheck = await requireAuthenticatedApiKey(c, id);
+  const authCheck = await requireAuthenticatedApiKey(c, id, preAuthenticatedPrincipal);
   if (!authCheck.ok) {
     return authCheck.response;
   }
@@ -1111,7 +1276,11 @@ async function handleDelegateSubtaskTool(
   );
 }
 
-async function dispatchSingleJsonRpc(c: Context<AppEnv>, rawItem: unknown): Promise<Response> {
+async function dispatchSingleJsonRpc(
+  c: Context<AppEnv>,
+  rawItem: unknown,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
+): Promise<Response> {
   const parsed = JsonRpcRequestSchema.safeParse(rawItem);
   if (!parsed.success) {
     return jsonRpcError(
@@ -1167,13 +1336,13 @@ async function dispatchSingleJsonRpc(c: Context<AppEnv>, rawItem: unknown): Prom
       const { name, arguments: toolArgs } = toolParams.data;
       switch (name) {
         case 'wireseal_list_live_models':
-          return handleListLiveModelsTool(c, id, toolArgs);
+          return handleListLiveModelsTool(c, id, toolArgs, preAuthenticatedPrincipal);
         case 'wireseal_verify_receipt':
           return handleVerifyReceiptTool(c, id, toolArgs);
         case 'wireseal_check_pool_health':
-          return handleCheckPoolHealthTool(c, id);
+          return handleCheckPoolHealthTool(c, id, preAuthenticatedPrincipal);
         case 'wireseal_delegate_subtask':
-          return handleDelegateSubtaskTool(c, id, toolArgs);
+          return handleDelegateSubtaskTool(c, id, toolArgs, preAuthenticatedPrincipal);
         default:
           return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 200);
       }
@@ -1185,6 +1354,8 @@ async function dispatchSingleJsonRpc(c: Context<AppEnv>, rawItem: unknown): Prom
 }
 
 export const mcpRoute = new Hono<AppEnv>()
+  .get('/.well-known/oauth-protected-resource', handleOAuthProtectedResourceMetadata)
+  .get('/.well-known/oauth-protected-resource/mcp', handleOAuthProtectedResourceMetadata)
   .get('/mcp', (c) => {
     if (prefersEventStream(c.req.header('accept'))) {
       return new Response(
@@ -1208,6 +1379,7 @@ export const mcpRoute = new Hono<AppEnv>()
       );
     }
 
+    const origin = getRequestOrigin(c);
     return c.json(
       {
         ok: true,
@@ -1216,9 +1388,11 @@ export const mcpRoute = new Hono<AppEnv>()
         protocolVersion: MCP_PROTOCOL_VERSION,
         transport: 'streamable-http',
         endpoint: '/mcp',
+        oauthProtectedResource: `${origin}/.well-known/oauth-protected-resource`,
         tools: MCP_TOOL_DEFINITIONS.map((t) => ({
           name: t.name,
           description: t.description,
+          annotations: t.annotations,
         })),
       },
       200,
@@ -1233,6 +1407,40 @@ export const mcpRoute = new Hono<AppEnv>()
     });
   })
   .post('/mcp', async (c) => {
+    // If an explicit Authorization / auth header was provided, validate it immediately so
+    // invalid/revoked Bearer tokens trigger HTTP 401 + RFC 9728 WWW-Authenticate discovery
+    // even on initialize/tools/list/public methods.
+    let preAuthenticatedPrincipal: AuthenticatedPrincipal | null = null;
+    if (hasAuthHeader(c.req.raw.headers)) {
+      const auth = await authenticateRequest(c);
+      if (!auth.ok) {
+        let rpcId: JsonRpcId = null;
+        try {
+          const maybeJson = (await c.req.json()) as unknown;
+          if (maybeJson && typeof maybeJson === 'object' && !Array.isArray(maybeJson)) {
+            const candidateId = (maybeJson as { id?: unknown }).id;
+            if (
+              typeof candidateId === 'string' ||
+              typeof candidateId === 'number' ||
+              candidateId === null
+            ) {
+              rpcId = candidateId;
+            }
+          }
+        } catch {
+          // Body wasn't JSON or was empty; keep id: null and still emit 401 + WWW-Authenticate
+        }
+        return mcpUnauthorizedError(
+          c,
+          rpcId,
+          auth.message,
+          auth.code,
+          auth.status === 403 ? 403 : 401,
+        );
+      }
+      preAuthenticatedPrincipal = auth.principal;
+    }
+
     let rawJson: unknown;
     try {
       rawJson = await c.req.json();
@@ -1254,10 +1462,23 @@ export const mcpRoute = new Hono<AppEnv>()
       }
 
       const batchResponses: unknown[] = [];
+      let batchWwwAuthenticate: string | null = null;
+      let nonNotificationCount = 0;
+      let unauthorizedCount = 0;
       for (const item of rawJson) {
-        const res = await dispatchSingleJsonRpc(c, item);
+        const res = await dispatchSingleJsonRpc(c, item, preAuthenticatedPrincipal);
         if (res.status === 202) {
           continue;
+        }
+        nonNotificationCount++;
+        if (res.status === 401) {
+          unauthorizedCount++;
+        }
+        if (!batchWwwAuthenticate) {
+          const wwwAuth = res.headers.get('www-authenticate');
+          if (wwwAuth) {
+            batchWwwAuthenticate = wwwAuth;
+          }
         }
         batchResponses.push(await res.json());
       }
@@ -1266,14 +1487,17 @@ export const mcpRoute = new Hono<AppEnv>()
         return new Response(null, { status: 202 });
       }
 
+      const batchStatus =
+        nonNotificationCount > 0 && unauthorizedCount === nonNotificationCount ? 401 : 200;
       return new Response(JSON.stringify(batchResponses), {
-        status: 200,
+        status: batchStatus,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
+          ...(batchWwwAuthenticate ? { 'WWW-Authenticate': batchWwwAuthenticate } : {}),
         },
       });
     }
 
-    return dispatchSingleJsonRpc(c, rawJson);
+    return dispatchSingleJsonRpc(c, rawJson, preAuthenticatedPrincipal);
   });

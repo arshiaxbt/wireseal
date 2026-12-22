@@ -1102,9 +1102,28 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       // 1. GET /mcp discovery
       const getRes = await app.request('http://api.wireseal.dev/mcp', {}, env);
       expect(getRes.status).toBe(200);
-      const getJson = (await getRes.json()) as { protocolVersion: string; tools: unknown[] };
+      const getJson = (await getRes.json()) as {
+        version: string;
+        protocolVersion: string;
+        oauthProtectedResource: string;
+        tools: Array<{
+          name: string;
+          annotations: {
+            title: string;
+            readOnlyHint: boolean;
+            destructiveHint: boolean;
+            idempotentHint: boolean;
+            openWorldHint: boolean;
+          };
+        }>;
+      };
+      expect(getJson.version).toBe('3.5.0');
       expect(getJson.protocolVersion).toBe('2025-03-26');
+      expect(getJson.oauthProtectedResource).toBe(
+        'http://api.wireseal.dev/.well-known/oauth-protected-resource',
+      );
       expect(getJson.tools).toHaveLength(4);
+      expect(getJson.tools.every((t) => typeof t.annotations?.title === 'string')).toBe(true);
 
       // 2. initialize + notifications/initialized + ping + tools/list
       const initRes = await app.request(
@@ -1121,7 +1140,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         result: { protocolVersion: string; serverInfo: { version: string } };
       };
       expect(initJson.result.protocolVersion).toBe('2025-03-26');
-      expect(initJson.result.serverInfo.version).toBe('3.2.0');
+      expect(initJson.result.serverInfo.version).toBe('3.5.0');
 
       const notifRes = await app.request(
         'http://api.wireseal.dev/mcp',
@@ -1659,6 +1678,285 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(originVerifyJson.result.structuredContent.ok).toBe(true);
       expect(originVerifyJson.result.structuredContent.merkle.inclusion_valid).toBe(true);
       await ctxNoFlush.flushWaitUntil();
+    });
+
+    it('exposes official MCP tool annotations, RFC 9728 OAuth protected-resource metadata, and WWW-Authenticate discovery on 401 responses', async () => {
+      const kv = new MockKVNamespace();
+      const d1 = new SqliteD1Database();
+      const revokedKey = 'wsl_live_v35_revoked_mcp_key';
+      await seedApiKeyInKv(kv, revokedKey, {
+        userId: 'user_revoked',
+        revokedAt: '2026-12-20T00:00:00.000Z',
+      });
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        RECEIPTS_D1: d1,
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+
+      const app = createGatewayApp({
+        now: () => Date.parse('2026-12-22T23:00:00.000Z'),
+      });
+
+      const expectedAnnotations = {
+        wireseal_list_live_models: {
+          title: 'List Live Verified Models',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        wireseal_verify_receipt: {
+          title: 'Verify Ed25519 Receipt',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        wireseal_check_pool_health: {
+          title: 'Check Connected Pool Health',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        wireseal_delegate_subtask: {
+          title: 'Delegate Subtask to Free Model',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+      };
+
+      // 1. tools/list returns exact official annotations on all 4 tools without auth
+      const listRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 'ann-1', method: 'tools/list' }),
+        },
+        env,
+      );
+      expect(listRes.status).toBe(200);
+      expect(listRes.headers.get('www-authenticate')).toBeNull();
+      const listJson = (await listRes.json()) as {
+        result: {
+          tools: Array<{
+            name: keyof typeof expectedAnnotations;
+            annotations: (typeof expectedAnnotations)[keyof typeof expectedAnnotations];
+          }>;
+        };
+      };
+      expect(listJson.result.tools).toHaveLength(4);
+      for (const tool of listJson.result.tools) {
+        expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
+      }
+
+      // 2. GET /mcp exposes annotations, version 3.5.0, and oauthProtectedResource URL
+      const infoRes = await app.request('https://api.wireseal.dev/mcp', {}, env);
+      expect(infoRes.status).toBe(200);
+      const infoJson = (await infoRes.json()) as {
+        version: string;
+        oauthProtectedResource: string;
+        tools: Array<{
+          name: keyof typeof expectedAnnotations;
+          annotations: (typeof expectedAnnotations)[keyof typeof expectedAnnotations];
+        }>;
+      };
+      expect(infoJson.version).toBe('3.5.0');
+      expect(infoJson.oauthProtectedResource).toBe(
+        'https://api.wireseal.dev/.well-known/oauth-protected-resource',
+      );
+      for (const tool of infoJson.tools) {
+        expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
+      }
+
+      // 3. RFC 9728 metadata at both /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp
+      for (const path of [
+        '/.well-known/oauth-protected-resource',
+        '/.well-known/oauth-protected-resource/mcp',
+      ]) {
+        const metaRes = await app.request(`https://api.wireseal.dev${path}`, {}, env);
+        expect(metaRes.status).toBe(200);
+        expect(metaRes.headers.get('cache-control')).toBe('public, max-age=300');
+        expect(metaRes.headers.get('access-control-allow-origin')).toBe('*');
+        const meta = (await metaRes.json()) as Record<string, unknown>;
+        expect(meta).toEqual({
+          resource: 'https://api.wireseal.dev/mcp',
+          authorization_servers: ['https://wireseal.dev'],
+          scopes_supported: ['mcp:read', 'mcp:inference'],
+          bearer_methods_supported: ['header'],
+          resource_name: 'Wireseal Verified Free AI MCP Server',
+          resource_documentation: 'https://wireseal.dev/connect',
+        });
+      }
+
+      // Staging host & explicit WEB_APP_URL override resolve staging authorization_servers cleanly
+      const stagingHostRes = await app.request(
+        'https://api-staging.wireseal.dev/.well-known/oauth-protected-resource',
+        {},
+        env,
+      );
+      expect(stagingHostRes.status).toBe(200);
+      const stagingHostMeta = (await stagingHostRes.json()) as {
+        resource: string;
+        authorization_servers: string[];
+      };
+      expect(stagingHostMeta.resource).toBe('https://api-staging.wireseal.dev/mcp');
+      expect(stagingHostMeta.authorization_servers).toEqual(['https://staging.wireseal.dev']);
+
+      const webUrlOverrideRes = await app.request(
+        'https://api.wireseal.dev/.well-known/oauth-protected-resource/mcp',
+        {},
+        { ...env, WEB_APP_URL: 'https://preview.wireseal.dev/dashboard' },
+      );
+      expect(webUrlOverrideRes.status).toBe(200);
+      const webUrlOverrideMeta = (await webUrlOverrideRes.json()) as {
+        authorization_servers: string[];
+      };
+      expect(webUrlOverrideMeta.authorization_servers).toEqual(['https://preview.wireseal.dev']);
+
+      // 4. WWW-Authenticate header emitted on unauth protected tools AND invalid/revoked Bearer tokens
+      const expectedWwwAuth =
+        'Bearer realm="wireseal-mcp", resource_metadata="https://api.wireseal.dev/.well-known/oauth-protected-resource", scope="mcp:read mcp:inference"';
+
+      const unauthConnectedModelsRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'auth-1',
+            method: 'tools/call',
+            params: { name: 'wireseal_list_live_models', arguments: { connected_only: true } },
+          }),
+        },
+        env,
+      );
+      expect(unauthConnectedModelsRes.status).toBe(401);
+      expect(unauthConnectedModelsRes.headers.get('www-authenticate')).toBe(expectedWwwAuth);
+      expect(unauthConnectedModelsRes.headers.get('access-control-expose-headers')).toContain(
+        'WWW-Authenticate',
+      );
+
+      for (const toolCall of [
+        { name: 'wireseal_check_pool_health', arguments: {} },
+        { name: 'wireseal_delegate_subtask', arguments: { prompt: 'hello' } },
+      ]) {
+        const res = await app.request(
+          'https://api.wireseal.dev/mcp',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: `unauth-${toolCall.name}`,
+              method: 'tools/call',
+              params: toolCall,
+            }),
+          },
+          env,
+        );
+        expect(res.status).toBe(401);
+        expect(res.headers.get('www-authenticate')).toBe(expectedWwwAuth);
+      }
+
+      // Invalid Bearer token on initialize returns 401 + WWW-Authenticate with matching JSON-RPC id
+      const invalidBearerRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer wsl_live_does_not_exist',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 'bad-tok', method: 'initialize', params: {} }),
+        },
+        env,
+      );
+      expect(invalidBearerRes.status).toBe(401);
+      expect(invalidBearerRes.headers.get('www-authenticate')).toBe(expectedWwwAuth);
+      const invalidBearerJson = (await invalidBearerRes.json()) as {
+        id: string;
+        error: { code: number; data?: { code?: string } };
+      };
+      expect(invalidBearerJson.id).toBe('bad-tok');
+      expect(invalidBearerJson.error.code).toBe(-32001);
+      expect(invalidBearerJson.error.data?.code).toBe('invalid_api_key');
+
+      // Revoked Bearer token on tools/list returns 401 + WWW-Authenticate
+      const revokedBearerRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${revokedKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 'rev-tok', method: 'tools/list' }),
+        },
+        env,
+      );
+      expect(revokedBearerRes.status).toBe(401);
+      expect(revokedBearerRes.headers.get('www-authenticate')).toBe(expectedWwwAuth);
+      const revokedBearerJson = (await revokedBearerRes.json()) as {
+        id: string;
+        error: { code: number };
+      };
+      expect(revokedBearerJson.id).toBe('rev-tok');
+      expect(revokedBearerJson.error.code).toBe(-32001);
+
+      // Anonymous initialize, ping, public wireseal_list_live_models, and wireseal_verify_receipt stay 200 without WWW-Authenticate
+      for (const reqBody of [
+        { jsonrpc: '2.0', id: 'pub-1', method: 'initialize', params: {} },
+        { jsonrpc: '2.0', id: 'pub-2', method: 'ping' },
+        {
+          jsonrpc: '2.0',
+          id: 'pub-3',
+          method: 'tools/call',
+          params: { name: 'wireseal_list_live_models', arguments: {} },
+        },
+        {
+          jsonrpc: '2.0',
+          id: 'pub-4',
+          method: 'tools/call',
+          params: { name: 'wireseal_verify_receipt', arguments: { receipt_id: 'rcpt_0000000000000000' } },
+        },
+      ]) {
+        const pubRes = await app.request(
+          'https://api.wireseal.dev/mcp',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(reqBody),
+          },
+          env,
+        );
+        expect(pubRes.status).toBe(200);
+        expect(pubRes.headers.get('www-authenticate')).toBeNull();
+      }
+
+      // 5. CORS preflight exposes WWW-Authenticate
+      const preflightRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'OPTIONS',
+          headers: {
+            Origin: 'https://claude.ai',
+            'Access-Control-Request-Method': 'POST',
+          },
+        },
+        env,
+      );
+      expect(preflightRes.headers.get('access-control-expose-headers')).toContain(
+        'WWW-Authenticate',
+      );
     });
   });
 });

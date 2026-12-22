@@ -7,6 +7,7 @@ import {
 } from '@/lib/credentials-store';
 import {
   redirectToKeys,
+  redirectToValidatedPath,
   resolvePollinationsAppKey,
   verifyPkceStateCookie,
 } from '@/lib/oauth-pkce';
@@ -158,6 +159,13 @@ export async function GET(request: Request) {
   if (!provisioned.actor.isDemo) {
     await purgeUserCredentialCache(provisioned.actor.userId);
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'pollinations-byop', 'primary');
+  }
+
+  if (verified.returnTo) {
+    return redirectToValidatedPath(requestUrl, verified.returnTo, {
+      clearPkceCookie: true,
+      extraSetCookies: provisioned.setCookies,
+    });
   }
 
   const redirectParams: Record<string, string> = { connected: 'pollinations-byop' };

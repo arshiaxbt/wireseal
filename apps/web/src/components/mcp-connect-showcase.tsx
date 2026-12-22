@@ -47,6 +47,8 @@ interface McpCopy {
   readonly authHeaderField: string;
   readonly windsurfHint: string;
   readonly toolsLabel: string;
+  readonly oauthReadyBadge: string;
+  readonly oauthReadyNote: string;
   readonly toolDesc: Readonly<Record<McpToolName, string>>;
 }
 
@@ -103,6 +105,9 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     authHeaderField: 'Authorization Header',
     windsurfHint: 'Add to Windsurf MCP settings',
     toolsLabel: '4 Live Gateway Tools',
+    oauthReadyBadge: 'OAuth 2.1 Ready',
+    oauthReadyNote:
+      'Claude, ChatGPT, Cursor & VS Code auto-discover PKCE sign-in from the MCP URL, or use a wsl_live_ Bearer key.',
     toolDesc: {
       wireseal_delegate_subtask: 'Run verified free models via your vault',
       wireseal_list_live_models: 'Inspect live catalog, ZDR & speeds',
@@ -149,6 +154,9 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     authHeaderField: 'هدر Authorization',
     windsurfHint: 'به فایل تنظیمات MCP در Windsurf اضافه کنید',
     toolsLabel: '۴ ابزار زنده درگاه',
+    oauthReadyBadge: 'آماده OAuth 2.1',
+    oauthReadyNote:
+      'کلاینت‌های Claude، ChatGPT، Cursor و VS Code ورود PKCE را خودکار از نشانی MCP کشف می‌کنند یا می‌توانید کلید Bearer وارد کنید.',
     toolDesc: {
       wireseal_delegate_subtask: 'اجرای مدل‌های رایگان تاییدشده از خزانه شما',
       wireseal_list_live_models: 'بررسی فهرست زنده، ZDR و سرعت‌ها',
@@ -195,6 +203,9 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     authHeaderField: 'Authorization 请求头',
     windsurfHint: '添加到 Windsurf MCP 配置文件',
     toolsLabel: '4 个实时网关工具',
+    oauthReadyBadge: '支持 OAuth 2.1',
+    oauthReadyNote:
+      'Claude、ChatGPT、Cursor 与 VS Code 可直接从 MCP 地址自动发现 PKCE 登录，也可手动使用 Bearer 密钥。',
     toolDesc: {
       wireseal_delegate_subtask: '通过你的密钥池执行免费模型任务',
       wireseal_list_live_models: '查询实时模型目录、ZDR 与速率',
@@ -241,6 +252,9 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     authHeaderField: 'Cabecera Authorization',
     windsurfHint: 'Añade a la configuración MCP de Windsurf',
     toolsLabel: '4 Herramientas en Vivo',
+    oauthReadyBadge: 'Listo para OAuth 2.1',
+    oauthReadyNote:
+      'Claude, ChatGPT, Cursor y VS Code autodescubren el inicio PKCE desde la URL MCP, o usa una clave Bearer.',
     toolDesc: {
       wireseal_delegate_subtask: 'Ejecuta modelos verificados desde tu bóveda',
       wireseal_list_live_models: 'Consulta catálogo en vivo, ZDR y velocidades',
@@ -1054,6 +1068,23 @@ export function McpConnectShowcase({
               </motion.div>
             </AnimatePresence>
           </div>
+        </div>
+
+        {/* Subtle 1-Line OAuth 2.1 Discovery Note */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 font-medium text-verified',
+              locale === 'en' && 'font-mono text-[10.5px]',
+            )}
+          >
+            <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
+            <span>{copy.oauthReadyBadge}</span>
+          </span>
+          <span aria-hidden="true" className="opacity-35">
+            ·
+          </span>
+          <span>{copy.oauthReadyNote}</span>
         </div>
 
         {/* Quiet Tool Capabilities Strip at Bottom of Showcase */}

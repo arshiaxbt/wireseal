@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { NextResponse } from 'next/server';
+import {
+  buildMcpOAuthCorsHeaders,
+  exchangeMcpAuthorizationCode,
+  isMcpOAuthDemoFallbackAllowed,
+  resolveMcpOAuthOrigins,
+  type ExchangeMcpTokenInput,
+} from '@/lib/mcp-oauth';
+
+const CORS_HEADERS = buildMcpOAuthCorsHeaders('POST, OPTIONS');
+const TOKEN_RESPONSE_HEADERS = {
+  ...CORS_HEADERS,
+  'Cache-Control': 'no-store',
+  Pragma: 'no-cache',
+};
+
+function readStringField(obj: Record<string, unknown>, key: string): string | null {
+  const val = obj[key];
+  return typeof val === 'string' ? val : null;
+}
+
+function extractClientIdFromBasicAuth(authHeader: string | null): string | null {
+  if (!authHeader) return null;
+  const match = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(authHeader.trim());
+  if (!match || !match[1]) return null;
+  try {
+    const decoded = atob(match[1]);
+    const colonIdx = decoded.indexOf(':');
+    const rawId = colonIdx === -1 ? decoded : decoded.slice(0, colonIdx);
+    const trimmed = decodeURIComponent(rawId).trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function parseTokenRequestBody(request: Request): Promise<ExchangeMcpTokenInput | null> {
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  let text: string;
+  try {
+    text = await request.text();
+  } catch {
+    return null;
+  }
+
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let parsed: ExchangeMcpTokenInput;
+  if (contentType.includes('application/json') || (!contentType.includes('x-www-form-urlencoded') && trimmed.startsWith('{'))) {
+    try {
+      const json = JSON.parse(trimmed) as unknown;
+      if (!json || typeof json !== 'object' || Array.isArray(json)) {
+        return null;
+      }
+      const rec = json as Record<string, unknown>;
+      parsed = {
+        grant_type: readStringField(rec, 'grant_type'),
+        code: readStringField(rec, 'code'),
+        redirect_uri: readStringField(rec, 'redirect_uri'),
+        client_id: readStringField(rec, 'client_id'),
+        code_verifier: readStringField(rec, 'code_verifier'),
+        resource: readStringField(rec, 'resource'),
+      };
+    } catch {
+      return null;
+    }
+  } else {
+    const params = new URLSearchParams(trimmed);
+    parsed = {
+      grant_type: params.get('grant_type'),
+      code: params.get('code'),
+      redirect_uri: params.get('redirect_uri'),
+      client_id: params.get('client_id'),
+      code_verifier: params.get('code_verifier'),
+      resource: params.get('resource'),
+    };
+  }
+
+  if (!parsed.client_id) {
+    const basicClientId = extractClientIdFromBasicAuth(request.headers.get('authorization'));
+    if (basicClientId) {
+      return { ...parsed, client_id: basicClientId };
+    }
+  }
+
+  return parsed;
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: CORS_HEADERS,
+  });
+}
+
+export async function POST(request: Request) {
+  const payload = await parseTokenRequestBody(request);
+  if (!payload) {
+    return NextResponse.json(
+      {
+        error: 'invalid_request',
+        error_description: 'Token request body must be application/x-www-form-urlencoded or application/json.',
+      },
+      { status: 400, headers: TOKEN_RESPONSE_HEADERS },
+    );
+  }
+
+  const requestUrl = new URL(request.url);
+  const [{ mcpResource }, allowDemoFallback] = await Promise.all([
+    resolveMcpOAuthOrigins(requestUrl),
+    isMcpOAuthDemoFallbackAllowed(request.headers, requestUrl),
+  ]);
+
+  const result = await exchangeMcpAuthorizationCode(payload, mcpResource, {
+    allowDemoFallback,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      {
+        error: result.error,
+        error_description: result.error_description,
+      },
+      { status: result.status, headers: TOKEN_RESPONSE_HEADERS },
+    );
+  }
+
+  return NextResponse.json(
+    {
+      access_token: result.access_token,
+      token_type: result.token_type,
+      scope: result.scope,
+    },
+    { status: 200, headers: TOKEN_RESPONSE_HEADERS },
+  );
+}

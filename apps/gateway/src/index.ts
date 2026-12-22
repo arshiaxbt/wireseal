@@ -37,7 +37,9 @@ export interface CreateGatewayAppOptions {
   readonly now?: () => number;
 }
 
-const EXPOSED_CORS_HEADERS = [...new Set([...Object.values(WIRESEAL_HEADERS), 'Retry-After'])];
+const EXPOSED_CORS_HEADERS = [
+  ...new Set([...Object.values(WIRESEAL_HEADERS), 'Retry-After', 'WWW-Authenticate']),
+];
 const DEFAULT_ALLOWED_CORS_HEADERS = [
   'Authorization',
   'Content-Type',

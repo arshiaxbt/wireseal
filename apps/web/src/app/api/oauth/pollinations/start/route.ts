@@ -10,6 +10,7 @@ import {
   generatePkceMaterial,
   redirectToKeys,
   resolvePollinationsAppKey,
+  sanitizeOAuthReturnTo,
   sanitizeReturnModel,
   sealPkceStateCookie,
 } from '@/lib/oauth-pkce';
@@ -28,6 +29,7 @@ export async function GET(request: Request) {
 
   const isDemo = actor ? actor.isDemo : demoAllowed;
   const returnModel = sanitizeReturnModel(requestUrl.searchParams.get('model'));
+  const returnTo = sanitizeOAuthReturnTo(requestUrl.searchParams.get('return_to'));
   const zdrParam = requestUrl.searchParams.get('zdr')?.trim().toLowerCase();
   const zdrOnly = zdrParam === '1' || zdrParam === 'true';
 
@@ -39,6 +41,7 @@ export async function GET(request: Request) {
     state,
     codeVerifier,
     returnModel,
+    returnTo,
     zdrOnly,
   });
 

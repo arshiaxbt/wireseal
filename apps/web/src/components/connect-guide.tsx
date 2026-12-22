@@ -4,7 +4,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
@@ -18,6 +18,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
@@ -25,14 +26,19 @@ import {
   COMBO_SLUG_REGEX,
   type UserRoutingPreset,
 } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
+import type { Locale } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { OpticalSilkCanvas } from './optical-silk-canvas';
+import { ClientIcon, type ClientIconKey } from './client-icons';
+import { McpConnectShowcase } from './mcp-connect-showcase';
+import { EASE_OUT } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -45,31 +51,165 @@ import {
 } from '@/lib/utils';
 
 type ConnectTarget =
-  | 'cli'
   | 'python'
   | 'javascript'
+  | 'curl'
+  | 'cli'
   | 'cursor'
   | 'claude'
-  | 'mcp'
   | 'cline'
   | 'kilo'
   | 'openwebui'
-  | 'n8n'
-  | 'curl';
+  | 'n8n';
 
-const TARGET_TABS: readonly { readonly id: ConnectTarget; readonly label: string }[] = [
-  { id: 'python', label: 'Python' },
-  { id: 'javascript', label: 'JavaScript' },
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'claude', label: 'Claude Code' },
-  { id: 'curl', label: 'cURL' },
-  { id: 'cli', label: 'CLI (npx)' },
-  { id: 'cline', label: 'Cline' },
-  { id: 'kilo', label: 'Kilo Code' },
-  { id: 'mcp', label: 'MCP Server' },
-  { id: 'openwebui', label: 'OpenWebUI' },
-  { id: 'n8n', label: 'n8n' },
+interface TargetDef {
+  readonly id: ConnectTarget;
+  readonly label: string;
+  readonly icon: ClientIconKey;
+  readonly hint: string;
+}
+
+const CODE_CLI_TARGETS: readonly TargetDef[] = [
+  { id: 'python', label: 'Python', icon: 'python', hint: 'openai SDK · /v1' },
+  { id: 'javascript', label: 'JavaScript', icon: 'javascript', hint: 'openai SDK · /v1' },
+  { id: 'curl', label: 'cURL', icon: 'curl', hint: 'POST /v1/chat/completions' },
+  { id: 'cli', label: 'CLI (npx)', icon: 'cli', hint: 'wireseal init' },
 ];
+
+const IDE_APP_TARGETS: readonly TargetDef[] = [
+  { id: 'cursor', label: 'Cursor', icon: 'cursor', hint: 'Settings → Models' },
+  { id: 'claude', label: 'Claude Code', icon: 'claudecode', hint: 'Anthropic /v1/messages' },
+  { id: 'cline', label: 'Cline', icon: 'cline', hint: 'OpenAI Compatible' },
+  { id: 'kilo', label: 'Kilo Code', icon: 'kilo', hint: 'OpenAI Compatible' },
+  { id: 'openwebui', label: 'OpenWebUI', icon: 'openwebui', hint: 'Connections → OpenAI API' },
+  { id: 'n8n', label: 'n8n', icon: 'n8n', hint: 'OpenAI Chat Model node' },
+];
+
+const ALL_TARGETS: readonly TargetDef[] = [...CODE_CLI_TARGETS, ...IDE_APP_TARGETS];
+
+interface ConnectLocalCopy {
+  readonly protocolPill: string;
+  readonly baseUrlLabel: string;
+  readonly keyReady: string;
+  readonly directSectionTitle: string;
+  readonly directSectionSubtitle: string;
+  readonly groupCodeCli: string;
+  readonly groupIdesApps: string;
+  readonly modelLabel: string;
+  readonly routingOptions: string;
+  readonly hideOptions: string;
+  readonly optionPrefix: string;
+  readonly searchPlaceholder: (count: number) => string;
+  readonly noMatchingModels: string;
+  readonly semanticAliases: string;
+  readonly connectFreeOneClick: string;
+  readonly connectInKeys: (provider: string) => string;
+  readonly openAiSignedNote: string;
+  readonly responseHeaders: string;
+  readonly optionalPlaceholder: string;
+  readonly promptPlaceholder: string;
+  readonly verifiedLabel: string;
+  readonly networkError: string;
+}
+
+const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
+  en: {
+    protocolPill: 'OpenAI · Anthropic · MCP',
+    baseUrlLabel: 'Base URL',
+    keyReady: 'Key ready',
+    directSectionTitle: 'Direct API, SDKs & Coding IDEs',
+    directSectionSubtitle: 'Drop-in OpenAI and Anthropic endpoints with cryptographic receipts on every reply.',
+    groupCodeCli: 'Code & CLI',
+    groupIdesApps: 'IDEs & Apps',
+    modelLabel: 'Model',
+    routingOptions: 'Routing options',
+    hideOptions: 'Hide options',
+    optionPrefix: 'Modifier',
+    searchPlaceholder: (count) => `Search all ${count} models or providers...`,
+    noMatchingModels: 'No matching models.',
+    semanticAliases: 'Semantic Aliases',
+    connectFreeOneClick: 'Connect free in 1 click',
+    connectInKeys: (provider) => `Connect ${provider} in Keys`,
+    openAiSignedNote: 'OpenAI and Anthropic compatible. Every reply is cryptographically signed.',
+    responseHeaders: 'Response headers',
+    optionalPlaceholder: 'Optional',
+    promptPlaceholder: 'Say hello...',
+    verifiedLabel: 'Verified',
+    networkError: 'Network Error',
+  },
+  fa: {
+    protocolPill: 'OpenAI · Anthropic · MCP',
+    baseUrlLabel: 'Base URL',
+    keyReady: 'کلید آماده است',
+    directSectionTitle: 'اتصال مستقیم API، SDKها و محیط‌های کدنویسی',
+    directSectionSubtitle: 'نقاط اتصال آماده OpenAI و Anthropic با رسید رمزنگاری‌شده در هر پاسخ.',
+    groupCodeCli: 'کد و ترمینال',
+    groupIdesApps: 'IDEها و ابزارها',
+    modelLabel: 'مدل',
+    routingOptions: 'گزینه‌های مسیریابی',
+    hideOptions: 'بستن گزینه‌ها',
+    optionPrefix: 'پسوند',
+    searchPlaceholder: (count) => `جستجو در میان ${count} مدل یا سرویس‌دهنده...`,
+    noMatchingModels: 'مدلی یافت نشد.',
+    semanticAliases: 'نام‌های مستعار هوشمند',
+    connectFreeOneClick: 'اتصال رایگان با ۱ کلیک',
+    connectInKeys: (provider) => `اتصال ${provider} در بخش کلیدها`,
+    openAiSignedNote: 'سازگار با OpenAI و Anthropic. هر پاسخ امضای رمزنگاری دارد.',
+    responseHeaders: 'هدرهای پاسخ',
+    optionalPlaceholder: 'اختیاری',
+    promptPlaceholder: 'سلام بنویسید...',
+    verifiedLabel: 'تایید شد',
+    networkError: 'خطای شبکه',
+  },
+  zh: {
+    protocolPill: 'OpenAI · Anthropic · MCP',
+    baseUrlLabel: 'Base URL',
+    keyReady: '密钥就绪',
+    directSectionTitle: '直连 API、SDK 与编程 IDE',
+    directSectionSubtitle: '即插即用的 OpenAI 与 Anthropic 协议端点，每次回复均附带加密回执。',
+    groupCodeCli: '代码与 CLI',
+    groupIdesApps: 'IDE 与应用',
+    modelLabel: '模型',
+    routingOptions: '路由选项',
+    hideOptions: '收起选项',
+    optionPrefix: '修饰符',
+    searchPlaceholder: (count) => `搜索全部 ${count} 个模型或供应商...`,
+    noMatchingModels: '没有匹配的模型。',
+    semanticAliases: '语义别名',
+    connectFreeOneClick: '一键免费连接',
+    connectInKeys: (provider) => `在密钥页连接 ${provider}`,
+    openAiSignedNote: '兼容 OpenAI 与 Anthropic 协议，每次回复均有加密签名。',
+    responseHeaders: '响应头',
+    optionalPlaceholder: '可选',
+    promptPlaceholder: '输入测试消息...',
+    verifiedLabel: '已验证',
+    networkError: '网络错误',
+  },
+  es: {
+    protocolPill: 'OpenAI · Anthropic · MCP',
+    baseUrlLabel: 'URL Base',
+    keyReady: 'Clave lista',
+    directSectionTitle: 'API Directa, SDKs e IDEs de Código',
+    directSectionSubtitle: 'Endpoints compatibles con OpenAI y Anthropic con recibos criptográficos en cada respuesta.',
+    groupCodeCli: 'Código y CLI',
+    groupIdesApps: 'IDEs y Apps',
+    modelLabel: 'Modelo',
+    routingOptions: 'Opciones de ruta',
+    hideOptions: 'Ocultar opciones',
+    optionPrefix: 'Modificador',
+    searchPlaceholder: (count) => `Buscar entre ${count} modelos o proveedores...`,
+    noMatchingModels: 'Sin modelos coincidentes.',
+    semanticAliases: 'Alias Semánticos',
+    connectFreeOneClick: 'Conectar gratis en 1 clic',
+    connectInKeys: (provider) => `Conectar ${provider} en Claves`,
+    openAiSignedNote: 'Compatible con OpenAI y Anthropic. Cada respuesta lleva firma criptográfica.',
+    responseHeaders: 'Cabeceras de respuesta',
+    optionalPlaceholder: 'Opcional',
+    promptPlaceholder: 'Di hola...',
+    verifiedLabel: 'Verificado',
+    networkError: 'Error de red',
+  },
+};
 
 interface DecodedComboTemplate {
   readonly slug: string;
@@ -223,33 +363,6 @@ export ANTHROPIC_AUTH_TOKEN="${apiKey}"${
       }
 claude --model "${modelId}"`;
 
-    case 'mcp':
-      return `# Option A — Streamable HTTP MCP Server (Claude Code / Cursor / MCP Clients)
-{
-  "mcpServers": {
-    "wireseal": {
-      "url": "${apiBase}/mcp",
-      "headers": {
-        "Authorization": "Bearer ${apiKey}"
-      }
-    }
-  }
-}
-
-# Option B — Local Stdio MCP Server (zero daemon, uses your local env)
-{
-  "mcpServers": {
-    "wireseal-local": {
-      "command": "npx",
-      "args": ["--package=wireseal-verify", "wireseal", "mcp"],
-      "env": {
-        "WIRESEAL_API_KEY": "${apiKey}",
-        "WIRESEAL_API_URL": "${apiBase}"
-      }
-    }
-  }
-}`;
-
     case 'cline': {
       const clineHeaders =
         extraHeadersList.length > 0
@@ -342,7 +455,8 @@ export function ConnectGuide() {
   const searchParams = useSearchParams();
   const { directory, apiBaseUrl, openKeyModal, openProofForModel, lastMintedKey, zdrOnly } =
     useWireseal();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const copy = CONNECT_COPY[locale] ?? CONNECT_COPY.en;
   const reduceMotion = useReducedMotion();
 
   const comboParam = searchParams.get('combo')?.trim() ?? null;
@@ -378,8 +492,8 @@ export function ConnectGuide() {
   const handleTargetChange = React.useCallback(
     (next: ConnectTarget) => {
       if (next === target) return;
-      const prevIdx = TARGET_TABS.findIndex((t) => t.id === target);
-      const nextIdx = TARGET_TABS.findIndex((t) => t.id === next);
+      const prevIdx = ALL_TARGETS.findIndex((item) => item.id === target);
+      const nextIdx = ALL_TARGETS.findIndex((item) => item.id === next);
       setTargetDirection(nextIdx >= prevIdx ? 1 : -1);
       setTarget(next);
     },
@@ -521,6 +635,8 @@ export function ConnectGuide() {
   const selectedEntry = directory.models.find((m) => m.model.id === selectedModelId);
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
   const selectedCombo = userCombos.find((c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId);
+  const activeTargetDef = ALL_TARGETS.find((item) => item.id === target) ?? CODE_CLI_TARGETS[0]!;
+  const totalCatalogCount = directory.models.length + MEDIA_MODELS.length;
   const apiBase = apiBaseUrl;
   // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
   const requiresByokHeader = Boolean(selectedEntry && !isModelOAuthAccessible(selectedEntry.model));
@@ -551,7 +667,9 @@ export function ConnectGuide() {
       `ANTHROPIC_AUTH_TOKEN=${snippetApiKey}`,
       `WIRESEAL_MODEL=${effectiveModelId}`,
       `WIRESEAL_ZDR_ONLY=${zdrHeaderEnabled ? 'true' : 'false'}`,
-      ...(requiresByokHeader ? ['# Optional stateless BYOK key (or save once in /keys):', '# UPSTREAM_FREE_KEY='] : []),
+      ...(requiresByokHeader
+        ? ['# Optional stateless BYOK key (or save once in /keys):', '# UPSTREAM_FREE_KEY=']
+        : []),
       '',
     ];
     const blob = new Blob([envLines.join('\n')], { type: 'text/plain;charset=utf-8' });
@@ -708,37 +826,85 @@ export function ConnectGuide() {
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
-            {t.connect.title}
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t.connect.subtitlePrefix}{' '}
-            <span dir="ltr" className="inline-block font-medium text-foreground">
-              {selectedEntry?.model.name ?? selectedCombo?.name ?? selectedAlias?.id ?? effectiveModelId}
-            </span>
-          </p>
-        </div>
+      {/* Compact OpticalSilkCanvas Precision Strip Hero (matches /models & /keys) */}
+      <header className="relative overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <OpticalSilkCanvas seed={2.4} className="absolute inset-0 block h-full w-full" />
+        <div className="relative z-10 flex flex-col gap-4 px-6 py-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
+                {t.connect.title}
+              </h1>
+              <span
+                dir="ltr"
+                className="rounded-full border border-border-strong bg-background/55 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-secondary-foreground backdrop-blur-md"
+              >
+                {copy.protocolPill}
+              </span>
+              {lastMintedKey && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[10.5px] font-medium text-verified',
+                    locale === 'en' && 'font-mono',
+                  )}
+                >
+                  <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
+                  {copy.keyReady}
+                </span>
+              )}
+            </div>
 
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={handleDownloadEnv}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground instrument-press"
-          >
-            <Download className="size-3.5" />
-            {t.connect.downloadEnv}
-          </button>
-          <button
-            type="button"
-            onClick={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
-            className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-          >
-            <KeyRound className="size-3.5" />
-            {t.common.getFreeKey}
-          </button>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+              <p className="text-muted-foreground">
+                {t.connect.subtitlePrefix}{' '}
+                <span dir="ltr" className="inline-block font-mono font-medium text-foreground">
+                  {selectedEntry?.model.name ??
+                    selectedCombo?.name ??
+                    selectedAlias?.id ??
+                    effectiveModelId}
+                </span>
+              </p>
+
+              {/* Quick-copy Base URL mono pill */}
+              <div
+                dir="ltr"
+                className="inline-flex max-w-full items-center gap-2 rounded-full border border-border-strong bg-background/60 py-0.5 pl-3 pr-1 backdrop-blur-md"
+              >
+                <span className="hidden shrink-0 whitespace-nowrap font-mono text-[10.5px] text-muted-foreground sm:inline">
+                  {copy.baseUrlLabel}:
+                </span>
+                <code className="truncate font-mono text-[11px] font-medium text-foreground">
+                  {apiBase}/v1
+                </code>
+                <CopyButton
+                  value={`${apiBase}/v1`}
+                  label={t.common.copy}
+                  copiedLabel={t.common.copied}
+                  ariaLabel="Copy Base URL"
+                  className="h-6 rounded-full border-border/80 bg-surface px-2 text-[10.5px]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleDownloadEnv}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/45 px-3.5 text-xs font-medium text-foreground backdrop-blur-md transition-colors hover:border-verified/60 hover:text-verified instrument-press"
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              <span>{t.connect.downloadEnv}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
+              className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              <KeyRound className="size-3.5" aria-hidden="true" />
+              <span>{t.common.getFreeKey}</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -764,7 +930,10 @@ export function ConnectGuide() {
               {t.connect.comboTemplateSave}
             </Link>
           </div>
-          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+          <div
+            dir="ltr"
+            className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground"
+          >
             {sharedComboTemplate.steps.map((step, idx) => (
               <React.Fragment key={`${idx}-${step.modelId}`}>
                 {idx > 0 && <span>→</span>}
@@ -778,145 +947,210 @@ export function ConnectGuide() {
         </section>
       )}
 
-      {/* Flush Model & Base URL Strip (Direct on Canvas — Zero Gray Box) */}
-      <section className="grid gap-6 border-b border-border pb-6 sm:grid-cols-12">
+      {/* Section 1: Flagship Wireseal MCP Server Showcase */}
+      <McpConnectShowcase
+        apiBase={apiBase}
+        apiKey={snippetApiKey}
+        hasMintedKey={Boolean(lastMintedKey)}
+        modelCount={totalCatalogCount}
+        onOpenKeyModal={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
+      />
+
+      {/* Section 2: Direct API, SDKs & Coding IDEs */}
+      <section aria-label={copy.directSectionTitle} className="space-y-5 pt-1">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground sm:text-[17px]">
+            {copy.directSectionTitle}
+          </h2>
+          <p className="text-xs text-muted-foreground">{copy.directSectionSubtitle}</p>
+        </div>
+
+        {/* Clean Single-Row Model & Preset Control Bar */}
         <div
           ref={pickerRef}
           className={cn(
-            'relative z-30 flex min-w-0 flex-col gap-2 sm:col-span-7',
+            'relative z-30 space-y-2.5 border-y border-border py-4',
             pickerOpen && 'z-40',
           )}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">Model</span>
-            <button
-              type="button"
-              onClick={() => setOptionsOpen((prev) => !prev)}
-              className={cn(
-                'cursor-pointer text-[11px] font-medium transition-colors',
-                optionsOpen || slugModifier
-                  ? 'text-verified'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {slugModifier ? `Option: ${slugModifier}` : optionsOpen ? 'Hide options' : 'Routing options'}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setPickerOpen((prev) => !prev)}
-            aria-expanded={pickerOpen}
-            aria-haspopup="listbox"
-            className="flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 border-b border-border pb-1.5 text-start text-sm text-foreground hover:border-border-strong focus:border-foreground focus:outline-none"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                className={cn(
-                  'size-1.5 shrink-0 rounded-full',
-                  selectedEntry && !selectedEntry.liveAvailable ? 'bg-failed' : 'bg-verified',
-                )}
-                aria-hidden="true"
-              />
-              <span dir="ltr" className="truncate font-mono text-xs font-medium">
-                {effectiveModelId}
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Searchable Model Dropdown Trigger */}
+            <div className="flex min-w-0 flex-1 items-center gap-3 lg:max-w-md">
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                {copy.modelLabel}
               </span>
-              <span
-                dir="ltr"
-                className="hidden shrink-0 font-mono text-[11px] text-muted-foreground sm:inline"
+              <button
+                type="button"
+                onClick={() => setPickerOpen((prev) => !prev)}
+                aria-expanded={pickerOpen}
+                aria-haspopup="listbox"
+                className="flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-inset px-3 text-start text-xs text-foreground transition-colors hover:border-border-strong focus:border-foreground focus:outline-none"
               >
-                {selectedEntry
-                  ? formatContextLength(selectedEntry.model.contextLength)
-                  : selectedCombo
-                    ? 'Combo'
-                    : 'Alias'}
-              </span>
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground"
-              style={{
-                transform: pickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
-              }}
-            />
-          </button>
-
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {(
-              [
-                {
-                  id: 'wireseal/never-stop',
-                  label: `${t.home.neverStop} · wireseal/never-stop`,
-                  title: t.home.neverStopHint,
-                  accent: true,
-                },
-                { id: 'wireseal/auto-code', label: 'wireseal/auto-code', accent: false },
-                { id: 'wireseal/fast', label: 'wireseal/fast', accent: false },
-              ] as const
-            ).map((preset) => {
-              const active = selectedModelId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  data-connect-preset={preset.id}
-                  aria-pressed={active}
-                  title={'title' in preset ? preset.title : undefined}
-                  onClick={() => {
-                    setSelectedModelId(preset.id);
-                    if (preset.id === 'wireseal/never-stop' && slugModifier === ':never-stop') {
-                      setSlugModifier('');
-                    }
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      selectedEntry && !selectedEntry.liveAvailable ? 'bg-failed' : 'bg-verified',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span dir="ltr" className="truncate font-mono text-xs font-medium">
+                    {effectiveModelId}
+                  </span>
+                  <span
+                    dir="ltr"
+                    className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline"
+                  >
+                    {selectedEntry
+                      ? formatContextLength(selectedEntry.model.contextLength)
+                      : selectedCombo
+                        ? 'Combo'
+                        : 'Alias'}
+                  </span>
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  style={{
+                    transform: pickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
                   }}
-                  className={cn(
-                    'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 font-mono text-[10.5px] font-medium transition-colors instrument-press',
-                    active
-                      ? 'border-verified/55 bg-verified/12 text-verified'
-                      : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  {preset.accent && (
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 rounded-full',
-                        active ? 'bg-verified' : 'bg-muted-foreground/50',
-                      )}
-                    />
-                  )}
-                  <span>{preset.label}</span>
-                </button>
-              );
-            })}
+                />
+              </button>
+            </div>
+
+            {/* Quick Presets + Collapsible Routing Modifiers Trigger */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  {
+                    id: 'wireseal/never-stop',
+                    prefix: t.home.neverStop,
+                    slug: 'wireseal/never-stop',
+                    title: t.home.neverStopHint,
+                    accent: true,
+                  },
+                  { id: 'wireseal/auto-code', prefix: null, slug: 'wireseal/auto-code', accent: false },
+                  { id: 'wireseal/fast', prefix: null, slug: 'wireseal/fast', accent: false },
+                ] as const
+              ).map((preset) => {
+                const active = selectedModelId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-connect-preset={preset.id}
+                    aria-pressed={active}
+                    title={'title' in preset ? preset.title : undefined}
+                    onClick={() => {
+                      setSelectedModelId(preset.id);
+                      if (preset.id === 'wireseal/never-stop' && slugModifier === ':never-stop') {
+                        setSlugModifier('');
+                      }
+                    }}
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] font-medium transition-colors instrument-press',
+                      active
+                        ? 'border-verified/55 bg-verified/12 text-verified'
+                        : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                    )}
+                  >
+                    {preset.accent && (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          active ? 'bg-verified' : 'bg-muted-foreground/50',
+                        )}
+                      />
+                    )}
+                    {preset.prefix && (
+                      <>
+                        <span>{preset.prefix}</span>
+                        <span aria-hidden="true" className="opacity-50">
+                          ·
+                        </span>
+                      </>
+                    )}
+                    <span dir="ltr" className="font-mono">
+                      {preset.slug}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                aria-expanded={optionsOpen || slugModifier !== ''}
+                onClick={() => setOptionsOpen((prev) => !prev)}
+                className={cn(
+                  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                  optionsOpen || slugModifier
+                    ? 'border-verified-border bg-verified-bg text-verified'
+                    : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                )}
+              >
+                <SlidersHorizontal className="size-3" aria-hidden="true" />
+                <span>
+                  {slugModifier
+                    ? `${copy.optionPrefix}: ${slugModifier}`
+                    : optionsOpen
+                      ? copy.hideOptions
+                      : copy.routingOptions}
+                </span>
+              </button>
+            </div>
           </div>
 
-          {(optionsOpen || slugModifier !== '') && (
-            <div
-              dir="ltr"
-              role="group"
-              aria-label={t.connect.slugModifiersTitle}
-              className="flex flex-wrap items-center gap-3 pt-1 font-mono text-[11px]"
-            >
-              {(['', ':never-stop', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
-                <button
-                  key={mod || 'none'}
-                  type="button"
-                  aria-pressed={slugModifier === mod}
-                  onClick={() => setSlugModifier(mod)}
-                  className={cn(
-                    'cursor-pointer transition-colors',
-                    slugModifier === mod
-                      ? 'font-semibold text-verified underline underline-offset-4'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {mod || t.connect.defaultModifier}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* Collapsible Inline Routing Modifiers */}
+          <AnimatePresence initial={false}>
+            {(optionsOpen || slugModifier !== '') && (
+              <motion.div
+                key="connect-routing-modifiers"
+                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                animate={{
+                  height: 'auto',
+                  opacity: 1,
+                  transition: { duration: reduceMotion ? 0.08 : 0.18, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.06 } }
+                    : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
+                }
+                className="overflow-hidden"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <div
+                    dir="ltr"
+                    role="group"
+                    aria-label={t.connect.slugModifiersTitle}
+                    className="flex flex-wrap items-center gap-2 font-mono text-[11px]"
+                  >
+                    {(['', ':never-stop', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
+                      <button
+                        key={mod || 'none'}
+                        type="button"
+                        aria-pressed={slugModifier === mod}
+                        onClick={() => setSlugModifier(mod)}
+                        className={cn(
+                          'cursor-pointer rounded-md border px-2 py-0.5 transition-colors instrument-press',
+                          slugModifier === mod
+                            ? 'border-verified-border bg-verified-bg font-semibold text-verified'
+                            : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                        )}
+                      >
+                        {mod || t.connect.defaultModifier}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">{t.connect.slugModifiersDesc}</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
+          {/* Searchable Model Picker Popover */}
           <AnimatePresence>
             {pickerOpen && (
               <motion.div
@@ -940,8 +1174,8 @@ export function ConnectGuide() {
                         transition: { duration: 0.13, ease: EASE_OUT },
                       }
                 }
-                style={{ transformOrigin: 'top center' }}
-                className="absolute inset-x-0 top-[calc(100%+6px)] z-40 overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
+                style={{ transformOrigin: 'top left' }}
+                className="absolute left-0 top-[calc(100%+4px)] z-40 w-full max-w-xl overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
               >
                 <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
                   <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -951,7 +1185,7 @@ export function ConnectGuide() {
                     value={pickerQuery}
                     onChange={(e) => setPickerQuery(e.target.value)}
                     aria-label="Filter models or providers"
-                    placeholder={`Search all ${directory.models.length} models or providers...`}
+                    placeholder={copy.searchPlaceholder(directory.models.length)}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
                   {pickerQuery && (
@@ -969,13 +1203,20 @@ export function ConnectGuide() {
                 <div role="listbox" className="max-h-72 overflow-y-auto py-1.5 text-xs">
                   {pickerFiltered.total === 0 ? (
                     <div className="px-3 py-6 text-center text-muted-foreground">
-                      No matching models.
+                      {copy.noMatchingModels}
                     </div>
                   ) : (
                     <>
                       {pickerFiltered.combos.length > 0 && (
                         <div className="mb-1">
-                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-verified">
+                          <div
+                            className={cn(
+                              'px-3 py-1 text-verified',
+                              locale === 'en'
+                                ? 'font-mono text-[10px] uppercase tracking-wider'
+                                : 'text-[11px] font-medium',
+                            )}
+                          >
                             {t.connect.yourCustomCombos} ({pickerFiltered.combos.length})
                           </div>
                           {pickerFiltered.combos.map((combo) => {
@@ -1014,8 +1255,15 @@ export function ConnectGuide() {
                       )}
                       {pickerFiltered.aliases.length > 0 && (
                         <div className="mb-1">
-                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                            Semantic Aliases ({pickerFiltered.aliases.length})
+                          <div
+                            className={cn(
+                              'px-3 py-1 text-muted-foreground',
+                              locale === 'en'
+                                ? 'font-mono text-[10px] uppercase tracking-wider'
+                                : 'text-[11px] font-medium',
+                            )}
+                          >
+                            {copy.semanticAliases} ({pickerFiltered.aliases.length})
                           </div>
                           {pickerFiltered.aliases.map((alias) => (
                             <button
@@ -1025,7 +1273,10 @@ export function ConnectGuide() {
                               aria-selected={selectedModelId === alias.id}
                               onClick={() => {
                                 setSelectedModelId(alias.id);
-                                if (alias.id === 'wireseal/never-stop' && slugModifier === ':never-stop') {
+                                if (
+                                  alias.id === 'wireseal/never-stop' &&
+                                  slugModifier === ':never-stop'
+                                ) {
                                   setSlugModifier('');
                                 }
                                 setPickerOpen(false);
@@ -1037,14 +1288,19 @@ export function ConnectGuide() {
                               )}
                             >
                               <span
+                                dir="ltr"
                                 className={cn(
                                   'truncate font-mono text-[11px]',
-                                  alias.id === 'wireseal/never-stop' && 'font-semibold text-verified',
+                                  alias.id === 'wireseal/never-stop' &&
+                                    'font-semibold text-verified',
                                 )}
                               >
                                 {alias.id}
                               </span>
-                              <span className="truncate font-mono text-[10px] text-muted-foreground">
+                              <span
+                                dir="ltr"
+                                className="truncate font-mono text-[10px] text-muted-foreground"
+                              >
                                 → {alias.targetModelId}
                               </span>
                             </button>
@@ -1089,133 +1345,179 @@ export function ConnectGuide() {
           </AnimatePresence>
         </div>
 
-        <div className="flex min-w-0 flex-col justify-between gap-2 sm:col-span-5 sm:border-s sm:border-border sm:ps-6">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">Base URL</span>
-            {lastMintedKey && (
-              <span className="font-mono text-[11px] text-verified">Key ready</span>
-            )}
-          </div>
-          <div className="flex h-9 min-w-0 items-center justify-between gap-2 border-b border-border pb-1.5">
-            <code dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-              {apiBase}/v1
-            </code>
-            <CopyButton
-              value={`${apiBase}/v1`}
-              label={t.common.copy}
-              copiedLabel={t.common.copied}
-              className="shrink-0"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Drop-in Targets + Syntax-Highlighted Code Surface (Zero Gray Tab Wrapper) */}
-      <section className="space-y-4">
-        <div className="border-b border-border">
-          <LayoutGroup id="connect-client-tabs">
-            <motion.div
-              layoutScroll
-              role="tablist"
-              aria-label="Client language or IDE"
-              className="no-scrollbar relative flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden"
+        {/* Clean 2-Category Target Switcher with Crisp Icons */}
+        <div
+          role="tablist"
+          aria-label="Client language or IDE"
+          className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-4"
+        >
+          {/* Group A: Code & CLI */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              role="presentation"
+              className={cn(
+                'mr-1 text-muted-foreground',
+                locale === 'en'
+                  ? 'font-mono text-[10.5px] uppercase tracking-wider'
+                  : 'text-[11px] font-medium',
+              )}
             >
-              {TARGET_TABS.map((tab) => {
-                const active = target === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleTargetChange(tab.id)}
-                    className={cn(
-                      'relative shrink-0 cursor-pointer pb-3 text-xs font-medium whitespace-nowrap transition-colors duration-150',
-                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <span>{tab.label}</span>
-                    {active && (
-                      <motion.span
-                        layoutId="connect-client-pill"
-                        aria-hidden="true"
-                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </motion.div>
-          </LayoutGroup>
-        </div>
+              {copy.groupCodeCli}
+            </span>
+            {CODE_CLI_TARGETS.map((tab) => {
+              const active = target === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleTargetChange(tab.id)}
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
+                    active
+                      ? 'border-verified/60 bg-verified/10 text-foreground shadow-[0_0_16px_-6px_rgba(16,185,129,0.45)]'
+                      : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                  )}
+                >
+                  <ClientIcon
+                    client={tab.icon}
+                    size={14}
+                    className={active ? 'text-verified' : 'text-current'}
+                  />
+                  <span dir="ltr">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <button
-            type="button"
-            aria-pressed={zdrHeaderEnabled}
-            onClick={() => setZdrHeaderEnabled((prev) => !prev)}
-            className={cn(
-              'inline-flex cursor-pointer items-center gap-1.5 font-medium transition-colors instrument-press',
-              zdrHeaderEnabled
-                ? 'text-verified'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Shield className="size-3.5" />
-            {t.connect.zdrHeader}
-          </button>
-
-          <CopyButton
-            value={snippet}
-            label={t.connect.copyCode}
-            copiedLabel={t.common.copied}
-            className="rounded-full border-transparent bg-primary text-primary-foreground hover:opacity-90"
+          <span
+            aria-hidden="true"
+            className="hidden h-5 w-px shrink-0 bg-border-strong/70 lg:inline-block"
           />
+
+          {/* Group B: IDEs & Apps */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              role="presentation"
+              className={cn(
+                'mr-1 text-muted-foreground',
+                locale === 'en'
+                  ? 'font-mono text-[10.5px] uppercase tracking-wider'
+                  : 'text-[11px] font-medium',
+              )}
+            >
+              {copy.groupIdesApps}
+            </span>
+            {IDE_APP_TARGETS.map((tab) => {
+              const active = target === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleTargetChange(tab.id)}
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
+                    active
+                      ? 'border-verified/60 bg-verified/10 text-foreground shadow-[0_0_16px_-6px_rgba(16,185,129,0.45)]'
+                      : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                  )}
+                >
+                  <ClientIcon
+                    client={tab.icon}
+                    size={14}
+                    className={active ? 'text-verified' : 'text-current'}
+                  />
+                  <span dir="ltr">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
-          <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
-            <motion.pre
-              key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
-              custom={targetDirection}
-              variants={{
-                initial: (dir: number) =>
-                  reduceMotion
-                    ? { opacity: 0 }
-                    : {
-                        opacity: 0,
-                        transform: `translateX(${dir * 8}px)`,
-                        filter: 'blur(2px)',
-                      },
-                animate: {
-                  opacity: 1,
-                  transform: 'translateX(0px)',
-                  filter: 'blur(0px)',
-                  transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
-                },
-                exit: (dir: number) =>
-                  reduceMotion
-                    ? { opacity: 0, transition: { duration: 0.08 } }
-                    : {
-                        opacity: 0,
-                        transform: `translateX(${dir * -8}px)`,
-                        filter: 'blur(2px)',
-                        transition: { duration: 0.12, ease: EASE_OUT },
-                      },
-              }}
-              initial="initial"
-              animate="animate"
-              exit="exit"
-              dir="ltr"
-              tabIndex={0}
-              role="region"
-              aria-label={`${target} integration code snippet`}
-              className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-secondary-foreground"
-            >
-              <HighlightedCode code={snippet} />
-            </motion.pre>
-          </AnimatePresence>
+        {/* Clean Syntax-Highlighted Code Surface */}
+        <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              <ClientIcon client={activeTargetDef.icon} size={14} className="text-foreground" />
+              <span dir="ltr" className="font-semibold text-foreground">
+                {activeTargetDef.label}
+              </span>
+              <span dir="ltr" className="hidden font-mono text-[11px] text-muted-foreground sm:inline">
+                · {activeTargetDef.hint}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-pressed={zdrHeaderEnabled}
+                onClick={() => setZdrHeaderEnabled((prev) => !prev)}
+                className={cn(
+                  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                  zdrHeaderEnabled
+                    ? 'border-verified-border bg-verified-bg text-verified'
+                    : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                )}
+              >
+                <Shield className="size-3" aria-hidden="true" />
+                <span>{t.connect.zdrHeader}</span>
+              </button>
+
+              <CopyButton
+                value={snippet}
+                label={t.connect.copyCode}
+                copiedLabel={t.common.copied}
+                className="h-7 rounded-full border-transparent bg-primary px-3 text-primary-foreground hover:border-transparent hover:bg-primary hover:text-primary-foreground hover:opacity-90"
+              />
+            </div>
+          </div>
+
+          <div className="relative overflow-hidden">
+            <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
+              <motion.pre
+                key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
+                custom={targetDirection}
+                variants={{
+                  initial: (dir: number) =>
+                    reduceMotion
+                      ? { opacity: 0 }
+                      : {
+                          opacity: 0,
+                          transform: `translateX(${dir * 8}px)`,
+                          filter: 'blur(2px)',
+                        },
+                  animate: {
+                    opacity: 1,
+                    transform: 'translateX(0px)',
+                    filter: 'blur(0px)',
+                    transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
+                  },
+                  exit: (dir: number) =>
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.08 } }
+                      : {
+                          opacity: 0,
+                          transform: `translateX(${dir * -8}px)`,
+                          filter: 'blur(2px)',
+                          transition: { duration: 0.12, ease: EASE_OUT },
+                        },
+                }}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                dir="ltr"
+                tabIndex={0}
+                role="region"
+                aria-label={`${target} integration code snippet`}
+                className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-secondary-foreground"
+              >
+                <HighlightedCode code={snippet} />
+              </motion.pre>
+            </AnimatePresence>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -1226,25 +1528,27 @@ export function ConnectGuide() {
                   href={directOAuth.startPath}
                   className="font-medium text-foreground underline underline-offset-4"
                 >
-                  Connect free in 1 click
+                  {copy.connectFreeOneClick}
                 </a>
               ) : (
                 <Link
                   href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
                   className="font-medium text-foreground underline underline-offset-4"
                 >
-                  Connect {formatProviderShort(unlockHint.primaryProvider)} in Keys
+                  {copy.connectInKeys(formatProviderShort(unlockHint.primaryProvider))}
                 </Link>
               )}
             </span>
           ) : (
-            <span>OpenAI-compatible · every reply is cryptographically signed.</span>
+            <span>{copy.openAiSignedNote}</span>
           )}
-          <span className="font-mono text-[11px] text-verified">{t.connect.zeroSilentSwaps}</span>
+          <span className={cn('text-[11px] text-verified', locale === 'en' && 'font-mono')}>
+            {t.connect.zeroSilentSwaps}
+          </span>
         </div>
       </section>
 
-      {/* Collapsible "Test Your Key" — Clean Hairline Section on Canvas */}
+      {/* Section 3: Quiet Collapsible "Test Your Key" Drawer */}
       <section className="border-t border-border pt-5">
         <button
           type="button"
@@ -1309,7 +1613,7 @@ export function ConnectGuide() {
                       dir="ltr"
                       value={statelessProviderKey}
                       onChange={(e) => setStatelessProviderKey(e.target.value)}
-                      placeholder="Optional"
+                      placeholder={copy.optionalPlaceholder}
                       className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                     />
                   </label>
@@ -1321,7 +1625,7 @@ export function ConnectGuide() {
                     value={testPrompt}
                     onChange={(e) => setTestPrompt(e.target.value)}
                     aria-label="Test prompt"
-                    placeholder="Say hello..."
+                    placeholder={copy.promptPlaceholder}
                     className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                   />
                   <button
@@ -1363,6 +1667,7 @@ export function ConnectGuide() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
                             <span
+                              dir="ltr"
                               className={cn(
                                 'font-mono font-semibold',
                                 testResult.ok ? 'text-verified' : 'text-failed',
@@ -1370,15 +1675,19 @@ export function ConnectGuide() {
                             >
                               {testResult.httpStatus
                                 ? `HTTP ${testResult.httpStatus}`
-                                : 'Network Error'}
+                                : copy.networkError}
                             </span>
-                            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            <span
+                              dir="ltr"
+                              className="font-mono text-[11px] text-muted-foreground tabular-nums"
+                            >
                               {testResult.durationMs}ms
                             </span>
                           </div>
 
                           {testResult.verifiedReceipt && (
                             <span
+                              dir="ltr"
                               className={cn(
                                 'inline-flex items-center gap-1 font-mono text-[11px]',
                                 testResult.verifiedReceipt.webCryptoOk
@@ -1389,7 +1698,7 @@ export function ConnectGuide() {
                               {testResult.verifiedReceipt.webCryptoOk ? (
                                 <>
                                   <CheckCircle2 className="size-3.5" />
-                                  Verified ({testResult.verifiedReceipt.webCryptoMs}ms)
+                                  {copy.verifiedLabel} ({testResult.verifiedReceipt.webCryptoMs}ms)
                                 </>
                               ) : (
                                 <>
@@ -1415,7 +1724,7 @@ export function ConnectGuide() {
 
                         <details className="text-xs">
                           <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                            Response headers
+                            {copy.responseHeaders}
                           </summary>
                           <div className="mt-2 divide-y divide-border/70 border-y border-border/70 font-mono text-[11px]">
                             <HeaderLine
@@ -1547,7 +1856,9 @@ function PickerGroup({
 function HeaderLine({ name, value }: { readonly name: string; readonly value: string }) {
   return (
     <div className="flex items-center justify-between gap-3 px-3 py-1.5">
-      <span className="shrink-0 text-muted-foreground">{name}</span>
+      <span dir="ltr" className="shrink-0 text-muted-foreground">
+        {name}
+      </span>
       <span dir="ltr" className="truncate text-foreground">
         {value}
       </span>

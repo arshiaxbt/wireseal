@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   FlaskConical,
   Loader2,
+  X,
   XCircle,
 } from 'lucide-react';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
+import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatProviderShort } from '@/lib/utils';
 
@@ -35,6 +37,75 @@ interface KeyProbeOutcome {
   readonly latencyMs?: number;
   readonly message: string;
 }
+
+interface PoolHudStrings {
+  readonly connected: string;
+  readonly today: string;
+  readonly reqUnit: string;
+  readonly failovers: string;
+  readonly resets: string;
+  readonly cooldowns: string;
+  readonly testKeys: string;
+  readonly probing: string;
+  readonly authenticated: string;
+  readonly networkError: string;
+  readonly clearResults: string;
+}
+
+const POOL_HUD_STRINGS: Readonly<Record<Locale, PoolHudStrings>> = {
+  en: {
+    connected: 'Sources',
+    today: 'Today',
+    reqUnit: 'req',
+    failovers: 'Failovers',
+    resets: 'Resets',
+    cooldowns: 'Cooldowns',
+    testKeys: 'Test keys',
+    probing: 'Probing...',
+    authenticated: 'Authenticated',
+    networkError: 'Network error',
+    clearResults: 'Clear',
+  },
+  fa: {
+    connected: 'منابع متصل',
+    today: 'امروز',
+    reqUnit: 'درخواست',
+    failovers: 'جایگزینی‌ها',
+    resets: 'ریست',
+    cooldowns: 'توقف موقت',
+    testKeys: 'تست کلیدها',
+    probing: 'در حال بررسی...',
+    authenticated: 'تأیید شد',
+    networkError: 'خطای شبکه',
+    clearResults: 'پاک کردن',
+  },
+  zh: {
+    connected: '已连来源',
+    today: '今日',
+    reqUnit: '次',
+    failovers: '故障切换',
+    resets: '重置',
+    cooldowns: '冷却中',
+    testKeys: '检测密钥',
+    probing: '正在检测...',
+    authenticated: '已通过认证',
+    networkError: '网络错误',
+    clearResults: '清除',
+  },
+  es: {
+    connected: 'Fuentes',
+    today: 'Hoy',
+    reqUnit: 'pet.',
+    failovers: 'Failovers',
+    resets: 'Reinicio',
+    cooldowns: 'Enfriamientos',
+    testKeys: 'Probar claves',
+    probing: 'Probando...',
+    authenticated: 'Autenticado',
+    networkError: 'Error de red',
+    clearResults: 'Limpiar',
+  },
+};
 
 function formatHm(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -86,7 +157,8 @@ export function PoolResetHud({
   telemetryAvailable,
   authHeaders,
 }: PoolResetHudProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const s = POOL_HUD_STRINGS[locale];
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [testingAll, setTestingAll] = React.useState(false);
   const [probeResults, setProbeResults] = React.useState<Record<string, KeyProbeOutcome>>({});
@@ -163,7 +235,7 @@ export function PoolResetHud({
 
     const initial: Record<string, KeyProbeOutcome> = {};
     for (const cred of credentials) {
-      initial[cred.id] = { status: 'testing', message: 'Probing...' };
+      initial[cred.id] = { status: 'testing', message: s.probing };
     }
     setProbeResults(initial);
 
@@ -190,7 +262,7 @@ export function PoolResetHud({
               [cred.id]: {
                 status: data.warning === 'rate_limited' ? 'warning' : 'valid',
                 latencyMs: ms,
-                message: data.detail ?? 'Authenticated',
+                message: data.detail ?? s.authenticated,
               },
             }));
           } else {
@@ -209,7 +281,7 @@ export function PoolResetHud({
             [cred.id]: {
               status: 'error',
               latencyMs: Math.max(1, Math.round(performance.now() - started)),
-              message: 'Network error',
+              message: s.networkError,
             },
           }));
         }
@@ -222,11 +294,18 @@ export function PoolResetHud({
   const probeEntries = Object.keys(probeResults);
 
   return (
-    <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-4">
+    <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-3.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-muted-foreground">Connected</span>
+            <span
+              className={cn(
+                'size-1.5 rounded-full',
+                connectedProviderCount > 0 ? 'bg-verified' : 'bg-border-strong',
+              )}
+              aria-hidden="true"
+            />
+            <span className="text-muted-foreground">{s.connected}</span>
             <span
               dir="ltr"
               className={cn(
@@ -239,14 +318,15 @@ export function PoolResetHud({
           </div>
 
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-muted-foreground">Today</span>
+            <span className="text-muted-foreground">{s.today}</span>
             <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
-              {telemetry?.requestsToday ?? 0} req
+              {telemetry?.requestsToday ?? 0}
             </span>
+            <span className="text-muted-foreground">{s.reqUnit}</span>
           </div>
 
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-muted-foreground">Failovers</span>
+            <span className="text-muted-foreground">{s.failovers}</span>
             <span
               dir="ltr"
               className={cn(
@@ -262,11 +342,11 @@ export function PoolResetHud({
             className="flex items-center gap-1.5 whitespace-nowrap"
             title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
           >
-            <span className="text-muted-foreground">Resets</span>
+            <span className="text-muted-foreground">{s.resets}</span>
             <span
               dir="ltr"
               suppressHydrationWarning
-              className="font-mono font-medium text-foreground tabular-nums"
+              className="font-mono font-medium text-secondary-foreground tabular-nums"
             >
               UTC {formatHm(utcSec)} · PT {formatHm(ptSec)}
             </span>
@@ -274,22 +354,23 @@ export function PoolResetHud({
 
           {telemetryAvailable && activeCooldowns.length > 0 && (
             <span
-              dir="ltr"
-              className="font-mono text-[11px] font-semibold text-degraded tabular-nums"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-degraded"
               title={activeCooldowns
                 .map((cd) => `${cd.provider}:${cd.keyLabel} (${cd.liveRemainingSec}s)`)
                 .join(', ')}
             >
-              Cooldowns: {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
+              <span>{s.cooldowns}:</span>
+              <span dir="ltr" className="font-mono tabular-nums">
+                {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
+              </span>
             </span>
           )}
 
           {pollinationsExpiry && (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
               <span
-                dir="ltr"
                 className={cn(
-                  'font-mono text-[11px] font-semibold tabular-nums',
+                  'inline-flex items-center gap-1 text-[11px] font-semibold',
                   pollinationsExpiry.tone === 'verified'
                     ? 'text-verified'
                     : pollinationsExpiry.tone === 'degraded'
@@ -297,12 +378,18 @@ export function PoolResetHud({
                       : 'text-failed',
                 )}
               >
-                Pollinations{' '}
-                {pollinationsExpiry.expired
-                  ? t.keys.expired
-                  : pollinationsExpiry.daysLeft >= 1
-                    ? `${pollinationsExpiry.daysLeft}d`
-                    : `${pollinationsExpiry.hoursLeft}h`}
+                <span dir="ltr" className="font-mono">
+                  Pollinations
+                </span>
+                {pollinationsExpiry.expired ? (
+                  <span>{t.keys.expired}</span>
+                ) : (
+                  <span dir="ltr" className="font-mono tabular-nums">
+                    {pollinationsExpiry.daysLeft >= 1
+                      ? `${pollinationsExpiry.daysLeft}d`
+                      : `${pollinationsExpiry.hoursLeft}h`}
+                  </span>
+                )}
               </span>
               {pollinationsExpiry.tone !== 'verified' && (
                 <a
@@ -316,19 +403,34 @@ export function PoolResetHud({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleTestAllKeys()}
-          disabled={testingAll || credentials.length === 0}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
-        >
-          {testingAll ? (
-            <Loader2 className="size-3 animate-spin" />
-          ) : (
-            <FlaskConical className="size-3 text-verified" />
+        <div className="flex shrink-0 items-center gap-3">
+          {probeEntries.length > 0 && !testingAll && (
+            <button
+              type="button"
+              onClick={() => setProbeResults({})}
+              aria-label={s.clearResults}
+              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground instrument-press"
+            >
+              <X className="size-3" />
+              <span>{s.clearResults}</span>
+            </button>
           )}
-          <span>{testingAll ? t.keys.testingAllKeys : `Test keys (${credentials.length})`}</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => void handleTestAllKeys()}
+            disabled={testingAll || credentials.length === 0}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
+          >
+            {testingAll ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <FlaskConical className="size-3 text-verified" />
+            )}
+            <span>
+              {testingAll ? t.keys.testingAllKeys : `${s.testKeys} (${credentials.length})`}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Hairline Per-Key Probe Results */}
@@ -352,7 +454,7 @@ export function PoolResetHud({
                   ) : (
                     <XCircle className="size-3.5 shrink-0 text-failed" />
                   )}
-                  <span className="shrink-0 font-medium text-foreground">
+                  <span dir="ltr" className="shrink-0 font-medium text-foreground">
                     {formatProviderShort(cred.provider)} · {cred.keyLabel}
                   </span>
                   <span

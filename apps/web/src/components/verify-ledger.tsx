@@ -679,10 +679,10 @@ export function VerifyLedger({
         )}
       </section>
 
-      {/* Filter Bar for All Curated Models */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Borderless Flush Filter Bar for All Curated Models (Zero Gray Container Boxes) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
         <LayoutGroup id="verify-access-tabs">
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
+          <div className="flex flex-wrap items-center gap-6 text-xs">
             {(
               [
                 { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
@@ -701,28 +701,26 @@ export function VerifyLedger({
                   type="button"
                   onClick={() => setAccessFilter(tab.id)}
                   className={cn(
-                    'relative cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
-                    active
-                      ? 'font-semibold text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
+                    'relative cursor-pointer pb-3 text-xs font-medium transition-colors duration-150',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
+                  {tab.label}
                   {active && (
                     <motion.span
                       layoutId="verify-access-pill"
                       aria-hidden="true"
                       transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                      className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                      className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
                     />
                   )}
-                  <span className="relative z-10">{tab.label}</span>
                 </button>
               );
             })}
           </div>
         </LayoutGroup>
 
-        <div className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50">
+        <div className="flex items-center gap-2 pb-2.5">
           <Search className="size-3.5 text-muted-foreground" />
           <input
             type="text"

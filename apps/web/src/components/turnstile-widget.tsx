@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { useWireseal } from './app-providers';
 import { cn } from '@/lib/utils';
 
 declare global {
@@ -32,6 +33,7 @@ export interface TurnstileWidgetProps {
 }
 
 export function TurnstileWidget({ onToken, resetNonce = 0, className }: TurnstileWidgetProps) {
+  const { theme } = useWireseal();
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const widgetIdRef = React.useRef<string | null>(null);
@@ -54,7 +56,7 @@ export function TurnstileWidget({ onToken, resetNonce = 0, className }: Turnstil
       if (cancelled || !containerRef.current || !window.turnstile || widgetIdRef.current) return;
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey!,
-        theme: 'auto',
+        theme: theme === 'light' ? 'light' : 'dark',
         size: 'flexible',
         callback: (token) => {
           setVerified(true);
@@ -105,7 +107,7 @@ export function TurnstileWidget({ onToken, resetNonce = 0, className }: Turnstil
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey]);
+  }, [siteKey, theme]);
 
   React.useEffect(() => {
     if (!siteKey || resetNonce <= 0) return;

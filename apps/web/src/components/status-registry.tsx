@@ -211,10 +211,10 @@ export function StatusRegistry() {
         </div>
       </section>
 
-      {/* Filter Tabs + Inline Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Borderless Flush Filter Tabs + Inline Search (Zero Gray Container Boxes) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
         <LayoutGroup id="status-filter-tabs">
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1 text-xs backdrop-blur-xl">
+          <div className="flex flex-wrap items-center gap-6 text-xs">
             {FILTER_TABS.map((tab) => {
               const active = filter === tab.id;
               const tabLabel =
@@ -231,28 +231,26 @@ export function StatusRegistry() {
                   type="button"
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    'relative min-h-7 cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
-                    active
-                      ? 'font-semibold text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
+                    'relative cursor-pointer pb-3 text-xs font-medium transition-colors duration-150',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
+                  {tabLabel}
                   {active && (
                     <motion.span
                       layoutId="status-filter-pill"
                       aria-hidden="true"
                       transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                      className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                      className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
                     />
                   )}
-                  <span className="relative z-10">{tabLabel}</span>
                 </button>
               );
             })}
           </div>
         </LayoutGroup>
 
-        <div className="flex h-9 w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 backdrop-blur-xl focus-within:border-border-strong focus-within:ring-2 focus-within:ring-foreground/50 sm:w-72">
+        <div className="flex w-full items-center gap-2 pb-2.5 sm:w-64">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             type="text"
@@ -435,14 +433,14 @@ export function StatusRegistry() {
                       </span>
                     </td>
 
-                    {/* 1-Click Get Key CTA */}
+                    {/* Quiet 1-Click Get Key Action (Zero solid-button column spam) */}
                     <td className="whitespace-nowrap px-4 py-2 text-end">
                       <button
                         type="button"
                         onClick={() => openKeyModal(entry.model.id)}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                       >
-                        <KeyRound className="size-3 shrink-0" />
+                        <KeyRound className="size-3 shrink-0 opacity-75" />
                         {t.common.getKey}
                       </button>
                     </td>

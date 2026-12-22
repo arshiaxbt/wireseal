@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { useWireseal, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
-import { SilkWireCanvas } from './silk-wire-canvas';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -103,25 +102,22 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
 
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
-      {/* Persistent 60fps Mouse-Reactive Silk-Wire Constellation (zero reset across routes) */}
-      <SilkWireCanvas />
-
-      {/* Desktop Ultra-Slim Precision Start Rail (68px, RTL-safe logical border & edges) */}
+      {/* Desktop Ultra-Slim Precision Start Rail (64px, zero gray boxes, RTL-safe) */}
       <aside
         aria-label="Primary navigation"
-        className="relative z-30 hidden h-full w-[68px] shrink-0 flex-col items-center justify-between border-e border-border bg-rail py-4 backdrop-blur-2xl md:flex"
+        className="relative z-30 hidden h-full w-[64px] shrink-0 flex-col items-center justify-between border-e border-border bg-rail py-4 md:flex"
       >
-        <div className="flex flex-col items-center gap-5">
+        <div className="flex flex-col items-center gap-6">
           <Link
             href="/"
             aria-label="Wireseal Home"
             className="flex size-10 items-center justify-center rounded-xl text-foreground instrument-press"
           >
-            <WiresealLogo size={32} />
+            <WiresealLogo size={28} />
           </Link>
 
           <LayoutGroup id="app-shell-rail">
-            <nav aria-label="Main routes" className="relative flex flex-col items-center gap-1.5">
+            <nav aria-label="Main routes" className="relative flex flex-col items-center gap-2">
               {navItems.map((item, idx) => {
                 const Icon = item.icon;
                 const isActive = idx === activeNavIndex;
@@ -132,7 +128,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                         layoutId="rail-active-edge"
                         aria-hidden="true"
                         transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute -start-[14px] top-2 bottom-2 w-1 rounded-e-full bg-foreground"
+                        className="pointer-events-none absolute -start-[12px] top-2.5 bottom-2.5 w-[2px] rounded-e-full bg-verified"
                       />
                     )}
                     <Link
@@ -142,18 +138,10 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                       className={cn(
                         'relative flex size-10 items-center justify-center rounded-xl instrument-press',
                         isActive
-                          ? 'text-primary-foreground'
+                          ? 'text-foreground'
                           : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
                       )}
                     >
-                      {isActive && (
-                        <motion.span
-                          layoutId="rail-active-pill"
-                          aria-hidden="true"
-                          transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                          className="pointer-events-none absolute inset-0 rounded-xl bg-primary shadow-sm"
-                        />
-                      )}
                       <Icon className="relative z-10 size-4 shrink-0" />
                     </Link>
                     <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
@@ -166,14 +154,14 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           </LayoutGroup>
         </div>
 
-        {/* Bottom Utility Stack */}
+        {/* Bottom Utility Stack (Zero redundant Get Key button — hero & rows own Get API Key) */}
         <div className="flex flex-col items-center gap-1.5">
           <div className="rail-item relative flex items-center">
             <button
               type="button"
               onClick={openWizard}
               aria-label={t.nav.quickSetup}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-verified hover:bg-verified-bg instrument-press"
+              className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-verified instrument-press"
             >
               <Compass className="size-4" />
             </button>
@@ -188,12 +176,18 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               aria-current={isStatusActive ? 'page' : undefined}
               aria-label={t.nav.status}
               className={cn(
-                'flex size-9 items-center justify-center rounded-xl instrument-press',
+                'relative flex size-9 items-center justify-center rounded-xl instrument-press',
                 isStatusActive
-                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  ? 'text-verified'
                   : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
               )}
             >
+              {isStatusActive && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -start-[14px] top-2 bottom-2 w-[2px] rounded-e-full bg-verified"
+                />
+              )}
               <Activity className="size-4" />
             </Link>
             <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
@@ -278,20 +272,6 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
             </button>
             <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
               {t.nav.theme}: {themeLabel}
-            </span>
-          </div>
-
-          <div className="rail-item relative flex items-center">
-            <button
-              type="button"
-              onClick={() => openKeyModal()}
-              aria-label={t.nav.getFreeKey}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-xl border border-border-strong bg-surface-hover text-foreground hover:bg-primary hover:text-primary-foreground instrument-press"
-            >
-              <Plus className="size-4" />
-            </button>
-            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-              {t.nav.getFreeKey}
             </span>
           </div>
         </div>
@@ -385,18 +365,19 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           className="flex min-h-full flex-col"
         >
           <div className="min-h-0 flex-1">{children}</div>
-          {pathname !== '/' && (
-            <footer
-              aria-label="Legal and security links"
-              className={cn(
-                'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8',
-                pathname === '/status' || pathname === '/playground'
+          <footer
+            aria-label="Legal and security links"
+            className={cn(
+              'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8',
+              pathname === '/'
+                ? 'max-w-[1040px]'
+                : pathname === '/status' || pathname === '/playground'
                   ? 'max-w-7xl'
                   : pathname === '/privacy' || pathname === '/terms' || pathname === '/security'
                     ? 'max-w-3xl'
                     : 'max-w-4xl',
-              )}
-            >
+            )}
+          >
               <span className="font-mono text-[10.5px]">Wireseal</span>
               <nav aria-label="Legal" className="flex items-center gap-3">
                 <Link href="/privacy" className="hover:text-foreground">
@@ -416,7 +397,6 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                 </Link>
               </nav>
             </footer>
-          )}
         </motion.div>
       </main>
 

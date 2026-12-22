@@ -33,6 +33,7 @@ import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { Badge } from './ui/badge';
 import { CopyButton } from './copy-button';
+import { HighlightedCode } from './code-highlight';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import {
   cn,
@@ -1023,15 +1024,15 @@ export function ConnectGuide() {
         </div>
       </section>
 
-      {/* 8 Real Drop-in Targets + cURL Switcher & Code Card */}
-      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5 backdrop-blur-xl">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Drop-in Targets + Syntax-Highlighted Code Surface (Zero Gray Tab Wrapper) */}
+      <section className="space-y-4">
+        <div className="border-b border-border">
           <LayoutGroup id="connect-client-tabs">
             <motion.div
               layoutScroll
               role="tablist"
               aria-label="Client language or IDE"
-              className="relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-border bg-inset p-1 sm:flex-nowrap sm:overflow-x-auto"
+              className="relative flex max-w-full items-center gap-5 overflow-x-auto"
             >
               {TARGET_TABS.map((tab) => {
                 const active = target === tab.id;
@@ -1043,53 +1044,51 @@ export function ConnectGuide() {
                     aria-selected={active}
                     onClick={() => handleTargetChange(tab.id)}
                     className={cn(
-                      'relative shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150',
-                      active
-                        ? 'font-semibold text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
+                      'relative shrink-0 cursor-pointer pb-3 text-xs font-medium whitespace-nowrap transition-colors duration-150',
+                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
+                    <span>{tab.label}</span>
                     {active && (
                       <motion.span
                         layoutId="connect-client-pill"
                         aria-hidden="true"
                         transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute inset-0 rounded-lg bg-primary"
+                        className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
                       />
                     )}
-                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 );
               })}
             </motion.div>
           </LayoutGroup>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-pressed={zdrHeaderEnabled}
-              onClick={() => setZdrHeaderEnabled((prev) => !prev)}
-              className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium instrument-press',
-                zdrHeaderEnabled
-                  ? 'border-verified-border bg-verified-bg text-verified'
-                  : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
-              )}
-            >
-              <Shield className="size-3" />
-              {t.connect.zdrHeader}
-            </button>
-
-            <CopyButton
-              value={snippet}
-              label={t.connect.copyCode}
-              copiedLabel={t.common.copied}
-              className="border-transparent bg-primary text-primary-foreground hover:opacity-90"
-            />
-          </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-xl bg-inset">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <button
+            type="button"
+            aria-pressed={zdrHeaderEnabled}
+            onClick={() => setZdrHeaderEnabled((prev) => !prev)}
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1.5 font-medium transition-colors instrument-press',
+              zdrHeaderEnabled
+                ? 'text-verified'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Shield className="size-3.5" />
+            {t.connect.zdrHeader}
+          </button>
+
+          <CopyButton
+            value={snippet}
+            label={t.connect.copyCode}
+            copiedLabel={t.common.copied}
+            className="rounded-full border-transparent bg-primary text-primary-foreground hover:opacity-90"
+          />
+        </div>
+
+        <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
           <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
             <motion.pre
               key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
@@ -1126,9 +1125,9 @@ export function ConnectGuide() {
               tabIndex={0}
               role="region"
               aria-label={`${target} integration code snippet`}
-              className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-foreground"
+              className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-secondary-foreground"
             >
-              {snippet}
+              <HighlightedCode code={snippet} />
             </motion.pre>
           </AnimatePresence>
         </div>

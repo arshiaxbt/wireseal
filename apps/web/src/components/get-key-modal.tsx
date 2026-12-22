@@ -18,7 +18,6 @@ import { useSession } from '@/lib/auth-client';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
-import { TrustRing } from './trust-ring';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { TurnstileWidget } from './turnstile-widget';
@@ -139,13 +138,6 @@ function GetKeyModalDialog({
 
   const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
-  const ringSubLabel = !entry.liveAvailable
-    ? 'offline'
-    : entry.trustScore
-      ? `${entry.trustScore.total}/100`
-      : entry.passive.p50TtftMs !== null
-        ? `${Math.round(entry.passive.p50TtftMs)}ms`
-        : `${entry.passive.observedCalls24h} calls`;
   const unlockHint = formatModelUnlockHint(model);
   const directOAuth = getModelDirectOAuthStart(model);
   const primaryProviderName = formatProviderName(unlockHint.primaryProvider);
@@ -297,30 +289,22 @@ function GetKeyModalDialog({
               }
         }
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-md space-y-4 rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
+        className="relative z-10 w-full max-w-lg space-y-5 rounded-2xl border border-border-strong bg-surface-solid p-6 text-foreground shadow-2xl"
       >
-        {/* Header */}
+        {/* Clean Header (Zero fake /100 ring clutter) */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <TrustRing
-              score={entry.trustScore?.total ?? null}
-              verificationState={entry.verificationState}
-              liveAvailable={entry.liveAvailable}
-              subLabel={ringSubLabel}
+            <BrandIcon
+              brandKey={getModelBrandKey(model)}
+              size={18}
+              className="shrink-0 text-foreground"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <BrandIcon
-                  brandKey={getModelBrandKey(model)}
-                  size={15}
-                  className="text-foreground/85"
-                />
-                <h2 id="get-key-modal-title" className="truncate text-sm font-semibold">
-                  {model.name}
-                </h2>
-              </div>
-              <p className="truncate text-xs text-muted-foreground">
-                {model.bestFor} · {ctxLabel} · $0
+              <h2 id="get-key-modal-title" className="truncate text-sm font-semibold">
+                {model.name}
+              </h2>
+              <p className="truncate font-mono text-xs text-muted-foreground tabular-nums">
+                {ctxLabel} · {model.typicalTokPerSec} t/s · Free
               </p>
             </div>
           </div>
@@ -328,14 +312,14 @@ function GetKeyModalDialog({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:text-foreground instrument-press"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        {/* Credentials & Connection Rows */}
-        <div className="space-y-2.5 text-xs">
+        {/* Credentials & Connection Rows (Clean hairlines — zero nested muddy gray boxes!) */}
+        <div className="space-y-4 text-xs">
           {/* Vault Readiness Strip (When Signed In) */}
           {isSignedIn && !loadingKeys && (
             <div className="space-y-1.5">
@@ -396,9 +380,9 @@ function GetKeyModalDialog({
           )}
 
           {/* Free API Key Block */}
-          <div className="rounded-xl border border-border bg-inset p-3">
+          <div className="border-y border-border py-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              <span className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
                 Free API Key
               </span>
               {isSignedIn && (
@@ -406,7 +390,7 @@ function GetKeyModalDialog({
                   type="button"
                   onClick={handleInstantMint}
                   disabled={creating}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                 >
                   {creating ? (
                     <Loader2 className="size-3 animate-spin" />
@@ -501,12 +485,12 @@ function GetKeyModalDialog({
                     href={opt.startPath}
                     className={
                       idx === 0
-                        ? 'inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
-                        : 'inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
+                        ? 'inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
+                        : 'inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
                     }
                   >
                     <Zap className="size-3.5 shrink-0" />
-                    <span className="truncate">{opt.label} →</span>
+                    <span className="truncate">{opt.label}</span>
                   </a>
                 ))}
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -559,30 +543,31 @@ function GetKeyModalDialog({
             {error && <p className="mt-2 text-[11px] text-failed">{error}</p>}
           </div>
 
-          {/* Model ID */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-inset p-3">
-            <div className="min-w-0">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Model ID
+          {/* Model ID & Base URL — Clean Hairline Two-Column Grid (Zero Truncation, Zero Gray Boxes) */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                  Base URL
+                </span>
+                <CopyButton value={baseUrl} label="Copy" copiedLabel="Copied" className="shrink-0" />
               </div>
-              <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
-                {model.id}
-              </div>
-            </div>
-            <CopyButton value={model.id} label="Copy" copiedLabel="Copied" className="shrink-0" />
-          </div>
-
-          {/* Base URL */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-inset p-3">
-            <div className="min-w-0">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Base URL
-              </div>
-              <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
+              <div dir="ltr" className="break-all font-mono text-xs text-foreground">
                 {baseUrl}
               </div>
             </div>
-            <CopyButton value={baseUrl} label="Copy" copiedLabel="Copied" className="shrink-0" />
+
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                  Model ID
+                </span>
+                <CopyButton value={model.id} label="Copy" copiedLabel="Copied" className="shrink-0" />
+              </div>
+              <div dir="ltr" className="break-all font-mono text-xs text-foreground">
+                {model.id}
+              </div>
+            </div>
           </div>
 
           {/* Friendly Free Access Summary — avoid duplicating signed-out 1-Click OAuth CTA */}
@@ -631,8 +616,8 @@ function GetKeyModalDialog({
           )}
         </div>
 
-        {/* Crisp Responsive Footer (wraps cleanly at 375px) */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-1 text-xs">
+        {/* Crisp Responsive Footer (Universal, zero forced Claude Code copy) */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border pt-3 text-xs">
           <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-verified">
             Ed25519 Sealed · 0% Swap
           </span>
@@ -641,7 +626,7 @@ function GetKeyModalDialog({
             onClick={onClose}
             className="shrink-0 whitespace-nowrap text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
-            {'Python · Cursor · Claude Guide\u00A0→'}
+            Any App · Python · JS · cURL
           </Link>
         </div>
       </motion.div>

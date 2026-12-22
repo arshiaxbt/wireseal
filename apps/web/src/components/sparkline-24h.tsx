@@ -121,17 +121,21 @@ export function Sparkline24h({
       <div
         role="img"
         aria-label={ariaLabel}
-        className={cn('inline-flex items-center gap-2', className)}
+        className={cn('inline-flex items-center gap-1.5', className)}
       >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'block h-px w-12',
-            liveAvailable ? 'bg-border-strong' : 'bg-failed/50',
-          )}
-        />
+        <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <span
+              key={i}
+              className={cn(
+                'block size-1 rounded-full',
+                liveAvailable ? 'bg-verified/40' : 'bg-failed/40',
+              )}
+            />
+          ))}
+        </span>
         <span className="font-mono text-[10px] text-muted-foreground">
-          {liveAvailable ? 'Idle' : 'Offline'}
+          {liveAvailable ? 'Ready' : 'Offline'}
         </span>
       </div>
     );

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
-import { TrustRing } from './trust-ring';
+import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_OUT } from '@/lib/motion';
@@ -273,11 +273,6 @@ export function CompareDrawer({
                         pinnedEntries.length > 1 && entry.model.contextLength === maxContext;
                       const isTopSpeed =
                         pinnedEntries.length > 1 && entry.model.typicalTokPerSec === maxSpeed;
-                      const ringSubLabel = !entry.liveAvailable
-                        ? 'off'
-                        : entry.trustScore
-                          ? `${entry.trustScore.total}`
-                          : `${entry.passive.observedCalls24h}c`;
 
                       return (
                         <div
@@ -356,13 +351,6 @@ export function CompareDrawer({
                               </div>
                             </div>
 
-                            {/* Score Bars */}
-                            <div className="space-y-2.5">
-                              <CompareBar label="Reasoning" value={entry.model.scores.reasoning} />
-                              <CompareBar label="Coding" value={entry.model.scores.coding} />
-                              <CompareBar label="Speed" value={entry.model.scores.speed} />
-                            </div>
-
                             {/* Modalities */}
                             <div className="space-y-1">
                               <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -399,16 +387,10 @@ export function CompareDrawer({
                               </div>
                             </div>
 
-                            {/* Honest Verification Status Summary */}
-                            <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-inset px-3 py-2">
+                            {/* Honest Verification Status Summary (Zero fake /100 ring) */}
+                            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
                               <div className="flex items-center gap-2">
-                                <TrustRing
-                                  score={entry.trustScore?.total ?? null}
-                                  verificationState={entry.verificationState}
-                                  liveAvailable={entry.liveAvailable}
-                                  subLabel={ringSubLabel}
-                                  className="size-9"
-                                />
+                                <WiresealLogo size={18} />
                                 <div>
                                   <div
                                     className={cn(
@@ -458,7 +440,7 @@ export function CompareDrawer({
                               onClose();
                               openKeyModal(entry.model.id);
                             }}
-                            className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                            className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                           >
                             <KeyRound className="size-3.5" />
                             Get API Key
@@ -820,29 +802,5 @@ function ParetoScatterPlot({
         </g>
       </svg>
     </section>
-  );
-}
-
-function CompareBar({
-  label,
-  value,
-}: {
-  readonly label: string;
-  readonly value: number;
-}) {
-  const clamped = Math.max(0, Math.min(100, value));
-  return (
-    <div className="space-y-1">
-      <div className="flex justify-between text-[11px]">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-mono font-medium text-foreground tabular-nums">{clamped}/100</span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
-        <div
-          className="bar-fill-scale h-full w-full rounded-full bg-foreground"
-          style={{ transform: `scaleX(${clamped / 100})` }}
-        />
-      </div>
-    </div>
   );
 }

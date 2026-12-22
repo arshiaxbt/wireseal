@@ -709,12 +709,7 @@ export function SealVisualizer({
 
   return (
     <div className="platinum-beam rounded-2xl p-[1.15px] shadow-xl">
-      <div
-        className={cn(
-          'beam-content space-y-3 rounded-[15px] p-4 backdrop-blur-2xl',
-          dark ? 'bg-[#0F1015]/88' : 'bg-white/92',
-        )}
-      >
+      <div className="beam-content space-y-3 rounded-[15px] bg-surface-solid/95 p-4 backdrop-blur-2xl">
         {/* Dual Curved Animated SVG Routing Beams + Interactive Clickable SEAL Hub */}
         <div dir="ltr">
           <svg
@@ -980,10 +975,7 @@ export function SealVisualizer({
               <canvas
                 ref={motionCanvasRef}
                 aria-hidden="true"
-                className={cn(
-                  'block h-[88px] w-full rounded-xl',
-                  dark ? 'bg-black/30' : 'bg-zinc-100/80',
-                )}
+                className="block h-[88px] w-full rounded-xl bg-inset"
               />
             </>
           )}

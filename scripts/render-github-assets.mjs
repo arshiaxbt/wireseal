@@ -84,24 +84,24 @@ function tokensFor(theme) {
   return {
     dark,
     ghBleed: dark ? '#0d1117' : '#ffffff',
-    canvas: dark ? '#08090c' : '#f6f7fa',
-    surface: dark ? '#101116' : '#ffffff',
-    inset: dark ? '#0b0c10' : '#f4f5f8',
-    border: dark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(17, 18, 22, 0.085)',
-    borderStrong: dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(17, 18, 22, 0.16)',
-    text: dark ? '#f4f4f6' : '#111216',
-    textSec: dark ? '#d4d4d8' : '#3f3f46',
-    muted: dark ? '#a1a1aa' : '#52525b',
-    ctaBg: dark ? '#ffffff' : '#111216',
-    ctaInk: dark ? '#08090c' : '#ffffff',
-    verified: dark ? '#10b981' : '#065f46',
+    canvas: dark ? '#050608' : '#ffffff',
+    surface: dark ? '#08090c' : '#ffffff',
+    inset: dark ? '#020304' : '#fafbfd',
+    border: dark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(9, 9, 11, 0.095)',
+    borderStrong: dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(9, 9, 11, 0.18)',
+    text: dark ? '#f5f5f7' : '#09090b',
+    textSec: dark ? '#a1a4ae' : '#4e5058',
+    muted: dark ? '#727684' : '#6c6f7a',
+    ctaBg: dark ? '#ffffff' : '#09090b',
+    ctaInk: dark ? '#050608' : '#ffffff',
+    verified: dark ? '#10b981' : '#059669',
     emeraldStroke: '#10b981',
     verifiedBg: dark ? 'rgba(16, 185, 129, 0.10)' : 'rgba(16, 185, 129, 0.09)',
     verifiedBorder: dark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(16, 185, 129, 0.26)',
-    meshLine: dark ? 'rgba(244, 244, 246, 0.045)' : 'rgba(17, 18, 22, 0.05)',
-    meshNode: dark ? 'rgba(244, 244, 246, 0.14)' : 'rgba(17, 18, 22, 0.15)',
-    traceLow: dark ? 'rgba(244, 244, 246, 0.14)' : 'rgba(17, 18, 22, 0.14)',
-    traceMid: dark ? 'rgba(244, 244, 246, 0.42)' : 'rgba(17, 18, 22, 0.40)',
+    meshLine: dark ? 'rgba(245, 245, 247, 0.04)' : 'rgba(9, 9, 11, 0.045)',
+    meshNode: dark ? 'rgba(245, 245, 247, 0.12)' : 'rgba(9, 9, 11, 0.12)',
+    traceLow: dark ? 'rgba(245, 245, 247, 0.13)' : 'rgba(9, 9, 11, 0.13)',
+    traceMid: dark ? 'rgba(245, 245, 247, 0.42)' : 'rgba(9, 9, 11, 0.40)',
   };
 }
 
@@ -119,102 +119,52 @@ function wiresealMarkSvg(t, size = 34) {
   </svg>`;
 }
 
-/** Wireseal's actual SealVisualizer Optical Conduit (`API Key -> SEAL Proof -> Model`) + Thought-Constellation Waveform. */
-function sealInstrumentSvg(t, { width = 436, modelLabel = '33 Models' } = {}) {
+/** Wireseal 3C Inline Ledger specimen preview (100% accurate to live models.ts catalog). */
+function sealInstrumentSvg(t, { modelLabel = 'Kimi K3.1 Pro' } = {}) {
   return `
-  <div class="seal-shell">
-    <svg viewBox="0 0 420 104" width="100%" height="104" fill="none" style="display:block;">
-      <!-- Optical conduit rails (exact Beam Split dual cubic arcs) -->
-      <path d="M98 52 C132 52, 144 36, 174 52" stroke="${t.traceLow}" stroke-width="1.25" />
-      <path d="M98 52 C132 52, 144 68, 174 52" stroke="${t.traceLow}" stroke-width="1.25" />
-      <path d="M108 51 C134 49, 148 42, 168 50" stroke="${t.text}" stroke-opacity="0.68" stroke-width="1.6" stroke-linecap="round" />
-
-      <path d="M246 52 C276 36, 288 52, 322 52" stroke="${t.traceLow}" stroke-width="1.25" />
-      <path d="M246 52 C276 68, 288 52, 322 52" stroke="${t.traceLow}" stroke-width="1.25" />
-      <path d="M252 50 C272 42, 286 49, 312 51" stroke="${t.emeraldStroke}" stroke-opacity="0.88" stroke-width="1.7" stroke-linecap="round" />
-
-      <!-- Left Node: API Key -->
-      <rect x="8" y="32" width="90" height="40" rx="11" fill="${t.surface}" stroke="${t.borderStrong}" stroke-width="1" />
-      <text x="53" y="56" text-anchor="middle" fill="${t.text}" font-family="'Geist', system-ui, sans-serif" font-size="12.5" font-weight="600" letter-spacing="-0.01em">API Key</text>
-
-      <!-- Center Hub: SEAL Proof with dashed orbiting emerald halo -->
-      <circle cx="210" cy="52" r="34" stroke="${t.emeraldStroke}" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="4 4" />
-      <circle cx="210" cy="52" r="27" fill="${t.inset}" stroke="${t.emeraldStroke}" stroke-opacity="0.85" stroke-width="1.4" />
-      <text x="210" y="49" text-anchor="middle" fill="${t.text}" font-family="'Geist Mono', ui-monospace, monospace" font-size="10.5" font-weight="600" letter-spacing="0.08em">SEAL</text>
-      <text x="210" y="63" text-anchor="middle" fill="${t.verified}" font-family="'Geist', system-ui, sans-serif" font-size="10" font-weight="500">Proof</text>
-
-      <!-- Right Node: Models -->
-      <rect x="322" y="32" width="90" height="40" rx="11" fill="${t.surface}" stroke="${t.borderStrong}" stroke-width="1" />
-      <circle cx="337" cy="52" r="3" fill="${t.emeraldStroke}" />
-      <text x="373" y="56" text-anchor="middle" fill="${t.text}" font-family="'Geist', system-ui, sans-serif" font-size="12" font-weight="600" letter-spacing="-0.01em">${modelLabel}</text>
-    </svg>
-
-    <!-- Exact Beam Split Inset Waveform Panel -->
-    <div class="wave-inset">
-      <div class="wave-head">
-        <span class="wave-title">Waveform · Ed25519 + C2SP</span>
-        <span class="wave-meta">0% silent swaps</span>
+  <div class="ledger-card">
+    <div class="ledger-top">
+      <div class="ledger-title-group">
+        <span class="ledger-model">${modelLabel}</span>
+        <span class="ledger-role">#1 Open Weights</span>
       </div>
-      <svg viewBox="0 0 388 76" width="100%" height="76" fill="none" style="display:block;">
-        <!-- Layer 1 -> Layer 2 neutral & emerald convergence arcs (from SealVisualizer REASONING topology) -->
-        <path d="M36 18 C82 18, 96 14, 142 14" stroke="${t.traceLow}" stroke-width="1" />
-        <path d="M36 18 C82 18, 96 30, 142 30" stroke="${t.emeraldStroke}" stroke-opacity="0.42" stroke-width="1.15" />
-        <path d="M36 38 C82 38, 96 14, 142 14" stroke="${t.traceLow}" stroke-width="1" />
-        <path d="M36 38 C82 38, 96 46, 142 46" stroke="${t.emeraldStroke}" stroke-opacity="0.52" stroke-width="1.2" />
-        <path d="M36 58 C82 58, 96 46, 142 46" stroke="${t.traceLow}" stroke-width="1" />
-        <path d="M36 58 C82 58, 96 62, 142 62" stroke="${t.traceLow}" stroke-width="1" />
-
-        <!-- Layer 2 -> Layer 3 -->
-        <path d="M142 14 C192 14, 202 21, 248 21" stroke="${t.traceLow}" stroke-width="1" />
-        <path d="M142 30 C192 30, 202 21, 248 21" stroke="${t.emeraldStroke}" stroke-opacity="0.58" stroke-width="1.25" />
-        <path d="M142 30 C192 30, 202 38, 248 38" stroke="${t.traceLow}" stroke-width="1" />
-        <path d="M142 46 C192 46, 202 38, 248 38" stroke="${t.emeraldStroke}" stroke-opacity="0.65" stroke-width="1.3" />
-        <path d="M142 46 C192 46, 202 55, 248 55" stroke="${t.traceLow}" stroke-width="1" />
-        <path d="M142 62 C192 62, 202 55, 248 55" stroke="${t.traceLow}" stroke-width="1" />
-
-        <!-- Layer 3 -> Output Verified Emerald Convergence Node -->
-        <path d="M248 21 C298 21, 310 38, 354 38" stroke="${t.emeraldStroke}" stroke-opacity="0.72" stroke-width="1.35" />
-        <path d="M248 38 C298 38, 310 38, 354 38" stroke="${t.emeraldStroke}" stroke-opacity="0.92" stroke-width="1.6" />
-        <path d="M248 55 C298 55, 310 38, 354 38" stroke="${t.traceLow}" stroke-width="1" />
-
-        <!-- Layer 1 Nodes -->
-        <circle cx="36" cy="18" r="2.6" fill="${t.traceMid}" />
-        <circle cx="36" cy="38" r="2.8" fill="${t.emeraldStroke}" fill-opacity="0.75" />
-        <circle cx="36" cy="58" r="2.6" fill="${t.traceMid}" />
-
-        <!-- Layer 2 Nodes -->
-        <circle cx="142" cy="14" r="2.4" fill="${t.traceMid}" />
-        <circle cx="142" cy="30" r="2.8" fill="${t.emeraldStroke}" fill-opacity="0.82" />
-        <circle cx="142" cy="46" r="2.8" fill="${t.emeraldStroke}" fill-opacity="0.88" />
-        <circle cx="142" cy="62" r="2.4" fill="${t.traceMid}" />
-
-        <!-- Layer 3 Nodes -->
-        <circle cx="248" cy="21" r="2.7" fill="${t.emeraldStroke}" fill-opacity="0.85" />
-        <circle cx="248" cy="38" r="3.0" fill="${t.emeraldStroke}" />
-        <circle cx="248" cy="55" r="2.4" fill="${t.traceMid}" />
-
-        <!-- Output Seal Node -->
-        <circle cx="354" cy="38" r="9.5" stroke="${t.emeraldStroke}" stroke-opacity="0.28" stroke-width="1.2" />
-        <circle cx="354" cy="38" r="4.6" fill="${t.emeraldStroke}" />
-      </svg>
+      <div class="ledger-specs">
+        <span>3 pools</span>
+        <span class="hi">1M</span>
+        <span>85 t/s</span>
+      </div>
+    </div>
+    <div class="ledger-cols">
+      <div class="ledger-col">
+        <div class="lc-k">Authenticity</div>
+        <div class="lc-v em">${wiresealMarkSvg(t, 14)}<span>Exact original weights</span></div>
+        <div class="lc-sub">Ed25519 · C2SP Merkle</div>
+      </div>
+      <div class="ledger-col sep">
+        <div class="lc-k">Auto-failover pools</div>
+        <div class="lc-v">Pollinations → NVIDIA → ModelScope</div>
+        <div class="lc-sub mono">moonshotai/kimi-k3.1-pro</div>
+      </div>
+    </div>
+    <div class="ledger-foot">
+      <span class="lf-meta">Zero silent swaps · 0% BYOK markup</span>
+      <span class="lf-cta">Get API Key</span>
     </div>
   </div>`;
 }
 
-/** Subtle Living Canvas architectural constellation mesh (monochrome, ultra-restrained). */
+/** Subtle diagonal optical silk light ribbon matching Wireseal's A3 Precision Strip. */
 function livingCanvasBgSvg(t) {
   return `<svg class="mesh-bg" viewBox="0 0 1200 400" preserveAspectRatio="none" fill="none">
-    <path d="M70 60 L230 140 L410 75 L590 190 L790 110 L990 170 L1140 85" stroke="${t.meshLine}" stroke-width="1" />
-    <path d="M40 280 L230 140 L370 310 L590 190 L750 320 L990 170 L1160 295" stroke="${t.meshLine}" stroke-width="1" />
-    <path d="M230 140 L590 190 M410 75 L750 320 M790 110 L750 320" stroke="${t.meshLine}" stroke-width="1" />
-    <circle cx="70" cy="60" r="2" fill="${t.meshNode}" />
-    <circle cx="230" cy="140" r="2.5" fill="${t.meshNode}" />
-    <circle cx="410" cy="75" r="2" fill="${t.meshNode}" />
-    <circle cx="590" cy="190" r="2.5" fill="${t.meshNode}" />
-    <circle cx="790" cy="110" r="2" fill="${t.meshNode}" />
-    <circle cx="990" cy="170" r="2.5" fill="${t.meshNode}" />
-    <circle cx="370" cy="310" r="2" fill="${t.meshNode}" />
-    <circle cx="750" cy="320" r="2" fill="${t.meshNode}" />
+    <defs>
+      <linearGradient id="silkBeam" x1="0.2" y1="0" x2="0.85" y2="1">
+        <stop offset="0%" stop-color="${t.emeraldStroke}" stop-opacity="0" />
+        <stop offset="44%" stop-color="${t.emeraldStroke}" stop-opacity="${t.dark ? '0.16' : '0.075'}" />
+        <stop offset="56%" stop-color="${t.text}" stop-opacity="${t.dark ? '0.07' : '0.03'}" />
+        <stop offset="100%" stop-color="${t.emeraldStroke}" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+    <path d="M520 -40 L940 -40 L680 440 L260 440 Z" fill="url(#silkBeam)" />
   </svg>`;
 }
 
@@ -312,21 +262,21 @@ ${GEIST_FONT_LINK}
     font-weight: 550;
   }
   .stats-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    padding-top: 12px;
+    border-top: 1px solid ${t.border};
     max-width: 480px;
   }
   .stat {
-    border-radius: 12px;
-    border: 1px solid ${t.border};
-    background: ${t.surface};
-    padding: 10px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .stat-k {
     font-size: 10.5px;
     color: ${t.muted};
-    margin-bottom: 3px;
   }
   .stat-v {
     font-family: 'Geist Mono', ui-monospace, monospace;
@@ -342,35 +292,92 @@ ${GEIST_FONT_LINK}
     position: relative;
     z-index: 2;
   }
-  .seal-shell {
-    border-radius: 15px;
-    border: 1px solid ${t.borderStrong};
-    background: ${t.surface};
-    padding: 14px 16px 14px;
+  .ledger-card {
+    border-top: 1px solid ${t.borderStrong};
+    border-bottom: 1px solid ${t.borderStrong};
+    padding: 16px 4px;
   }
-  .wave-inset {
-    margin-top: 6px;
-    border-radius: 11px;
-    border: 1px solid ${t.border};
-    background: ${t.inset};
-    padding: 8px 12px 6px;
-  }
-  .wave-head {
+  .ledger-top {
     display: flex;
+    align-items: baseline;
     justify-content: space-between;
-    align-items: center;
-    margin-bottom: 2px;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px dashed ${t.border};
   }
-  .wave-title {
-    font-size: 11px;
-    font-weight: 500;
+  .ledger-title-group {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .ledger-model {
+    font-size: 15px;
+    font-weight: 600;
+    color: ${t.text};
+    letter-spacing: -0.015em;
+  }
+  .ledger-role {
+    font-size: 11.5px;
     color: ${t.muted};
   }
-  .wave-meta {
+  .ledger-specs {
+    display: flex;
+    align-items: center;
+    gap: 14px;
     font-family: 'Geist Mono', ui-monospace, monospace;
+    font-size: 11.5px;
+    color: ${t.muted};
+    font-variant-numeric: tabular-nums;
+  }
+  .ledger-specs .hi { color: ${t.textSec}; }
+  .ledger-cols {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 16px;
+    padding: 14px 0;
+  }
+  .ledger-col.sep {
+    border-left: 1px solid ${t.border};
+    padding-left: 16px;
+  }
+  .lc-k {
     font-size: 10.5px;
-    color: ${t.verified};
+    color: ${t.muted};
+    margin-bottom: 5px;
+  }
+  .lc-v {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
     font-weight: 500;
+    color: ${t.text};
+  }
+  .lc-v.em { color: ${t.verified}; }
+  .lc-sub {
+    margin-top: 4px;
+    font-size: 11px;
+    color: ${t.muted};
+  }
+  .lc-sub.mono { font-family: 'Geist Mono', ui-monospace, monospace; }
+  .ledger-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid ${t.border};
+  }
+  .lf-meta {
+    font-size: 11px;
+    color: ${t.muted};
+  }
+  .lf-cta {
+    font-size: 11.5px;
+    font-weight: 600;
+    background: ${t.ctaBg};
+    color: ${t.ctaInk};
+    padding: 6px 14px;
+    border-radius: 999px;
   }
 </style>
 </head>
@@ -404,7 +411,7 @@ ${GEIST_FONT_LINK}
       </div>
     </div>
     <div class="right">
-      ${sealInstrumentSvg(t, { modelLabel: '33 Models' })}
+      ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
     </div>
   </div>
 </body>
@@ -535,47 +542,57 @@ ${GEIST_FONT_LINK}
     border-radius: 999px;
     background: ${t.emeraldStroke};
   }
-  .seal-shell {
-    border-radius: 18px;
-    border: 1px solid ${t.borderStrong};
-    background: ${t.surface};
-    padding: 20px 22px 18px;
+  .ledger-card {
+    border-top: 1px solid ${t.borderStrong};
+    border-bottom: 1px solid ${t.borderStrong};
+    padding: 20px 6px;
   }
-  .wave-inset {
-    margin-top: 10px;
-    border-radius: 12px;
-    border: 1px solid ${t.border};
-    background: ${t.inset};
-    padding: 12px 14px 10px;
-  }
-  .wave-head {
+  .ledger-top {
     display: flex;
+    align-items: baseline;
     justify-content: space-between;
-    align-items: center;
-    margin-bottom: 4px;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px dashed ${t.border};
   }
-  .wave-title { font-size: 12px; color: ${t.muted}; }
-  .wave-meta {
-    font-family: 'Geist Mono', ui-monospace, monospace;
-    font-size: 11.5px;
-    color: ${t.verified};
+  .ledger-title-group { display: flex; align-items: baseline; gap: 10px; }
+  .ledger-model { font-size: 17px; font-weight: 600; color: ${t.text}; letter-spacing: -0.015em; }
+  .ledger-role { font-size: 12.5px; color: ${t.muted}; }
+  .ledger-specs {
+    display: flex; align-items: center; gap: 16px;
+    font-family: 'Geist Mono', ui-monospace, monospace; font-size: 12px; color: ${t.muted};
+  }
+  .ledger-specs .hi { color: ${t.textSec}; }
+  .ledger-cols { display: grid; grid-template-columns: 1fr 1.15fr; gap: 18px; padding: 18px 0; }
+  .ledger-col.sep { border-left: 1px solid ${t.border}; padding-left: 18px; }
+  .lc-k { font-size: 11px; color: ${t.muted}; margin-bottom: 6px; }
+  .lc-v { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: ${t.text}; }
+  .lc-v.em { color: ${t.verified}; }
+  .lc-sub { margin-top: 5px; font-size: 11.5px; color: ${t.muted}; }
+  .lc-sub.mono { font-family: 'Geist Mono', ui-monospace, monospace; }
+  .ledger-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-top: 14px; border-top: 1px solid ${t.border};
+  }
+  .lf-meta { font-size: 12px; color: ${t.muted}; }
+  .lf-cta {
+    font-size: 12px; font-weight: 600;
+    background: ${t.ctaBg}; color: ${t.ctaInk};
+    padding: 7px 16px; border-radius: 999px;
   }
   .mini-bars {
-    margin-top: 14px;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
+    margin-top: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 0 6px;
   }
-  .mini-stat {
-    border-radius: 11px;
-    border: 1px solid ${t.border};
-    background: ${t.inset};
-    padding: 10px 12px;
-  }
-  .mini-k { font-size: 10.5px; color: ${t.muted}; margin-bottom: 3px; }
+  .mini-stat { display: flex; flex-direction: column; gap: 3px; }
+  .mini-k { font-size: 11px; color: ${t.muted}; }
   .mini-v {
     font-family: 'Geist Mono', ui-monospace, monospace;
-    font-size: 13.5px;
+    font-size: 14.5px;
     font-weight: 600;
     color: ${t.text};
     font-variant-numeric: tabular-nums;
@@ -616,7 +633,7 @@ ${GEIST_FONT_LINK}
       </div>
     </div>
     <div>
-      ${sealInstrumentSvg(t, { modelLabel: '33 Models' })}
+      ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
       <div class="mini-bars">
         <div class="mini-stat"><div class="mini-k">Zero-Card Sources</div><div class="mini-v">12 providers</div></div>
         <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v">0.00%</div></div>

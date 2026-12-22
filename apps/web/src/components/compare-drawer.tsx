@@ -94,7 +94,7 @@ export function CompareDrawer({
 
   async function handleCopyCompareLink() {
     if (typeof window === 'undefined' || pinnedEntries.length === 0) return;
-    const compareUrl = `${window.location.origin}/?compare=${pinnedEntries
+    const compareUrl = `${window.location.origin}/models?compare=${pinnedEntries
       .map((e) => encodeURIComponent(e.model.id))
       .join(',')}`;
     try {

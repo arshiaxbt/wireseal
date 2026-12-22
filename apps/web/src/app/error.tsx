@@ -73,7 +73,7 @@ export default function GlobalRouteError({
             <span>Try Again</span>
           </button>
           <Link
-            href="/"
+            href="/models"
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border-strong bg-inset px-4 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
           >
             <Home className="size-3.5" />

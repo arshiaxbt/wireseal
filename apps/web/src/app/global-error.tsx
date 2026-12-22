@@ -74,7 +74,7 @@ export default function GlobalError({
                 <span>Try Again</span>
               </button>
               <a
-                href="/"
+                href="/models"
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 text-xs font-medium text-[#f4f4f6] hover:bg-white/10"
               >
                 <Home className="size-3.5" />

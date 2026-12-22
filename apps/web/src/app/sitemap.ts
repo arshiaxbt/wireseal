@@ -13,6 +13,7 @@ const ROUTES: ReadonlyArray<{
   readonly priority: number;
 }> = [
   { path: '/', changeFrequency: 'hourly', priority: 1.0 },
+  { path: '/models', changeFrequency: 'daily', priority: 0.95 },
   { path: '/status', changeFrequency: 'hourly', priority: 0.9 },
   { path: '/verify', changeFrequency: 'daily', priority: 0.9 },
   { path: '/keys', changeFrequency: 'daily', priority: 0.85 },

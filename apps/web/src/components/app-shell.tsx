@@ -31,6 +31,19 @@ import { cn } from '@/lib/utils';
 
 export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const pathname = usePathname();
+  if (pathname === '/') {
+    return <>{children}</>;
+  }
+  return <AppShellFrame pathname={pathname}>{children}</AppShellFrame>;
+}
+
+function AppShellFrame({
+  pathname,
+  children,
+}: {
+  readonly pathname: string;
+  readonly children: React.ReactNode;
+}) {
   const {
     directory,
     githubRepoUrl,
@@ -102,7 +115,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const navItems = React.useMemo(
     () =>
       [
-        { href: '/', label: t.nav.models, icon: Layers, count: totalModelsCount },
+        { href: '/models', label: t.nav.models, icon: Layers, count: totalModelsCount },
         { href: '/keys', label: t.nav.keys, icon: KeyRound, count: totalProvidersCount },
         { href: '/playground', label: t.nav.arena, icon: Columns2, count: null },
         { href: '/verify', label: t.nav.verify, icon: ShieldCheck, count: null },
@@ -131,10 +144,8 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
   });
 
   const activeNavIndex = React.useMemo(() => {
-    return navItems.findIndex((item) =>
-      item.href === '/'
-        ? pathname === '/'
-        : pathname === item.href || pathname.startsWith(`${item.href}/`),
+    return navItems.findIndex(
+      (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
     );
   }, [navItems, pathname]);
 

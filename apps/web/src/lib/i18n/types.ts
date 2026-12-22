@@ -425,4 +425,24 @@ export interface Messages {
     readonly standbyRoute: string;
     readonly blockedTraining: string;
   };
+  readonly landing: {
+    readonly openModels: string;
+    readonly getFreeKey: string;
+    readonly scrollCue: string;
+    readonly ch1Eyebrow: string;
+    readonly ch1Line1: string;
+    readonly ch1Line2: string;
+    readonly ch1Subtitle: string;
+    readonly ch2Eyebrow: string;
+    readonly ch2Headline: string;
+    readonly ch2Subtitle: string;
+    readonly ch3Eyebrow: string;
+    readonly ch3Line1: string;
+    readonly ch3Line2: string;
+    readonly ch3Subtitle: string;
+    readonly ch4Eyebrow: string;
+    readonly ch4Line1: string;
+    readonly ch4Line2: string;
+    readonly ch4Subtitle: string;
+  };
 }

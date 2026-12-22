@@ -148,7 +148,7 @@ interface WiresealContextValue {
   readonly proofTarget: ProofDrawerTarget | null;
   readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
   readonly closeProof: () => void;
-  /** Updates in-memory model receipts immediately across `/verify`, `/status`, and `/` after a live BYOK proof. */
+  /** Updates in-memory model receipts immediately across `/verify`, `/status`, and `/models` after a live BYOK proof. */
   readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
   readonly paletteOpen: boolean;
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -519,7 +519,9 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
       setWizardOpen(true);
     } else if (
       params.has('calc') &&
-      (window.location.pathname === '/' || window.location.pathname === '/keys')
+      (window.location.pathname === '/' ||
+        window.location.pathname === '/models' ||
+        window.location.pathname === '/keys')
     ) {
       setCalculatorOpen(true);
     }

@@ -91,8 +91,17 @@ export function CommandPalette() {
         id: 'nav-models',
         group: 'Navigate',
         label: `Models (${totalModelsCount} Free Models)`,
+        hint: '/models',
+        keywords: `directory models catalog compare beam split free ${totalModelsCount} frontier flagship decision image audio 3d rag`,
+        icon: ArrowRight,
+        run: () => router.push('/models'),
+      },
+      {
+        id: 'nav-home',
+        group: 'Navigate',
+        label: 'Wireseal Home',
         hint: '/',
-        keywords: `home directory models compare beam split free ${totalModelsCount} frontier flagship decision image audio 3d rag`,
+        keywords: 'home landing l5 harness overview wireseal start',
         icon: ArrowRight,
         run: () => router.push('/'),
       },
@@ -280,8 +289,8 @@ export function CommandPalette() {
         keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} decision multimodal media`,
         icon: ArrowRight,
         run: () => {
-          const targetUrl = `/?tab=${encodeURIComponent(media.tabGroup)}&model=${encodeURIComponent(media.id)}`;
-          if (typeof window !== 'undefined' && window.location.pathname === '/') {
+          const targetUrl = `/models?tab=${encodeURIComponent(media.tabGroup)}&model=${encodeURIComponent(media.id)}`;
+          if (typeof window !== 'undefined' && window.location.pathname === '/models') {
             window.dispatchEvent(
               new CustomEvent('wireseal:select-model', {
                 detail: { modelId: media.id, tabGroup: media.tabGroup },

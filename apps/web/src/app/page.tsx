@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { BeamSplitModels } from '@/components/beam-split-models';
+import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 
 export default function HomePage() {
-  return <BeamSplitModels />;
+  return <LandingLusionFlow />;
 }

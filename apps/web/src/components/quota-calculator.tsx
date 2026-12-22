@@ -205,7 +205,7 @@ export function QuotaCalculator({
 
   async function handleCopyShareLink() {
     if (typeof window === 'undefined') return;
-    const url = new URL(window.location.origin);
+    const url = new URL('/models', window.location.origin);
     url.searchParams.set('calc', selectedProviders.join(','));
     url.searchParams.set('keys', String(keysPerProvider));
     url.searchParams.set('preset', presetId);

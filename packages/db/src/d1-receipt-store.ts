@@ -232,6 +232,10 @@ export class D1ReceiptStore implements ReceiptStore {
     ttlSeconds = DEFAULT_RECEIPT_TTL_SECONDS,
   ): Promise<void> {
     const validated = WiresealReceiptSchema.parse(receipt);
+    const parsedIssuedMs = Date.parse(validated.issuedAt);
+    const normalizedIssuedAt = Number.isFinite(parsedIssuedMs)
+      ? new Date(parsedIssuedMs).toISOString()
+      : validated.issuedAt;
     const expiresAt = new Date(Date.now() + Math.max(1, ttlSeconds) * 1000).toISOString();
     const receiptJson = JSON.stringify(validated);
     const merkleIndex =
@@ -290,7 +294,7 @@ export class D1ReceiptStore implements ReceiptStore {
         validated.upstreamProvider,
         validated.proofTier,
         receiptJson,
-        validated.issuedAt,
+        normalizedIssuedAt,
         expiresAt,
         merkleIndex,
         merkleRoot,
@@ -471,8 +475,8 @@ export class D1ReceiptStore implements ReceiptStore {
            END AS tok_per_sec,
            silent_swap_detected
          FROM receipts
-         WHERE strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) >= ? AND expires_at > ?
-         ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) ASC`,
+         WHERE issued_at >= ? AND expires_at > ?
+         ORDER BY issued_at ASC`,
       )
       .bind(normalizedSinceIso, nowIso)
       .all<HourlyMetricColumnRow>();
@@ -520,8 +524,8 @@ export class D1ReceiptStore implements ReceiptStore {
            silent_swap_detected,
            tool_call_safety
          FROM receipts
-         WHERE strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) >= ?1 AND expires_at > ?2
-         ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', issued_at) ASC, created_at ASC`,
+         WHERE issued_at >= ?1 AND expires_at > ?2
+         ORDER BY issued_at ASC, created_at ASC`,
       )
       .bind(normalizedSinceIso, nowIso)
       .all<CompactionWindowColumnRow>();
@@ -640,7 +644,8 @@ export class D1ReceiptStore implements ReceiptStore {
            tree_size = excluded.tree_size,
            root_hash_base64 = excluded.root_hash_base64,
            note = excluded.note,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE excluded.tree_size >= tlog_checkpoints.tree_size`,
       )
       .bind(
         checkpoint.origin,

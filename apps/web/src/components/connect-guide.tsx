@@ -413,12 +413,17 @@ export function ConnectGuide() {
   const [testingCall, setTestingCall] = React.useState(false);
   const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
 
-  // Sync RAM-only `lastMintedKey` into tester input when minted in modal or /keys
+  const syncedMintedKeyRef = React.useRef<string | null>(lastMintedKey ?? null);
+
+  // Sync RAM-only `lastMintedKey` only when a brand-new key is minted (allows user to clear input freely)
   React.useEffect(() => {
-    if (lastMintedKey && !userApiKey) {
+    if (lastMintedKey && lastMintedKey !== syncedMintedKeyRef.current) {
+      syncedMintedKeyRef.current = lastMintedKey;
       setUserApiKey(lastMintedKey);
+    } else if (!lastMintedKey) {
+      syncedMintedKeyRef.current = null;
     }
-  }, [lastMintedKey, userApiKey]);
+  }, [lastMintedKey]);
 
   React.useEffect(() => {
     if (sharedComboTemplate) {

@@ -30,6 +30,8 @@ export function normalizePrivateKeyPemOrBase64(raw: string): string {
     .trim();
 }
 
+const configuredKeyCache = new Map<string, Promise<VerifierSigningKeyMaterial>>();
+
 let cachedEphemeralPair: {
   readonly keyId: string;
   readonly keyPair: CryptoKeyPair;
@@ -95,7 +97,16 @@ export async function resolveSigningKeyMaterial(
   const configuredPrivateKey = env.WIRESEAL_ED25519_PRIVATE_KEY?.trim();
 
   if (configuredPrivateKey) {
-    return loadConfiguredEd25519Key(configuredPrivateKey, keyId);
+    const cacheKey = `${keyId}:${configuredPrivateKey.slice(0, 24)}:${configuredPrivateKey.length}`;
+    let pending = configuredKeyCache.get(cacheKey);
+    if (!pending) {
+      pending = loadConfiguredEd25519Key(configuredPrivateKey, keyId).catch((err) => {
+        configuredKeyCache.delete(cacheKey);
+        throw err;
+      });
+      configuredKeyCache.set(cacheKey, pending);
+    }
+    return pending;
   }
 
   const environment = (env.ENVIRONMENT ?? 'dev').trim().toLowerCase();

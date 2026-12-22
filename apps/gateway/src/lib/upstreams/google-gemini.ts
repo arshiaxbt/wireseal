@@ -704,6 +704,94 @@ function geminiSseToOpenAiSseStream(
     }
   };
 
+  let sawToolCalls = false;
+
+  const processLine = (
+    line: string,
+    controller: TransformStreamDefaultController<Uint8Array>,
+  ): void => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const dataStr = trimmed.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+
+    try {
+      const parsed = JSON.parse(dataStr) as GeminiResponsePayload;
+      if (
+        capturedModelVersion === null &&
+        typeof parsed.modelVersion === 'string' &&
+        parsed.modelVersion.trim().length > 0
+      ) {
+        capturedModelVersion = parsed.modelVersion.trim();
+        settleRawModel();
+      }
+
+      const candidate = parsed.candidates?.[0];
+      const parts = candidate?.content?.parts ?? [];
+      let text = '';
+      let reasoning = '';
+      const toolCalls: Array<Record<string, unknown>> = [];
+
+      for (const part of parts) {
+        if (part.thought && typeof part.text === 'string') {
+          reasoning += part.text;
+        } else if (typeof part.text === 'string') {
+          text += part.text;
+        }
+        if (part.functionCall) {
+          sawToolCalls = true;
+          const idx = toolCounter++;
+          toolCalls.push({
+            index: idx,
+            id: `call_gem_${idx}`,
+            type: 'function',
+            function: {
+              name: part.functionCall.name,
+              arguments: JSON.stringify(part.functionCall.args ?? {}),
+            },
+          });
+        }
+      }
+
+      const delta: Record<string, unknown> = {};
+      if (text) delta.content = text;
+      if (reasoning) delta.reasoning_content = reasoning;
+      if (toolCalls.length > 0) delta.tool_calls = toolCalls;
+
+      const finishReason = candidate?.finishReason
+        ? mapGeminiFinishReason(candidate.finishReason, sawToolCalls || toolCalls.length > 0)
+        : null;
+
+      const openAiChunk: Record<string, unknown> = {
+        id: chunkId,
+        object: 'chat.completion.chunk',
+        created: nowSec,
+        ...(capturedModelVersion ? { model: capturedModelVersion } : {}),
+        choices: [
+          {
+            index: 0,
+            delta,
+            finish_reason: finishReason,
+          },
+        ],
+      };
+
+      if (parsed.usageMetadata) {
+        const p = parsed.usageMetadata.promptTokenCount ?? 0;
+        const c = parsed.usageMetadata.candidatesTokenCount ?? 0;
+        openAiChunk.usage = {
+          prompt_tokens: p,
+          completion_tokens: c,
+          total_tokens: parsed.usageMetadata.totalTokenCount ?? p + c,
+        };
+      }
+
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(openAiChunk)}\n\n`));
+    } catch {
+      // ignore malformed SSE data line
+    }
+  };
+
   const transform = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       buffer += decoder.decode(chunk, { stream: true });
@@ -711,88 +799,17 @@ function geminiSseToOpenAiSseStream(
       buffer = lines.pop() ?? '';
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const dataStr = trimmed.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') continue;
-
-        try {
-          const parsed = JSON.parse(dataStr) as GeminiResponsePayload;
-          if (
-            capturedModelVersion === null &&
-            typeof parsed.modelVersion === 'string' &&
-            parsed.modelVersion.trim().length > 0
-          ) {
-            capturedModelVersion = parsed.modelVersion.trim();
-            settleRawModel();
-          }
-
-          const candidate = parsed.candidates?.[0];
-          const parts = candidate?.content?.parts ?? [];
-          let text = '';
-          let reasoning = '';
-          const toolCalls: Array<Record<string, unknown>> = [];
-
-          for (const part of parts) {
-            if (part.thought && typeof part.text === 'string') {
-              reasoning += part.text;
-            } else if (typeof part.text === 'string') {
-              text += part.text;
-            }
-            if (part.functionCall) {
-              const idx = toolCounter++;
-              toolCalls.push({
-                index: idx,
-                id: `call_gem_${idx}`,
-                type: 'function',
-                function: {
-                  name: part.functionCall.name,
-                  arguments: JSON.stringify(part.functionCall.args ?? {}),
-                },
-              });
-            }
-          }
-
-          const delta: Record<string, unknown> = {};
-          if (text) delta.content = text;
-          if (reasoning) delta.reasoning_content = reasoning;
-          if (toolCalls.length > 0) delta.tool_calls = toolCalls;
-
-          const finishReason = candidate?.finishReason
-            ? mapGeminiFinishReason(candidate.finishReason, toolCalls.length > 0)
-            : null;
-
-          const openAiChunk: Record<string, unknown> = {
-            id: chunkId,
-            object: 'chat.completion.chunk',
-            created: nowSec,
-            model: capturedModelVersion ?? servedModelId,
-            choices: [
-              {
-                index: 0,
-                delta,
-                finish_reason: finishReason,
-              },
-            ],
-          };
-
-          if (parsed.usageMetadata) {
-            const p = parsed.usageMetadata.promptTokenCount ?? 0;
-            const c = parsed.usageMetadata.candidatesTokenCount ?? 0;
-            openAiChunk.usage = {
-              prompt_tokens: p,
-              completion_tokens: c,
-              total_tokens: parsed.usageMetadata.totalTokenCount ?? p + c,
-            };
-          }
-
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(openAiChunk)}\n\n`));
-        } catch {
-          // ignore malformed SSE data line
-        }
+        processLine(line, controller);
       }
     },
     flush(controller) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(line, controller);
+        }
+        buffer = '';
+      }
       settleRawModel();
       controller.enqueue(encoder.encode('data: [DONE]\n\n'));
     },

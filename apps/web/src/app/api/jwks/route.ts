@@ -8,8 +8,9 @@ import {
 import { fetchPublicJwks } from '@/lib/wireseal-data';
 
 export async function GET(request: Request) {
+  const url = new URL(request.url);
   const edgeCache = getEdgeCache();
-  const cacheKey = new Request(request.url, { method: 'GET' });
+  const cacheKey = new Request(new URL('/api/jwks', url.origin).toString(), { method: 'GET' });
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey).catch(() => undefined);
     if (cached) {
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
   const response = NextResponse.json(jwks, {
     headers: {
       'Cache-Control': hasKeys
-        ? 'public, s-maxage=300, stale-while-revalidate=600'
+        ? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
         : 'no-store',
     },
   });

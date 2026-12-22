@@ -169,24 +169,39 @@ export const statusRoute = new Hono<AppEnv>()
       }
     } else {
       source = 'live-fallback';
-      const [catalogSync, passiveMetrics, hourlyMetrics] = await Promise.all([
+      const [catalogSync, windowSummary] = await Promise.all([
         fetchLiveMultiProviderCatalogSync({
           env: c.env,
           fetchImpl: runtime.fetchImpl,
           nowMs,
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         }),
-        receiptStore
+        receiptStore?.getCompactionWindowSummary24h
           ? receiptStore
-              .getPassiveMetrics24h(since24hIso)
-              .catch((): Record<string, PassiveModelMetrics> => ({}))
-          : Promise.resolve<Record<string, PassiveModelMetrics>>({}),
-        receiptStore?.getHourlyMetrics24h
-          ? receiptStore
-              .getHourlyMetrics24h(since24hIso)
-              .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
-          : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
+              .getCompactionWindowSummary24h(since24hIso)
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
+
+      let passiveMetrics: Record<string, PassiveModelMetrics> =
+        windowSummary?.passiveByModel ?? {};
+      let hourlyMetrics: Record<string, readonly HourlyMetricBucket[]> =
+        windowSummary?.hourlyByModel ?? {};
+
+      if (!windowSummary && receiptStore) {
+        const [fallbackPassive, fallbackHourly] = await Promise.all([
+          receiptStore
+            .getPassiveMetrics24h(since24hIso)
+            .catch((): Record<string, PassiveModelMetrics> => ({})),
+          receiptStore.getHourlyMetrics24h
+            ? receiptStore
+                .getHourlyMetrics24h(since24hIso)
+                .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
+            : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
+        ]);
+        passiveMetrics = fallbackPassive;
+        hourlyMetrics = fallbackHourly;
+      }
 
       for (const model of ALL_MODELS) {
         const liveAvailable = isModelLiveAvailable(model, catalogSync);

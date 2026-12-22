@@ -67,10 +67,13 @@ function formatVerificationStateLabel(state: string): string {
 }
 
 export function ProofDrawer() {
-  const { proofTarget, closeProof, directory, onReceiptMinted } = useWireseal();
+  const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted } = useWireseal();
   const { isRtl } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
+  const liveAbortRef = React.useRef<AbortController | null>(null);
+  const verifySeqRef = React.useRef(0);
+  const liveSeqRef = React.useRef(0);
 
   useDialogFocusTrap(drawerRef, Boolean(proofTarget));
 
@@ -88,6 +91,11 @@ export function ProofDrawer() {
   const [liveOutput, setLiveOutput] = React.useState<string | null>(null);
 
   React.useEffect(() => {
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    verifySeqRef.current += 1;
+    liveSeqRef.current += 1;
+    setRunningLive(false);
     if (!proofTarget) return;
     setActiveReceipt(proofTarget.overrideReceipt ?? proofTarget.modelEntry.latestReceipt);
     setActivePublicJwk(undefined);
@@ -101,31 +109,57 @@ export function ProofDrawer() {
     setCustomPrompt(
       `Return strict JSON {"verified":true,"nonce":"${freshNonce}"} for ${proofTarget.modelEntry.model.id}.`,
     );
+    return () => {
+      liveAbortRef.current?.abort();
+      liveAbortRef.current = null;
+    };
   }, [proofTarget]);
 
   const runBrowserEd25519Verify = React.useCallback(
     async (receiptToVerify: WiresealReceipt, preferredJwk?: Ed25519PublicJwk) => {
+      const seq = ++verifySeqRef.current;
       setVerifyState({ status: 'verifying' });
-      const [sigResult, merkleResult] = await Promise.all([
-        verifyReceiptInBrowser(receiptToVerify, directory.jwks, preferredJwk),
-        verifyReceiptMerkleInclusionInBrowser(receiptToVerify, directory.jwks, preferredJwk),
-      ]);
-      if (sigResult.ok) {
+      try {
+        const [sigResult, merkleResult] = await Promise.all([
+          verifyReceiptInBrowser(receiptToVerify, directory.jwks, preferredJwk),
+          verifyReceiptMerkleInclusionInBrowser(
+            receiptToVerify,
+            directory.jwks,
+            preferredJwk,
+            apiBaseUrl,
+          ),
+        ]);
+        if (verifySeqRef.current !== seq) return;
+        if (sigResult.ok) {
+          setVerifyState({
+            status: 'valid',
+            durationMs: sigResult.durationMs,
+            kid: sigResult.kid,
+            merkle: merkleResult,
+          });
+        } else {
+          setVerifyState({ status: 'invalid', reason: sigResult.reason });
+        }
+      } catch (err) {
+        if (verifySeqRef.current !== seq) return;
         setVerifyState({
-          status: 'valid',
-          durationMs: sigResult.durationMs,
-          kid: sigResult.kid,
-          merkle: merkleResult,
+          status: 'invalid',
+          reason:
+            err instanceof Error ? err.message : 'Browser Ed25519 verification failed.',
         });
-      } else {
-        setVerifyState({ status: 'invalid', reason: sigResult.reason });
       }
     },
-    [directory.jwks],
+    [directory.jwks, apiBaseUrl],
   );
 
   async function handleRunLiveProof() {
     if (!proofTarget) return;
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    const seq = ++liveSeqRef.current;
+    const targetModelId = proofTarget.modelEntry.model.id;
+
     setRunningLive(true);
     setLiveError(null);
     setMissingCredError(false);
@@ -139,14 +173,19 @@ export function ProofDrawer() {
       const res = await fetch('/api/verify/live', {
         method: 'POST',
         headers: reqHeaders,
+        signal: controller.signal,
         body: JSON.stringify({
-          modelId: proofTarget.modelEntry.model.id,
+          modelId: targetModelId,
           prompt: customPrompt.trim() || undefined,
           nonce,
         }),
       });
 
+      if (controller.signal.aborted || liveSeqRef.current !== seq) return;
+
       const data = (await res.json()) as LiveVerifyApiResponse;
+      if (controller.signal.aborted || liveSeqRef.current !== seq) return;
+
       if (!res.ok || !data.receipt) {
         if (data.code === 'missing_user_credential') {
           setMissingCredError(true);
@@ -157,13 +196,16 @@ export function ProofDrawer() {
 
       setActiveReceipt(data.receipt);
       setActivePublicJwk(data.publicJwk);
-      onReceiptMinted(proofTarget.modelEntry.model.id, data.receipt);
+      onReceiptMinted(targetModelId, data.receipt);
       setLiveOutput(data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2));
       await runBrowserEd25519Verify(data.receipt, data.publicJwk);
     } catch {
+      if (controller.signal.aborted || liveSeqRef.current !== seq) return;
       setLiveError('Network error while contacting /api/verify/live.');
     } finally {
-      setRunningLive(false);
+      if (liveSeqRef.current === seq) {
+        setRunningLive(false);
+      }
     }
   }
 

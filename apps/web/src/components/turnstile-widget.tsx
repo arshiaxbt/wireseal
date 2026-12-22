@@ -33,8 +33,8 @@ export interface TurnstileWidgetProps {
 }
 
 export function TurnstileWidget({ onToken, resetNonce = 0, className }: TurnstileWidgetProps) {
-  const { theme } = useWireseal();
-  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
+  const { theme, turnstileSiteKey } = useWireseal();
+  const siteKey = (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const widgetIdRef = React.useRef<string | null>(null);
   const onTokenRef = React.useRef(onToken);

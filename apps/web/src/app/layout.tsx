@@ -9,11 +9,13 @@ import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import {
   DEFAULT_LOCALE,
   getLocaleDirection,
-  getMessages,
   isValidLocale,
   LOCALE_COOKIE_NAME,
   type Locale,
 } from '@/lib/i18n';
+import { getServerMessages } from '@/lib/i18n/server';
+import { toSlimDirectoryPayload } from '@/lib/wireseal-data';
+import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { LazyOverlays } from '@/components/lazy-overlays';
@@ -34,6 +36,7 @@ const vazirmatn = Vazirmatn({
   variable: '--font-vazirmatn',
   subsets: ['arabic'],
   display: 'swap',
+  preload: false,
 });
 
 export const dynamic = 'force-dynamic';
@@ -71,20 +74,20 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [cookieStore, fullDirectory] = await Promise.all([
+  const [cookieStore, fullDirectory, turnstileSiteKey, runtimeApiBaseUrl] = await Promise.all([
     cookies(),
     getWiresealDirectoryData(),
+    readRuntimeEnvVar('NEXT_PUBLIC_TURNSTILE_SITE_KEY'),
+    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
   ]);
   const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
   const locale: Locale = isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE;
   const dir = getLocaleDirection(locale);
-  const messages = getMessages(locale);
+  const messages = getServerMessages(locale);
 
-  // Trim up to 60 full JSON receipts from RootLayout Flight payload (passed directly in /verify/page.tsx)
-  const directory = {
-    ...fullDirectory,
-    recentReceipts: [] as const,
-  };
+  // Send compact dynamic-only directory state over RSC Flight (eliminates ~89% static/duplicate payload)
+  const slimDirectory = toSlimDirectoryPayload(fullDirectory);
+  const effectiveApiBaseUrl = (runtimeApiBaseUrl || getPublicApiBaseUrl()).replace(/\/+$/, '');
 
   return (
     <html lang={locale} dir={dir} data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
@@ -94,7 +97,13 @@ export default async function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${vazirmatn.variable} font-sans antialiased`}
       >
-        <AppProviders directory={directory} initialLocale={locale} apiBaseUrl={getPublicApiBaseUrl()}>
+        <AppProviders
+          slimDirectory={slimDirectory}
+          initialLocale={locale}
+          initialMessages={messages}
+          apiBaseUrl={effectiveApiBaseUrl}
+          turnstileSiteKey={turnstileSiteKey ?? null}
+        >
           <a
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:border focus:border-border-strong focus:bg-surface-solid focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground"

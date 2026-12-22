@@ -8,8 +8,9 @@ import {
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 
 export async function GET(request: Request) {
+  const url = new URL(request.url);
   const edgeCache = getEdgeCache();
-  const cacheKey = new Request(request.url, { method: 'GET' });
+  const cacheKey = new Request(new URL('/api/status', url.origin).toString(), { method: 'GET' });
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey).catch(() => undefined);
     if (cached) {
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
     {
       status: 200,
       headers: {
-        'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60',
+        'Cache-Control': 'public, max-age=15, s-maxage=15, stale-while-revalidate=60',
       },
     },
   );

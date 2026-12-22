@@ -44,7 +44,10 @@ export async function GET(request: Request) {
   }
 
   const credentials = await listUserCredentials(actor);
-  return NextResponse.json({ credentials });
+  return NextResponse.json(
+    { credentials },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }
 
 export async function POST(request: Request) {
@@ -212,10 +215,13 @@ export async function POST(request: Request) {
     }
   }
 
-  return NextResponse.json({
-    saved: true,
-    credential: saved.credential,
-  });
+  return NextResponse.json(
+    {
+      saved: true,
+      credential: saved.credential,
+    },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }
 
 export async function DELETE(request: Request) {
@@ -239,9 +245,12 @@ export async function DELETE(request: Request) {
   }
 
   await deleteUserCredential(actor, parsed.data.provider, parsed.data.keyLabel);
-  return NextResponse.json({
-    removed: true,
-    provider: parsed.data.provider,
-    ...(parsed.data.keyLabel ? { keyLabel: normalizeKeyLabel(parsed.data.keyLabel) } : {}),
-  });
+  return NextResponse.json(
+    {
+      removed: true,
+      provider: parsed.data.provider,
+      ...(parsed.data.keyLabel ? { keyLabel: normalizeKeyLabel(parsed.data.keyLabel) } : {}),
+    },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }

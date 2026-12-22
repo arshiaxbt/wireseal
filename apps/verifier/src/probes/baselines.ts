@@ -524,12 +524,16 @@ export function detectSilentModelFallback(
     return false;
   }
 
-  // Allow version/snapshot/instruct suffixes on the exact requested basename
-  // (e.g. `gemini-4-hydrogen-001` for `gemini-4-hydrogen`, or
-  // `meta-llama/llama-4-scout-17b-16e-instruct` for `meta-llama/llama-4-scout:free`),
-  // NEVER truncated prefixes (`reqBase.startsWith(servedBase + '-')`), and enforce
-  // parameter-size token consistency when present in the requested model slug.
+  // Allow ONLY harmless version/snapshot/instruct suffixes on the exact requested basename,
+  // NEVER tier/size downgrades like `-mini`, `-nano`, `-lite`, `-flash`, `-small`, `-8b`!
   if (servedBase.startsWith(`${reqBase}-`)) {
+    const suffix = servedBase.slice(reqBase.length);
+    const hasDowngradeTier = /-(mini|nano|lite|flash|small|tiny|haiku|instant|fast|air|micro)\b/.test(
+      suffix,
+    );
+    if (hasDowngradeTier) {
+      return true;
+    }
     const reqSizes = extractParamSizeTokens(reqBase);
     const servedSizes = extractParamSizeTokens(servedBase);
     const allReqSizesPresent = reqSizes.every((size) => servedSizes.includes(size));

@@ -795,10 +795,24 @@ export function createOpenAiToAnthropicSseStream(
     return activeBlock;
   }
 
+  let pendingToolUse: { toolIndex: number; id: string; name: string } | null = null;
+
+  function flushPendingToolUse(controller: TransformStreamDefaultController<Uint8Array>): void {
+    if (!pendingToolUse) return;
+    const toOpen = pendingToolUse;
+    pendingToolUse = null;
+    openBlock(controller, 'tool_use', {
+      toolIndex: toOpen.toolIndex,
+      id: toOpen.id,
+      name: toOpen.name || 'tool',
+    });
+  }
+
   function finalizeStream(controller: TransformStreamDefaultController<Uint8Array>): void {
     if (finished) return;
     finished = true;
     ensureStarted(controller);
+    flushPendingToolUse(controller);
     closeActiveBlock(controller);
     emitSse(controller, 'message_delta', {
       type: 'message_delta',
@@ -878,6 +892,7 @@ export function createOpenAiToAnthropicSseStream(
     // 1. Thinking / reasoning delta
     const reasoningText = delta.reasoning_content ?? delta.reasoning;
     if (typeof reasoningText === 'string' && reasoningText.length > 0) {
+      flushPendingToolUse(controller);
       const blk =
         activeBlock?.kind === 'thinking' ? activeBlock : openBlock(controller, 'thinking');
       emitSse(controller, 'content_block_delta', {
@@ -892,6 +907,7 @@ export function createOpenAiToAnthropicSseStream(
 
     // 2. Text content delta
     if (typeof delta.content === 'string' && delta.content.length > 0) {
+      flushPendingToolUse(controller);
       const blk = activeBlock?.kind === 'text' ? activeBlock : openBlock(controller, 'text');
       emitSse(controller, 'content_block_delta', {
         type: 'content_block_delta',
@@ -903,22 +919,45 @@ export function createOpenAiToAnthropicSseStream(
       });
     }
 
-    // 3. Tool call deltas
+    // 3. Tool call deltas (buffer split function.name chunks before emitting content_block_start!)
     if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
       for (const tc of delta.tool_calls) {
         const toolIndex = tc.index ?? 0;
-        const isSameTool =
+        const isOpenTool =
           activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex;
 
-        const blk = isSameTool
-          ? activeBlock!
-          : openBlock(controller, 'tool_use', {
+        if (!isOpenTool) {
+          if (pendingToolUse && pendingToolUse.toolIndex !== toolIndex) {
+            flushPendingToolUse(controller);
+          }
+          if (!pendingToolUse) {
+            pendingToolUse = {
               toolIndex,
               id: tc.id || `toolu_${toolIndex}`,
-              name: tc.function?.name || 'tool',
-            });
+              name: tc.function?.name ?? '',
+            };
+          } else {
+            if (tc.id && pendingToolUse.id === `toolu_${toolIndex}`) {
+              pendingToolUse.id = tc.id;
+            }
+            if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
+              pendingToolUse.name += tc.function.name;
+            }
+          }
+        }
 
         if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
+          if (pendingToolUse && pendingToolUse.toolIndex === toolIndex) {
+            flushPendingToolUse(controller);
+          }
+          const blk =
+            activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex
+              ? activeBlock
+              : openBlock(controller, 'tool_use', {
+                  toolIndex,
+                  id: tc.id || `toolu_${toolIndex}`,
+                  name: tc.function?.name || 'tool',
+                });
           emitSse(controller, 'content_block_delta', {
             type: 'content_block_delta',
             index: blk.index,
@@ -942,8 +981,11 @@ export function createOpenAiToAnthropicSseStream(
       }
     },
     flush(controller) {
+      buffer += decoder.decode();
       if (buffer.trim().length > 0) {
-        processLine(controller, buffer);
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(controller, line);
+        }
         buffer = '';
       }
       finalizeStream(controller);

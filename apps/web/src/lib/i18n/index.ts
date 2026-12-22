@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { en } from './locales/en';
-import { es } from './locales/es';
-import { fa } from './locales/fa';
-import { zh } from './locales/zh';
 import {
   DEFAULT_LOCALE,
   getLocaleDirection,
@@ -17,15 +14,40 @@ import {
   type Messages,
 } from './types';
 
-const LOCALE_MESSAGES: Readonly<Record<Locale, Messages>> = {
-  en,
-  fa,
-  zh,
-  es,
-};
+const loadedLocaleCache = new Map<Locale, Messages>([['en', en]]);
 
-export function getMessages(locale: Locale): Messages {
-  return LOCALE_MESSAGES[locale] ?? en;
+/**
+ * Client-safe fallback returning English synchronously when no SSR `initialMessages` were supplied.
+ * Non-English locales are loaded on demand via `loadLocaleMessages()` so fa/zh/es (~50 KB)
+ * are completely excluded from the root client JS bundle.
+ */
+export function getDefaultMessages(): Messages {
+  return en;
+}
+
+export async function loadLocaleMessages(locale: Locale): Promise<Messages> {
+  const cached = loadedLocaleCache.get(locale);
+  if (cached) return cached;
+
+  let mod: Messages;
+  switch (locale) {
+    case 'fa':
+      mod = (await import('./locales/fa')).fa;
+      break;
+    case 'zh':
+      mod = (await import('./locales/zh')).zh;
+      break;
+    case 'es':
+      mod = (await import('./locales/es')).es;
+      break;
+    case 'en':
+    default:
+      mod = en;
+      break;
+  }
+
+  loadedLocaleCache.set(locale, mod);
+  return mod;
 }
 
 export function formatMessage(

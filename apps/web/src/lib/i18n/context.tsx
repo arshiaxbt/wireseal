@@ -4,10 +4,11 @@
 import * as React from 'react';
 import {
   DEFAULT_LOCALE,
+  getDefaultMessages,
   getLocaleDirection,
-  getMessages,
   isRtlLocale,
   isValidLocale,
+  loadLocaleMessages,
   LOCALE_COOKIE_NAME,
   LOCALE_STORAGE_KEY,
   type Locale,
@@ -42,21 +43,42 @@ function persistLocaleToBrowser(next: Locale): void {
 
 export function I18nProvider({
   initialLocale = DEFAULT_LOCALE,
+  initialMessages,
   children,
 }: {
   readonly initialLocale?: Locale;
+  readonly initialMessages?: Messages;
   readonly children: React.ReactNode;
 }) {
-  const [locale, setLocaleState] = React.useState<Locale>(
-    isValidLocale(initialLocale) ? initialLocale : DEFAULT_LOCALE,
+  const safeInitialLocale = isValidLocale(initialLocale) ? initialLocale : DEFAULT_LOCALE;
+  const [locale, setLocaleState] = React.useState<Locale>(safeInitialLocale);
+  const [messagesByLocale, setMessagesByLocale] = React.useState<Partial<Record<Locale, Messages>>>(
+    () => ({
+      [safeInitialLocale]: initialMessages ?? getDefaultMessages(),
+    }),
   );
+  const switchSeqRef = React.useRef(0);
 
-  // Sync cookie/localStorage only if document was rendered with default and localStorage had an explicit preference
-  // without causing an SSR hydration mismatch (runs in effect).
+  const applyLocale = React.useCallback((next: Locale, persist: boolean) => {
+    if (!isValidLocale(next)) return;
+    if (persist) {
+      persistLocaleToBrowser(next);
+    }
+    const seq = ++switchSeqRef.current;
+    void loadLocaleMessages(next).then((loaded) => {
+      if (switchSeqRef.current !== seq) return;
+      setMessagesByLocale((prev) =>
+        prev[next] === loaded ? prev : { ...prev, [next]: loaded },
+      );
+      setLocaleState(next);
+    });
+  }, []);
+
+  // Sync cookie/localStorage only if document rendered with default and localStorage had an explicit preference
   React.useEffect(() => {
     const htmlLang = document.documentElement.lang;
     if (isValidLocale(htmlLang) && htmlLang !== locale) {
-      setLocaleState(htmlLang);
+      applyLocale(htmlLang, false);
       return;
     }
     try {
@@ -66,20 +88,23 @@ export function I18nProvider({
       if (!hasCookie) {
         const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
         if (isValidLocale(stored) && stored !== locale) {
-          persistLocaleToBrowser(stored);
-          setLocaleState(stored);
+          applyLocale(stored, true);
         }
       }
     } catch {
       // Ignore storage access errors
     }
-  }, [locale]);
+  }, [locale, applyLocale]);
 
-  const setLocale = React.useCallback((next: Locale) => {
-    if (!isValidLocale(next)) return;
-    persistLocaleToBrowser(next);
-    setLocaleState(next);
-  }, []);
+  const setLocale = React.useCallback(
+    (next: Locale) => {
+      applyLocale(next, true);
+    },
+    [applyLocale],
+  );
+
+  const activeMessages =
+    messagesByLocale[locale] ?? initialMessages ?? getDefaultMessages();
 
   const value = React.useMemo<I18nContextValue>(
     () => ({
@@ -87,9 +112,9 @@ export function I18nProvider({
       dir: getLocaleDirection(locale),
       isRtl: isRtlLocale(locale),
       setLocale,
-      t: getMessages(locale),
+      t: activeMessages,
     }),
-    [locale, setLocale],
+    [locale, setLocale, activeMessages],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
@@ -103,7 +128,7 @@ export function useI18n(): I18nContextValue {
       dir: 'ltr',
       isRtl: false,
       setLocale: () => {},
-      t: getMessages(DEFAULT_LOCALE),
+      t: getDefaultMessages(),
     };
   }
   return ctx;

@@ -167,11 +167,17 @@ export async function GET(request: Request) {
       zdrOnly: isApiKeyZdrOnly(row.metadata),
     }));
 
-    return NextResponse.json({ keys, mode: 'neon' });
+    return NextResponse.json(
+      { keys, mode: 'neon' },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   }
 
   const demoKeys = getDemoKeysStore().get(actor.userId) ?? [];
-  return NextResponse.json({ keys: demoKeys, mode: 'demo' });
+  return NextResponse.json(
+    { keys: demoKeys, mode: 'demo' },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }
 
 export async function POST(request: Request) {
@@ -537,7 +543,7 @@ export async function POST(request: Request) {
       plaintextKey,
       createdAt: now.toISOString(),
     },
-    { status: 201 },
+    { status: 201, headers: { 'Cache-Control': 'private, no-store' } },
   );
 }
 
@@ -595,5 +601,8 @@ export async function DELETE(request: Request) {
     kvPurged = true;
   }
 
-  return NextResponse.json({ revoked: true, id: parsed.data.id, kvPurged });
+  return NextResponse.json(
+    { revoked: true, id: parsed.data.id, kvPurged },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }

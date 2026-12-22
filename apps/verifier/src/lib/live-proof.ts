@@ -410,6 +410,20 @@ export async function executeLiveProof(
   // Refresh `models:status:latest` for this model in KV when bound
   if (options.env.GATEWAY_KV) {
     try {
+      const rawExistingKv = await options.env.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(
+        () => null,
+      );
+      let existingRootUpdatedAt: string | null = null;
+      if (rawExistingKv) {
+        try {
+          const parsedRoot = JSON.parse(rawExistingKv) as Record<string, unknown>;
+          if (typeof parsedRoot.updatedAt === 'string' && parsedRoot.updatedAt.trim().length > 0) {
+            existingRootUpdatedAt = parsedRoot.updatedAt;
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
       const existingMap = await loadModelStatusRecords(options.env.GATEWAY_KV);
       const prev = existingMap[model.id];
       const basePassive = prev?.passive ?? createEmptyPassiveModelMetrics();
@@ -461,6 +475,7 @@ export async function executeLiveProof(
           toolBlockCount24h,
           lastObservedAt: checkedAt,
         },
+        hourly24h: prev?.hourly24h ?? [],
         quantization: prev?.quantization ?? null,
         latestReceiptId: merkle.updatedReceipt.receiptId,
         latestReceiptAt: checkedAt,
@@ -468,12 +483,13 @@ export async function executeLiveProof(
       });
 
       existingMap[model.id] = updatedRecord;
+      const preservedUpdatedAt = existingRootUpdatedAt ?? checkedAt;
       await options.env.GATEWAY_KV.put(
         KV_MODELS_STATUS_KEY,
-        JSON.stringify({ updatedAt: checkedAt, ...existingMap }),
+        JSON.stringify({ updatedAt: preservedUpdatedAt, ...existingMap }),
         {
           expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
-          metadata: { updatedAt: checkedAt },
+          metadata: { updatedAt: preservedUpdatedAt },
         },
       );
     } catch {

@@ -28,6 +28,8 @@ export function createHyperdriveDb(
     prepare: false,
     max: options.maxConnections ?? 5,
     fetch_types: false,
+    idle_timeout: 5,
+    max_lifetime: 60,
   });
   return drizzlePostgresJs(sql, { schema });
 }

@@ -3,11 +3,115 @@
 
 import * as React from 'react';
 import { MotionConfig } from 'motion/react';
+import {
+  ALL_MODELS,
+  ELITE_MODELS,
+  OPTIONAL_BYOK_MODELS,
+  POLLINATIONS_BYOP_MODELS,
+  PROVIDER_LIST,
+  SEMANTIC_ALIASES,
+  type UpstreamProviderId,
+  type WiresealModel,
+} from '@wireseal/shared/models';
+import type { PassiveModelMetrics } from '@wireseal/shared';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
-import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
-import { DEFAULT_LOCALE, type Locale } from '@/lib/i18n';
+import type {
+  EnrichedModelEntry,
+  SlimWiresealDirectoryPayload,
+  WiresealDirectoryPayload,
+} from '@/lib/wireseal-data';
+import { DEFAULT_LOCALE, type Locale, type Messages } from '@/lib/i18n';
 import { I18nProvider } from '@/lib/i18n/context';
 import { getPublicApiBaseUrl } from '@/lib/utils';
+
+const ELITE_MODEL_ID_SET = new Set(ELITE_MODELS.map((m) => m.id));
+const POLLINATIONS_MODEL_ID_SET = new Set(POLLINATIONS_BYOP_MODELS.map((m) => m.id));
+const OPTIONAL_BYOK_MODEL_ID_SET = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
+const ALIASES_BY_MODEL_ID = new Map<string, readonly string[]>();
+for (const alias of SEMANTIC_ALIASES) {
+  const existing = ALIASES_BY_MODEL_ID.get(alias.targetModelId);
+  ALIASES_BY_MODEL_ID.set(
+    alias.targetModelId,
+    existing ? [...existing, alias.id] : [alias.id],
+  );
+}
+
+function deriveClientQuotaInfo(
+  model: WiresealModel,
+  activeProviderOverride?: UpstreamProviderId,
+): {
+  readonly activeProvider: UpstreamProviderId;
+  readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
+  readonly quotaSource: 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
+} {
+  const activeProvider: UpstreamProviderId =
+    activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
+  if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
+  }
+  if (model.accessMode === 'pollinations-byop' || activeProvider === 'pollinations-byop') {
+    return { activeProvider, quotaBadge: 'BYOP', quotaSource: 'oauth-pollinations' };
+  }
+  return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
+}
+
+const EMPTY_PASSIVE_METRICS: PassiveModelMetrics = {
+  observedCalls24h: 0,
+  successCount24h: 0,
+  rateLimit429Count24h: 0,
+  p50TtftMs: null,
+  p50TokPerSec: null,
+  modelMatchPct: null,
+  toolSafetyPct: null,
+  silentSwapCount24h: 0,
+  toolBlockCount24h: 0,
+  lastObservedAt: null,
+};
+
+function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirectoryPayload {
+  const stateById = new Map(slim.modelStates.map((s) => [s.id, s]));
+  const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
+    const state = stateById.get(model.id);
+    const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+      model,
+      state?.activeProvider,
+    );
+    return {
+      id: model.id,
+      modelId: model.id,
+      model,
+      aliasIds: ALIASES_BY_MODEL_ID.get(model.id) ?? [],
+      activeProvider,
+      quotaBadge,
+      quotaSource,
+      liveAvailable: state?.liveAvailable ?? true,
+      verificationState: state?.verificationState ?? 'catalog-live',
+      trustScore: state?.trustScore ?? null,
+      passive: state?.passive ?? EMPTY_PASSIVE_METRICS,
+      hourly24h: state?.hourly24h ?? [],
+      quantization: state?.quantization ?? null,
+      latestReceiptId: state?.latestReceiptId ?? null,
+      latestReceiptAt: state?.latestReceiptAt ?? null,
+      latestReceipt: state?.latestReceipt ?? null,
+    };
+  }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+
+  return {
+    source: slim.source,
+    generatedAt: slim.generatedAt,
+    keyId: slim.keyId,
+    jwks: slim.jwks,
+    checkpoint: slim.checkpoint,
+    models,
+    eliteModels: models.filter((e) => ELITE_MODEL_ID_SET.has(e.model.id)),
+    pollinationsModels: models.filter((e) => POLLINATIONS_MODEL_ID_SET.has(e.model.id)),
+    optionalByokModels: models.filter((e) => OPTIONAL_BYOK_MODEL_ID_SET.has(e.model.id)),
+    providers: PROVIDER_LIST,
+    aliases: SEMANTIC_ALIASES,
+    incidents: slim.incidents,
+    recentReceipts: [],
+  };
+}
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 export type ThemeMode = 'dark' | 'light';
@@ -20,6 +124,7 @@ export interface ProofDrawerTarget {
 interface WiresealContextValue {
   readonly directory: WiresealDirectoryPayload;
   readonly apiBaseUrl: string;
+  readonly turnstileSiteKey: string | null;
   readonly theme: ThemeMode;
   readonly themePreference: ThemePreference;
   readonly setThemePreference: (
@@ -105,17 +210,28 @@ function applyMintedReceiptToEntry(
 }
 
 export function AppProviders({
-  directory: initialDirectory,
+  directory: initialDirectoryProp,
+  slimDirectory,
   initialLocale = DEFAULT_LOCALE,
+  initialMessages,
   apiBaseUrl: initialApiBaseUrl,
+  turnstileSiteKey = null,
   children,
 }: {
-  readonly directory: WiresealDirectoryPayload;
+  readonly directory?: WiresealDirectoryPayload;
+  readonly slimDirectory?: SlimWiresealDirectoryPayload;
   readonly initialLocale?: Locale;
+  readonly initialMessages?: Messages;
   readonly apiBaseUrl?: string;
+  readonly turnstileSiteKey?: string | null;
   readonly children: React.ReactNode;
 }) {
   const apiBaseUrl = initialApiBaseUrl ?? getPublicApiBaseUrl();
+  const initialDirectory = React.useMemo<WiresealDirectoryPayload>(() => {
+    if (initialDirectoryProp) return initialDirectoryProp;
+    if (slimDirectory) return hydrateSlimDirectory(slimDirectory);
+    throw new Error('AppProviders requires either directory or slimDirectory');
+  }, [initialDirectoryProp, slimDirectory]);
   const defaultModelId =
     initialDirectory.models[0]?.model.id ?? initialDirectory.eliteModels[0]?.model.id ?? '';
   const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
@@ -374,6 +490,7 @@ export function AppProviders({
     () => ({
       directory,
       apiBaseUrl,
+      turnstileSiteKey,
       theme,
       themePreference,
       setThemePreference,
@@ -404,6 +521,7 @@ export function AppProviders({
     [
       directory,
       apiBaseUrl,
+      turnstileSiteKey,
       theme,
       themePreference,
       setThemePreference,
@@ -430,7 +548,7 @@ export function AppProviders({
   );
 
   return (
-    <I18nProvider initialLocale={initialLocale}>
+    <I18nProvider initialLocale={initialLocale} initialMessages={initialMessages}>
       <WiresealContext.Provider value={value}>
         <MotionConfig reducedMotion="user">{children}</MotionConfig>
       </WiresealContext.Provider>

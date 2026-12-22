@@ -16,6 +16,7 @@ import {
   openAiToAnthropicResponse,
 } from '../lib/anthropic-translator.js';
 import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
+import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   DEFAULT_LEASE_TTL_MS,
   releaseQuotaAndRecordCall,
@@ -122,15 +123,20 @@ export const messagesRoute = new Hono<AppEnv>()
     const runtime = c.get('runtime');
     const startedAtMs = runtime.now();
 
-    const [auth, rawBodyResult] = await Promise.all([
-      authenticateRequest(c),
-      c.req.text().then(
-        (text) => ({ ok: true as const, text }),
-        () => ({ ok: false as const, text: '' }),
-      ),
-    ]);
+    const auth = await authenticateRequest(c);
     if (!auth.ok) {
       return anthropicErrorResponse(auth.status, 'authentication_error', auth.message, null, auth.code);
+    }
+
+    const rawBodyResult = await readBoundedRequestText(c);
+    if (!rawBodyResult.ok && rawBodyResult.reason === 'too_large') {
+      return anthropicErrorResponse(
+        413,
+        'invalid_request_error',
+        'Request body exceeds the 8 MB maximum size limit.',
+        null,
+        'payload_too_large',
+      );
     }
 
     let rawBodyText: string;
@@ -402,7 +408,7 @@ export const messagesRoute = new Hono<AppEnv>()
 
       safeWaitUntil(
         c,
-        Promise.all([
+        Promise.allSettled([
           releaseQuotaAndRecordCall(c.env, {
             userId: auth.principal.userId,
             leaseId: lease.leaseId,
@@ -573,11 +579,36 @@ export const messagesRoute = new Hono<AppEnv>()
 
     const finalizePromise = telemetryPromise
       .then(async (telemetry) => {
-        const egress = await safeEgress.reportPromise;
         const actualTokens =
           telemetry.promptTokens !== null || telemetry.completionTokens !== null
             ? (telemetry.promptTokens ?? 0) + (telemetry.completionTokens ?? 0)
             : Math.max(1, Math.ceil((rawBodyText.length + telemetry.bytesStreamed) / 4));
+
+        // Client disconnected mid-stream: release quota without signing/persisting truncated 200 receipt
+        if (telemetry.aborted) {
+          await releaseQuotaLease(c.env, {
+            userId: auth.principal.userId,
+            leaseId: lease.leaseId,
+            actualTokens,
+          }).catch(() => {});
+          writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+            userId: auth.principal.userId,
+            protocol: 'anthropic',
+            modelRequested: requestedModelForAudit,
+            modelServed: routed.servedModelId,
+            upstreamProvider: routed.candidate.route.provider,
+            quotaSource: routed.candidate.quotaSource,
+            stream: true,
+            status: 499,
+            promptTokens: telemetry.promptTokens ?? 0,
+            completionTokens: telemetry.completionTokens ?? 0,
+            ttftMs: telemetry.ttftMs ?? 0,
+            latencyMs: telemetry.latencyMs,
+          });
+          return;
+        }
+
+        const egress = await safeEgress.reportPromise;
 
         const signedReceipt =
           telemetry.signedReceipt ??
@@ -620,7 +651,7 @@ export const messagesRoute = new Hono<AppEnv>()
           egress.toolCallSafety === 'malformed-json' ||
           egress.silentSwapDetected;
 
-        await Promise.all([
+        await Promise.allSettled([
           releaseQuotaAndRecordCall(c.env, {
             userId: auth.principal.userId,
             leaseId: lease.leaseId,

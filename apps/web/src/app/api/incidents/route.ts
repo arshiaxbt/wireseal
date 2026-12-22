@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
 import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared';
+import {
+  cloneMutableCachedResponse,
+  getEdgeCache,
+  putEdgeCacheAsync,
+} from '@/lib/edge-cache';
 import { getPublicAppUrl } from '@/lib/utils';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 
@@ -62,22 +67,39 @@ ${itemsXml}
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const format = url.searchParams.get('format')?.trim().toLowerCase();
+  const format = url.searchParams.get('format')?.trim().toLowerCase() === 'rss' ? 'rss' : 'json';
   const limitRaw = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, limitRaw) : 50;
+
+  const canonicalUrl = new URL('/api/incidents', url.origin);
+  canonicalUrl.searchParams.set('format', format);
+  canonicalUrl.searchParams.set('limit', String(limit));
+
+  const edgeCache = getEdgeCache();
+  const cacheKey = new Request(canonicalUrl.toString(), { method: 'GET' });
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey).catch(() => undefined);
+    if (cached) {
+      return cloneMutableCachedResponse(cached);
+    }
+  }
 
   const directory = await getWiresealDirectoryData();
   const incidents = directory.incidents.slice(0, limit);
 
   if (format === 'rss') {
     const xml = buildIncidentsRss(incidents, directory.generatedAt);
-    return new Response(xml, {
+    const rssResponse = new Response(xml, {
       status: 200,
       headers: {
         'Content-Type': 'application/rss+xml; charset=utf-8',
-        'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60',
+        'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=60',
       },
     });
+    if (edgeCache) {
+      await putEdgeCacheAsync(edgeCache, cacheKey, rssResponse.clone());
+    }
+    return rssResponse;
   }
 
   const quantization: Record<string, QuantizationSummary> = {};
@@ -87,7 +109,7 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json(
+  const jsonResponse = NextResponse.json(
     {
       generatedAt: directory.generatedAt,
       source: directory.source,
@@ -98,8 +120,12 @@ export async function GET(request: Request) {
     {
       status: 200,
       headers: {
-        'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60',
+        'Cache-Control': 'public, max-age=15, s-maxage=15, stale-while-revalidate=60',
       },
     },
   );
+  if (edgeCache) {
+    await putEdgeCacheAsync(edgeCache, cacheKey, jsonResponse.clone());
+  }
+  return jsonResponse;
 }

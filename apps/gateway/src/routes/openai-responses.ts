@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
+import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   DEFAULT_LEASE_TTL_MS,
   releaseQuotaAndRecordCall,
@@ -393,7 +394,14 @@ function createOpenAiToResponsesSseStream(
   const msgItemId = `msg_${responseId.slice(5)}`;
   const toolCalls = new Map<
     number,
-    { id: string; callId: string; name: string; arguments: string; outputIndex: number }
+    {
+      id: string;
+      callId: string;
+      name: string;
+      arguments: string;
+      outputIndex: number;
+      addedEmitted: boolean;
+    }
   >();
   let nextOutputIndex = 0;
   let messageOutputIndex = 0;
@@ -481,19 +489,35 @@ function createOpenAiToResponsesSseStream(
       (a, b) => a.outputIndex - b.outputIndex,
     );
     for (const tc of orderedTools) {
+      const resolvedName = tc.name || 'tool';
+      if (!tc.addedEmitted) {
+        tc.addedEmitted = true;
+        emitSse(controller, 'response.output_item.added', {
+          type: 'response.output_item.added',
+          output_index: tc.outputIndex,
+          item: {
+            id: tc.id,
+            type: 'function_call',
+            status: 'in_progress',
+            call_id: tc.callId,
+            name: resolvedName,
+            arguments: '',
+          },
+        });
+      }
       const completedToolItem = {
         id: tc.id,
         type: 'function_call',
         status: 'completed',
         call_id: tc.callId,
-        name: tc.name,
+        name: resolvedName,
         arguments: tc.arguments,
       };
       emitSse(controller, 'response.function_call_arguments.done', {
         type: 'response.function_call_arguments.done',
         item_id: tc.id,
         output_index: tc.outputIndex,
-        name: tc.name,
+        name: resolvedName,
         arguments: tc.arguments,
       });
       emitSse(controller, 'response.output_item.done', {
@@ -589,28 +613,39 @@ function createOpenAiToResponsesSseStream(
           existing = {
             id: itemId,
             callId,
-            name: tc.function?.name || 'tool',
+            name: tc.function?.name ?? '',
             arguments: '',
             outputIndex: outIdx,
+            addedEmitted: false,
           };
           toolCalls.set(idx, existing);
-          emitSse(controller, 'response.output_item.added', {
-            type: 'response.output_item.added',
-            output_index: outIdx,
-            item: {
-              id: itemId,
-              type: 'function_call',
-              status: 'in_progress',
-              call_id: callId,
-              name: existing.name,
-              arguments: '',
-            },
-          });
-        } else if (tc.function?.name) {
-          existing.name = tc.function.name;
+        } else {
+          if (tc.id && existing.callId === `call_${idx}`) {
+            existing.callId = tc.id;
+            existing.id = `fc_${tc.id}`;
+          }
+          if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
+            // Concatenate chunked tool names cleanly (e.g. "get_" + "weather")
+            existing.name += tc.function.name;
+          }
         }
 
         if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
+          if (!existing.addedEmitted) {
+            existing.addedEmitted = true;
+            emitSse(controller, 'response.output_item.added', {
+              type: 'response.output_item.added',
+              output_index: existing.outputIndex,
+              item: {
+                id: existing.id,
+                type: 'function_call',
+                status: 'in_progress',
+                call_id: existing.callId,
+                name: existing.name || 'tool',
+                arguments: '',
+              },
+            });
+          }
           existing.arguments += tc.function.arguments;
           emitSse(controller, 'response.function_call_arguments.delta', {
             type: 'response.function_call_arguments.delta',
@@ -633,8 +668,11 @@ function createOpenAiToResponsesSseStream(
       }
     },
     flush(controller) {
+      buffer += decoder.decode();
       if (buffer.trim().length > 0) {
-        processLine(controller, buffer);
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(controller, line);
+        }
         buffer = '';
       }
       finalize(controller);
@@ -688,15 +726,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   const runtime = c.get('runtime');
   const startedAtMs = runtime.now();
 
-  const [auth, rawBodyResult] = await Promise.all([
-    authenticateRequest(c),
-    c.req.text().then(
-      (text) => ({ ok: true as const, text }),
-      () => ({ ok: false as const, text: '' }),
-    ),
-  ]);
+  const auth = await authenticateRequest(c);
   if (!auth.ok) {
     return responsesError(auth.status, 'authentication_error', auth.code, auth.message);
+  }
+
+  const rawBodyResult = await readBoundedRequestText(c);
+  if (!rawBodyResult.ok && rawBodyResult.reason === 'too_large') {
+    return responsesError(
+      413,
+      'invalid_request_error',
+      'payload_too_large',
+      'Request body exceeds the 8 MB maximum size limit.',
+    );
   }
 
   let rawBodyText: string;
@@ -943,7 +985,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
 
     safeWaitUntil(
       c,
-      Promise.all([
+      Promise.allSettled([
         releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
@@ -1110,11 +1152,36 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
 
   const finalizePromise = telemetryPromise
     .then(async (telemetry) => {
-      const egress = await safeEgress.reportPromise;
       const actualTokens =
         telemetry.promptTokens !== null || telemetry.completionTokens !== null
           ? (telemetry.promptTokens ?? 0) + (telemetry.completionTokens ?? 0)
           : Math.max(1, Math.ceil((rawBodyText.length + telemetry.bytesStreamed) / 4));
+
+      // Client disconnected mid-stream: release quota without signing/persisting truncated 200 receipt
+      if (telemetry.aborted) {
+        await releaseQuotaLease(c.env, {
+          userId: auth.principal.userId,
+          leaseId: lease.leaseId,
+          actualTokens,
+        }).catch(() => {});
+        writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+          userId: auth.principal.userId,
+          protocol: 'openai-responses',
+          modelRequested: routed.requestedModelId,
+          modelServed: routed.servedModelId,
+          upstreamProvider: routed.candidate.route.provider,
+          quotaSource: routed.candidate.quotaSource,
+          stream: true,
+          status: 499,
+          promptTokens: telemetry.promptTokens ?? 0,
+          completionTokens: telemetry.completionTokens ?? 0,
+          ttftMs: telemetry.ttftMs ?? 0,
+          latencyMs: telemetry.latencyMs,
+        });
+        return;
+      }
+
+      const egress = await safeEgress.reportPromise;
 
       const signedReceipt =
         telemetry.signedReceipt ??
@@ -1157,7 +1224,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         egress.toolCallSafety === 'malformed-json' ||
         egress.silentSwapDetected;
 
-      await Promise.all([
+      await Promise.allSettled([
         releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
           leaseId: lease.leaseId,

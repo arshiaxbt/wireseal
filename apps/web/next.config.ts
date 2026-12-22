@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@wireseal/shared', '@wireseal/db'],
   poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'motion'],
+  },
   headers: async () => [
     {
       source: '/(.*)',

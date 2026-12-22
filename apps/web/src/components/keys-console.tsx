@@ -226,6 +226,7 @@ export function KeysConsole({
   );
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialDemoSignedIn);
   const [email, setEmail] = React.useState('');
+  const [emailFormEngaged, setEmailFormEngaged] = React.useState(false);
   const [magicLinkSent, setMagicLinkSent] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [authBusy, setAuthBusy] = React.useState(false);
@@ -528,6 +529,7 @@ export function KeysConsole({
   async function handleRevokeKey(id: string) {
     setRevokingId(id);
     try {
+      const revokedTarget = keys.find((k) => k.id === id);
       const res = await fetch('/api/keys', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -535,6 +537,14 @@ export function KeysConsole({
       });
       if (res.ok) {
         setKeys((prev) => prev.filter((k) => k.id !== id));
+        if (revokedTarget?.start) {
+          if (revealedKey?.startsWith(revokedTarget.start)) {
+            setRevealedKey(null);
+          }
+          if (lastMintedKey?.startsWith(revokedTarget.start)) {
+            setLastMintedKey(null);
+          }
+        }
       }
     } finally {
       setRevokingId(null);
@@ -891,6 +901,11 @@ export function KeysConsole({
                     }).catch(() => {});
                   }
                   setDemoSignedIn(false);
+                  setKeys([]);
+                  setCredentials([]);
+                  setTelemetry(null);
+                  setBalances({});
+                  setPingState({ connected: false });
                   setRevealedKey(null);
                   setLastMintedKey(null);
                   setAutoMintedBanner(false);
@@ -1003,14 +1018,20 @@ export function KeysConsole({
                   required
                   aria-label="Developer email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onFocus={() => setEmailFormEngaged(true)}
+                  onChange={(e) => {
+                    setEmailFormEngaged(true);
+                    setEmail(e.target.value);
+                  }}
                   placeholder="you@domain.com"
                   className="h-10 w-full border-b border-border bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                 />
-                <TurnstileWidget
-                  onToken={setMagicTurnstileToken}
-                  resetNonce={magicTurnstileNonce}
-                />
+                {(emailFormEngaged || email.trim().length > 0) && (
+                  <TurnstileWidget
+                    onToken={setMagicTurnstileToken}
+                    resetNonce={magicTurnstileNonce}
+                  />
+                )}
                 <div className="grid gap-2.5 pt-1 sm:grid-cols-2">
                   <button
                     type="submit"

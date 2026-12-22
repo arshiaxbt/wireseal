@@ -43,6 +43,7 @@ const ALLOWED_RECEIPT_CORE_KEYS = new Set<string>([
   'zdrEnforced',
   'privacyPolicy',
   'failoverCount',
+  'failoverReason',
   'attemptedProviders',
   'routeTier',
   'routeReason',
@@ -234,6 +235,14 @@ function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload 
     return false;
   }
   if (
+    obj.failoverReason !== undefined &&
+    (typeof obj.failoverReason !== 'string' ||
+      obj.failoverReason.length < 1 ||
+      obj.failoverReason.length > 200)
+  ) {
+    return false;
+  }
+  if (
     obj.attemptedProviders !== undefined &&
     (!Array.isArray(obj.attemptedProviders) ||
       !obj.attemptedProviders.every((p) => typeof p === 'string' && p.length >= 1 && p.length <= 100))
@@ -374,23 +383,44 @@ export function createClientNonce(): string {
   return `wsl_nonce_${hex}`;
 }
 
+const CLIENT_JWKS_CACHE_TTL_MS = 5 * 60_000;
+let cachedClientJwks: { readonly keys: readonly Ed25519PublicJwk[]; readonly fetchedAt: number } | null = null;
+let inFlightClientJwks: Promise<readonly Ed25519PublicJwk[]> | null = null;
+
+async function fetchClientJwksMemoized(): Promise<readonly Ed25519PublicJwk[]> {
+  const now = Date.now();
+  if (cachedClientJwks && now - cachedClientJwks.fetchedAt < CLIENT_JWKS_CACHE_TTL_MS) {
+    return cachedClientJwks.keys;
+  }
+  if (inFlightClientJwks) {
+    return inFlightClientJwks;
+  }
+  const promise = fetch('/api/jwks')
+    .then(async (res) => {
+      if (!res.ok) return [] as readonly Ed25519PublicJwk[];
+      const fetched = (await res.json()) as WiresealJwks;
+      const keys = Array.isArray(fetched?.keys) ? fetched.keys : [];
+      if (keys.length > 0) {
+        cachedClientJwks = { keys, fetchedAt: Date.now() };
+      }
+      return keys;
+    })
+    .catch((): readonly Ed25519PublicJwk[] => [])
+    .finally(() => {
+      if (inFlightClientJwks === promise) {
+        inFlightClientJwks = null;
+      }
+    });
+  inFlightClientJwks = promise;
+  return promise;
+}
+
 async function resolveCandidatePublicJwks(
   hydratedJwks: WiresealJwks,
   preferredKid?: string,
   preferredJwk?: Ed25519PublicJwk,
 ): Promise<Ed25519PublicJwk[]> {
-  let fetchedKeys: readonly Ed25519PublicJwk[] = [];
-  try {
-    const res = await fetch('/api/jwks');
-    if (res.ok) {
-      const fetched = (await res.json()) as WiresealJwks;
-      if (Array.isArray(fetched?.keys)) {
-        fetchedKeys = fetched.keys;
-      }
-    }
-  } catch {
-    // Fall back to hydrated directory JWKS
-  }
+  const fetchedKeys = await fetchClientJwksMemoized();
 
   const rawCandidates: Ed25519PublicJwk[] = [
     ...(preferredJwk ? [preferredJwk] : []),
@@ -498,23 +528,25 @@ export async function verifyReceiptMerkleInclusionInBrowser(
   receiptToVerify: WiresealReceipt,
   hydratedJwks: WiresealJwks,
   preferredJwk?: Ed25519PublicJwk,
+  apiBaseUrlOverride?: string,
 ): Promise<BrowserMerkleVerifyResult> {
   const started = performance.now();
   const { signature: _sig, merkleIndex, merkleRoot: _root, ...core } = receiptToVerify;
-  const leafHash = await hashLeaf(canonicalReceiptPayload(core));
-  const leafHashB64 = bytesToBase64(leafHash);
-
-  if (typeof merkleIndex !== 'number' || !Number.isInteger(merkleIndex) || merkleIndex < 0) {
-    return {
-      status: 'uncompacted',
-      leafHashB64,
-      reason: 'Receipt is not yet compacted into the C2SP Merkle tree (batch compaction runs every 15m).',
-    };
-  }
-
-  const apiBase = getPublicApiBaseUrl();
+  let leafHashB64 = '';
 
   try {
+    const leafHash = await hashLeaf(canonicalReceiptPayload(core));
+    leafHashB64 = bytesToBase64(leafHash);
+
+    if (typeof merkleIndex !== 'number' || !Number.isInteger(merkleIndex) || merkleIndex < 0) {
+      return {
+        status: 'uncompacted',
+        leafHashB64,
+        reason: 'Receipt is not yet compacted into the C2SP Merkle tree (batch compaction runs every 15m).',
+      };
+    }
+
+    const apiBase = (apiBaseUrlOverride || getPublicApiBaseUrl()).replace(/\/+$/, '');
     const checkpointRes = await fetch(`${apiBase}/v1/transparency/checkpoint`, {
       method: 'GET',
       headers: { Accept: 'text/plain' },

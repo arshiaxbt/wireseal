@@ -9,7 +9,11 @@
     "binding": "ASSETS"
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
   },
   "vars": {
     "NEXT_PUBLIC_SITE_NAME": "Wireseal",

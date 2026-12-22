@@ -83,6 +83,60 @@ export interface EnrichedModelEntry {
   readonly latestReceipt: WiresealReceipt | null;
 }
 
+export interface SlimModelDynamicState {
+  readonly id: string;
+  readonly activeProvider: UpstreamProviderId;
+  readonly liveAvailable: boolean;
+  readonly verificationState: VerificationState;
+  readonly trustScore: TrustScoreBreakdown | null;
+  readonly passive: PassiveModelMetrics;
+  readonly hourly24h: readonly HourlyMetricBucket[];
+  readonly quantization: QuantizationSummary | null;
+  readonly latestReceiptId: string | null;
+  readonly latestReceiptAt: string | null;
+  readonly latestReceipt: WiresealReceipt | null;
+}
+
+export interface SlimWiresealDirectoryPayload {
+  readonly source: WiresealDirectoryPayload['source'];
+  readonly generatedAt: string;
+  readonly keyId: string | null;
+  readonly jwks: WiresealJwks;
+  readonly checkpoint: StoredCheckpoint | null;
+  readonly modelStates: readonly SlimModelDynamicState[];
+  readonly incidents: readonly IncidentRecord[];
+}
+
+/**
+ * Strips compile-time static model/provider/alias catalogs and duplicated tier subsets before
+ * serializing across RSC Flight (rehydrated in <1ms inside AppProviders from @wireseal/shared).
+ */
+export function toSlimDirectoryPayload(
+  full: WiresealDirectoryPayload,
+): SlimWiresealDirectoryPayload {
+  return {
+    source: full.source,
+    generatedAt: full.generatedAt,
+    keyId: full.keyId,
+    jwks: full.jwks,
+    checkpoint: full.checkpoint,
+    modelStates: full.models.map((entry) => ({
+      id: entry.model.id,
+      activeProvider: entry.activeProvider,
+      liveAvailable: entry.liveAvailable,
+      verificationState: entry.verificationState,
+      trustScore: entry.trustScore,
+      passive: entry.passive,
+      hourly24h: entry.hourly24h,
+      quantization: entry.quantization,
+      latestReceiptId: entry.latestReceiptId,
+      latestReceiptAt: entry.latestReceiptAt,
+      latestReceipt: entry.latestReceipt,
+    })),
+    incidents: full.incidents,
+  };
+}
+
 export interface WiresealDirectoryPayload {
   readonly source: 'kv-snapshot' | 'catalog-live' | 'gateway-live' | 'static-catalog';
   readonly generatedAt: string;
@@ -397,10 +451,24 @@ async function fetchQuarantineIncidentsFromPostgres(limit: number): Promise<Inci
       return [];
     }
     const db = createNeonHttpDb(databaseUrl);
-    const rows = await db.query.modelQuarantineEvents.findMany({
+    const queryPromise = db.query.modelQuarantineEvents.findMany({
       limit,
       orderBy: (table, { desc }) => [desc(table.createdAt)],
     });
+    // Bound optional Neon cold-wake latency so `/` SSR TTFB never stalls waiting on quarantine enrichment
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const rows = await Promise.race([
+      queryPromise,
+      new Promise<null>((resolve) => {
+        timerId = setTimeout(() => resolve(null), 900);
+      }),
+    ]).finally(() => {
+      if (timerId !== undefined) clearTimeout(timerId);
+    });
+    if (!rows) {
+      void queryPromise.catch(() => undefined);
+      return [];
+    }
     return rows.map((row) => ({
       id: `inc_quarantine_${row.id}`,
       type: 'drift-quarantine' as const,

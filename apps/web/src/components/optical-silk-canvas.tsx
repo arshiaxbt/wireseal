@@ -72,14 +72,17 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const themeRef = React.useRef(theme);
   const seedRef = React.useRef(seed);
+  const redrawStaticRef = React.useRef<(() => void) | null>(null);
   const [fallback, setFallback] = React.useState(false);
 
   React.useEffect(() => {
     themeRef.current = theme;
+    redrawStaticRef.current?.();
   }, [theme]);
 
   React.useEffect(() => {
     seedRef.current = seed;
+    redrawStaticRef.current?.();
   }, [seed]);
 
   React.useEffect(() => {
@@ -172,6 +175,9 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       const entry = entries[0];
       if (entry) {
         syncSize(entry.contentRect.width, entry.contentRect.height);
+        if (reduced) {
+          draw(0.8);
+        }
       }
     });
     ro.observe(canvas);
@@ -204,6 +210,13 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       gl.uniform1f(uDark, themeRef.current === 'dark' ? 1.0 : 0.0);
       gl.uniform1f(uSeed, curSeed);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+
+    redrawStaticRef.current = () => {
+      if (reduced) {
+        curSeed = seedRef.current;
+        draw(0.8);
+      }
     };
 
     const tick = (now: number) => {
@@ -255,6 +268,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     start();
 
     return () => {
+      redrawStaticRef.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener('pointermove', onPointerMove);

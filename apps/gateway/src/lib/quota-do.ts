@@ -1009,6 +1009,21 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const actualTokens = Math.max(0, Math.round(input.actualTokens));
     const lease = this.inMemLeases.get(input.leaseId);
     if (!lease) {
+      // Reconcile tokens even when long-running (>60s) streams outlive their in-memory lease TTL
+      if (input.userId && actualTokens > 0) {
+        const dayBucket = utcDayBucket(input.nowMs ?? Date.now());
+        const userDayState = this.getOrHydrateUserDay(input.userId, dayBucket);
+        const wasClean = !this.hasDirtyState();
+        userDayState.tokens += actualTokens;
+        this.addDirtyUserDay(input.userId, dayBucket, 0, actualTokens);
+        this.scheduleFlushAlarmIfNeeded(wasClean);
+        return {
+          released: false,
+          reconciledTokens: actualTokens,
+          userDayTokens: userDayState.tokens,
+          globalDayTokens: 0,
+        };
+      }
       return {
         released: false,
         reconciledTokens: 0,

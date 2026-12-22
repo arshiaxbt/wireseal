@@ -1351,8 +1351,18 @@ export async function executeRoutedInference(options: {
     hasQueued = true;
   }
 
+  const MAX_FAILOVER_ATTEMPTS = 8;
+  const failedProviderKeys = new Set<string>();
+  let upstreamAttempts = 0;
+
   for (let i = 0; i < plan.candidates.length; i++) {
     const candidate = plan.candidates[i]!;
+    const providerKeyId = `${candidate.route.provider}:${candidate.keyLabel}`;
+
+    // Skip candidates sharing a (provider, keyLabel) already proven exhausted/cooldown-failed in this request
+    if (failedProviderKeys.has(providerKeyId)) {
+      continue;
+    }
 
     // Defense-in-depth Zero-Silent-Swap: pinned models never execute a different model without opt-in
     if (
@@ -1362,6 +1372,11 @@ export async function executeRoutedInference(options: {
     ) {
       break;
     }
+
+    if (upstreamAttempts >= MAX_FAILOVER_ATTEMPTS) {
+      break;
+    }
+    upstreamAttempts++;
 
     if (!attemptedProviders.includes(candidate.route.provider)) {
       attemptedProviders.push(candidate.route.provider);
@@ -1425,15 +1440,28 @@ export async function executeRoutedInference(options: {
       }
       lastError = err;
 
-      // Determine whether another eligible candidate exists to fail over to immediately
-      const nextCandidate = plan.candidates[i + 1];
-      const canFailoverToNext = Boolean(
-        nextCandidate &&
-          RETRYABLE_UPSTREAM_STATUSES.has(err.status) &&
-          (plan.isSemanticAlias ||
-            (!nextCandidate.isFallbackModel && nextCandidate.model.id === plan.targetModel.id) ||
-            plan.allowFallback),
-      );
+      // Determine whether another eligible (non-failed) candidate exists to fail over to immediately.
+      // HTTP 402 is account/key-wide balance exhaustion -> skip ALL candidates sharing (provider, keyLabel).
+      // HTTP 429/5xx may be model-specific on aggregators (e.g. OpenRouter combos) -> allow different models up to MAX_FAILOVER_ATTEMPTS.
+      const willExhaustProviderKey = err.status === 402;
+      let hasEligibleNext = false;
+      if (RETRYABLE_UPSTREAM_STATUSES.has(err.status) && upstreamAttempts < MAX_FAILOVER_ATTEMPTS) {
+        for (let j = i + 1; j < plan.candidates.length; j++) {
+          const next = plan.candidates[j]!;
+          const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
+          if (failedProviderKeys.has(nextKeyId)) continue;
+          if (willExhaustProviderKey && nextKeyId === providerKeyId) continue;
+          if (
+            plan.isSemanticAlias ||
+            (!next.isFallbackModel && next.model.id === plan.targetModel.id) ||
+            plan.allowFallback
+          ) {
+            hasEligibleNext = true;
+            break;
+          }
+        }
+      }
+      const canFailoverToNext = hasEligibleNext;
 
       // V3.2 Smart Micro-Queue (<=4s): when pinned/last-resort hits 429 with retryAfter <= 4s and no
       // other uncooled candidate exists, perform at most 1 bounded wait and retry cleanly!
@@ -1450,8 +1478,13 @@ export async function executeRoutedInference(options: {
         await sleep(waitMs);
         hasQueued = true;
         queuedMs += waitMs;
+        upstreamAttempts = Math.max(0, upstreamAttempts - 1);
         i--; // Retry same candidate in place without incrementing failoverCount
         continue;
+      }
+
+      if (willExhaustProviderKey) {
+        failedProviderKeys.add(providerKeyId);
       }
 
       attemptedErrors.push({

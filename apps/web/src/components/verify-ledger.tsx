@@ -93,7 +93,7 @@ export function VerifyLedger({
   readonly initialRecentReceipts?: readonly WiresealReceipt[];
 } = {}) {
   const searchParams = useSearchParams();
-  const { directory, openProofForModel } = useWireseal();
+  const { directory, apiBaseUrl, openProofForModel } = useWireseal();
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
@@ -145,16 +145,34 @@ export function VerifyLedger({
     });
   }, [directory.models, accessFilter, searchQuery]);
 
+  const lookupSeqRef = React.useRef(0);
+  const lookupAbortRef = React.useRef<AbortController | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      lookupAbortRef.current?.abort();
+    };
+  }, []);
+
   const runReceiptLookup = React.useCallback(
     async (targetIdRaw: string) => {
       const targetId = targetIdRaw.trim();
       if (!targetId) return;
 
+      lookupAbortRef.current?.abort();
+      const controller = new AbortController();
+      lookupAbortRef.current = controller;
+      const seq = ++lookupSeqRef.current;
+
       setLookupState({ status: 'loading' });
       try {
-        const res = await fetch(`/api/receipts/${encodeURIComponent(targetId)}`);
+        const res = await fetch(`/api/receipts/${encodeURIComponent(targetId)}`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
         if (!res.ok) {
           const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
           setLookupState({
             status: 'error',
             message: errJson.error ?? `Receipt lookup failed (HTTP ${res.status}).`,
@@ -163,11 +181,13 @@ export function VerifyLedger({
         }
 
         const receipt = (await res.json()) as WiresealReceipt;
+        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
         // True browser WebCrypto Ed25519 signature + RFC 6962 tile inclusion verification!
         const [sigCheck, merkleCheck] = await Promise.all([
           verifyReceiptInBrowser(receipt, directory.jwks),
-          verifyReceiptMerkleInclusionInBrowser(receipt, directory.jwks),
+          verifyReceiptMerkleInclusionInBrowser(receipt, directory.jwks, undefined, apiBaseUrl),
         ]);
+        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
 
         if (!sigCheck.ok) {
           setLookupState({
@@ -187,13 +207,14 @@ export function VerifyLedger({
           merkle: merkleCheck,
         });
       } catch {
+        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
         setLookupState({
           status: 'error',
           message: 'Network error while fetching receipt.',
         });
       }
     },
-    [directory.jwks],
+    [directory.jwks, apiBaseUrl],
   );
 
   // Auto-lookup `?receipt=rcpt_...` query param (supports client-side param changes cleanly)

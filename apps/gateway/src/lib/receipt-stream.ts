@@ -95,6 +95,7 @@ export interface StreamReceiptTelemetry {
   readonly ttftMs: number | null;
   readonly latencyMs: number;
   readonly bytesStreamed: number;
+  readonly aborted?: boolean;
   readonly signedReceipt?: WiresealReceipt;
 }
 
@@ -250,7 +251,7 @@ export function createReceiptHashingStream(options: {
     return `: wireseal-receipt ${summary}\n\n`;
   }
 
-  function settleTelemetry(): void {
+  function settleTelemetry(aborted = false): void {
     if (settled) return;
     settled = true;
     const responseSha256 = computeHashOnce();
@@ -262,6 +263,7 @@ export function createReceiptHashingStream(options: {
       ttftMs,
       latencyMs,
       bytesStreamed,
+      ...(aborted ? { aborted: true } : {}),
       ...(finalSignedReceipt ? { signedReceipt: finalSignedReceipt } : {}),
     });
   }
@@ -273,7 +275,7 @@ export function createReceiptHashingStream(options: {
     async start(controller) {
       if (cancelled) {
         await options.source.cancel().catch(() => {});
-        settleTelemetry();
+        settleTelemetry(true);
         return;
       }
       reader = options.source.getReader();
@@ -350,7 +352,7 @@ export function createReceiptHashingStream(options: {
         }
       } catch (err) {
         if (cancelled) {
-          settleTelemetry();
+          settleTelemetry(true);
         } else {
           if (!settled) {
             settled = true;
@@ -370,7 +372,7 @@ export function createReceiptHashingStream(options: {
     },
     async cancel(reason) {
       cancelled = true;
-      settleTelemetry();
+      settleTelemetry(true);
       const activeReader = reader;
       if (activeReader) {
         await activeReader.cancel(reason).catch(() => {});

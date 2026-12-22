@@ -154,23 +154,32 @@ export function ModelArena() {
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
 
   const abortControllersRef = React.useRef<AbortController[]>([]);
+  const syncedMintedKeyRef = React.useRef<string | null>(lastMintedKey ?? null);
 
-  // Restore opt-in sessionStorage key or RAM-only lastMintedKey
+  // Restore opt-in sessionStorage key once on mount
   React.useEffect(() => {
-    if (lastMintedKey && !apiKey) {
-      setApiKey(lastMintedKey);
-      return;
-    }
+    if (lastMintedKey) return;
     try {
       const saved = sessionStorage.getItem(SESSION_KEY_STORAGE);
-      if (saved && !apiKey) {
-        setApiKey(saved);
+      if (saved) {
+        setApiKey((prev) => prev || saved);
         setRememberInSession(true);
       }
     } catch {
       // Ignore storage errors
     }
-  }, [lastMintedKey, apiKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Only prefill when a brand-new RAM-only key is minted (never snap back after user clears input)
+  React.useEffect(() => {
+    if (lastMintedKey && lastMintedKey !== syncedMintedKeyRef.current) {
+      syncedMintedKeyRef.current = lastMintedKey;
+      setApiKey(lastMintedKey);
+    } else if (!lastMintedKey) {
+      syncedMintedKeyRef.current = null;
+    }
+  }, [lastMintedKey]);
 
   // Quietly load authenticated user's custom combos for the model selector (gated behind 200 session check so unauth visitors emit 0 console 401s)
   React.useEffect(() => {
@@ -501,8 +510,12 @@ export function ModelArena() {
         }
       }
 
+      // Capture true stream end timestamp BEFORE receipt & JWKS HTTP round-trips so Speed (t/s) is accurate
+      const streamEndedAt = performance.now();
+
       // If mid-stream SSE error occurred, surface the exact error message instead of "(empty completion)"
       if (streamErrorMessage) {
+        if (signal.aborted) return;
         setPanes((prev) =>
           prev.map((p) =>
             p.slotIndex === slotIndex
@@ -528,23 +541,24 @@ export function ModelArena() {
       }
 
       // Final flush + fetch full signed WiresealReceipt from Gateway (fallback to /api/receipts) for WebCrypto Ed25519 verification
+      if (signal.aborted) return;
       flushUpdate();
 
       const effectiveReceiptId = trailerReceiptId ?? headerReceiptId;
       let fullReceipt: WiresealReceipt | null = null;
-      if (effectiveReceiptId) {
+      if (effectiveReceiptId && !signal.aborted) {
         try {
           const encodedId = encodeURIComponent(effectiveReceiptId);
-          const gwRes = await fetch(`${apiBase}/v1/receipts/${encodedId}`).catch(() => null);
-          if (gwRes?.ok) {
+          const gwRes = await fetch(`${apiBase}/v1/receipts/${encodedId}`, { signal }).catch(() => null);
+          if (gwRes?.ok && !signal.aborted) {
             const candidate = (await gwRes.json().catch(() => null)) as unknown;
             if (isFullWiresealReceipt(candidate)) {
               fullReceipt = candidate;
             }
           }
-          if (!fullReceipt) {
-            const localRes = await fetch(`/api/receipts/${encodedId}`).catch(() => null);
-            if (localRes?.ok) {
+          if (!fullReceipt && !signal.aborted) {
+            const localRes = await fetch(`/api/receipts/${encodedId}`, { signal }).catch(() => null);
+            if (localRes?.ok && !signal.aborted) {
               const candidate = (await localRes.json().catch(() => null)) as unknown;
               if (isFullWiresealReceipt(candidate)) {
                 fullReceipt = candidate;
@@ -556,22 +570,26 @@ export function ModelArena() {
         }
       }
 
+      if (signal.aborted) return;
+
       let verifiedOk = false;
       let verifyMs: number | null = null;
       if (fullReceipt) {
         const check = await verifyReceiptInBrowser(fullReceipt, directory.jwks);
+        if (signal.aborted) return;
         if (check.ok) {
           verifiedOk = true;
           verifyMs = check.durationMs;
         }
       }
 
-      const endNow = performance.now();
+      if (signal.aborted) return;
+
       const finalTtft = computeTtftMs();
       const finalTokens =
         fullReceipt?.completionTokens ?? completionTokensFromUsage ?? approxTokens;
       const finalStreamSec =
-        firstTokenAt !== null ? Math.max(0.05, (endNow - firstTokenAt) / 1000) : 0;
+        firstTokenAt !== null ? Math.max(0.05, (streamEndedAt - firstTokenAt) / 1000) : 0;
       const finalTps =
         finalStreamSec > 0 && finalTokens > 0 ? Math.round(finalTokens / finalStreamSec) : null;
 

@@ -1005,15 +1005,19 @@ async function handleDelegateSubtaskTool(
   const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
   // Await receipt persistence BEFORE returning receipt_id so an agent immediately chaining
   // wireseal_verify_receipt(receipt_id) never races with background waitUntil!
-  await persistReceiptIfRequested({
-    shouldPersist: true,
-    receiptStore,
-    receipt: signedReceipt,
-  });
+  try {
+    await persistReceiptIfRequested({
+      shouldPersist: true,
+      receiptStore,
+      receipt: signedReceipt,
+    });
+  } catch (err) {
+    console.warn('[wireseal-mcp] non-fatal receipt persistence error:', err);
+  }
 
   safeWaitUntil(
     c,
-    Promise.all([
+    Promise.allSettled([
       releaseQuotaAndRecordCall(c.env, {
         userId: effectivePrincipal.userId,
         leaseId: lease.leaseId,

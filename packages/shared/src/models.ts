@@ -720,6 +720,101 @@ export function isComboModelId(id: string): boolean {
   return extractComboSlug(id) !== null;
 }
 
+export interface ParsedInlineModelChain {
+  readonly raw: string;
+  readonly steps: readonly ResolvedModelResult[];
+  readonly modelIds: readonly string[];
+  readonly modifiers: ModelSlugModifiers;
+  readonly hasAliasStep: boolean;
+  readonly invalidStep?: string;
+  readonly exceedsMaxSteps?: boolean;
+}
+
+export function isInlineModelChain(rawId: string): boolean {
+  return rawId.includes(',');
+}
+
+/**
+ * Parses an inline comma-separated ordered failover chain such as:
+ *   `openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3`
+ *   `openai/gpt-6.2-astra,openai/gpt-6.2-sol,moonshotai/kimi-k3:zdr`
+ * Returns null when `rawId` is not a comma-separated chain.
+ */
+export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | null {
+  const trimmed = rawId.trim();
+  if (!trimmed.includes(',')) return null;
+
+  const rawParts = trimmed
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (rawParts.length < 2) {
+    return {
+      raw: trimmed,
+      steps: [],
+      modelIds: [],
+      modifiers: { zdr: false, fast: false, fallback: false },
+      hasAliasStep: false,
+      invalidStep: trimmed,
+    };
+  }
+
+  if (rawParts.length > MAX_COMBO_STEPS) {
+    return {
+      raw: trimmed,
+      steps: [],
+      modelIds: [],
+      modifiers: { zdr: false, fast: false, fallback: false },
+      hasAliasStep: false,
+      exceedsMaxSteps: true,
+    };
+  }
+
+  let zdr = false;
+  let fast = false;
+  let fallback = false;
+  let hasAliasStep = false;
+  const steps: ResolvedModelResult[] = [];
+  const seenModelIds = new Set<string>();
+
+  for (const part of rawParts) {
+    const parsedPart = parseModelSlugModifiers(part);
+    zdr = zdr || parsedPart.modifiers.zdr;
+    fast = fast || parsedPart.modifiers.fast;
+    fallback = fallback || parsedPart.modifiers.fallback;
+
+    const resolved = resolveModelOrAlias(parsedPart.baseModelId);
+    if (!resolved) {
+      return {
+        raw: trimmed,
+        steps,
+        modelIds: steps.map((s) => s.resolvedModelId),
+        modifiers: { zdr, fast, fallback },
+        hasAliasStep,
+        invalidStep: part,
+      };
+    }
+
+    if (resolved.alias) {
+      hasAliasStep = true;
+    }
+
+    if (!seenModelIds.has(resolved.resolvedModelId)) {
+      seenModelIds.add(resolved.resolvedModelId);
+      steps.push(resolved);
+    }
+  }
+
+  return {
+    raw: trimmed,
+    steps,
+    modelIds: steps.map((s) => s.resolvedModelId),
+    modifiers: { zdr, fast, fallback },
+    hasAliasStep,
+  };
+}
+
 /**
  * Tier 1 — 9 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
  * Every route strictly enforces `requiresUserCredential: true` (Zero-Operator-AI-Spend).
@@ -3296,6 +3391,34 @@ export function isValidReceiptModelMatch(
   const served = receipt.modelServed.trim();
   if (!requested || !served) {
     return { ok: false, reason: 'Missing requested or served model identifier.' };
+  }
+
+  // Inline ordered failover chains (e.g. "openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3"):
+  // strictly accept ONLY models explicitly named in the chain (unless an alias or :fallback modifier is present).
+  if (isInlineModelChain(requested)) {
+    const chain = parseInlineModelChain(requested);
+    if (!chain || chain.invalidStep || chain.exceedsMaxSteps || chain.steps.length < 2) {
+      return {
+        ok: false,
+        reason: `Invalid inline model chain requested: ${requested}.`,
+      };
+    }
+    if (chain.hasAliasStep || chain.modifiers.fallback) {
+      if (getModelById(served) !== undefined) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        reason: `Model mismatch: requested chain ${requested}, served unknown model ${served}.`,
+      };
+    }
+    if (chain.modelIds.includes(served)) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      reason: `Model mismatch: requested chain ${requested}, served unlisted model ${served}.`,
+    };
   }
 
   const parsed = parseModelSlugModifiers(requested);

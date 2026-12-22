@@ -17,16 +17,20 @@ export function WiresealLogo({
       aria-hidden="true"
       className={cn('shrink-0', className)}
     >
-      {/* Sculptural 3-tone isometric faceted hexagon (Emerald-Core Seal Prism) */}
-      <polygon points="32,6 55,19 32,32 9,19" fill="currentColor" fillOpacity="0.16" />
-      <polygon points="9,19 32,32 32,58 9,45" fill="currentColor" fillOpacity="0.44" />
-      <polygon points="55,19 55,45 32,58 32,32" fill="currentColor" fillOpacity="0.16" />
-      {/* Forward interlocking folded prism silhouette */}
-      <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="currentColor" />
-      {/* Surgical Wireseal emerald cryptographic interior seal facets */}
-      <polygon points="32,32 19,24.5 32,17" fill="#059669" fillOpacity="0.88" />
-      <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
-      <polygon className="seal-breathe" points="32,32 45,24.5 32,48" fill="#34D399" />
+      {/* L5 · Stepped Harness Seal: two precision-machined interlocking brackets */}
+      <path d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z" fill="currentColor" />
+      <path d="M52 46C52 49.3 49.3 52 46 52H20L27.5 43.5H43.5V29.5L52 21V46Z" fill="currentColor" />
+      {/* Surgical Wireseal emerald cryptographic diamond core */}
+      <rect x="28" y="28" width="8" height="8" transform="rotate(45 32 32)" fill="#10B981" />
+      <rect
+        className="seal-breathe"
+        x="28"
+        y="28"
+        width="8"
+        height="8"
+        transform="rotate(45 32 32)"
+        fill="#34D399"
+      />
     </svg>
   );
 }

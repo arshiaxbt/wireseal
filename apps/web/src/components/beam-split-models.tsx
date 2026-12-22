@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Columns2,
   Copy,
+  GitBranch,
   Loader2,
   Search,
   ShieldCheck,
@@ -44,6 +45,11 @@ import {
 
 const LazyCompareDrawer = dynamic(
   () => import('./compare-drawer').then((mod) => ({ default: mod.CompareDrawer })),
+  { ssr: false },
+);
+
+const LazyChainDrawer = dynamic(
+  () => import('./chain-drawer').then((mod) => ({ default: mod.ChainDrawer })),
   { ssr: false },
 );
 
@@ -108,7 +114,8 @@ const CODE_LANGS: readonly { readonly id: CodeLang; readonly label: string }[] =
   { id: 'curl', label: 'cURL' },
 ];
 
-const MAX_PINNED = 3;
+const MAX_PINNED = 8;
+const MAX_COMPARE_COLUMNS = 3;
 
 const REDUNDANT_BRAND_PREFIX_RE =
   /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid|Black Forest Labs|ElevenLabs|Cartesia|Zyphra|Inworld|AssemblyAI|Tripo3D|Sandflow|Jina|OpenMOSS)\s+/i;
@@ -333,6 +340,9 @@ export function BeamSplitModels() {
   const [pinnedIds, setPinnedIds] = React.useState<string[]>([]);
   const [compareOpen, setCompareOpen] = React.useState(false);
   const [compareEverOpened, setCompareEverOpened] = React.useState(false);
+  const [chainOpen, setChainOpen] = React.useState(false);
+  const [chainEverOpened, setChainEverOpened] = React.useState(false);
+  const [chainSeedIds, setChainSeedIds] = React.useState<string[]>([]);
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const urlHydratedRef = React.useRef(false);
@@ -344,6 +354,15 @@ export function BeamSplitModels() {
   React.useEffect(() => {
     if (compareOpen) setCompareEverOpened(true);
   }, [compareOpen]);
+
+  React.useEffect(() => {
+    if (chainOpen) setChainEverOpened(true);
+  }, [chainOpen]);
+
+  const openChainBuilder = React.useCallback((seedIds: readonly string[]) => {
+    setChainSeedIds([...seedIds]);
+    setChainOpen(true);
+  }, []);
 
   React.useEffect(() => {
     return () => {
@@ -587,7 +606,7 @@ export function BeamSplitModels() {
   // Keyboard ergonomics: / focuses search, ↑/↓ steps models, Enter opens Get Key modal
   React.useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (paletteOpen || keyModalModel || proofTarget || compareOpen) return;
+      if (paletteOpen || keyModalModel || proofTarget || compareOpen || chainOpen) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -650,6 +669,7 @@ export function BeamSplitModels() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     activeModelId,
+    chainOpen,
     compareOpen,
     expandedId,
     keyModalModel,
@@ -1176,6 +1196,15 @@ export function BeamSplitModels() {
                   >
                     <button
                       type="button"
+                      data-row-chain={model.id}
+                      onClick={() => openChainBuilder([model.id])}
+                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-secondary-foreground hover:text-verified hover:underline underline-offset-4 instrument-press"
+                    >
+                      <GitBranch className="size-3" aria-hidden="true" />
+                      <span>Auto-switch</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() =>
                         setCodeOpenFor((prev) => (prev === model.id ? null : model.id))
                       }
@@ -1317,7 +1346,16 @@ export function BeamSplitModels() {
               </div>
             </div>
 
-            <div className="flex items-center">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                data-hero-chain="true"
+                onClick={() => openChainBuilder(pinnedIds.length > 0 ? pinnedIds : [])}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/45 px-3.5 text-xs font-medium text-foreground backdrop-blur-md transition-colors hover:border-verified/60 hover:text-verified instrument-press"
+              >
+                <GitBranch className="size-3.5" aria-hidden="true" />
+                <span>Auto-Switch Chain</span>
+              </button>
               <button
                 type="button"
                 onClick={() => openKeyModal(heroModelId)}
@@ -2070,13 +2108,13 @@ export function BeamSplitModels() {
         )}
       </div>
 
-      {/* Floating Bottom Compare Dock (appears automatically when 1–3 models are selected inline) */}
+      {/* Floating Bottom Compare & Auto-Switch Chain Dock */}
       <AnimatePresence>
-        {pinnedEntries.length > 0 && !compareOpen && (
+        {pinnedEntries.length > 0 && !compareOpen && !chainOpen && (
           <motion.div
             key="compare-dock"
             role="region"
-            aria-label="Compare selected models"
+            aria-label="Compare or chain selected models"
             data-compare-dock="true"
             initial={
               reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(14px)' }
@@ -2095,14 +2133,14 @@ export function BeamSplitModels() {
                     transition: { duration: 0.16, ease: EASE_OUT },
                   }
             }
-            className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-full border border-border-strong bg-surface-solid/95 px-3 py-2 shadow-2xl backdrop-blur-xl md:bottom-6"
+            className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface-solid/95 px-3 py-2 shadow-2xl backdrop-blur-xl md:bottom-6"
           >
             <div className="hidden items-center gap-1.5 sm:flex">
-              {pinnedEntries.map((entry) => (
+              {pinnedEntries.slice(0, 3).map((entry) => (
                 <span
                   key={entry.model.id}
                   dir="ltr"
-                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground"
+                  className="inline-flex max-w-[132px] items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground"
                 >
                   <span className="truncate">{splitBrandPrefix(entry.model.name).rest}</span>
                   <button
@@ -2115,7 +2153,22 @@ export function BeamSplitModels() {
                   </button>
                 </span>
               ))}
+              {pinnedEntries.length > 3 && (
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  +{pinnedEntries.length - 3}
+                </span>
+              )}
             </div>
+
+            <button
+              type="button"
+              data-chain-launch="true"
+              onClick={() => openChainBuilder(pinnedIds)}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-verified/55 bg-verified/12 px-3.5 text-xs font-semibold text-verified hover:bg-verified/20 instrument-press"
+            >
+              <GitBranch className="size-3.5" aria-hidden="true" />
+              <span>Auto-Switch Chain</span>
+            </button>
 
             <button
               type="button"
@@ -2125,7 +2178,9 @@ export function BeamSplitModels() {
             >
               <Columns2 className="size-3.5" aria-hidden="true" />
               <span>
-                {formatMessage(t.home.compareSelected, { count: pinnedEntries.length })}
+                {formatMessage(t.home.compareSelected, {
+                  count: Math.min(pinnedEntries.length, MAX_COMPARE_COLUMNS),
+                })}
               </span>
             </button>
 
@@ -2145,11 +2200,20 @@ export function BeamSplitModels() {
       {(compareOpen || compareEverOpened) && (
         <LazyCompareDrawer
           open={compareOpen}
-          pinnedEntries={pinnedEntries}
+          pinnedEntries={pinnedEntries.slice(0, MAX_COMPARE_COLUMNS)}
           onClose={() => setCompareOpen(false)}
           onRemovePin={removePin}
           onClearPins={() => setPinnedIds([])}
           onAddPin={addPin}
+        />
+      )}
+
+      {/* On-Demand Auto-Switch Failover Chain Drawer */}
+      {(chainOpen || chainEverOpened) && (
+        <LazyChainDrawer
+          open={chainOpen}
+          initialModelIds={chainSeedIds}
+          onClose={() => setChainOpen(false)}
         />
       )}
     </>

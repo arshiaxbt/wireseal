@@ -105,17 +105,12 @@ function tokensFor(theme) {
   };
 }
 
-/** Wireseal's official Emerald-Core Seal Prism SVG (3-tone isometric facets + surgical emerald interior seal). */
+/** Wireseal's official Stepped Harness Seal (L5) SVG: two interlocking machined brackets + emerald diamond core. */
 function wiresealMarkSvg(t, size = 34) {
-  const mid = '#71717a';
-  const dim = t.dark ? '#27272a' : '#d4d4d8';
   return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none">
-    <polygon points="32,6 55,19 32,32 9,19" fill="${dim}" />
-    <polygon points="9,19 32,32 32,58 9,45" fill="${mid}" />
-    <polygon points="55,19 55,45 32,58 32,32" fill="${dim}" />
-    <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="${t.text}" />
-    <polygon points="32,32 19,24.5 32,17" fill="#059669" fill-opacity="0.88" />
-    <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
+    <path d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z" fill="${t.text}" />
+    <path d="M52 46C52 49.3 49.3 52 46 52H20L27.5 43.5H43.5V29.5L52 21V46Z" fill="${t.text}" />
+    <rect x="28" y="28" width="8" height="8" transform="rotate(45 32 32)" fill="#10B981" />
   </svg>`;
 }
 

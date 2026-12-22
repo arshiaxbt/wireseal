@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
+  ChevronRight,
   Code2,
   Columns2,
   Compass,
@@ -20,6 +21,7 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -29,12 +31,20 @@ import { cn } from '@/lib/utils';
 
 export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const pathname = usePathname();
-  const { githubRepoUrl, themePreference, cycleTheme, setPaletteOpen, openKeyModal, openWizard } =
-    useWireseal();
+  const {
+    directory,
+    githubRepoUrl,
+    themePreference,
+    cycleTheme,
+    setPaletteOpen,
+    openKeyModal,
+    openWizard,
+  } = useWireseal();
   const { locale, setLocale, t } = useI18n();
   const reduceMotion = useReducedMotion();
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = React.useState(false);
   const [shortcutHint, setShortcutHint] = React.useState('Ctrl+K');
   const langMenuRef = React.useRef<HTMLDivElement | null>(null);
   const hasMountedRef = React.useRef(false);
@@ -47,6 +57,25 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
     ) {
       setShortcutHint('⌘K');
     }
+    try {
+      if (localStorage.getItem('wireseal-sidebar-expanded') === '1') {
+        setSidebarExpanded(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const toggleSidebarExpanded = React.useCallback(() => {
+    setSidebarExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wireseal-sidebar-expanded', next ? '1' : '0');
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
   }, []);
 
   React.useEffect(() => {
@@ -67,16 +96,19 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
     };
   }, [langMenuOpen]);
 
+  const totalModelsCount = directory.models.length + MEDIA_MODELS.length;
+  const totalProvidersCount = directory.providers.length;
+
   const navItems = React.useMemo(
     () =>
       [
-        { href: '/', label: t.nav.models, icon: Layers },
-        { href: '/keys', label: t.nav.keys, icon: KeyRound },
-        { href: '/playground', label: t.nav.arena, icon: Columns2 },
-        { href: '/verify', label: t.nav.verify, icon: ShieldCheck },
-        { href: '/connect', label: t.nav.connect, icon: Code2 },
+        { href: '/', label: t.nav.models, icon: Layers, count: totalModelsCount },
+        { href: '/keys', label: t.nav.keys, icon: KeyRound, count: totalProvidersCount },
+        { href: '/playground', label: t.nav.arena, icon: Columns2, count: null },
+        { href: '/verify', label: t.nav.verify, icon: ShieldCheck, count: null },
+        { href: '/connect', label: t.nav.connect, icon: Code2, count: null },
       ] as const,
-    [t.nav],
+    [t.nav, totalModelsCount, totalProvidersCount],
   );
 
   const themeLabel =
@@ -118,22 +150,99 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
 
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
-      {/* Desktop Ultra-Slim Precision Start Rail (64px, zero gray boxes, RTL-safe) */}
+      {/* Desktop S3 Precision Rail (64px ↔ 228px Edge-Handle Expandable Dock, zero gray boxes) */}
       <aside
         aria-label="Primary navigation"
-        className="relative z-30 hidden h-full w-[64px] shrink-0 flex-col items-center justify-between border-e border-border bg-rail py-4 md:flex"
+        data-sidebar-expanded={sidebarExpanded ? 'true' : 'false'}
+        className={cn(
+          'relative z-30 hidden h-full shrink-0 flex-col justify-between border-e border-border bg-rail px-2.5 py-4 md:flex',
+          reduceMotion
+            ? ''
+            : 'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+          sidebarExpanded ? 'w-[228px]' : 'w-[64px]',
+        )}
       >
-        <div className="flex flex-col items-center gap-6">
+        {/* S3 Edge-Handle Pill Chevron on the vertical border seam */}
+        <button
+          type="button"
+          data-sidebar-toggle="true"
+          aria-expanded={sidebarExpanded}
+          aria-label={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          title={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          onClick={toggleSidebarExpanded}
+          className="absolute -end-[11px] top-1/2 z-40 flex h-[42px] w-[22px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-rail text-muted-foreground shadow-md transition-colors hover:border-verified hover:text-verified instrument-press"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              'size-3.5 transition-transform duration-200',
+              sidebarExpanded && 'rotate-180',
+            )}
+          />
+        </button>
+
+        <div className="flex flex-col gap-3.5">
+          {/* Brand Logo + Wordmark */}
           <Link
             href="/"
             aria-label="Wireseal Home"
-            className="flex size-10 items-center justify-center rounded-xl text-foreground instrument-press"
+            className="flex h-10 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2 text-foreground instrument-press"
           >
             <WiresealLogo size={28} />
+            <span
+              className={cn(
+                'truncate text-[14.5px] font-semibold tracking-[-0.025em] transition-opacity duration-150',
+                sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+              )}
+            >
+              Wireseal
+            </span>
           </Link>
 
+          {/* Universal Magnifying-Glass Search Trigger (morphs into Search · Ctrl+K bar when expanded) */}
+          <div className="rail-item relative flex items-center">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label={`${t.nav.search} (${shortcutHint})`}
+              className={cn(
+                'flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-xl px-[13px] text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground instrument-press',
+                sidebarExpanded
+                  ? 'border border-border bg-surface hover:border-border-strong'
+                  : 'border border-transparent',
+              )}
+            >
+              <Search className="size-4 shrink-0" />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-start text-xs transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.search}
+              </span>
+              <span
+                dir="ltr"
+                className={cn(
+                  'shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {shortcutHint}
+              </span>
+            </button>
+            {!sidebarExpanded && (
+              <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                {t.nav.search}{' '}
+                <span className="ms-1 font-mono text-[10px] text-muted-foreground">
+                  {shortcutHint}
+                </span>
+              </span>
+            )}
+          </div>
+
           <LayoutGroup id="app-shell-rail">
-            <nav aria-label="Main routes" className="relative flex flex-col items-center gap-2">
+            <nav aria-label="Main routes" className="relative flex flex-col gap-1">
               {navItems.map((item, idx) => {
                 const Icon = item.icon;
                 const isActive = idx === activeNavIndex;
@@ -144,7 +253,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                         layoutId="rail-active-edge"
                         aria-hidden="true"
                         transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute -start-[12px] top-2.5 bottom-2.5 w-[2px] rounded-e-full bg-verified"
+                        className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
                       />
                     )}
                     <Link
@@ -152,17 +261,38 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
                       aria-current={isActive ? 'page' : undefined}
                       aria-label={item.label}
                       className={cn(
-                        'relative flex size-10 items-center justify-center rounded-xl instrument-press',
+                        'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] instrument-press',
                         isActive
-                          ? 'text-foreground'
-                          : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                          ? 'bg-surface font-semibold text-foreground'
+                          : 'font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground',
                       )}
                     >
                       <Icon className="relative z-10 size-4 shrink-0" />
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 truncate transition-opacity duration-150',
+                          sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                        )}
+                      >
+                        {item.label}
+                      </span>
+                      {item.count !== null && (
+                        <span
+                          dir="ltr"
+                          className={cn(
+                            'shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums transition-opacity duration-150',
+                            sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                          )}
+                        >
+                          {item.count}
+                        </span>
+                      )}
                     </Link>
-                    <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-                      {item.label}
-                    </span>
+                    {!sidebarExpanded && (
+                      <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                        {item.label}
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -170,20 +300,30 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           </LayoutGroup>
         </div>
 
-        {/* Bottom Utility Stack (Zero redundant Get Key button — hero & rows own Get API Key) */}
-        <div className="flex flex-col items-center gap-1.5">
+        {/* Bottom Utility Stack */}
+        <div className="flex flex-col gap-1 border-t border-border/70 pt-3">
           <div className="rail-item relative flex items-center">
             <button
               type="button"
               onClick={openWizard}
               aria-label={t.nav.quickSetup}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-verified instrument-press"
+              className="flex h-9 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium text-muted-foreground hover:bg-surface-hover hover:text-verified instrument-press"
             >
-              <Compass className="size-4" />
+              <Compass className="size-4 shrink-0" />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-start transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.quickSetup}
+              </span>
             </button>
-            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-              {t.nav.quickSetup}
-            </span>
+            {!sidebarExpanded && (
+              <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                {t.nav.quickSetup}
+              </span>
+            )}
           </div>
 
           <div className="rail-item relative flex items-center">
@@ -192,40 +332,40 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               aria-current={isStatusActive ? 'page' : undefined}
               aria-label={t.nav.status}
               className={cn(
-                'relative flex size-9 items-center justify-center rounded-xl instrument-press',
+                'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium instrument-press',
                 isStatusActive
-                  ? 'text-verified'
+                  ? 'bg-surface font-semibold text-verified'
                   : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
               )}
             >
               {isStatusActive && (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -start-[14px] top-2 bottom-2 w-[2px] rounded-e-full bg-verified"
+                  className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
                 />
               )}
-              <Activity className="size-4" />
-            </Link>
-            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-              {t.nav.status}
-            </span>
-          </div>
-
-          <div className="rail-item relative flex items-center">
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label={`${t.nav.search} (${shortcutHint})`}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
-            >
-              <Search className="size-4" />
-            </button>
-            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-              {t.nav.search}{' '}
-              <span className="ms-1 font-mono text-[10px] text-muted-foreground">
-                {shortcutHint}
+              <Activity className="size-4 shrink-0" />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.status}
               </span>
-            </span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full bg-verified shadow-[0_0_8px_rgba(16,185,129,0.85)] transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              />
+            </Link>
+            {!sidebarExpanded && (
+              <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                {t.nav.status}
+              </span>
+            )}
           </div>
 
           {/* Language Switcher (EN · فا · 中文 · ES) */}
@@ -236,11 +376,29 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               aria-expanded={langMenuOpen}
               aria-label={`${LOCALE_META[locale].shortLabel} · ${t.nav.language}: ${LOCALE_META[locale].nativeName}`}
               onClick={() => setLangMenuOpen((prev) => !prev)}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-xl font-mono text-[10.5px] font-semibold text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
+              className="flex h-9 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
-              {LOCALE_META[locale].shortLabel}
+              <span className="inline-flex w-4 shrink-0 items-center justify-center font-mono text-[10.5px] font-semibold">
+                {LOCALE_META[locale].shortLabel}
+              </span>
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-start transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.language}
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[10px] text-muted-foreground transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {LOCALE_META[locale].nativeName}
+              </span>
             </button>
-            {!langMenuOpen && (
+            {!langMenuOpen && !sidebarExpanded && (
               <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
                 {t.nav.language}: {LOCALE_META[locale].nativeName}
               </span>
@@ -249,7 +407,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               <div
                 role="menu"
                 aria-label={t.nav.language}
-                className="absolute bottom-0 start-12 z-50 w-36 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1 shadow-2xl"
+                className="absolute bottom-0 start-full z-50 ms-2 w-36 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1 shadow-2xl"
               >
                 {SUPPORTED_LOCALES.map((code) => {
                   const meta = LOCALE_META[code];
@@ -285,13 +443,25 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
               type="button"
               onClick={handleThemeClick}
               aria-label={`${t.nav.theme}: ${themeLabel}. Switch to ${nextThemeLabel}`}
-              className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
+              className="flex h-9 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
-              <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
+              <span className="shrink-0">
+                <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
+              </span>
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-start transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.theme}: {themeLabel}
+              </span>
             </button>
-            <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-              {t.nav.theme}: {themeLabel}
-            </span>
+            {!sidebarExpanded && (
+              <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                {t.nav.theme}: {themeLabel}
+              </span>
+            )}
           </div>
         </div>
       </aside>

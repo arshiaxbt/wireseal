@@ -1,22 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="160" height="160" fill="none" role="img" aria-labelledby="wireseal-logo-title wireseal-logo-desc">
   <title id="wireseal-logo-title">Wireseal Logo</title>
-  <desc id="wireseal-logo-desc">Wireseal Emerald-Core Seal Prism: a sculptural isometric faceted hexagon sealed by an emerald cryptographic interior prism.</desc>
-  <g id="prism-shell-top">
-    <polygon points="32,6 55,19 32,32 9,19" fill="#3F3F46" />
+  <desc id="wireseal-logo-desc">Wireseal Stepped Harness Seal: two precision-machined interlocking brackets framing an emerald cryptographic core.</desc>
+  <g id="harness-bracket-top">
+    <path d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z" fill="#F4F4F6" />
   </g>
-  <g id="prism-shell-left">
-    <polygon points="9,19 32,32 32,58 9,45" fill="#71717A" />
+  <g id="harness-bracket-bottom">
+    <path d="M52 46C52 49.3 49.3 52 46 52H20L27.5 43.5H43.5V29.5L52 21V46Z" fill="#F4F4F6" />
   </g>
-  <g id="prism-shell-right">
-    <polygon points="55,19 55,45 32,58 32,32" fill="#27272A" />
-  </g>
-  <g id="prism-fold-front">
-    <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="#E4E4E7" />
-  </g>
-  <g id="emerald-facet-upper">
-    <polygon points="32,32 19,24.5 32,17" fill="#059669" />
-  </g>
-  <g id="emerald-facet-core">
-    <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
+  <g id="emerald-seal-core">
+    <rect x="28" y="28" width="8" height="8" transform="rotate(45 32 32)" fill="#10B981" />
   </g>
 </svg>

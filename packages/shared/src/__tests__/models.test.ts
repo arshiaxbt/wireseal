@@ -28,6 +28,7 @@ import {
   HEADER_WIRESEAL_ZDR_ENFORCED,
   InMemoryReceiptStore,
   isComboModelId,
+  isInlineModelChain,
   isValidReceiptModelMatch,
   LLM_PROVIDER_IDS,
   listMediaModels,
@@ -40,6 +41,7 @@ import {
   MEDIA_SEMANTIC_ALIASES,
   OPTIONAL_BYOK_MODELS,
   parseCloudflareByokCredential,
+  parseInlineModelChain,
   parseModelSlugModifiers,
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
@@ -978,6 +980,38 @@ describe('V3.5 Strictly-2026 Live-Verified 45-Model Ranked Catalog, Metadata & A
         modelServed: 'cartesia/sonic-3.6',
       }),
     ).toEqual({ ok: true });
+
+    // Inline ordered failover chains: parse & strictly enforce Zero-Silent-Swap receipt membership
+    expect(isInlineModelChain('openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3')).toBe(
+      true,
+    );
+    expect(isInlineModelChain('openai/gpt-6.2-astra')).toBe(false);
+
+    const parsedChain = parseInlineModelChain(
+      'openai/gpt-6.2-astra, openai/gpt-6.1-sol, moonshotai/kimi-k3:zdr',
+    );
+    expect(parsedChain?.modelIds).toEqual([
+      'openai/gpt-6.2-astra',
+      'openai/gpt-6.1-sol',
+      'moonshotai/kimi-k3',
+    ]);
+    expect(parsedChain?.modifiers).toEqual({ zdr: true, fast: false, fallback: false });
+    expect(parsedChain?.invalidStep).toBeUndefined();
+
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3',
+        modelServed: 'moonshotai/kimi-k3',
+        failoverCount: 2,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3',
+        modelServed: 'liquid/lfm-3-1.7b:free',
+        failoverCount: 1,
+      }).ok,
+    ).toBe(false);
 
     // Structural Zero-Zod invariant for client-safe media-models subpath
     const mediaModelsSrc = readFileSync(resolve(import.meta.dirname, '../media-models.ts'), 'utf8');

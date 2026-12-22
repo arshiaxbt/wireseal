@@ -5,8 +5,10 @@ import {
   ELITE_MODELS,
   getAliasById,
   getModelById,
+  isInlineModelChain,
   ModelStatusRecordSchema,
   ModelStatusSnapshotSchema,
+  parseInlineModelChain,
   parseModelSlugModifiers,
   resolveModelOrAlias,
   type ModelStatusRecord,
@@ -758,17 +760,46 @@ export async function planRouteExecution(options: {
 }): Promise<RoutePlan> {
   const nowMs = options.nowMs ?? Date.now();
   const parsedSlug = parseModelSlugModifiers(options.requestedModel);
-  const effectiveZdrOnly = options.principal.zdrOnly || parsedSlug.modifiers.zdr;
-  const effectiveAllowFallback = options.allowFallback || parsedSlug.modifiers.fallback;
-  const preferFast = parsedSlug.modifiers.fast;
+  const inlineChain = isInlineModelChain(options.requestedModel)
+    ? parseInlineModelChain(options.requestedModel)
+    : null;
+
+  if (inlineChain) {
+    if (inlineChain.exceedsMaxSteps) {
+      throw new RouteResolutionError({
+        status: 422,
+        code: 'invalid_model_chain',
+        message: 'Inline failover model chains support at most 8 ordered models.',
+      });
+    }
+    if (inlineChain.invalidStep || inlineChain.steps.length < 2) {
+      throw new RouteResolutionError({
+        status: 404,
+        code: 'model_not_found',
+        message: `Unknown model "${inlineChain.invalidStep ?? options.requestedModel}" in inline failover chain. Provide 2–8 valid curated model IDs separated by commas.`,
+      });
+    }
+  }
+
+  const effectiveZdrOnly =
+    options.principal.zdrOnly ||
+    parsedSlug.modifiers.zdr ||
+    Boolean(inlineChain?.modifiers.zdr);
+  const effectiveAllowFallback =
+    options.allowFallback ||
+    parsedSlug.modifiers.fallback ||
+    Boolean(inlineChain?.modifiers.fallback);
+  const preferFast = parsedSlug.modifiers.fast || Boolean(inlineChain?.modifiers.fast);
 
   const isComboAttempt =
-    parsedSlug.comboSlug !== null || parsedSlug.baseModelId.startsWith(COMBO_MODEL_PREFIX);
+    !inlineChain &&
+    (parsedSlug.comboSlug !== null || parsedSlug.baseModelId.startsWith(COMBO_MODEL_PREFIX));
 
-  const alias = !isComboAttempt ? getAliasById(parsedSlug.baseModelId) : undefined;
-  const resolved = !isComboAttempt ? resolveModelOrAlias(parsedSlug.raw) : null;
+  const alias = !inlineChain && !isComboAttempt ? getAliasById(parsedSlug.baseModelId) : undefined;
+  const resolved =
+    !inlineChain && !isComboAttempt ? resolveModelOrAlias(parsedSlug.raw) : null;
 
-  if (!isComboAttempt && !resolved) {
+  if (!inlineChain && !isComboAttempt && !resolved) {
     throw new RouteResolutionError({
       status: 404,
       code: 'model_not_found',
@@ -784,9 +815,11 @@ export async function planRouteExecution(options: {
     });
   }
 
-  const sortedPrimaryRoutes = resolved
-    ? [...resolved.model.routes].sort((a, b) => a.priority - b.priority)
-    : [];
+  const sortedPrimaryRoutes = inlineChain
+    ? [...inlineChain.steps[0]!.model.routes].sort((a, b) => a.priority - b.priority)
+    : resolved
+      ? [...resolved.model.routes].sort((a, b) => a.priority - b.priority)
+      : [];
   const defaultStatelessProvider =
     options.principal.preferredProvider ??
     inferProviderFromKeyPrefix(
@@ -800,6 +833,7 @@ export async function planRouteExecution(options: {
 
   // Skip Postgres/KV credential vault fetch entirely when stateless X-Provider-Key already satisfies a pinned model!
   const skipVaultLookup =
+    !inlineChain &&
     !isComboAttempt &&
     !alias &&
     !effectiveAllowFallback &&
@@ -883,6 +917,113 @@ export async function planRouteExecution(options: {
   );
 
   try {
+  // === Branch D: Inline Ordered Auto-Switch Chain (`model1,model2,model3[:zdr][:fast]`) ===
+  if (inlineChain) {
+    let allCandidates: RouteCandidate[] = [];
+    let anySkippedZdr = false;
+    let anySkippedQuarantined = false;
+    let anySkippedCooldown = false;
+    let minCooldownSeconds: number | null = null;
+    let anyConnectedRouteFound = false;
+
+    const expandInlineChain = (ignoreCooldowns: boolean): RouteCandidate[] => {
+      const list: RouteCandidate[] = [];
+      for (let idx = 0; idx < inlineChain.steps.length; idx++) {
+        const stepModel = inlineChain.steps[idx]!.model;
+        if (stepModel.routes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0)) {
+          anyConnectedRouteFound = true;
+        }
+        const res = expandCandidatesForModel({
+          model: stepModel,
+          status: statusMap.get(stepModel.id),
+          cachedCatalog,
+          userCreds,
+          cooldownMap,
+          preferredProvider: options.principal.preferredProvider,
+          zdrOnly: effectiveZdrOnly,
+          isFallbackModel: idx > 0,
+          ignoreCooldowns,
+        });
+        if (!ignoreCooldowns) {
+          if (res.skippedZdr) anySkippedZdr = true;
+          if (res.skippedQuarantined) anySkippedQuarantined = true;
+          if (res.skippedCooldown) {
+            anySkippedCooldown = true;
+            if (res.minCooldownSeconds !== null) {
+              minCooldownSeconds =
+                minCooldownSeconds === null
+                  ? res.minCooldownSeconds
+                  : Math.min(minCooldownSeconds, res.minCooldownSeconds);
+            }
+          }
+        }
+        const stepCandidates = preferFast
+          ? sortProviderRoutesByFastest(res.candidates)
+          : res.candidates;
+        list.push(...stepCandidates);
+      }
+      return list;
+    };
+
+    allCandidates = expandInlineChain(false);
+    let preQueueWaitMs: number | undefined;
+
+    if (
+      allCandidates.length === 0 &&
+      anySkippedCooldown &&
+      minCooldownSeconds !== null &&
+      minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+    ) {
+      const cooledCandidates = expandInlineChain(true);
+      if (cooledCandidates.length > 0) {
+        allCandidates = cooledCandidates;
+        preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
+      }
+    }
+
+    if (allCandidates.length === 0) {
+      if (effectiveZdrOnly && anySkippedZdr) {
+        throw new RouteResolutionError({
+          status: 422,
+          code: 'zdr_route_unavailable',
+          message: `No Zero-Data-Retention (ZDR) route is currently connected or available for chain "${inlineChain.raw}".`,
+        });
+      }
+      if (anySkippedCooldown) {
+        throw new RouteResolutionError({
+          status: 429,
+          code: 'all_provider_routes_rate_limited',
+          message: `All connected models in chain "${inlineChain.raw}" are in 429/402 cooldown. Retry after ${minCooldownSeconds ?? 30}s.`,
+          retryAfterSeconds: minCooldownSeconds ?? 30,
+        });
+      }
+      if (anySkippedQuarantined && anyConnectedRouteFound) {
+        throw new RouteResolutionError({
+          status: 503,
+          code: 'route_quarantined',
+          message: `All connected routes in chain "${inlineChain.raw}" are currently quarantined by authenticity verification.`,
+          retryAfterSeconds: 60,
+        });
+      }
+      throw new RouteResolutionError({
+        status: 401,
+        code: 'user_credential_required',
+        message: `Inline failover chain "${inlineChain.raw}" requires at least one connected free provider credential matching its models. Wireseal never uses operator API keys.`,
+      });
+    }
+
+    return {
+      requestedModelId: inlineChain.raw,
+      targetModel: allCandidates[0]!.model,
+      isSemanticAlias: true,
+      allowFallback: true,
+      zdrOnly: effectiveZdrOnly,
+      candidates: allCandidates,
+      ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
+      ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
+    };
+  }
+
   // === Branch C: Custom User Routing Combo (`wireseal/combo/<slug>`) ===
   if (isComboAttempt && parsedSlug.comboSlug) {
     const preset = userCombos?.find((p) => p.slug === parsedSlug.comboSlug);

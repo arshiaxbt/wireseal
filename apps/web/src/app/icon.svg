@@ -9,12 +9,9 @@
     stroke="rgba(255,255,255,0.16)"
     stroke-width="1.5"
   />
-  <g transform="translate(8 8) scale(0.75)">
-    <polygon points="32,6 55,19 32,32 9,19" fill="#27272A" />
-    <polygon points="9,19 32,32 32,58 9,45" fill="#71717A" />
-    <polygon points="55,19 55,45 32,58 32,32" fill="#27272A" />
-    <polygon points="9,19 22,11.5 32,32 42,11.5 55,19 32,58" fill="#F4F4F6" />
-    <polygon points="32,32 19,24.5 32,17" fill="#059669" fill-opacity="0.88" />
-    <polygon points="32,32 45,24.5 32,48" fill="#10B981" />
+  <g transform="translate(6.4 6.4) scale(0.8)">
+    <path d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z" fill="#F4F4F6" />
+    <path d="M52 46C52 49.3 49.3 52 46 52H20L27.5 43.5H43.5V29.5L52 21V46Z" fill="#F4F4F6" />
+    <rect x="28" y="28" width="8" height="8" transform="rotate(45 32 32)" fill="#10B981" />
   </g>
 </svg>

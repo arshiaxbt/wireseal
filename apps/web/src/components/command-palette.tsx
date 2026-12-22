@@ -29,7 +29,6 @@ import {
   formatModelMaker,
   formatProviderName,
   formatProviderShort,
-  getPublicApiBaseUrl,
 } from '@/lib/utils';
 
 interface PaletteAction {
@@ -46,6 +45,7 @@ export function CommandPalette() {
   const router = useRouter();
   const {
     directory,
+    apiBaseUrl,
     paletteOpen,
     setPaletteOpen,
     openKeyModal,
@@ -82,12 +82,12 @@ export function CommandPalette() {
   }, [paletteOpen, selectedIndex]);
 
   const actions = React.useMemo<PaletteAction[]>(() => {
-    const baseUrl = `${getPublicApiBaseUrl()}/v1`;
+    const baseUrl = `${apiBaseUrl}/v1`;
     const list: PaletteAction[] = [
       {
         id: 'nav-models',
         group: 'Navigate',
-        label: `Models Compare (${directory.models.length} Verified Free Models)`,
+        label: `Models (${directory.models.length} Free Models)`,
         hint: '/',
         keywords: `home directory models compare beam split free ${directory.models.length} frontier flagship`,
         icon: ArrowRight,
@@ -96,26 +96,26 @@ export function CommandPalette() {
       {
         id: 'nav-keys',
         group: 'Navigate',
-        label: `API Keys, 1-Click OAuth & ${directory.providers.length} Zero-Card Providers`,
+        label: `API Keys & Free Providers`,
         hint: '/keys',
         keywords:
-          'api keys wsl_live auth github magic link byok openrouter pollinations nim google groq kilo sambanova cloudflare requesty zai cohere modelscope',
+          'api keys wsl_live auth github magic link byok openrouter pollinations nim google groq kilo sambanova cloudflare requesty zai modelscope',
         icon: KeyRound,
         run: () => router.push('/keys'),
       },
       {
         id: 'nav-verify',
         group: 'Navigate',
-        label: 'Authenticity Center, Receipt Lookup & C2SP Merkle Log',
+        label: 'Verify Authenticity & Receipts',
         hint: '/verify',
-        keywords: 'verify merkle audit jwks trust score ed25519 receipt lookup cli',
+        keywords: 'verify merkle audit jwks ed25519 receipt lookup cli',
         icon: ShieldCheck,
         run: () => router.push('/verify'),
       },
       {
         id: 'nav-connect',
         group: 'Navigate',
-        label: 'Connect Guide (Python, JS, Cursor, Claude Code, Cline, Kilo, OpenWebUI, n8n)',
+        label: 'Connect (Python, JS, Cursor, Claude Code, cURL)',
         hint: '/connect',
         keywords:
           'connect setup python javascript cursor claude code cline kilo openwebui n8n anthropic curl test key init',
@@ -125,7 +125,7 @@ export function CommandPalette() {
       {
         id: 'nav-arena',
         group: 'Navigate',
-        label: 'Live Model Arena (Side-by-Side Streaming & Blind A/B)',
+        label: 'Compare Models Side by Side',
         hint: '/playground',
         keywords: 'arena playground compare side by side stream blind ab ttft receipts',
         icon: Columns2,
@@ -134,17 +134,17 @@ export function CommandPalette() {
       {
         id: 'nav-status',
         group: 'Navigate',
-        label: `Live Free LLM Registry & Provider Status (${directory.models.length} Models · ${directory.providers.length} Providers)`,
+        label: `Live Status (${directory.models.length} Models)`,
         hint: '/status',
         keywords:
-          'status registry live uptime quantization zdr limits reset schedule free-llm-api-resources table sparkline',
+          'status registry live uptime quantization zdr limits reset schedule table sparkline',
         icon: Activity,
         run: () => router.push('/status'),
       },
       {
         id: 'action-wizard',
         group: 'Quick Actions',
-        label: '30-Second Quick Setup Wizard',
+        label: 'Quick Setup Guide',
         hint: 'Setup',
         keywords: 'onboarding wizard quick setup cursor claude code cline mcp handshake',
         icon: Compass,
@@ -153,7 +153,7 @@ export function CommandPalette() {
       {
         id: 'action-calculator',
         group: 'Quick Actions',
-        label: 'Quota Calculator (Daily Requests, Tokens & ZDR Capacity)',
+        label: 'Free Quota Calculator',
         hint: 'Calc',
         keywords: 'quota calculator capacity daily requests tokens zdr agent sessions',
         icon: Calculator,
@@ -265,6 +265,7 @@ export function CommandPalette() {
 
     return list;
   }, [
+    apiBaseUrl,
     directory.models,
     directory.providers.length,
     openKeyModal,

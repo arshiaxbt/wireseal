@@ -942,21 +942,20 @@ export function KeysConsole({
                 <h2 className="text-base font-semibold tracking-[-0.015em] text-foreground">
                   {t.keys.instantFreeKey}
                 </h2>
-                <span className="font-mono text-[11px] font-medium text-verified">$0 · No card</span>
+                <span dir="ltr" className="font-mono text-[11px] font-medium text-verified">
+                  $0 · No card
+                </span>
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p dir="ltr" className="text-xs text-muted-foreground">
                 One click creates your account and free{' '}
-                <code dir="ltr" className="font-mono text-foreground">
-                  wsl_live_
-                </code>{' '}
-                key.
+                <code className="font-mono text-foreground">wsl_live_</code> key.
               </p>
             </div>
 
             <div className="space-y-3">
               <a
                 href={`/api/oauth/pollinations/start${modelQuerySuffix}`}
-                className="flex w-full items-center justify-between gap-4 rounded-xl bg-primary px-5 py-4 text-start text-primary-foreground hover:opacity-90 instrument-press"
+                className="cta-glint flex w-full items-center justify-between gap-4 rounded-xl bg-primary px-5 py-4 text-start text-primary-foreground hover:opacity-90 instrument-press"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-sm font-semibold">
@@ -1120,7 +1119,7 @@ export function KeysConsole({
                           layoutId="keys-console-tab-pill"
                           aria-hidden="true"
                           transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                          className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                         />
                       )}
                     </button>
@@ -1785,7 +1784,7 @@ export function KeysConsole({
                             type="button"
                             onClick={() => setByokMode(mode.id)}
                             className={cn(
-                              'relative cursor-pointer pb-1 font-medium transition-colors duration-150',
+                              'relative cursor-pointer pb-2 font-medium transition-colors duration-150',
                               active
                                 ? 'text-foreground'
                                 : 'text-muted-foreground hover:text-foreground',
@@ -1797,7 +1796,7 @@ export function KeysConsole({
                                 layoutId="keys-byok-mode-pill"
                                 aria-hidden="true"
                                 transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                                className="pointer-events-none absolute inset-x-0 -bottom-[17px] h-[1.5px] bg-verified"
+                                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                               />
                             )}
                           </button>

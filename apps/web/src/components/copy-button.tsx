@@ -63,7 +63,7 @@ export function CopyButton({
       onClick={handleCopy}
       aria-label={ariaLabel ?? (copied ? copiedLabel : label)}
       className={cn(
-        'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground instrument-press',
+        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground instrument-press',
         copied && 'border-verified-border text-verified',
         iconOnly && 'size-7 p-0',
         className,

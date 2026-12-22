@@ -12,18 +12,20 @@
 
 export const EASE_OUT = [0.23, 1, 0.32, 1] as const;
 
+export const EASE_DRAWER = [0.32, 0.72, 0, 1] as const;
+
 export const SPRING_CONTROL = {
   type: 'spring' as const,
-  stiffness: 460,
+  stiffness: 480,
   damping: 34,
-  mass: 0.85,
+  mass: 0.82,
 };
 
 export const SPRING_CATEGORY = {
   type: 'spring' as const,
-  stiffness: 480,
+  stiffness: 500,
   damping: 34,
-  mass: 0.85,
+  mass: 0.8,
 };
 
 /**

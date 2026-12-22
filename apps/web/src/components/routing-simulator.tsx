@@ -194,17 +194,17 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
         </span>
       </div>
 
-      {/* Pure Composite / Stroke-Dashoffset SVG Topology (Always LTR flow for diagrams) */}
+      {/* Pure Composite / Stroke-Dashoffset SVG Topology (Always LTR flow for diagrams, constrained width/height) */}
       <div
         dir="ltr"
         className={cn(
-          'rounded-xl px-2 py-1.5',
+          'rounded-xl px-3 py-2.5',
           dark ? 'bg-black/30' : 'bg-zinc-100/80',
         )}
       >
         <svg
           viewBox={`0 0 380 ${svgH}`}
-          className="h-auto w-full select-none"
+          className="mx-auto h-auto max-h-[190px] w-full max-w-2xl select-none"
           fill="none"
           role="img"
           aria-label={`${t.simulator.title}: ${simState.statusText}`}

@@ -22,9 +22,12 @@ interface WiresealContextValue {
   readonly apiBaseUrl: string;
   readonly theme: ThemeMode;
   readonly themePreference: ThemePreference;
-  readonly setThemePreference: (pref: ThemePreference) => void;
-  readonly cycleTheme: () => void;
-  readonly toggleTheme: () => void;
+  readonly setThemePreference: (
+    pref: ThemePreference,
+    origin?: { readonly x: number; readonly y: number },
+  ) => void;
+  readonly cycleTheme: (origin?: { readonly x: number; readonly y: number }) => void;
+  readonly toggleTheme: (origin?: { readonly x: number; readonly y: number }) => void;
   readonly zdrOnly: boolean;
   readonly setZdrOnly: React.Dispatch<React.SetStateAction<boolean>>;
   readonly activeModelId: string;
@@ -181,18 +184,74 @@ export function AppProviders({
     return () => mq.removeEventListener('change', handleOsThemeChange);
   }, [themePreference]);
 
-  const setThemePreference = React.useCallback((nextPref: ThemePreference) => {
-    const resolved = resolveThemeMode(nextPref);
-    applyThemeToDocument(nextPref, resolved, true);
-    setThemePreferenceState(nextPref);
-    setTheme(resolved);
-  }, []);
+  const setThemePreference = React.useCallback(
+    (nextPref: ThemePreference, origin?: { readonly x: number; readonly y: number }) => {
+      const resolved = resolveThemeMode(nextPref);
+      const changed = resolved !== theme;
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const docWithVt = document as Document & {
+        startViewTransition?: (cb: () => void) => { readonly ready: Promise<void> };
+      };
 
-  const cycleTheme = React.useCallback(() => {
-    const nextPref: ThemePreference =
-      themePreference === 'system' ? 'dark' : themePreference === 'dark' ? 'light' : 'system';
-    setThemePreference(nextPref);
-  }, [themePreference, setThemePreference]);
+      const applyNow = () => {
+        applyThemeToDocument(nextPref, resolved, true);
+        setThemePreferenceState(nextPref);
+        setTheme(resolved);
+      };
+
+      if (
+        changed &&
+        !prefersReduced &&
+        origin &&
+        typeof docWithVt.startViewTransition === 'function'
+      ) {
+        try {
+          const transition = docWithVt.startViewTransition(applyNow);
+          void transition.ready
+            .then(() => {
+              const x = origin.x;
+              const y = origin.y;
+              const maxRadius = Math.hypot(
+                Math.max(x, window.innerWidth - x),
+                Math.max(y, window.innerHeight - y),
+              );
+              document.documentElement.animate(
+                {
+                  clipPath: [
+                    `circle(0px at ${x}px ${y}px)`,
+                    `circle(${maxRadius}px at ${x}px ${y}px)`,
+                  ],
+                },
+                {
+                  duration: 440,
+                  easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+                  pseudoElement: '::view-transition-new(root)',
+                },
+              );
+            })
+            .catch(() => {});
+          return;
+        } catch {
+          // Graceful fallback if View Transition fails
+        }
+      }
+
+      applyNow();
+    },
+    [theme],
+  );
+
+  const cycleTheme = React.useCallback(
+    (origin?: { readonly x: number; readonly y: number }) => {
+      const nextPref: ThemePreference =
+        themePreference === 'system' ? 'dark' : themePreference === 'dark' ? 'light' : 'system';
+      setThemePreference(nextPref, origin);
+    },
+    [themePreference, setThemePreference],
+  );
 
   const toggleTheme = cycleTheme;
 

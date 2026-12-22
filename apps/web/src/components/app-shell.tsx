@@ -94,6 +94,14 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
 
   const isStatusActive = pathname === '/status' || pathname.startsWith('/status/');
 
+  const handleThemeClick = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      cycleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    },
+    [cycleTheme],
+  );
+
   const cycleLocale = React.useCallback(() => {
     const idx = SUPPORTED_LOCALES.indexOf(locale);
     const next: Locale = SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length] ?? 'en';
@@ -264,7 +272,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
           <div className="rail-item relative flex items-center">
             <button
               type="button"
-              onClick={cycleTheme}
+              onClick={handleThemeClick}
               aria-label={`${t.nav.theme}: ${themeLabel}. Switch to ${nextThemeLabel}`}
               className="flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
             >
@@ -441,7 +449,7 @@ export function AppShell({ children }: { readonly children: React.ReactNode }) {
 
           <button
             type="button"
-            onClick={cycleTheme}
+            onClick={handleThemeClick}
             aria-label={`${t.nav.theme}: ${themeLabel}. Switch to ${nextThemeLabel}`}
             className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium text-muted-foreground whitespace-nowrap instrument-press"
           >

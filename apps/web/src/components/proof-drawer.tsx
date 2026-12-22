@@ -7,7 +7,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -32,7 +31,7 @@ import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useI18n } from '@/lib/i18n/context';
 import {
   cn,
@@ -225,7 +224,7 @@ export function ProofDrawer() {
                 ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
                 : {
                     transform: 'translateX(0%)',
-                    transition: { duration: 0.22, ease: EASE_OUT },
+                    transition: { duration: 0.28, ease: EASE_DRAWER },
                   }
             }
             exit={
@@ -233,25 +232,24 @@ export function ProofDrawer() {
                 ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
                 : {
                     transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
-                    transition: { duration: 0.17, ease: EASE_OUT },
+                    transition: { duration: 0.2, ease: EASE_DRAWER },
                   }
             }
-            className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
+            className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border-strong bg-background text-foreground shadow-2xl"
           >
             {/* Header */}
-            <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
               <div className="flex min-w-0 flex-col gap-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    variant={
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 font-medium',
                       !entry.liveAvailable || entry.verificationState === 'offline'
-                        ? 'failed'
-                        : entry.verificationState === 'challenge-verified'
-                          ? 'verified'
-                          : entry.verificationState === 'traffic-observed'
-                            ? 'verified'
-                            : 'neutral'
-                    }
+                        ? 'text-failed'
+                        : entry.verificationState === 'catalog-live'
+                          ? 'text-muted-foreground'
+                          : 'text-verified',
+                    )}
                   >
                     <span
                       className={cn(
@@ -264,28 +262,32 @@ export function ProofDrawer() {
                       )}
                     />
                     {formatVerificationStateLabel(entry.verificationState)}
-                  </Badge>
+                  </span>
+
+                  <span className="text-border-strong">·</span>
 
                   {entry.trustScore ? (
-                    <Badge variant="neutral" className="font-mono tabular-nums">
-                      {entry.trustScore.total} / 100 Trust Score
-                    </Badge>
+                    <span className="text-secondary-foreground tabular-nums">
+                      {entry.trustScore.total}/100 Trust
+                    </span>
                   ) : (
-                    <Badge variant="outline" className="font-mono tabular-nums">
+                    <span className="text-muted-foreground tabular-nums">
                       {entry.passive.observedCalls24h} calls (24h)
-                    </Badge>
+                    </span>
                   )}
 
+                  <span className="text-border-strong">·</span>
+
                   {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') ? (
-                    <Badge variant="verified">ZDR Route</Badge>
+                    <span className="text-verified">ZDR</span>
                   ) : (
-                    <Badge variant="degraded">Upstream Trains</Badge>
+                    <span className="text-degraded">Upstream Trains</span>
                   )}
                 </div>
 
                 <h2
                   id="proof-drawer-title"
-                  className="truncate text-sm font-semibold tracking-tight"
+                  className="truncate text-base font-semibold tracking-tight"
                 >
                   {entry.model.name}
                 </h2>
@@ -307,43 +309,36 @@ export function ProofDrawer() {
                 type="button"
                 onClick={closeProof}
                 aria-label="Close proof drawer"
-                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border text-muted-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
               >
                 <X className="size-4" />
               </button>
             </div>
 
-            {/* Scrollable Body — Strictly 4 Crisp Blocks */}
-            <div className="flex-1 overflow-y-auto px-5 py-4">
-              <div className="flex flex-col gap-5">
-                {/* BLOCK 1: Honest V3.0 Scope */}
-                <section className="rounded-xl border border-border bg-surface px-3.5 py-3">
+            {/* Scrollable Body — Unified 3C Inline Ledger */}
+            <div className="flex-1 overflow-y-auto px-6 py-5">
+              <div className="flex flex-col divide-y divide-border">
+                {/* BLOCK 1: Concise Zero-Synthetic Scope */}
+                <section className="pb-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Honest Scope · Zero Synthetic Proofs
+                      Ed25519 Receipt &amp; Live Proof
                     </h3>
                     <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      $0 Operator Spend
+                      0% markup · C2SP Merkle
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                    Wireseal never fabricates receipts or scores. Every receipt below is signed by
-                    the Gateway or Verifier from real upstream traffic or a caller-triggered BYOK
-                    challenge, pinned to origin, checked for Anti-StealC tool safety, and compacted
-                    into C2SP Merkle tiles every 15m. Run{' '}
-                    <code className="rounded bg-inset px-1 py-0.5 text-[11px] text-foreground">
-                      npx wireseal-verify diff {entry.model.id} --provider {entry.activeProvider}{' '}
-                      --byok $KEY
-                    </code>{' '}
-                    from your own IP for independent A/B verification.
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    Signed directly from live upstream responses—never fabricated. Verify locally in
+                    your browser or run an independent A/B diff via CLI.
                   </p>
                 </section>
 
                 {/* BLOCK 2: Real Persisted Cryptographic Receipt + [Verify Local] */}
-                <section className="flex flex-col gap-2.5">
+                <section className="flex flex-col gap-3 py-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Cryptographic Receipt (Digest-Only)
+                      Cryptographic Receipt
                     </h3>
                     {receipt && (
                       <div className="flex items-center gap-1.5">
@@ -370,12 +365,10 @@ export function ProofDrawer() {
                   </div>
 
                   {!receipt ? (
-                    <div className="rounded-xl border border-dashed border-border bg-inset px-4 py-4 text-xs text-muted-foreground">
-                      No persisted receipt exists yet for{' '}
+                    <div className="border-s-2 border-border-strong ps-3 py-1 text-xs text-muted-foreground">
+                      No persisted receipt yet for{' '}
                       <span className="font-mono text-foreground">{entry.model.id}</span>. Run a
-                      real BYOK challenge below using your connected free provider (or one-time{' '}
-                      <code className="text-foreground">X-Provider-Key</code>) to mint &amp; verify
-                      a live Ed25519 receipt right now.
+                      BYOK challenge below to mint &amp; verify a live Ed25519 receipt.
                     </div>
                   ) : (
                     <>
@@ -404,19 +397,33 @@ export function ProofDrawer() {
                             }
                             className="overflow-hidden"
                           >
-                            <div className="space-y-1.5 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-xs text-verified">
+                            <div className="space-y-1 border-s-2 border-verified ps-3 py-1 text-xs text-verified">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="flex items-center gap-1.5 font-medium">
-                                  <CheckCircle2 className="size-3.5 shrink-0" />
-                                  Ed25519 signature valid via browser WebCrypto
+                                  <svg
+                                    viewBox="0 0 16 16"
+                                    fill="none"
+                                    aria-hidden="true"
+                                    className="size-3.5 shrink-0"
+                                  >
+                                    <path
+                                      d="M3 8.5L6.5 12L13 4.5"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="check-draw"
+                                    />
+                                  </svg>
+                                  Ed25519 signature valid (WebCrypto)
                                 </span>
                                 <span className="font-mono text-[11px] tabular-nums">
                                   {verifyState.durationMs}ms · {verifyState.kid}
                                 </span>
                               </div>
-                              <div className="font-mono text-[10.5px] opacity-90">
+                              <div className="font-mono text-[10.5px] opacity-85">
                                 {verifyState.merkle.status === 'verified'
-                                  ? `RFC 6962 Tile Inclusion Verified · Leaf #${verifyState.merkle.merkleIndex}/${verifyState.merkle.treeSize} (depth ${verifyState.merkle.proofDepth})`
+                                  ? `RFC 6962 Tile Verified · Leaf #${verifyState.merkle.merkleIndex}/${verifyState.merkle.treeSize}`
                                   : verifyState.merkle.reason}
                               </div>
                             </div>
@@ -447,7 +454,7 @@ export function ProofDrawer() {
                             }
                             className="overflow-hidden"
                           >
-                            <div className="flex items-center gap-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed">
+                            <div className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed">
                               <AlertTriangle className="size-3.5 shrink-0" />
                               <span>{verifyState.reason}</span>
                             </div>
@@ -455,7 +462,7 @@ export function ProofDrawer() {
                         )}
                       </AnimatePresence>
 
-                      <div className="divide-y divide-border rounded-xl border border-border bg-inset text-xs">
+                      <div className="divide-y divide-border/70 border-t border-border/70 text-xs">
                         <ReceiptRow
                           label="Receipt ID"
                           value={receipt.receiptId}
@@ -566,96 +573,91 @@ export function ProofDrawer() {
                   )}
                 </section>
 
-                {/* BLOCK 3: Real 24h Passive Telemetry & OpenRouter Quantization */}
-                <section className="flex flex-col gap-2.5">
+                {/* BLOCK 3: Real 24h Passive Telemetry & Quantization (Hairline Grid) */}
+                <section className="flex flex-col gap-3 py-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Observed 24h Telemetry &amp; Quantization
+                      24h Telemetry &amp; Quantization
                     </h3>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      {isLogprobTrack ? 'Track A · Logprob Capable' : 'Track B · Behavioral/Tool'}
+                      {isLogprobTrack ? 'Track A · Logprobs' : 'Track B · Behavioral'}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl border border-border bg-surface p-3">
-                      <div className="text-[11px] text-muted-foreground">24h Observed Calls</div>
-                      <div dir="ltr" className="mt-1 flex items-baseline gap-2">
+                  <div className="grid grid-cols-2 divide-y divide-border/70 border-y border-border/70 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                    <div className="py-2.5 pe-3">
+                      <div className="text-[10.5px] text-muted-foreground">24h Calls</div>
+                      <div dir="ltr" className="mt-1 flex items-baseline gap-1.5">
                         <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
                           {entry.passive.observedCalls24h}
                         </span>
-                        <span className="font-mono text-[11px] text-verified tabular-nums">
+                        <span className="font-mono text-[10.5px] text-verified tabular-nums">
                           {entry.passive.modelMatchPct !== null
-                            ? `${entry.passive.modelMatchPct}% match`
+                            ? `${entry.passive.modelMatchPct}%`
                             : '0 swaps'}
                         </span>
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-border bg-surface p-3">
-                      <div className="text-[11px] text-muted-foreground">
-                        Observed p50 TTFT / Speed
-                      </div>
+                    <div className="py-2.5 sm:px-3">
+                      <div className="text-[10.5px] text-muted-foreground">p50 TTFT / Speed</div>
                       <div
                         dir="ltr"
-                        className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums"
+                        className="mt-1 flex items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
                       >
                         <span>
                           {entry.passive.p50TtftMs !== null
                             ? `${Math.round(entry.passive.p50TtftMs)}ms`
                             : '—'}
                         </span>
-                        <span className="text-[11px] font-normal text-muted-foreground">
+                        <span className="text-[10.5px] font-normal text-muted-foreground">
                           {entry.passive.p50TokPerSec !== null
                             ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                            : `~${entry.model.typicalTokPerSec} t/s ref`}
+                            : `~${entry.model.typicalTokPerSec} t/s`}
                         </span>
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-border bg-surface p-3">
-                      <div className="text-[11px] text-muted-foreground">Tool-Call Safety</div>
+                    <div className="py-2.5 pe-3 sm:px-3">
+                      <div className="text-[10.5px] text-muted-foreground">Tool Safety</div>
                       <div
                         dir="ltr"
-                        className="mt-1 flex items-baseline gap-2 font-mono text-sm font-semibold text-foreground tabular-nums"
+                        className="mt-1 flex items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
                       >
                         <span>
                           {entry.passive.toolSafetyPct !== null
                             ? `${entry.passive.toolSafetyPct}%`
                             : '—'}
                         </span>
-                        <span className="text-[11px] font-normal text-muted-foreground">
+                        <span className="text-[10.5px] font-normal text-muted-foreground">
                           {entry.passive.toolBlockCount24h} blocked
                         </span>
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-border bg-surface p-3">
-                      <div className="text-[11px] text-muted-foreground">
-                        Endpoint Quantization
-                      </div>
+                    <div className="py-2.5 sm:ps-3">
+                      <div className="text-[10.5px] text-muted-foreground">Quantization</div>
                       <div
                         dir="ltr"
                         className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums"
                       >
                         {entry.quantization
-                          ? `FP8+ ${Math.round(entry.quantization.fp8PlusPct)}% · 4-bit ${Math.round(entry.quantization.fourBitPct)}%`
-                          : 'Not reported'}
+                          ? `FP8+ ${Math.round(entry.quantization.fp8PlusPct)}%`
+                          : 'Unreported'}
                       </div>
                     </div>
                   </div>
                 </section>
 
                 {/* BLOCK 4: Run Real BYOK Challenge + CLI Verification */}
-                <section className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface p-3.5">
+                <section className="flex flex-col gap-3 pt-5">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-semibold text-foreground">
-                        Run Real BYOK Challenge
+                        Run Live BYOK Challenge
                       </h3>
                       <p className="text-[11px] text-muted-foreground">
-                        Uses your connected free provider vault key automatically, or pass a
-                        one-time RAM-only key below.
+                        Uses your connected key automatically, or paste a one-time RAM-only key.
                       </p>
                     </div>
                     <button
@@ -674,43 +676,41 @@ export function ProofDrawer() {
                     </button>
                   </div>
 
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-2.5">
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-muted-foreground">
-                        Client Nonce (bound into request SHA-256)
-                      </span>
+                      <span className="text-[11px] text-muted-foreground">Client Nonce</span>
                       <input
                         type="text"
                         value={nonce}
                         onChange={(e) => setNonce(e.target.value)}
                         dir="ltr"
-                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                       />
                     </label>
 
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] text-muted-foreground">
-                        Optional Ephemeral X-Provider-Key (RAM-only, never stored)
+                        Optional X-Provider-Key (RAM-only)
                       </span>
                       <input
                         type="password"
                         value={ephemeralProviderKey}
                         onChange={(e) => setEphemeralProviderKey(e.target.value)}
                         dir="ltr"
-                        placeholder="Leave blank if connected in /keys · or paste free provider key"
-                        className="h-8 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        placeholder="Leave blank if connected in /keys · or paste free key"
+                        className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                       />
                     </label>
 
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] text-muted-foreground">
-                        Custom Challenge Prompt (never persisted in plaintext)
+                        Challenge Prompt (never persisted in plaintext)
                       </span>
                       <textarea
-                        rows={2}
+                        rows={3}
                         value={customPrompt}
                         onChange={(e) => setCustomPrompt(e.target.value)}
-                        className="rounded-lg border border-border bg-inset px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        className="min-h-[72px] resize-y rounded-lg border border-border bg-inset px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                       />
                     </label>
                   </div>
@@ -719,15 +719,19 @@ export function ProofDrawer() {
                     <span className="font-mono text-[10.5px] text-muted-foreground">
                       Routes: {entry.model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}
                     </span>
-                    <Button
-                      variant="primary"
-                      size="sm"
+                    <button
+                      type="button"
                       onClick={() => void handleRunLiveProof()}
                       disabled={runningLive || !nonce.trim()}
+                      className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
                     >
-                      {runningLive ? <Loader2 className="animate-spin" /> : <Zap />}
-                      {runningLive ? 'Probing upstream...' : 'Run Real BYOK Challenge'}
-                    </Button>
+                      {runningLive ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Zap className="size-3.5" />
+                      )}
+                      <span>{runningLive ? 'Probing upstream...' : 'Run Challenge'}</span>
+                    </button>
                   </div>
 
                   <AnimatePresence initial={false}>
@@ -860,7 +864,7 @@ function ReceiptRow({
   readonly badge?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-3 py-2">
+    <div className="flex items-center justify-between gap-3 py-2.5">
       <span className="shrink-0 text-[11px] text-muted-foreground">{label}</span>
       <div className="flex min-w-0 items-center gap-2">
         <span

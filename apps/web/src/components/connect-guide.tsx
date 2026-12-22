@@ -712,7 +712,7 @@ export function ConnectGuide() {
           <button
             type="button"
             onClick={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
             <KeyRound className="size-3.5" />
             {t.common.getFreeKey}
@@ -1035,7 +1035,7 @@ export function ConnectGuide() {
               layoutScroll
               role="tablist"
               aria-label="Client language or IDE"
-              className="relative flex max-w-full items-center gap-5 overflow-x-auto"
+              className="no-scrollbar relative flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden"
             >
               {TARGET_TABS.map((tab) => {
                 const active = target === tab.id;
@@ -1057,7 +1057,7 @@ export function ConnectGuide() {
                         layoutId="connect-client-pill"
                         aria-hidden="true"
                         transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                       />
                     )}
                   </button>

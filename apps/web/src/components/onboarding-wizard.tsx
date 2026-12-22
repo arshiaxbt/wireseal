@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -23,9 +24,10 @@ import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { CopyButton } from './copy-button';
 import { Badge } from './ui/badge';
-import { cn, formatProviderShort, getPublicApiBaseUrl, truncateMiddle } from '@/lib/utils';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { cn, formatProviderShort, truncateMiddle } from '@/lib/utils';
 
-type WizardClient = 'claude' | 'cursor' | 'cline' | 'openwebui' | 'sdk';
+type WizardClient = 'claude' | 'cursor' | 'cline' | 'openwebui' | 'sdk' | 'curl';
 
 const CLIENT_OPTIONS: readonly {
   readonly id: WizardClient;
@@ -37,6 +39,7 @@ const CLIENT_OPTIONS: readonly {
   { id: 'cline', label: 'Cline / Roo', desc: 'VS Code OpenAI Compatible' },
   { id: 'openwebui', label: 'OpenWebUI', desc: 'Self-hosted chat UI' },
   { id: 'sdk', label: 'Python / JS', desc: 'Official OpenAI SDK' },
+  { id: 'curl', label: 'cURL / Any App', desc: 'Direct HTTP / OpenAI-compatible' },
 ];
 
 interface ConnectedCredSummary {
@@ -111,11 +114,17 @@ const res = await client.chat.completions.create({
   model: "${model}",
   messages: [{ role: "user", content: "Hello Wireseal" }],
 });`;
+    case 'curl':
+      return `curl ${apiBase}/v1/chat/completions \\
+  -H "Authorization: Bearer ${apiKey}" \\
+  -H "Content-Type: application/json" \\${zdrOnly ? '\n  -H "X-Wireseal-Zdr-Only: true" \\' : ''}
+  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello Wireseal"}]}'`;
   }
 }
 
 export function OnboardingWizard() {
   const {
+    apiBaseUrl,
     wizardOpen,
     closeWizard,
     zdrOnly: globalZdr,
@@ -123,12 +132,16 @@ export function OnboardingWizard() {
     lastMintedKey,
     openProofForModel,
   } = useWireseal();
-  const { t } = useI18n();
+  const { t, isRtl } = useI18n();
+  const reduceMotion = useReducedMotion();
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
 
   useDialogFocusTrap(dialogRef, wizardOpen);
 
-  const [step, setStep] = React.useState<1 | 2 | 3>(1);
+  const [[step, direction], setStepState] = React.useState<readonly [1 | 2 | 3, number]>([1, 1]);
+  const goToStep = React.useCallback((next: 1 | 2 | 3) => {
+    setStepState(([prev]) => [next, next >= prev ? 1 : -1]);
+  }, []);
   const [client, setClient] = React.useState<WizardClient>('claude');
   const [zdrOnly, setZdrOnly] = React.useState<boolean>(globalZdr);
   const [showMcp, setShowMcp] = React.useState(false);
@@ -198,7 +211,7 @@ export function OnboardingWizard() {
 
   if (!wizardOpen) return null;
 
-  const apiBase = getPublicApiBaseUrl();
+  const apiBase = apiBaseUrl;
   const apiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
   const initCmd = zdrOnly
     ? `npx --package=wireseal-verify wireseal init --zdr${lastMintedKey ? ` --key ${lastMintedKey}` : ''}`
@@ -269,7 +282,7 @@ export function OnboardingWizard() {
       <div
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
+        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border-strong bg-background p-6 text-foreground shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
@@ -283,360 +296,445 @@ export function OnboardingWizard() {
             type="button"
             onClick={closeWizard}
             aria-label={t.common.close}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border text-muted-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        {/* 3-Step Indicator */}
-        <div className="mt-4 grid grid-cols-3 gap-1.5">
-          {(
-            [
-              { n: 1 as const, label: t.wizard.step1Label },
-              { n: 2 as const, label: t.wizard.step2Label },
-              { n: 3 as const, label: t.wizard.step3Label },
-            ] as const
-          ).map((item) => {
-            const active = step === item.n;
-            const done = step > item.n;
-            return (
-              <button
-                key={item.n}
-                type="button"
-                onClick={() => setStep(item.n)}
-                className={cn(
-                  'cursor-pointer rounded-xl border px-2.5 py-2 text-start text-[11px] font-medium transition-colors',
-                  active
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : done
-                      ? 'border-verified-border bg-verified-bg text-verified'
-                      : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
-                )}
+        {/* Hairline 3-Step Indicator (Spring Sliding Underline) */}
+        <LayoutGroup id="wizard-steps">
+          <div className="mt-4 grid grid-cols-3 border-b border-border">
+            {(
+              [
+                { n: 1 as const, label: t.wizard.step1Label },
+                { n: 2 as const, label: t.wizard.step2Label },
+                { n: 3 as const, label: t.wizard.step3Label },
+              ] as const
+            ).map((item) => {
+              const active = step === item.n;
+              const done = step > item.n;
+              return (
+                <button
+                  key={item.n}
+                  type="button"
+                  onClick={() => goToStep(item.n)}
+                  className={cn(
+                    'relative cursor-pointer pb-2.5 text-start text-xs font-medium transition-colors',
+                    active
+                      ? 'text-foreground'
+                      : done
+                        ? 'text-verified hover:text-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <span className="truncate">{item.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="wizard-step-bar"
+                      aria-hidden="true"
+                      transition={reduceMotion ? { duration: 0 } : SPRING_CONTROL}
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_8px_rgba(16,185,129,0.5)]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
+
+        {/* Directional Step Body */}
+        <div className="relative mt-5 overflow-hidden">
+          <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+            {step === 1 && (
+              <motion.div
+                key="wizard-step-1"
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: (isRtl ? -1 : 1) * direction * 18, filter: 'blur(2px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  x: 0,
+                  filter: 'blur(0px)',
+                  transition: { duration: reduceMotion ? 0.08 : 0.2, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.06 } }
+                    : {
+                        opacity: 0,
+                        x: (isRtl ? -1 : 1) * direction * -14,
+                        filter: 'blur(2px)',
+                        transition: { duration: 0.14, ease: EASE_OUT },
+                      }
+                }
+                className="space-y-3"
               >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Step Body */}
-        <div className="mt-4 space-y-4">
-          {step === 1 && (
-            <div className="space-y-3">
-              <h3 className="text-xs font-semibold text-foreground">{t.wizard.pickClientTitle}</h3>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {CLIENT_OPTIONS.map((opt) => {
-                  const selected = client === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setClient(opt.id)}
-                      className={cn(
-                        'flex cursor-pointer flex-col gap-0.5 rounded-xl border p-3 text-start transition-colors instrument-press',
-                        selected
-                          ? 'border-verified-border bg-verified-bg text-foreground'
-                          : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
-                      )}
-                    >
-                      <span className="flex items-center justify-between text-xs font-semibold text-foreground">
-                        <span>{opt.label}</span>
-                        {selected && <CheckCircle2 className="size-3.5 text-verified" />}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">{opt.desc}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
-                <span className="flex items-center gap-2 text-foreground">
-                  <Shield className="size-3.5 shrink-0 text-verified" />
-                  <span>{t.wizard.enforceZdrLabel}</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={zdrOnly}
-                  onChange={(e) => {
-                    setZdrOnly(e.target.checked);
-                    setGlobalZdr(e.target.checked);
-                  }}
-                  className="size-4 accent-emerald-500"
-                />
-              </label>
-            </div>
-          )}
-
-          {step === 2 && (
-            <div className="space-y-3">
-              <h3 className="text-xs font-semibold text-foreground">
-                {t.wizard.connectProviderTitle}
-              </h3>
-
-              {checkingVault ? (
-                <div className="flex items-center gap-2 rounded-xl border border-border bg-inset px-3.5 py-3 text-xs text-muted-foreground">
-                  <Loader2 className="size-3.5 animate-spin" />
-                  <span>{t.common.loading}</span>
-                </div>
-              ) : connectedProviders.length > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3.5 py-3 text-xs text-verified">
-                  <span className="flex items-center gap-2 font-medium">
-                    <CheckCircle2 className="size-4 shrink-0" />
-                    <span>
-                      {t.wizard.alreadyConnected}:{' '}
-                      {connectedProviders.map(formatProviderShort).join(' · ')}
-                    </span>
-                  </span>
-                  <Badge variant="verified">Ready</Badge>
-                </div>
-              ) : null}
-
-              <div className="space-y-2">
-                <a
-                  href={`/api/oauth/pollinations/start${zdrQuery}`}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl bg-primary px-4 py-3 text-start text-primary-foreground hover:opacity-90 instrument-press"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Zap className="size-3.5 shrink-0" />
-                      <span>{t.wizard.oneClickPollinations}</span>
-                    </div>
-                    <p dir="ltr" className="mt-0.5 truncate text-[11px] opacity-80">
-                      GPT-6.2, Grok 4.7, DeepSeek, Kimi · Zero Card · ZDR
-                    </p>
-                  </div>
-                  <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
-                </a>
-
-                <a
-                  href={`/api/oauth/openrouter/start${zdrQuery}`}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-border-strong bg-inset px-4 py-3 text-start text-foreground hover:bg-surface-hover instrument-press"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Zap className="size-3.5 shrink-0 text-verified" />
-                      <span>{t.wizard.oneClickOpenRouter}</span>
-                    </div>
-                    <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                      GLM-5.3, Nemotron 550B, INTELLECT-4, Gemma 4 · Resets 00:00 UTC
-                    </p>
-                  </div>
-                  <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
-                </a>
-
-                <Link
-                  href="/keys"
-                  onClick={closeWizard}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-2.5 text-start text-xs text-foreground hover:border-border-strong instrument-press"
-                >
-                  <span className="flex items-center gap-2 font-medium">
-                    <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>{t.wizard.addByokInKeys}</span>
-                  </span>
-                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-foreground">{t.wizard.snippetTitle}</h3>
-                <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-inset p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setShowMcp(false)}
-                    className={cn(
-                      'cursor-pointer rounded-md px-2 py-0.5 font-medium',
-                      !showMcp ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
-                    )}
-                  >
-                    <Code2 className="me-1 inline size-3" />
-                    Client
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowMcp(true)}
-                    className={cn(
-                      'cursor-pointer rounded-md px-2 py-0.5 font-medium',
-                      showMcp ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
-                    )}
-                  >
-                    MCP JSON
-                  </button>
-                </div>
-              </div>
-
-              {/* 10-Second CLI Command */}
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg/60 px-3 py-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Terminal className="size-3.5 shrink-0 text-verified" />
-                  <code dir="ltr" className="truncate font-mono text-[11px] text-foreground">
-                    {initCmd}
-                  </code>
-                </div>
-                <CopyButton value={initCmd} label={t.common.copy} copiedLabel={t.common.copied} />
-              </div>
-
-              {/* Auto-Tailored Client / MCP Snippet */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-end">
-                  <CopyButton
-                    value={snippet}
-                    label={t.connect.copyCode}
-                    copiedLabel={t.common.copied}
-                  />
-                </div>
-                <pre
-                  dir="ltr"
-                  className="overflow-x-auto rounded-xl border border-border bg-inset p-3 font-mono text-[11px] leading-relaxed text-foreground"
-                >
-                  {snippet}
-                </pre>
-              </div>
-
-              {/* Real BYOK Verified Handshake */}
-              <div className="space-y-2 rounded-xl border border-border bg-surface p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={cn(
-                        'inline-flex size-7 items-center justify-center rounded-lg border transition-colors',
-                        handshake?.ok
-                          ? 'border-verified-border bg-verified-bg text-verified'
-                          : 'border-border bg-inset text-muted-foreground',
-                      )}
-                    >
-                      {handshake?.ok ? (
-                        <ShieldCheck className="size-4" />
-                      ) : (
-                        <Lock className="size-3.5" />
-                      )}
-                    </span>
-                    <div>
-                      <div className="text-xs font-semibold text-foreground">
-                        {handshake?.ok ? t.wizard.handshakeSuccess : t.wizard.liveHandshakeTitle}
-                      </div>
-                      <div className="text-[10.5px] text-muted-foreground">
-                        {isSignedIn && connectedProviders.length > 0
-                          ? t.wizard.liveHandshakeDesc
-                          : isSignedIn
-                            ? t.wizard.connectProviderFirstPrompt
-                            : t.wizard.signInToPingDesc}
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleRunHandshake()}
-                    disabled={
-                      runningHandshake ||
-                      checkingVault ||
-                      !isSignedIn ||
-                      connectedProviders.length === 0
-                    }
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
-                  >
-                    {runningHandshake ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <ShieldCheck className="size-3.5" />
-                    )}
-                    <span>
-                      {runningHandshake ? t.wizard.runningHandshake : t.wizard.runHandshake}
-                    </span>
-                  </button>
-                </div>
-
-                {!checkingVault && (!isSignedIn || connectedProviders.length === 0) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded">
-                    <span>{t.wizard.connectProviderFirstPrompt}</span>
-                    <button
-                      type="button"
-                      onClick={() => setStep(2)}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
-                    >
-                      <span>{t.wizard.goToStep2}</span>
-                      <ArrowRight className="size-3 rtl:rotate-180" />
-                    </button>
-                  </div>
-                )}
-
-                {handshake?.ok && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-verified-border bg-verified-bg px-3 py-2 text-[11px] text-verified">
-                    <span dir="ltr" className="font-mono">
-                      {handshake.modelServed ?? 'wireseal/auto'} ·{' '}
-                      {handshake.upstreamProvider
-                        ? formatProviderShort(handshake.upstreamProvider)
-                        : 'edge'}{' '}
-                      · {handshake.latencyMs}ms
-                    </span>
-                    {handshake.receiptId && (
-                      <div className="flex items-center gap-2">
-                        {handshake.receipt ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              closeWizard();
-                              openProofForModel(
-                                handshake.receipt!.modelServed,
-                                handshake.receipt,
-                              );
-                            }}
-                            className="cursor-pointer font-mono font-semibold underline underline-offset-4"
-                          >
-                            {truncateMiddle(handshake.receiptId, 10, 4)}
-                          </button>
-                        ) : (
-                          <Link
-                            href={`/verify?receipt=${encodeURIComponent(handshake.receiptId)}`}
-                            onClick={closeWizard}
-                            className="font-mono font-semibold underline underline-offset-4"
-                          >
-                            {truncateMiddle(handshake.receiptId, 10, 4)}
-                          </Link>
+                <h3 className="text-xs font-semibold text-foreground">{t.wizard.pickClientTitle}</h3>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {CLIENT_OPTIONS.map((opt) => {
+                    const selected = client === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setClient(opt.id)}
+                        className={cn(
+                          'flex cursor-pointer flex-col gap-0.5 rounded-xl border p-3 text-start transition-colors instrument-press',
+                          selected
+                            ? 'border-verified-border bg-verified-bg text-foreground'
+                            : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
                         )}
-                      </div>
-                    )}
-                  </div>
-                )}
+                      >
+                        <span className="flex items-center justify-between text-xs font-semibold text-foreground">
+                          <span>{opt.label}</span>
+                          {selected && <CheckCircle2 className="size-3.5 text-verified" />}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">{opt.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                {handshake && !handshake.ok && (
-                  <div className="rounded-lg border border-failed-border bg-failed-bg px-3 py-2 text-[11px] text-failed">
-                    {handshake.error}
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
+                  <span className="flex items-center gap-2 text-foreground">
+                    <Shield className="size-3.5 shrink-0 text-verified" />
+                    <span>{t.wizard.enforceZdrLabel}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={zdrOnly}
+                    onChange={(e) => {
+                      setZdrOnly(e.target.checked);
+                      setGlobalZdr(e.target.checked);
+                    }}
+                    className="size-4 accent-emerald-500"
+                  />
+                </label>
+              </motion.div>
+            )}
+
+            {step === 2 && (
+              <motion.div
+                key="wizard-step-2"
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: (isRtl ? -1 : 1) * direction * 18, filter: 'blur(2px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  x: 0,
+                  filter: 'blur(0px)',
+                  transition: { duration: reduceMotion ? 0.08 : 0.2, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.06 } }
+                    : {
+                        opacity: 0,
+                        x: (isRtl ? -1 : 1) * direction * -14,
+                        filter: 'blur(2px)',
+                        transition: { duration: 0.14, ease: EASE_OUT },
+                      }
+                }
+                className="space-y-3"
+              >
+                <h3 className="text-xs font-semibold text-foreground">
+                  {t.wizard.connectProviderTitle}
+                </h3>
+
+                {checkingVault ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-border bg-inset px-3.5 py-3 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    <span>{t.common.loading}</span>
                   </div>
-                )}
-              </div>
-            </div>
-          )}
+                ) : connectedProviders.length > 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3.5 py-3 text-xs text-verified">
+                    <span className="flex items-center gap-2 font-medium">
+                      <CheckCircle2 className="size-4 shrink-0" />
+                      <span>
+                        {t.wizard.alreadyConnected}:{' '}
+                        {connectedProviders.map(formatProviderShort).join(' · ')}
+                      </span>
+                    </span>
+                    <Badge variant="verified">Ready</Badge>
+                  </div>
+                ) : null}
+
+                <div className="space-y-2">
+                  <a
+                    href={`/api/oauth/pollinations/start${zdrQuery}`}
+                    className="cta-glint flex w-full items-center justify-between gap-3 rounded-xl bg-primary px-4 py-3 text-start text-primary-foreground hover:opacity-90 instrument-press"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <Zap className="size-3.5 shrink-0" />
+                        <span>{t.wizard.oneClickPollinations}</span>
+                      </div>
+                      <p dir="ltr" className="mt-0.5 truncate text-[11px] opacity-80">
+                        GPT-6.2, Grok 4.7, DeepSeek, Kimi · Zero Card · ZDR
+                      </p>
+                    </div>
+                    <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
+                  </a>
+
+                  <a
+                    href={`/api/oauth/openrouter/start${zdrQuery}`}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-border-strong bg-inset px-4 py-3 text-start text-foreground hover:bg-surface-hover instrument-press"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <Zap className="size-3.5 shrink-0 text-verified" />
+                        <span>{t.wizard.oneClickOpenRouter}</span>
+                      </div>
+                      <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        GLM-5.3, Nemotron 550B, INTELLECT-4, Gemma 4 · Resets 00:00 UTC
+                      </p>
+                    </div>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+                  </a>
+
+                  <Link
+                    href="/keys"
+                    onClick={closeWizard}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-2.5 text-start text-xs text-foreground hover:border-border-strong instrument-press"
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span>{t.wizard.addByokInKeys}</span>
+                    </span>
+                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
+                  </Link>
+                </div>
+              </motion.div>
+            )}
+
+            {step === 3 && (
+              <motion.div
+                key="wizard-step-3"
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: (isRtl ? -1 : 1) * direction * 18, filter: 'blur(2px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  x: 0,
+                  filter: 'blur(0px)',
+                  transition: { duration: reduceMotion ? 0.08 : 0.2, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.06 } }
+                    : {
+                        opacity: 0,
+                        x: (isRtl ? -1 : 1) * direction * -14,
+                        filter: 'blur(2px)',
+                        transition: { duration: 0.14, ease: EASE_OUT },
+                      }
+                }
+                className="space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-foreground">{t.wizard.snippetTitle}</h3>
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-inset p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setShowMcp(false)}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2 py-0.5 font-medium',
+                        !showMcp ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+                      )}
+                    >
+                      <Code2 className="me-1 inline size-3" />
+                      Client
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowMcp(true)}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2 py-0.5 font-medium',
+                        showMcp ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+                      )}
+                    >
+                      MCP JSON
+                    </button>
+                  </div>
+                </div>
+
+                {/* 10-Second CLI Command */}
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg/60 px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Terminal className="size-3.5 shrink-0 text-verified" />
+                    <code dir="ltr" className="truncate font-mono text-[11px] text-foreground">
+                      {initCmd}
+                    </code>
+                  </div>
+                  <CopyButton value={initCmd} label={t.common.copy} copiedLabel={t.common.copied} />
+                </div>
+
+                {/* Auto-Tailored Client / MCP Snippet */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-end">
+                    <CopyButton
+                      value={snippet}
+                      label={t.connect.copyCode}
+                      copiedLabel={t.common.copied}
+                    />
+                  </div>
+                  <pre
+                    dir="ltr"
+                    className="overflow-x-auto rounded-xl border border-border bg-inset p-3 font-mono text-[11px] leading-relaxed text-foreground"
+                  >
+                    {snippet}
+                  </pre>
+                </div>
+
+                {/* Real BYOK Verified Handshake */}
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'inline-flex size-7 items-center justify-center rounded-lg border transition-colors',
+                          handshake?.ok
+                            ? 'border-verified-border bg-verified-bg text-verified'
+                            : 'border-border bg-inset text-muted-foreground',
+                        )}
+                      >
+                        {handshake?.ok ? (
+                          <ShieldCheck className="size-4" />
+                        ) : (
+                          <Lock className="size-3.5" />
+                        )}
+                      </span>
+                      <div>
+                        <div className="text-xs font-semibold text-foreground">
+                          {handshake?.ok ? t.wizard.handshakeSuccess : t.wizard.liveHandshakeTitle}
+                        </div>
+                        <div className="text-[10.5px] text-muted-foreground">
+                          {isSignedIn && connectedProviders.length > 0
+                            ? t.wizard.liveHandshakeDesc
+                            : isSignedIn
+                              ? t.wizard.connectProviderFirstPrompt
+                              : t.wizard.signInToPingDesc}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleRunHandshake()}
+                      disabled={
+                        runningHandshake ||
+                        checkingVault ||
+                        !isSignedIn ||
+                        connectedProviders.length === 0
+                      }
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+                    >
+                      {runningHandshake ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="size-3.5" />
+                      )}
+                      <span>
+                        {runningHandshake ? t.wizard.runningHandshake : t.wizard.runHandshake}
+                      </span>
+                    </button>
+                  </div>
+
+                  {!checkingVault && (!isSignedIn || connectedProviders.length === 0) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-degraded ps-3 py-1 text-[11px] text-degraded">
+                      <span>{t.wizard.connectProviderFirstPrompt}</span>
+                      <button
+                        type="button"
+                        onClick={() => goToStep(2)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-foreground underline underline-offset-4 hover:opacity-85"
+                      >
+                        <span>{t.wizard.goToStep2}</span>
+                        <ArrowRight className="size-3 rtl:rotate-180" />
+                      </button>
+                    </div>
+                  )}
+
+                  {handshake?.ok && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-verified ps-3 py-1 text-[11px] text-verified">
+                      <span dir="ltr" className="font-mono">
+                        {handshake.modelServed ?? 'wireseal/auto'} ·{' '}
+                        {handshake.upstreamProvider
+                          ? formatProviderShort(handshake.upstreamProvider)
+                          : 'edge'}{' '}
+                        · {handshake.latencyMs}ms
+                      </span>
+                      {handshake.receiptId && (
+                        <div className="flex items-center gap-2">
+                          {handshake.receipt ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeWizard();
+                                openProofForModel(
+                                  handshake.receipt!.modelServed,
+                                  handshake.receipt,
+                                );
+                              }}
+                              className="cursor-pointer font-mono font-semibold underline underline-offset-4"
+                            >
+                              {truncateMiddle(handshake.receiptId, 10, 4)}
+                            </button>
+                          ) : (
+                            <Link
+                              href={`/verify?receipt=${encodeURIComponent(handshake.receiptId)}`}
+                              onClick={closeWizard}
+                              className="font-mono font-semibold underline underline-offset-4"
+                            >
+                              {truncateMiddle(handshake.receiptId, 10, 4)}
+                            </Link>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {handshake && !handshake.ok && (
+                    <div className="border-s-2 border-failed ps-3 py-1 text-[11px] text-failed">
+                      {handshake.error}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Footer Controls */}
         <div className="mt-5 flex items-center justify-between gap-2 border-t border-border pt-3.5">
-          {step > 1 ? (
-            <button
-              type="button"
-              onClick={() => setStep((prev) => (prev === 3 ? 2 : 1))}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border px-3 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
-            >
-              <ArrowLeft className="size-3.5 rtl:rotate-180" />
-              <span>{t.wizard.back}</span>
-            </button>
-          ) : (
-            <span className="font-mono text-[10.5px] text-muted-foreground">
-              {t.wizard.stepCounter}
+          <div className="flex items-center gap-3">
+            {step > 1 && (
+              <button
+                type="button"
+                onClick={() => goToStep(step === 3 ? 2 : 1)}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-border px-3 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+              >
+                <ArrowLeft className="size-3.5 rtl:rotate-180" />
+                <span>{t.wizard.back}</span>
+              </button>
+            )}
+            <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+              Step {step} / 3
             </span>
-          )}
+          </div>
 
           {step < 3 ? (
             <button
               type="button"
-              onClick={() => setStep((prev) => (prev === 1 ? 2 : 3))}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              onClick={() => goToStep(step === 1 ? 2 : 3)}
+              className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
               <span>{t.wizard.next}</span>
               <ArrowRight className="size-3.5 rtl:rotate-180" />
@@ -645,7 +743,7 @@ export function OnboardingWizard() {
             <button
               type="button"
               onClick={closeWizard}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
               <CheckCircle2 className="size-3.5" />
               <span>{t.wizard.finish}</span>

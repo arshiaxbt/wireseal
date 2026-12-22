@@ -11,6 +11,7 @@ import {
 } from '@wireseal/shared/models';
 import { formatMessage } from '@/lib/i18n';
 import { useWireseal } from './app-providers';
+import { AnimatedNumber } from './animated-number';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
@@ -58,17 +59,37 @@ export function QuotaCalculator({
   compact = false,
   className,
 }: QuotaCalculatorProps) {
+  const { directory } = useWireseal();
   const { t } = useI18n();
+
+  // Only list providers that actually serve >= 1 curated model in the live catalog (excludes retired providers like Cohere).
+  const activeProviders = React.useMemo(() => {
+    const activeIds = new Set<string>();
+    for (const entry of directory.models) {
+      for (const route of entry.model.routes) {
+        activeIds.add(route.provider);
+      }
+    }
+    if (activeIds.size === 0) return PROVIDER_LIST;
+    return PROVIDER_LIST.filter((p) => activeIds.has(p.id));
+  }, [directory.models]);
+
+  const activeProviderIdSet = React.useMemo(
+    () => new Set<string>(activeProviders.map((p) => p.id)),
+    [activeProviders],
+  );
 
   const initialProviders = React.useMemo<UpstreamProviderId[]>(() => {
     if (connectedProviders && connectedProviders.length > 0) {
-      const valid = connectedProviders.filter((id): id is UpstreamProviderId =>
-        (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id),
+      const valid = connectedProviders.filter(
+        (id): id is UpstreamProviderId =>
+          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
+          activeProviderIdSet.has(id),
       );
       if (valid.length > 0) return Array.from(new Set(valid));
     }
-    return [...DEFAULT_FREE_STACK];
-  }, [connectedProviders]);
+    return DEFAULT_FREE_STACK.filter((id) => activeProviderIdSet.has(id));
+  }, [connectedProviders, activeProviderIdSet]);
 
   const [selectedProviders, setSelectedProviders] =
     React.useState<UpstreamProviderId[]>(initialProviders);
@@ -79,14 +100,16 @@ export function QuotaCalculator({
 
   React.useEffect(() => {
     if (!hydratedRef.current && connectedProviders && connectedProviders.length > 0) {
-      const valid = connectedProviders.filter((id): id is UpstreamProviderId =>
-        (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id),
+      const valid = connectedProviders.filter(
+        (id): id is UpstreamProviderId =>
+          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
+          activeProviderIdSet.has(id),
       );
       if (valid.length > 0) {
         setSelectedProviders(Array.from(new Set(valid)));
       }
     }
-  }, [connectedProviders]);
+  }, [connectedProviders, activeProviderIdSet]);
 
   // Hydrate `?calc=openrouter,groq&keys=2&preset=claude-code`
   React.useEffect(() => {
@@ -97,8 +120,10 @@ export function QuotaCalculator({
       const parsed = calcParam
         .split(',')
         .map((s) => s.trim())
-        .filter((id): id is UpstreamProviderId =>
-          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id),
+        .filter(
+          (id): id is UpstreamProviderId =>
+            (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
+            activeProviderIdSet.has(id),
         );
       if (parsed.length > 0) {
         setSelectedProviders(Array.from(new Set(parsed)));
@@ -113,7 +138,7 @@ export function QuotaCalculator({
       }
       hydratedRef.current = true;
     }
-  }, []);
+  }, [activeProviderIdSet]);
 
   const toggleProvider = (id: UpstreamProviderId) => {
     hydratedRef.current = true;
@@ -226,23 +251,23 @@ export function QuotaCalculator({
         </div>
       )}
 
-      {/* 4 Honest Engineering Capacity Metrics (Single Divided Strip) */}
-      <div className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-xl border border-border bg-inset sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-        <div className="p-3">
+      {/* 4 Honest Engineering Capacity Metrics (Hairline Divided Strip + Spring Counters) */}
+      <div className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="py-3 pe-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.estReqDay}</div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            {formatCompact(metrics.dailyRequests)}
+            <AnimatedNumber value={metrics.dailyRequests} format={formatCompact} />
           </div>
         </div>
 
-        <div className="p-3">
+        <div className="py-3 sm:px-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.estTokDay}</div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            {formatCompact(metrics.dailyTokens)}
+            <AnimatedNumber value={metrics.dailyTokens} format={formatCompact} />
           </div>
         </div>
 
-        <div className="p-3">
+        <div className="py-3 pe-3 sm:px-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
           <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
             <span
@@ -252,7 +277,7 @@ export function QuotaCalculator({
                 metrics.zdrSharePct >= 50 ? 'text-verified' : 'text-foreground',
               )}
             >
-              {metrics.zdrSharePct}%
+              <AnimatedNumber value={metrics.zdrSharePct} format={(n) => `${Math.round(n)}%`} />
             </span>
             <span dir="ltr" className="text-[10px] text-muted-foreground">
               {metrics.zdrProviderCount}/{selectedProviders.length}
@@ -260,12 +285,12 @@ export function QuotaCalculator({
           </div>
         </div>
 
-        <div className="p-3">
+        <div className="py-3 sm:ps-3">
           <div className="text-[10.5px] text-muted-foreground">
             {t.calculator.agentSessionsDay}
           </div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            {formatCompact(metrics.agentSessionsPerDay)}
+            <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
           </div>
         </div>
       </div>
@@ -314,11 +339,11 @@ export function QuotaCalculator({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
           <span>
-            {t.calculator.providersLabel} ({selectedProviders.length}/{PROVIDER_LIST.length})
+            {t.calculator.providersLabel} ({selectedProviders.length}/{activeProviders.length})
           </span>
         </div>
         <div className="grid gap-1.5 sm:grid-cols-2">
-          {PROVIDER_LIST.map((provider) => {
+          {activeProviders.map((provider) => {
             const checked = selectedProviders.includes(provider.id);
             return (
               <button
@@ -444,7 +469,7 @@ export function QuotaCalculatorModal() {
       <div
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border-strong bg-surface-solid p-5 text-foreground shadow-2xl"
+        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border-strong bg-background p-6 text-foreground shadow-2xl"
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -457,7 +482,7 @@ export function QuotaCalculatorModal() {
             type="button"
             onClick={closeCalculator}
             aria-label={t.common.close}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border text-muted-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
           >
             <X className="size-4" />
           </button>

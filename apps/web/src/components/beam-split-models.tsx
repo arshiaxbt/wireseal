@@ -13,10 +13,11 @@ import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { HighlightedCode } from './code-highlight';
+import { AnimatedNumber } from './animated-number';
 import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { EASE_OUT, SPRING_CATEGORY } from '@/lib/motion';
+import { EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -529,9 +530,10 @@ export function BeamSplitModels() {
               </h1>
               <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
                 <span className="flex items-baseline gap-1.5">
-                  <span className="font-mono font-semibold text-foreground tabular-nums">
-                    {directory.models.length}
-                  </span>
+                  <AnimatedNumber
+                    value={filteredModels.length}
+                    className="font-mono font-semibold text-foreground tabular-nums"
+                  />
                   <span className="text-muted-foreground">{t.nav.models}</span>
                 </span>
                 <span className="flex items-baseline gap-1.5">
@@ -551,7 +553,7 @@ export function BeamSplitModels() {
               <button
                 type="button"
                 onClick={() => openKeyModal(heroModelId)}
-                className="inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
               >
                 {t.common.getFreeKey}
               </button>
@@ -559,13 +561,13 @@ export function BeamSplitModels() {
           </div>
         </section>
 
-        {/* Borderless Flush Filter & Search Baseline (ZERO Gray Container Boxes!) */}
+        {/* Borderless Flush Filter & Search Baseline (ZERO Gray Container Boxes, ZERO Phantom Scrollbar) */}
         <div className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-border">
           <LayoutGroup id="catalog-filter-underline">
             <div
               role="tablist"
               aria-label="Filter models by category"
-              className="flex max-w-full items-center gap-6 overflow-x-auto"
+              className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden"
             >
               {CATEGORIES.map((cat) => {
                 const active = category === cat.id;
@@ -577,7 +579,7 @@ export function BeamSplitModels() {
                     aria-selected={active}
                     onClick={() => setCategory(cat.id)}
                     className={cn(
-                      'relative cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
                       active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
@@ -587,7 +589,7 @@ export function BeamSplitModels() {
                         layoutId="category-underline"
                         aria-hidden="true"
                         transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
-                        className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                       />
                     )}
                   </button>
@@ -598,7 +600,7 @@ export function BeamSplitModels() {
                 <button
                   type="button"
                   onClick={() => setCompareOpen(true)}
-                  className="cursor-pointer whitespace-nowrap pb-3 text-xs font-medium text-verified hover:underline underline-offset-4"
+                  className="shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium text-verified hover:underline underline-offset-4"
                 >
                   {t.home.compare} ({pinnedIds.length})
                 </button>
@@ -654,11 +656,29 @@ export function BeamSplitModels() {
             </button>
           </div>
         ) : (
-          <div className="space-y-9">
-            {brandGroups.map((group) => {
+          <div key={category} className="space-y-9">
+            {brandGroups.map((group, groupIdx) => {
               const collapsed = Boolean(collapsedBrands[group.brandKey]);
+              const waveDelay = getWaveDelay(groupIdx, reduceMotion);
               return (
-                <section key={group.brandKey} aria-label={group.meta.name}>
+                <motion.section
+                  key={group.brandKey}
+                  aria-label={group.meta.name}
+                  initial={
+                    reduceMotion
+                      ? false
+                      : { opacity: 0, transform: 'translateY(8px)' }
+                  }
+                  animate={{
+                    opacity: 1,
+                    transform: 'translateY(0px)',
+                    transition: {
+                      duration: reduceMotion ? 0 : 0.24,
+                      delay: waveDelay,
+                      ease: EASE_OUT,
+                    },
+                  }}
+                >
                   <button
                     type="button"
                     aria-expanded={!collapsed}
@@ -731,10 +751,16 @@ export function BeamSplitModels() {
                                   isOpen ? 'border-border-strong' : 'border-border/80',
                                 )}
                               >
-                                {/* Precision Row Header (Sibling buttons -> zero nested interactive elements) */}
+                                {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero React Re-renders) */}
                                 <div
+                                  onPointerMove={(e) => {
+                                    if (reduceMotion) return;
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+                                    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+                                  }}
                                   className={cn(
-                                    'flex items-center justify-between gap-4 px-2 py-3.5 transition-colors duration-150',
+                                    'precision-row-header flex items-center justify-between gap-4 px-2.5 py-3.5 transition-colors duration-150',
                                     isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
                                   )}
                                 >
@@ -750,6 +776,7 @@ export function BeamSplitModels() {
                                   >
                                     <div className="flex min-w-0 items-baseline gap-3.5">
                                       <span
+                                        dir="ltr"
                                         className={cn(
                                           'truncate text-[14px] tracking-[-0.01em] text-foreground',
                                           isOpen ? 'font-semibold' : 'font-medium',
@@ -757,7 +784,10 @@ export function BeamSplitModels() {
                                       >
                                         {nameParts.rest}
                                       </span>
-                                      <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                                      <span
+                                        dir="ltr"
+                                        className="hidden truncate text-xs text-muted-foreground sm:inline"
+                                      >
                                         {model.bestFor}
                                       </span>
                                       {!entry.liveAvailable && (
@@ -863,12 +893,52 @@ export function BeamSplitModels() {
                                         )}
 
                                         <div className="relative z-10 grid grid-cols-1 gap-5 border-t border-dashed border-border pt-4 text-xs md:grid-cols-12">
-                                          {/* Col 1: Authenticity */}
-                                          <div className="space-y-1.5 md:col-span-4">
+                                          {/* Col 1: Authenticity (Reading-order micro-wave beat 0) */}
+                                          <motion.div
+                                            initial={
+                                              reduceMotion
+                                                ? false
+                                                : { opacity: 0, transform: 'translateY(5px)' }
+                                            }
+                                            animate={{
+                                              opacity: 1,
+                                              transform: 'translateY(0px)',
+                                              transition: {
+                                                duration: reduceMotion ? 0 : 0.2,
+                                                delay: 0,
+                                                ease: EASE_OUT,
+                                              },
+                                            }}
+                                            className="space-y-1.5 md:col-span-4"
+                                          >
                                             <div className="text-muted-foreground">Authenticity</div>
                                             <div className="flex items-center gap-2">
                                               {checkState?.status === 'checking' ? (
                                                 <Loader2 className="size-3.5 shrink-0 animate-spin text-verified" />
+                                              ) : checkState?.status === 'verified' ? (
+                                                <svg
+                                                  viewBox="0 0 16 16"
+                                                  className="size-4 shrink-0 text-verified"
+                                                  fill="none"
+                                                  aria-hidden="true"
+                                                >
+                                                  <circle
+                                                    cx="8"
+                                                    cy="8"
+                                                    r="6.5"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.25"
+                                                    strokeOpacity="0.35"
+                                                  />
+                                                  <path
+                                                    d="M5 8.2L7.1 10.3L11.2 6"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.6"
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                    className="check-draw"
+                                                  />
+                                                </svg>
                                               ) : (
                                                 <WiresealLogo size={15} />
                                               )}
@@ -917,10 +987,26 @@ export function BeamSplitModels() {
                                                 Signed receipt
                                               </button>
                                             </div>
-                                          </div>
+                                          </motion.div>
 
-                                          {/* Col 2: Auto-Failover Pools & Model Slug */}
-                                          <div className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5">
+                                          {/* Col 2: Auto-Failover Pools & Model Slug (Beat 1: 35ms) */}
+                                          <motion.div
+                                            initial={
+                                              reduceMotion
+                                                ? false
+                                                : { opacity: 0, transform: 'translateY(5px)' }
+                                            }
+                                            animate={{
+                                              opacity: 1,
+                                              transform: 'translateY(0px)',
+                                              transition: {
+                                                duration: reduceMotion ? 0 : 0.2,
+                                                delay: reduceMotion ? 0 : 0.035,
+                                                ease: EASE_OUT,
+                                              },
+                                            }}
+                                            className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5"
+                                          >
                                             <div className="text-muted-foreground">
                                               Auto-failover pools
                                             </div>
@@ -947,10 +1033,26 @@ export function BeamSplitModels() {
                                                 <Copy className="size-3 shrink-0 opacity-70" />
                                               )}
                                             </button>
-                                          </div>
+                                          </motion.div>
 
-                                          {/* Col 3: Clean Actions (ZERO Duplicate CTA) */}
-                                          <div className="flex flex-wrap items-center gap-4 md:col-span-4 md:justify-end">
+                                          {/* Col 3: Clean Actions (Beat 2: 65ms) */}
+                                          <motion.div
+                                            initial={
+                                              reduceMotion
+                                                ? false
+                                                : { opacity: 0, transform: 'translateY(5px)' }
+                                            }
+                                            animate={{
+                                              opacity: 1,
+                                              transform: 'translateY(0px)',
+                                              transition: {
+                                                duration: reduceMotion ? 0 : 0.2,
+                                                delay: reduceMotion ? 0 : 0.065,
+                                                ease: EASE_OUT,
+                                              },
+                                            }}
+                                            className="flex flex-wrap items-center gap-4 md:col-span-4 md:justify-end"
+                                          >
                                             <button
                                               type="button"
                                               disabled={!isPinned && pinnedIds.length >= MAX_PINNED}
@@ -989,11 +1091,11 @@ export function BeamSplitModels() {
                                             <button
                                               type="button"
                                               onClick={() => openKeyModal(model.id)}
-                                              className="inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                                              className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                                             >
                                               Get API Key
                                             </button>
-                                          </div>
+                                          </motion.div>
                                         </div>
 
                                         {/* Optional Universal Code Drawer (Any App / Python / JS / cURL) */}
@@ -1089,7 +1191,7 @@ export function BeamSplitModels() {
                       </motion.div>
                     )}
                   </AnimatePresence>
-                </section>
+                </motion.section>
               );
             })}
 

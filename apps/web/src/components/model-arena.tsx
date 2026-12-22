@@ -738,7 +738,7 @@ export function ModelArena() {
           <button
             type="button"
             onClick={() => openKeyModal()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
             <KeyRound className="size-3.5" />
             <span>{t.common.getFreeKey}</span>
@@ -1110,7 +1110,7 @@ export function ModelArena() {
             <button
               type="submit"
               disabled={!apiKey.trim() || !prompt.trim()}
-              className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-6 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+              className="cta-glint inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-6 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
             >
               <Play className="size-3.5" />
               <span>{t.arena.runArena}</span>

@@ -41,9 +41,11 @@
   --status-failed-border: rgba(239, 68, 68, 0.30);
 
   /* Motion Craft Curves (Emil Kowalski / 3C Precision) */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
-  --ease-instrument: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-instrument: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 [data-theme="light"] {
@@ -499,12 +501,144 @@ html[dir="rtl"] .row-hover-action {
   transform: translateX(-3px);
 }
 
+/* Precision Row — Optical Pointer Spotlight + Left Emerald Edge Tick (hover-gated, zero React re-renders) */
+.precision-row-header {
+  position: relative;
+  overflow: hidden;
+}
+
+.precision-row-header::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 2px;
+  border-radius: 99px;
+  background: var(--status-verified);
+  opacity: 0;
+  transform: scaleY(0.25);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 200ms var(--ease-out);
+  pointer-events: none;
+}
+
+.precision-row[data-open="true"] > .precision-row-header::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.precision-row-header::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(16, 185, 129, 0.065),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+[data-theme="light"] .precision-row-header::after {
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(5, 150, 105, 0.06),
+    transparent 65%
+  );
+}
+
+/* Restrained Optical CTA Diagonal Glint (hover-only, zero idle loop) */
+.cta-glint {
+  position: relative;
+  overflow: hidden;
+}
+
+.cta-glint::after {
+  content: "";
+  position: absolute;
+  inset: -40% -20%;
+  background: linear-gradient(
+    105deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.32) 50%,
+    transparent 62%
+  );
+  transform: translateX(-125%);
+  pointer-events: none;
+}
+
+[data-theme="dark"] .cta-glint::after {
+  background: linear-gradient(
+    105deg,
+    transparent 38%,
+    rgba(16, 185, 129, 0.24) 50%,
+    transparent 62%
+  );
+}
+
 @media (hover: hover) and (pointer: fine) {
   .precision-row[data-open="false"]:hover .row-hover-action,
   .precision-row[data-open="false"]:focus-within .row-hover-action {
     opacity: 1;
     transform: translateX(0);
   }
+
+  .precision-row:hover > .precision-row-header::after {
+    opacity: 1;
+  }
+
+  .precision-row[data-open="false"]:hover > .precision-row-header::before {
+    opacity: 0.45;
+    transform: scaleY(0.7);
+  }
+
+  .cta-glint:hover::after {
+    transform: translateX(125%);
+    transition: transform 540ms var(--ease-out);
+  }
+}
+
+/* SVG Checkmark Stroke Draw for Live Verification Confirmation */
+@keyframes checkStrokeDraw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.check-draw {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: checkStrokeDraw 320ms var(--ease-out) 60ms forwards;
+}
+
+/* Native View Transitions API — Radial Theme Morph (Magic UI / 2026 craft) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Hide scrollbars cleanly on horizontal tab rails (eliminates phantom 1px scrollbar next to last tab) */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Restrained custom scrollbars */
@@ -553,6 +687,18 @@ html[dir="rtl"] .row-hover-action {
   .hover-lift:hover,
   .instrument-press:active:not(:disabled) {
     transform: none !important;
+  }
+
+  .precision-row-header::before,
+  .precision-row-header::after,
+  .cta-glint::after,
+  .check-draw {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .check-draw {
+    stroke-dashoffset: 0 !important;
   }
 
   .spot-row,

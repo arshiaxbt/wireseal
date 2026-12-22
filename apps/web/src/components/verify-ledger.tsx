@@ -519,7 +519,7 @@ export function VerifyLedger({
       <section className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
           <LayoutGroup id="verify-access-tabs">
-            <div className="flex max-w-full items-center gap-6 overflow-x-auto text-xs">
+            <div className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs">
               {(
                 [
                   { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
@@ -548,7 +548,7 @@ export function VerifyLedger({
                         layoutId="verify-access-pill"
                         aria-hidden="true"
                         transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                       />
                     )}
                   </button>
@@ -805,7 +805,7 @@ export function VerifyLedger({
             </div>
 
             <div className="space-y-3 lg:border-s lg:border-border lg:ps-8">
-              <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-border">
                 <LayoutGroup id="verify-crypto-tabs">
                   <div className="flex items-center gap-5 text-xs">
                     {(
@@ -821,7 +821,7 @@ export function VerifyLedger({
                           type="button"
                           onClick={() => setCryptoTab(tab.id)}
                           className={cn(
-                            'relative cursor-pointer pb-1 font-medium transition-colors',
+                            'relative cursor-pointer pb-2.5 font-medium transition-colors',
                             active
                               ? 'text-foreground'
                               : 'text-muted-foreground hover:text-foreground',
@@ -833,7 +833,7 @@ export function VerifyLedger({
                               layoutId="verify-crypto-pill"
                               aria-hidden="true"
                               transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                              className="pointer-events-none absolute inset-x-0 -bottom-[9px] h-[1.5px] bg-verified"
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                             />
                           )}
                         </button>
@@ -850,6 +850,7 @@ export function VerifyLedger({
                   }
                   label="Copy"
                   copiedLabel="Copied"
+                  className="mb-1.5"
                 />
               </div>
 

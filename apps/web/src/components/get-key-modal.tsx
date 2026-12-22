@@ -28,7 +28,6 @@ import {
   formatProviderName,
   formatProviderShort,
   getModelDirectOAuthStart,
-  getPublicApiBaseUrl,
 } from '@/lib/utils';
 
 interface ModalKeySummary {
@@ -72,7 +71,7 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
-  const { setLastMintedKey, zdrOnly } = useWireseal();
+  const { apiBaseUrl, setLastMintedKey, zdrOnly } = useWireseal();
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
 
   useDialogFocusTrap(dialogRef, true);
@@ -92,7 +91,7 @@ function GetKeyModalDialog({
   }, [zdrOnly, entry.model.id]);
 
   const isSignedIn = Boolean(session?.user);
-  const baseUrl = `${getPublicApiBaseUrl()}/v1`;
+  const baseUrl = `${apiBaseUrl}/v1`;
 
   React.useEffect(() => {
     setMintedKey(null);

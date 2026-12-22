@@ -19,6 +19,7 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
+import { AnimatedNumber } from './animated-number';
 import { SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -185,7 +186,7 @@ export function StatusRegistry() {
         <div>
           <div className="text-xs text-muted-foreground">{t.status.zdrCapable}</div>
           <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <span dir="ltr">{summary.zdr}</span>
+            <AnimatedNumber value={summary.zdr} />
             <span className="text-xs font-normal text-muted-foreground">{t.status.noTraining}</span>
           </div>
         </div>
@@ -193,7 +194,7 @@ export function StatusRegistry() {
         <div>
           <div className="text-xs text-muted-foreground">{t.status.oauthModels}</div>
           <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <span dir="ltr">{summary.oauth}</span>
+            <AnimatedNumber value={summary.oauth} />
             <span className="text-xs font-normal text-muted-foreground">{t.status.zeroCard}</span>
           </div>
         </div>
@@ -201,9 +202,7 @@ export function StatusRegistry() {
         <div>
           <div className="text-xs text-muted-foreground">{t.status.observedCalls}</div>
           <div className="mt-1 inline-flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <span dir="ltr" className="text-foreground">
-              {summary.observedCalls}
-            </span>
+            <AnimatedNumber value={summary.observedCalls} className="text-foreground" />
             <span className="text-xs font-normal text-verified">
               {directory.incidents.length} {t.status.swaps}
             </span>
@@ -214,7 +213,7 @@ export function StatusRegistry() {
       {/* Borderless Flush Filter Tabs + Inline Search */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
         <LayoutGroup id="status-filter-tabs">
-          <div className="flex max-w-full items-center gap-6 overflow-x-auto text-xs">
+          <div className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs">
             {FILTER_TABS.map((tab) => {
               const active = filter === tab.id;
               const tabLabel =
@@ -241,7 +240,7 @@ export function StatusRegistry() {
                       layoutId="status-filter-pill"
                       aria-hidden="true"
                       transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                      className="pointer-events-none absolute inset-x-0 -bottom-[1px] h-[1.5px] bg-verified"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                     />
                   )}
                 </button>

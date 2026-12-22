@@ -25,6 +25,7 @@ import {
 } from '../lib/receipt-stream.js';
 import {
   executeRoutedInference,
+  isNeverStopHeaderEnabled,
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
@@ -768,6 +769,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedRequest.tools);
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
+  const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
 
   const estimatedTokens = estimateTokens(rawBodyText, normalizedRequest.max_tokens);
   const preQuotaSource =
@@ -781,6 +783,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     plan = await planRouteExecution({
       requestedModel: reqData.model,
       allowFallback,
+      neverStop,
       principal: auth.principal,
       env: c.env,
       nowMs: runtime.now(),
@@ -939,6 +942,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
         ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+        ...(routed.neverStop ? { neverStopActive: true } : {}),
       });
     } catch (err) {
       safeWaitUntil(
@@ -974,6 +978,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+      ...(routed.neverStop ? { neverStopActive: true } : {}),
       signature: signedReceipt.signature,
     });
 
@@ -1126,6 +1131,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
         ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+        ...(routed.neverStop ? { neverStopActive: true } : {}),
       });
     },
   });
@@ -1148,6 +1154,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
     ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+    ...(routed.neverStop ? { neverStopActive: true } : {}),
   });
 
   const finalizePromise = telemetryPromise
@@ -1217,6 +1224,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
           ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
           ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+          ...(routed.neverStop ? { neverStopActive: true } : {}),
         }));
 
       const isIncident =

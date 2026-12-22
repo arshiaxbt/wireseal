@@ -18,9 +18,19 @@ export interface NormalizedVideoUrl {
   readonly url: string;
 }
 
+export interface NormalizedCacheControl {
+  readonly type: string;
+  readonly ttl?: string;
+  readonly [key: string]: unknown;
+}
+
 export type NormalizedContentPart =
-  | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'image_url'; readonly image_url: NormalizedImageUrl }
+  | { readonly type: 'text'; readonly text: string; readonly cache_control?: NormalizedCacheControl }
+  | {
+      readonly type: 'image_url';
+      readonly image_url: NormalizedImageUrl;
+      readonly cache_control?: NormalizedCacheControl;
+    }
   | { readonly type: 'input_audio'; readonly input_audio: NormalizedInputAudio }
   | { readonly type: 'video_url'; readonly video_url: NormalizedVideoUrl };
 
@@ -50,6 +60,7 @@ export interface NormalizedToolDefinition {
     readonly parameters?: Record<string, unknown>;
     readonly strict?: boolean;
   };
+  readonly cache_control?: NormalizedCacheControl;
 }
 
 export interface NormalizedChatRequest {

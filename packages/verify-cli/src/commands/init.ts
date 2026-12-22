@@ -3,11 +3,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  formatNeverStopChain,
+  getModelById,
   HEADER_WIRESEAL_MODEL_SERVED,
+  HEADER_WIRESEAL_NEVER_STOP,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   HEADER_WIRESEAL_ZDR_ONLY,
+  parseModelSlugModifiers,
 } from '@wireseal/shared';
 import {
   DEFAULT_API_BASE_URL,
@@ -40,6 +44,10 @@ export interface InitCommandOptions {
   readonly client?: InitClientTarget;
   /** Explicitly force ZDR on (`true`) or off (`false`); omitted auto-enables inside a git repo. */
   readonly zdr?: boolean;
+  /** Optional pinned canonical model ID or alias (e.g. `openai/gpt-6.2-astra`). */
+  readonly model?: string;
+  /** Enable Never-Stop Mode (default ON when no pinned `--model` is supplied). */
+  readonly neverStop?: boolean;
   readonly nonInteractive?: boolean;
   readonly dryRun?: boolean;
   readonly json?: boolean;
@@ -91,6 +99,8 @@ export interface InitResult {
   readonly webBaseUrl: string;
   readonly inGitRepo: boolean;
   readonly zdrOnly: boolean;
+  readonly neverStop: boolean;
+  readonly model: string;
   readonly detectedClients: readonly ConcreteInitClient[];
   readonly selectedClients: readonly ConcreteInitClient[];
   readonly keyConfigured: boolean;
@@ -256,11 +266,39 @@ function mergeDotEnvContent(
   return `${mergedLines.join('\n')}\n`;
 }
 
+function resolveInitModel(options: {
+  readonly pinnedModel?: string;
+  readonly neverStop: boolean;
+  readonly zdrOnly: boolean;
+}): string {
+  const { pinnedModel, neverStop, zdrOnly } = options;
+  if (!pinnedModel) {
+    return neverStop ? 'wireseal/never-stop' : 'wireseal/auto-code';
+  }
+  if (!neverStop) {
+    return pinnedModel;
+  }
+  const parsedPin = parseModelSlugModifiers(pinnedModel);
+  if (
+    parsedPin.baseModelId === 'wireseal/never-stop' ||
+    parsedPin.modifiers.neverStop ||
+    pinnedModel.includes(',')
+  ) {
+    return pinnedModel;
+  }
+  if (getModelById(parsedPin.baseModelId)) {
+    return formatNeverStopChain(parsedPin.baseModelId, { zdrOnly });
+  }
+  return `${pinnedModel}:never-stop`;
+}
+
 function buildClaudeCodeConfig(
   existing: Record<string, unknown>,
   apiBase: string,
   apiKey: string,
   zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
 ): Record<string, unknown> {
   const existingEnv =
     existing['env'] && typeof existing['env'] === 'object' && !Array.isArray(existing['env'])
@@ -273,9 +311,10 @@ function buildClaudeCodeConfig(
       ...existingEnv,
       ANTHROPIC_BASE_URL: apiBase,
       ANTHROPIC_AUTH_TOKEN: apiKey,
-      ANTHROPIC_MODEL: 'wireseal/auto-code',
+      ANTHROPIC_MODEL: model,
       ANTHROPIC_SMALL_FAST_MODEL: 'wireseal/fast',
       WIRESEAL_ZDR_ONLY: zdrOnly ? 'true' : 'false',
+      WIRESEAL_NEVER_STOP: neverStop ? 'true' : 'false',
     },
   };
 }
@@ -284,6 +323,8 @@ function buildOpenCodeConfig(
   existing: Record<string, unknown>,
   apiBase: string,
   zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
 ): Record<string, unknown> {
   const existingProviders =
     existing['provider'] &&
@@ -296,9 +337,29 @@ function buildOpenCodeConfig(
     baseURL: `${apiBase}/v1`,
     apiKey: '{env:WIRESEAL_API_KEY}',
   };
+  const customHeaders: Record<string, string> = {};
   if (zdrOnly) {
-    options['headers'] = {
-      [HEADER_WIRESEAL_ZDR_ONLY]: 'true',
+    customHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  }
+  if (neverStop) {
+    customHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+  }
+  if (Object.keys(customHeaders).length > 0) {
+    options['headers'] = customHeaders;
+  }
+
+  const models: Record<string, { readonly name: string }> = {
+    'wireseal/never-stop': {
+      name: 'Wireseal Never-Stop (Cross-Provider Flagship Auto-Failover)',
+    },
+    'wireseal/auto-code': { name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)' },
+    'wireseal/reasoning': { name: 'Wireseal Reasoning (Nemotron 3 Ultra)' },
+    'wireseal/subagent': { name: 'Wireseal Subagent (Tool Calling & Agents)' },
+    'wireseal/fast': { name: 'Wireseal Fast (Qwen3.8 27B · 450 t/s)' },
+  };
+  if (!Object.prototype.hasOwnProperty.call(models, model)) {
+    models[model] = {
+      name: neverStop ? `Wireseal Never-Stop Chain (${model})` : `Wireseal Pinned (${model})`,
     };
   }
 
@@ -311,15 +372,10 @@ function buildOpenCodeConfig(
         npm: '@ai-sdk/openai-compatible',
         name: 'Wireseal',
         options,
-        models: {
-          'wireseal/auto-code': { name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)' },
-          'wireseal/reasoning': { name: 'Wireseal Reasoning (Nemotron 3 Ultra)' },
-          'wireseal/subagent': { name: 'Wireseal Subagent (Tool Calling & Agents)' },
-          'wireseal/fast': { name: 'Wireseal Fast (Qwen3.8 27B · 450 t/s)' },
-        },
+        models,
       },
     },
-    model: typeof existing['model'] === 'string' ? existing['model'] : 'wireseal/wireseal/auto-code',
+    model: typeof existing['model'] === 'string' ? existing['model'] : `wireseal/${model}`,
   };
 }
 
@@ -327,20 +383,29 @@ function buildCursorInstruction(
   apiBase: string,
   apiKey: string,
   zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
 ): InitInstructionSnippet {
   const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const customModels = Array.from(
+    new Set([model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast']),
+  );
   const snippetObj: Record<string, unknown> = {
     'cursor.openaiBaseUrl': `${apiBase}/v1`,
     'cursor.openaiApiKey': displayKey,
-    'cursor.customModels': ['wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast'],
+    'cursor.customModels': customModels,
     ...(zdrOnly ? { 'wireseal.zdrOnly': true } : {}),
+    ...(neverStop ? { 'wireseal.neverStop': true } : {}),
   };
 
   const steps = [
     'Open Cursor Settings → Models → OpenAI API Key.',
     `Enable "Override OpenAI Base URL" and set it to: ${apiBase}/v1`,
     `Paste your Wireseal API key (${displayKey}) and click Verify.`,
-    'Add custom model IDs: wireseal/auto-code, wireseal/reasoning, wireseal/fast.',
+    `Add custom model IDs: ${customModels.join(', ')}.`,
+    ...(neverStop
+      ? ['Never-Stop Mode ON: automatic cross-provider 402/429 failover with Ed25519 receipt attestation.']
+      : []),
     ...(zdrOnly
       ? ['ZDR Mode active: lock this key to ZDR-only in the Wireseal Dashboard or send X-Wireseal-Zdr-Only: true.']
       : []),
@@ -358,27 +423,33 @@ function buildClineInstruction(
   apiBase: string,
   apiKey: string,
   zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
 ): InitInstructionSnippet {
   const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const openAiHeaders: Record<string, string> = {};
+  if (zdrOnly) {
+    openAiHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  }
+  if (neverStop) {
+    openAiHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+  }
   const snippetObj: Record<string, unknown> = {
     apiProvider: 'openai',
     openAiBaseUrl: `${apiBase}/v1`,
     openAiApiKey: displayKey,
-    openAiModelId: 'wireseal/auto-code',
-    ...(zdrOnly
-      ? {
-          openAiHeaders: {
-            [HEADER_WIRESEAL_ZDR_ONLY]: 'true',
-          },
-        }
-      : {}),
+    openAiModelId: model,
+    ...(Object.keys(openAiHeaders).length > 0 ? { openAiHeaders } : {}),
   };
 
   const steps = [
     'Open Cline / Roo Code Settings → API Provider → select "OpenAI Compatible".',
     `Set Base URL to: ${apiBase}/v1`,
     `Set API Key to: ${displayKey}`,
-    'Set Model ID to: wireseal/auto-code (or wireseal/reasoning / wireseal/fast).',
+    `Set Model ID to: ${model} (or wireseal/auto-code / wireseal/reasoning / wireseal/fast).`,
+    ...(neverStop
+      ? [`Add custom header "${HEADER_WIRESEAL_NEVER_STOP}: true" for Never-Stop cross-provider failover.`]
+      : []),
     ...(zdrOnly
       ? [`Add custom header "${HEADER_WIRESEAL_ZDR_ONLY}: true" for Zero Data Retention enforcement.`]
       : []),
@@ -552,6 +623,11 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
 
   // Default ZDR ON when inside a git repo unless explicitly disabled via --no-zdr / zdr: false.
   const zdrOnly = options.zdr !== undefined ? options.zdr : inGitRepo;
+  const pinnedModel = options.model?.trim() || undefined;
+  // Default Never-Stop ON when running `wireseal init` without a pinned `--model`.
+  const neverStop =
+    options.neverStop !== undefined ? options.neverStop : pinnedModel === undefined;
+  const effectiveModel = resolveInitModel({ pinnedModel, neverStop, zdrOnly });
 
   let selectedClients: ConcreteInitClient[];
   if (options.client === 'all') {
@@ -579,6 +655,8 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       webBaseUrl,
       inGitRepo,
       zdrOnly,
+      neverStop,
+      model: effectiveModel,
       detectedClients,
       selectedClients,
       keyConfigured: false,
@@ -606,7 +684,14 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       const targetPath = path.join(homeDir, '.claude', 'settings.json');
       try {
         const { existed, data } = await readJsonObjectOrEmpty(targetPath);
-        const merged = buildClaudeCodeConfig(data, apiBaseUrl, effectiveKey, zdrOnly);
+        const merged = buildClaudeCodeConfig(
+          data,
+          apiBaseUrl,
+          effectiveKey,
+          zdrOnly,
+          neverStop,
+          effectiveModel,
+        );
         const content = `${JSON.stringify(merged, null, 2)}\n`;
         if (!dryRun) {
           await fs.mkdir(path.dirname(targetPath), { recursive: true });
@@ -634,7 +719,7 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       const targetPath = path.join(cwd, 'opencode.json');
       try {
         const { existed, data } = await readJsonObjectOrEmpty(targetPath);
-        const merged = buildOpenCodeConfig(data, apiBaseUrl, zdrOnly);
+        const merged = buildOpenCodeConfig(data, apiBaseUrl, zdrOnly, neverStop, effectiveModel);
         const content = `${JSON.stringify(merged, null, 2)}\n`;
         if (!dryRun) {
           await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o644 });
@@ -673,11 +758,12 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
           WIRESEAL_API_KEY: effectiveKey,
           OPENAI_BASE_URL: `${apiBaseUrl}/v1`,
           OPENAI_API_KEY: effectiveKey,
-          OPENAI_MODEL: 'wireseal/auto-code',
+          OPENAI_MODEL: effectiveModel,
           ANTHROPIC_BASE_URL: apiBaseUrl,
           ANTHROPIC_AUTH_TOKEN: effectiveKey,
-          ANTHROPIC_MODEL: 'wireseal/auto-code',
+          ANTHROPIC_MODEL: effectiveModel,
           WIRESEAL_ZDR_ONLY: zdrOnly ? 'true' : 'false',
+          WIRESEAL_NEVER_STOP: neverStop ? 'true' : 'false',
         });
         if (!dryRun) {
           await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o600 });
@@ -701,9 +787,13 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
         );
       }
     } else if (client === 'cursor') {
-      instructions.push(buildCursorInstruction(apiBaseUrl, effectiveKey, zdrOnly));
+      instructions.push(
+        buildCursorInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
+      );
     } else if (client === 'cline') {
-      instructions.push(buildClineInstruction(apiBaseUrl, effectiveKey, zdrOnly));
+      instructions.push(
+        buildClineInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
+      );
     }
   }
 
@@ -773,6 +863,8 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     webBaseUrl,
     inGitRepo,
     zdrOnly,
+    neverStop,
+    model: effectiveModel,
     detectedClients,
     selectedClients,
     keyConfigured,
@@ -805,6 +897,16 @@ export function formatInitResult(result: InitResult, noColor?: boolean): string 
         : s.amber('OFF (allows upstream-trains routes)'),
     ),
   );
+  lines.push(
+    formatKvLine(
+      s,
+      'Never-Stop Mode',
+      result.neverStop
+        ? s.emerald('ON (automatic cross-provider 402/429 failover)')
+        : s.amber('OFF (strict pinned model / zero auto-switch)'),
+    ),
+  );
+  lines.push(formatKvLine(s, 'Default Model', s.bold(result.model)));
   lines.push(
     formatKvLine(
       s,

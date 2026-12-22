@@ -17,9 +17,10 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { MAX_COMBO_STEPS } from '@wireseal/shared/models';
+import { getNeverStopChainForModel, MAX_COMBO_STEPS } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
+import { useI18n } from '@/lib/i18n/context';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { HighlightedCode } from './code-highlight';
 import { EASE_OUT } from '@/lib/motion';
@@ -35,12 +36,23 @@ const SNIPPET_LANGS: readonly { readonly id: SnippetLang; readonly label: string
   { id: 'curl', label: 'cURL' },
 ];
 
+const NEVER_STOP_ALIAS_ID = 'wireseal/never-stop';
+const NEVER_STOP_CASCADE_IDS = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID);
+
 const QUICK_CHAIN_PRESETS: readonly {
   readonly id: string;
   readonly label: string;
   readonly slug: string;
+  readonly aliasId?: string;
   readonly models: readonly string[];
 }[] = [
+  {
+    id: 'never-stop',
+    label: 'Never-Stop · wireseal/never-stop',
+    slug: 'never-stop',
+    aliasId: NEVER_STOP_ALIAS_ID,
+    models: NEVER_STOP_CASCADE_IDS,
+  },
   {
     id: 'gpt-to-kimi',
     label: 'GPT-6.2 Astra → 6.1 Sol → Kimi K3.1',
@@ -107,10 +119,12 @@ export interface ChainDrawerProps {
 
 export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps) {
   const { directory, apiBaseUrl, lastMintedKey, openKeyModal } = useWireseal();
+  const { t } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const [mounted, setMounted] = React.useState(false);
   const [chainIds, setChainIds] = React.useState<string[]>([]);
+  const [activeAliasId, setActiveAliasId] = React.useState<string | null>(null);
   const [addSelection, setAddSelection] = React.useState('');
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [lang, setLang] = React.useState<SnippetLang>('any');
@@ -134,14 +148,24 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     );
     if (validInitial.length >= 2) {
       setChainIds(validInitial.slice(0, MAX_COMBO_STEPS));
+      setActiveAliasId(null);
     } else if (validInitial.length === 1) {
       const first = validInitial[0]!;
-      const backups = ['openai/gpt-6.1-sol', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3:free'].filter(
-        (id) => id !== first && directory.models.some((m) => m.model.id === id),
+      const peers = getNeverStopChainForModel(first).filter((id) =>
+        directory.models.some((m) => m.model.id === id),
       );
-      setChainIds([first, ...backups.slice(0, 2)]);
+      if (peers.length >= 2) {
+        setChainIds(peers.slice(0, MAX_COMBO_STEPS));
+      } else {
+        const backups = ['google/gemini-helium', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3:free'].filter(
+          (id) => id !== first && directory.models.some((m) => m.model.id === id),
+        );
+        setChainIds([first, ...backups.slice(0, 2)]);
+      }
+      setActiveAliasId(null);
     } else {
-      setChainIds([...QUICK_CHAIN_PRESETS[0]!.models]);
+      setChainIds([...NEVER_STOP_CASCADE_IDS].slice(0, MAX_COMBO_STEPS));
+      setActiveAliasId(NEVER_STOP_ALIAS_ID);
     }
   }, [open, initialModelIds, directory.models]);
 
@@ -176,10 +200,13 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   );
 
   const chainModelString = React.useMemo(() => {
+    if (activeAliasId) {
+      return zdrOnly ? `${activeAliasId}:zdr` : activeAliasId;
+    }
     if (chainEntries.length === 0) return '';
     const base = chainEntries.map((e) => e.model.id).join(',');
     return zdrOnly ? `${base}:zdr` : base;
-  }, [chainEntries, zdrOnly]);
+  }, [activeAliasId, chainEntries, zdrOnly]);
 
   const uniqueProvidersInChain = React.useMemo(() => {
     const set = new Set<string>();
@@ -229,6 +256,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const moveStep = (index: number, delta: -1 | 1) => {
     const nextIdx = index + delta;
     if (nextIdx < 0 || nextIdx >= chainIds.length) return;
+    setActiveAliasId(null);
     setChainIds((prev) => {
       const copy = [...prev];
       const item = copy[index]!;
@@ -239,11 +267,13 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   };
 
   const removeStep = (id: string) => {
+    setActiveAliasId(null);
     setChainIds((prev) => prev.filter((item) => item !== id));
   };
 
   const handleAddStep = (modelId: string) => {
     if (!modelId || chainIds.includes(modelId) || chainIds.length >= MAX_COMBO_STEPS) return;
+    setActiveAliasId(null);
     setChainIds((prev) => [...prev, modelId]);
     setAddSelection('');
   };
@@ -322,16 +352,54 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   Quick auto-switch chains
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {QUICK_CHAIN_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setChainIds([...preset.models])}
-                      className="cursor-pointer rounded-full border border-border px-2.5 py-1 text-[11px] font-medium text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground instrument-press"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
+                  {QUICK_CHAIN_PRESETS.map((preset) => {
+                    const isNeverStop = preset.aliasId === NEVER_STOP_ALIAS_ID;
+                    const isSelected = isNeverStop && activeAliasId === NEVER_STOP_ALIAS_ID;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-chain-preset={preset.id}
+                        aria-pressed={isNeverStop ? isSelected : undefined}
+                        title={isNeverStop ? t.home.neverStopHint : undefined}
+                        onClick={() => {
+                          if (isNeverStop) {
+                            setChainIds(
+                              [...getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly })].slice(
+                                0,
+                                MAX_COMBO_STEPS,
+                              ),
+                            );
+                            setActiveAliasId(NEVER_STOP_ALIAS_ID);
+                          } else {
+                            setChainIds([...preset.models]);
+                            setActiveAliasId(null);
+                          }
+                        }}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors instrument-press',
+                          isSelected
+                            ? 'border-verified/55 bg-verified/12 text-verified'
+                            : 'border-border text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                        )}
+                      >
+                        {isNeverStop && (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'size-1.5 rounded-full',
+                              isSelected ? 'bg-verified' : 'bg-muted-foreground/50',
+                            )}
+                          />
+                        )}
+                        <span>
+                          {isNeverStop
+                            ? `${t.home.neverStop} · ${NEVER_STOP_ALIAS_ID}`
+                            : preset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -344,7 +412,19 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   <button
                     type="button"
                     aria-pressed={zdrOnly}
-                    onClick={() => setZdrOnly((prev) => !prev)}
+                    onClick={() => {
+                      const nextZdr = !zdrOnly;
+                      setZdrOnly(nextZdr);
+                      if (activeAliasId === NEVER_STOP_ALIAS_ID) {
+                        setChainIds(
+                          [
+                            ...getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, {
+                              zdrOnly: nextZdr,
+                            }),
+                          ].slice(0, MAX_COMBO_STEPS),
+                        );
+                      }
+                    }}
                     className={cn(
                       'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 font-mono text-[10.5px] font-medium transition-colors',
                       zdrOnly

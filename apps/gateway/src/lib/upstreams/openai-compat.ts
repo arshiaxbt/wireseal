@@ -11,11 +11,25 @@ import {
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
+  type NormalizedContentPart,
+  type NormalizedMessage,
+  type NormalizedToolDefinition,
   type OpenAiChatCompletion,
   type UpstreamInvocationResult,
 } from './types.js';
 
 export type OpenAiCompatProviderId = Exclude<LlmUpstreamProviderId, 'google-ai-studio'>;
+
+/**
+ * Upstream OpenAI-compatible gateways that natively understand Anthropic/OpenRouter
+ * `cache_control` prompt-caching breakpoints on content parts and tool definitions.
+ * Strict providers outside this set receive cleanly sanitized payloads to prevent HTTP 400.
+ */
+const CACHE_CONTROL_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
+  'openrouter',
+  'kilo-gateway',
+  'requesty',
+]);
 
 export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 15_000;
 export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 25_000;
@@ -115,14 +129,88 @@ function scrubSecretFromText(text: string, secret: string | null | undefined): s
   return sanitized;
 }
 
+function stripCacheControlFromPart(part: NormalizedContentPart): NormalizedContentPart {
+  if (part.type === 'text') {
+    return part.cache_control !== undefined ? { type: 'text', text: part.text } : part;
+  }
+  if (part.type === 'image_url') {
+    return part.cache_control !== undefined
+      ? { type: 'image_url', image_url: part.image_url }
+      : part;
+  }
+  return part;
+}
+
+function sanitizeMessagesForProvider(
+  messages: readonly NormalizedMessage[],
+  preservesCacheControl: boolean,
+): readonly NormalizedMessage[] {
+  if (preservesCacheControl) {
+    return messages;
+  }
+  return messages.map((msg) => {
+    if (!Array.isArray(msg.content)) {
+      return msg;
+    }
+    const strippedParts = msg.content.map(stripCacheControlFromPart);
+    // Flatten text-only system/developer multipart blocks (or single-text user blocks created
+    // solely to carry cache_control) back to plain strings for strict OpenAI-compat providers.
+    if (
+      (msg.role === 'system' || msg.role === 'developer') &&
+      strippedParts.every((p) => p.type === 'text')
+    ) {
+      return {
+        ...msg,
+        content: strippedParts
+          .map((p) => (p.type === 'text' ? p.text : ''))
+          .join('\n\n'),
+      };
+    }
+    if (
+      msg.role === 'user' &&
+      strippedParts.length === 1 &&
+      strippedParts[0]!.type === 'text'
+    ) {
+      return {
+        ...msg,
+        content: strippedParts[0]!.text,
+      };
+    }
+    return {
+      ...msg,
+      content: strippedParts,
+    };
+  });
+}
+
+function sanitizeToolsForProvider(
+  tools: readonly NormalizedToolDefinition[],
+  preservesCacheControl: boolean,
+): readonly NormalizedToolDefinition[] {
+  if (preservesCacheControl) {
+    return tools;
+  }
+  return tools.map((tool) => {
+    if (tool.cache_control === undefined) {
+      return tool;
+    }
+    return {
+      type: tool.type,
+      function: tool.function,
+    };
+  });
+}
+
 function buildPayload(
   request: NormalizedChatRequest,
   upstreamModelId: string,
   supportsLogprobs: boolean,
+  provider: OpenAiCompatProviderId,
 ): Record<string, unknown> {
+  const preservesCacheControl = CACHE_CONTROL_CAPABLE_PROVIDERS.has(provider);
   const payload: Record<string, unknown> = {
     model: upstreamModelId,
-    messages: request.messages,
+    messages: sanitizeMessagesForProvider(request.messages, preservesCacheControl),
     stream: request.stream,
   };
 
@@ -133,7 +221,9 @@ function buildPayload(
   if (request.top_p !== undefined) payload.top_p = request.top_p;
   if (request.max_tokens !== undefined) payload.max_tokens = request.max_tokens;
   if (request.stop !== undefined) payload.stop = request.stop;
-  if (request.tools !== undefined && request.tools.length > 0) payload.tools = request.tools;
+  if (request.tools !== undefined && request.tools.length > 0) {
+    payload.tools = sanitizeToolsForProvider(request.tools, preservesCacheControl);
+  }
   if (request.tool_choice !== undefined) payload.tool_choice = request.tool_choice;
   if (request.reasoning_effort !== undefined) {
     payload.reasoning_effort = request.reasoning_effort;
@@ -247,7 +337,12 @@ export async function invokeOpenAiCompat(
       method: 'POST',
       headers,
       body: JSON.stringify(
-        buildPayload(options.request, options.upstreamModelId, options.supportsLogprobs === true),
+        buildPayload(
+          options.request,
+          options.upstreamModelId,
+          options.supportsLogprobs === true,
+          options.provider,
+        ),
       ),
       signal: abortController.signal,
     });

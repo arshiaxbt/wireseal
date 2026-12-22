@@ -18,7 +18,11 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { PROVIDER_METADATA, type ModelCategory } from '@wireseal/shared/models';
+import {
+  getNeverStopChainForModel,
+  PROVIDER_METADATA,
+  type ModelCategory,
+} from '@wireseal/shared/models';
 import {
   MEDIA_MODELS,
   type MediaTabGroup,
@@ -147,17 +151,23 @@ function buildUniversalSnippet(
   lang: CodeLang,
   baseUrl: string,
   apiKey: string,
+  fallbackPeers: readonly string[] = [],
 ): string {
+  const peerChain = fallbackPeers.length > 0 ? fallbackPeers.join(' → ') : '';
   if (lang === 'python') {
-    return `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}",\n    api_key="${apiKey}",\n)\n\nres = client.chat.completions.create(\n    model="${modelId}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(res.choices[0].message.content)`;
+    const comment = peerChain ? `# Never-Stop peers: ${peerChain}\n` : '';
+    return `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}",\n    api_key="${apiKey}",\n)\n\n${comment}res = client.chat.completions.create(\n    model="${modelId}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(res.choices[0].message.content)`;
   }
   if (lang === 'js') {
-    return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: "${baseUrl}",\n  apiKey: "${apiKey}",\n});\n\nconst res = await client.chat.completions.create({\n  model: "${modelId}",\n  messages: [{ role: "user", content: "Hello" }],\n});`;
+    const comment = peerChain ? `// Never-Stop peers: ${peerChain}\n` : '';
+    return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: "${baseUrl}",\n  apiKey: "${apiKey}",\n});\n\n${comment}const res = await client.chat.completions.create({\n  model: "${modelId}",\n  messages: [{ role: "user", content: "Hello" }],\n});`;
   }
   if (lang === 'curl') {
-    return `curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${modelId}","messages":[{"role":"user","content":"Hello"}]}'`;
+    const comment = peerChain ? `# Never-Stop peers: ${peerChain}\n` : '';
+    return `${comment}curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${modelId}","messages":[{"role":"user","content":"Hello"}]}'`;
   }
-  return `Base URL   ${baseUrl}\nAPI Key    ${apiKey}\nModel ID   ${modelId}`;
+  const comment = peerChain ? `\n# Fallback peers: ${peerChain}` : '';
+  return `Base URL   ${baseUrl}\nAPI Key    ${apiKey}\nModel ID   ${modelId}${comment}`;
 }
 
 function buildMediaSnippet(
@@ -343,6 +353,7 @@ export function BeamSplitModels() {
   const [expandedBrandMore, setExpandedBrandMore] = React.useState<Record<string, boolean>>({});
   const [codeOpenFor, setCodeOpenFor] = React.useState<string | null>(null);
   const [codeLang, setCodeLang] = React.useState<CodeLang>('any');
+  const [neverStopOverrides, setNeverStopOverrides] = React.useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [sweepingId, setSweepingId] = React.useState<string | null>(null);
   const [liveChecks, setLiveChecks] = React.useState<Record<string, LiveCheckState>>({});
@@ -939,10 +950,21 @@ export function BeamSplitModels() {
     const checkState = liveChecks[model.id];
     const isSweeping = sweepingId === model.id;
     const isCodeOpen = codeOpenFor === model.id;
+    const isSinglePool = uniquePools.length <= 1;
+    const neverStopEnabled = neverStopOverrides[model.id] ?? isSinglePool;
+    const neverStopPeers =
+      isCodeOpen && neverStopEnabled
+        ? getNeverStopChainForModel(model.id, { zdrOnly }).slice(1)
+        : [];
+    const snippetModelId = neverStopEnabled
+      ? zdrOnly
+        ? `${model.id}:never-stop:zdr`
+        : `${model.id}:never-stop`
+      : model.id;
     const slugCopied = copiedKey === `slug:${model.id}`;
     const codeCopied = copiedKey === `code:${model.id}`;
     const snippet = isCodeOpen
-      ? buildUniversalSnippet(model.id, codeLang, baseUrl, displayKey)
+      ? buildUniversalSnippet(snippetModelId, codeLang, baseUrl, displayKey, neverStopPeers)
       : '';
 
     return (
@@ -1344,8 +1366,8 @@ export function BeamSplitModels() {
                       className="overflow-hidden"
                     >
                       <div className="mt-4 border-t border-border pt-3.5 text-xs">
-                        <div className="mb-2.5 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-4">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
                             {CODE_LANGS.map((lang) => (
                               <button
                                 key={lang.id}
@@ -1361,6 +1383,37 @@ export function BeamSplitModels() {
                                 {lang.label}
                               </button>
                             ))}
+                            <span
+                              aria-hidden="true"
+                              className="hidden h-3 w-px bg-border sm:inline-block"
+                            />
+                            <button
+                              type="button"
+                              data-never-stop-toggle={model.id}
+                              aria-pressed={neverStopEnabled}
+                              title={t.home.neverStopHint}
+                              onClick={() =>
+                                setNeverStopOverrides((prev) => ({
+                                  ...prev,
+                                  [model.id]: !neverStopEnabled,
+                                }))
+                              }
+                              className={cn(
+                                'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 font-mono text-[10.5px] font-medium transition-colors instrument-press',
+                                neverStopEnabled
+                                  ? 'border-verified/55 bg-verified/12 text-verified'
+                                  : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                              )}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-1.5 rounded-full transition-colors',
+                                  neverStopEnabled ? 'bg-verified' : 'bg-muted-foreground/50',
+                                )}
+                              />
+                              <span>{t.home.neverStop}</span>
+                            </button>
                           </div>
                           <button
                             type="button"
@@ -1383,6 +1436,7 @@ export function BeamSplitModels() {
 
                         <pre
                           dir="ltr"
+                          data-code-snippet={model.id}
                           className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
                         >
                           <HighlightedCode code={snippet} />

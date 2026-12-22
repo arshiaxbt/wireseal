@@ -43,6 +43,7 @@ export interface ReceiptHeaderInput {
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
   readonly queuedMs?: number;
+  readonly neverStopActive?: boolean;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
 }
@@ -81,6 +82,9 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   }
   if (input.failoverReason && (input.failoverCount ?? 0) > 0) {
     headers[WIRESEAL_HEADERS.FAILOVER_REASON] = input.failoverReason;
+  }
+  if (input.neverStopActive) {
+    headers[WIRESEAL_HEADERS.NEVER_STOP_ACTIVE] = 'true';
   }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;
@@ -417,6 +421,8 @@ export interface CreateSignedReceiptInput {
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
   readonly comboSlug?: string;
+  /** V3.6 Never-Stop Mode attestation */
+  readonly neverStopActive?: boolean;
 }
 
 export async function createSignedWiresealReceipt(
@@ -464,6 +470,7 @@ export async function createSignedWiresealReceipt(
     ...(input.failoverReason && (input.failoverCount ?? 0) > 0
       ? { failoverReason: input.failoverReason.slice(0, 200) }
       : {}),
+    ...(input.neverStopActive ? { neverStopActive: true } : {}),
   };
   return signReceipt(payload, signingKey.privateKey);
 }

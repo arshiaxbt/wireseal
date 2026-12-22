@@ -13,6 +13,8 @@ const BOOLEAN_FLAGS = new Set([
   'v',
   'zdr',
   'no-zdr',
+  'never-stop',
+  'no-never-stop',
   'non-interactive',
   'dry-run',
 ]);

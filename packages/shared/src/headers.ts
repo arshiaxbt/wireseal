@@ -27,6 +27,8 @@ export {
   HEADER_WIRESEAL_ROUTE_REASON,
   HEADER_WIRESEAL_QUEUED_MS,
   HEADER_WIRESEAL_FAILOVER_REASON,
+  HEADER_WIRESEAL_NEVER_STOP,
+  HEADER_WIRESEAL_NEVER_STOP_ACTIVE,
   type RouteComplexityTier,
   type HourlyMetricBucket,
 } from './header-constants.js';
@@ -147,6 +149,8 @@ export const WiresealReceiptPayloadSchema = z
     comboSlug: z.string().min(1).max(64).optional(),
     /** V3.4 optional failover reason emitted via `X-Wireseal-Failover-Reason`. */
     failoverReason: z.string().min(1).max(200).optional(),
+    /** V3.6 optional Never-Stop Mode attestation emitted via `X-Wireseal-Never-Stop-Active`. */
+    neverStopActive: z.boolean().optional(),
   })
   .strict();
 export type WiresealReceiptPayload = z.infer<typeof WiresealReceiptPayloadSchema>;

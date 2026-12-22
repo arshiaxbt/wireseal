@@ -141,12 +141,21 @@ function buildCodeSnippet(options: {
   switch (target) {
     case 'cli': {
       const flags: string[] = [];
-      if (zdrHeader) flags.push('--zdr');
-      if (modelId) flags.push(`--model "${modelId}"`);
+      const isNeverStopAlias =
+        modelId === 'wireseal/never-stop' || modelId === 'wireseal/never-stop:zdr';
+      const hasNeverStopSuffix = modelId.endsWith(':never-stop');
+      if (zdrHeader || modelId.endsWith(':zdr')) flags.push('--zdr');
+      if (isNeverStopAlias) {
+        flags.push('--never-stop');
+      } else if (hasNeverStopSuffix) {
+        flags.push(`--model "${modelId.slice(0, -':never-stop'.length)}"`, '--never-stop');
+      } else if (modelId) {
+        flags.push(`--model "${modelId}"`);
+      }
       if (apiKey !== 'wsl_live_YOUR_API_KEY') flags.push(`--key "${apiKey}"`);
       const flagsSuffix = flags.length > 0 ? ` ${flags.join(' ')}` : '';
       return `# Auto-detects Cursor, Claude Code, Cline, and .env
-# Defaults to ZDR inside git repositories and runs an Ed25519 smoke test
+# Never-Stop defaults to wireseal/never-stop; enforces ZDR inside git repos
 npx --package=wireseal-verify wireseal init${flagsSuffix}`;
     }
 
@@ -318,6 +327,7 @@ interface DirectTestResult {
     readonly zdrEnforced: string | null;
     readonly toolSafety: string | null;
     readonly failoverCount: string | null;
+    readonly neverStopActive: string | null;
   };
   readonly verifiedReceipt?: {
     readonly receipt: WiresealReceipt;
@@ -350,7 +360,8 @@ export function ConnectGuide() {
       if (matchedAlias) return matchedAlias.id;
       if (initialModelParam.startsWith(COMBO_MODEL_PREFIX)) return initialModelParam;
     }
-    return directory.models[0]?.model.id ?? 'openai/gpt-6.2-astra';
+    const neverStopAlias = directory.aliases.find((a) => a.id === 'wireseal/never-stop');
+    return neverStopAlias?.id ?? directory.models[0]?.model.id ?? 'openai/gpt-6.2-astra';
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
@@ -359,7 +370,9 @@ export function ConnectGuide() {
   const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
     sharedComboTemplate?.zdrOnly ?? zdrOnly,
   );
-  const [slugModifier, setSlugModifier] = React.useState<'' | ':zdr' | ':fast' | ':fallback'>('');
+  const [slugModifier, setSlugModifier] = React.useState<
+    '' | ':never-stop' | ':zdr' | ':fast' | ':fallback'
+  >('');
   const [optionsOpen, setOptionsOpen] = React.useState(false);
 
   const handleTargetChange = React.useCallback(
@@ -515,7 +528,9 @@ export function ConnectGuide() {
   const directOAuth = selectedEntry ? getModelDirectOAuthStart(selectedEntry.model) : null;
   const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
   const effectiveModelId =
-    slugModifier && !selectedModelId.endsWith(slugModifier)
+    slugModifier &&
+    !selectedModelId.endsWith(slugModifier) &&
+    !(slugModifier === ':never-stop' && selectedModelId === 'wireseal/never-stop')
       ? `${selectedModelId}${slugModifier}`
       : selectedModelId;
   const snippet = buildCodeSnippet({
@@ -595,6 +610,7 @@ export function ConnectGuide() {
         zdrEnforced: res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED),
         toolSafety: res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY),
         failoverCount: res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT),
+        neverStopActive: res.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE),
       };
 
       const rawJson = (await res.json().catch(() => ({}))) as {
@@ -682,6 +698,7 @@ export function ConnectGuide() {
           zdrEnforced: null,
           toolSafety: null,
           failoverCount: null,
+          neverStopActive: null,
         },
       });
     } finally {
@@ -825,6 +842,55 @@ export function ConnectGuide() {
             />
           </button>
 
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {(
+              [
+                {
+                  id: 'wireseal/never-stop',
+                  label: `${t.home.neverStop} · wireseal/never-stop`,
+                  title: t.home.neverStopHint,
+                  accent: true,
+                },
+                { id: 'wireseal/auto-code', label: 'wireseal/auto-code', accent: false },
+                { id: 'wireseal/fast', label: 'wireseal/fast', accent: false },
+              ] as const
+            ).map((preset) => {
+              const active = selectedModelId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-connect-preset={preset.id}
+                  aria-pressed={active}
+                  title={'title' in preset ? preset.title : undefined}
+                  onClick={() => {
+                    setSelectedModelId(preset.id);
+                    if (preset.id === 'wireseal/never-stop' && slugModifier === ':never-stop') {
+                      setSlugModifier('');
+                    }
+                  }}
+                  className={cn(
+                    'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 font-mono text-[10.5px] font-medium transition-colors instrument-press',
+                    active
+                      ? 'border-verified/55 bg-verified/12 text-verified'
+                      : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                  )}
+                >
+                  {preset.accent && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 rounded-full',
+                        active ? 'bg-verified' : 'bg-muted-foreground/50',
+                      )}
+                    />
+                  )}
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           {(optionsOpen || slugModifier !== '') && (
             <div
               dir="ltr"
@@ -832,7 +898,7 @@ export function ConnectGuide() {
               aria-label={t.connect.slugModifiersTitle}
               className="flex flex-wrap items-center gap-3 pt-1 font-mono text-[11px]"
             >
-              {(['', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
+              {(['', ':never-stop', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
                 <button
                   key={mod || 'none'}
                   type="button"
@@ -946,6 +1012,45 @@ export function ConnectGuide() {
                           })}
                         </div>
                       )}
+                      {pickerFiltered.aliases.length > 0 && (
+                        <div className="mb-1">
+                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Semantic Aliases ({pickerFiltered.aliases.length})
+                          </div>
+                          {pickerFiltered.aliases.map((alias) => (
+                            <button
+                              key={alias.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selectedModelId === alias.id}
+                              onClick={() => {
+                                setSelectedModelId(alias.id);
+                                if (alias.id === 'wireseal/never-stop' && slugModifier === ':never-stop') {
+                                  setSlugModifier('');
+                                }
+                                setPickerOpen(false);
+                                setPickerQuery('');
+                              }}
+                              className={cn(
+                                'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                                selectedModelId === alias.id && 'bg-surface-hover text-foreground',
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'truncate font-mono text-[11px]',
+                                  alias.id === 'wireseal/never-stop' && 'font-semibold text-verified',
+                                )}
+                              >
+                                {alias.id}
+                              </span>
+                              <span className="truncate font-mono text-[10px] text-muted-foreground">
+                                → {alias.targetModelId}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <PickerGroup
                         title={`1-Click OpenRouter Free (${pickerFiltered.elite.length})`}
                         entries={pickerFiltered.elite}
@@ -976,33 +1081,6 @@ export function ConnectGuide() {
                           setPickerQuery('');
                         }}
                       />
-                      {pickerFiltered.aliases.length > 0 && (
-                        <div className="mt-1">
-                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                            Semantic Aliases ({pickerFiltered.aliases.length})
-                          </div>
-                          {pickerFiltered.aliases.map((alias) => (
-                            <button
-                              key={alias.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedModelId(alias.id);
-                                setPickerOpen(false);
-                                setPickerQuery('');
-                              }}
-                              className={cn(
-                                'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
-                                selectedModelId === alias.id && 'bg-surface-hover text-foreground',
-                              )}
-                            >
-                              <span className="truncate font-mono text-[11px]">{alias.id}</span>
-                              <span className="truncate font-mono text-[10px] text-muted-foreground">
-                                → {alias.targetModelId}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
                     </>
                   )}
                 </div>
@@ -1367,6 +1445,10 @@ export function ConnectGuide() {
                             <HeaderLine
                               name={WIRESEAL_HEADERS.FAILOVER_COUNT}
                               value={testResult.headers.failoverCount ?? '0'}
+                            />
+                            <HeaderLine
+                              name={WIRESEAL_HEADERS.NEVER_STOP_ACTIVE}
+                              value={testResult.headers.neverStopActive ?? '—'}
                             />
                             <HeaderLine
                               name={WIRESEAL_HEADERS.SIGNATURE}

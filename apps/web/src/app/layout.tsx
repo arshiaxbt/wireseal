@@ -172,7 +172,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
           width: 64,
           height: 64,
         },
-        sameAs: ['https://x.com/Wireseal', 'https://github.com/wireseal/wireseal'],
+        sameAs: ['https://x.com/Wireseal', 'https://github.com/arshiaxbt/wireseal'],
       },
       {
         '@type': 'SoftwareApplication',
@@ -184,7 +184,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         softwareVersion: '3.5',
         url: appUrl,
         image: `${appUrl}/og-image.png`,
-        license: 'https://github.com/wireseal/wireseal/blob/main/LICENSE',
+        license: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',
         isAccessibleForFree: true,
         description: `Open-source OpenAI, Anthropic, Responses, MCP, Decision (/v1/decisions), and multimodal AI API gateway serving ${totalModels} live-verified free models (${llmCount} LLMs and ${mediaCount} Multimodal & Decision models, including ${decisionCount} calibrated Decision models) across ${providerCount} zero-card providers with Ed25519 receipts, RFC 6962 C2SP Merkle logs, Anti-StealC tool firewall, and 0% BYOK markup.`,
         offers: {
@@ -298,7 +298,7 @@ export default async function RootLayout({
   // Send compact dynamic-only directory state over RSC Flight (eliminates ~89% static/duplicate payload)
   const slimDirectory = toSlimDirectoryPayload(fullDirectory);
   const effectiveApiBaseUrl = (runtimeApiBaseUrl || getPublicApiBaseUrl()).replace(/\/+$/, '');
-  const effectiveGithubUrl = (runtimeGithubUrl || 'https://github.com/wireseal/wireseal').trim();
+  const effectiveGithubUrl = (runtimeGithubUrl || 'https://github.com/arshiaxbt/wireseal').trim();
 
   const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;

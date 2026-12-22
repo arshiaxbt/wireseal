@@ -220,7 +220,7 @@ export function AppProviders({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
   apiBaseUrl: initialApiBaseUrl,
-  githubRepoUrl = 'https://github.com/wireseal/wireseal',
+  githubRepoUrl = 'https://github.com/arshiaxbt/wireseal',
   turnstileSiteKey = null,
   children,
 }: {

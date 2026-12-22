@@ -109,6 +109,8 @@ export const en: Messages = {
     endpointAndReceipt: 'Endpoint & Receipt',
     zeroCardPools: 'Zero-card pools',
     decisionAndMultimodalMatches: 'Decision & Multimodal ({count})',
+    neverStop: 'Never-Stop',
+    neverStopHint: 'Auto-failover to 3 peer models on 402/429 limits',
   },
   keys: {
     title: 'API Keys',
@@ -306,7 +308,7 @@ export const en: Messages = {
     inspectReceiptDrawer: 'Inspect Signed Receipt in Proof Drawer',
     slugModifiersTitle: 'Inline Slug Modifiers',
     slugModifiersDesc:
-      'Append :zdr (no-training routes only), :fast (prefer lowest-latency provider), or :fallback (opt-in multi-model failover) to any model or combo slug.',
+      'Append :never-stop (auto-failover to peer models on 402/429), :zdr (no-training routes only), :fast (prefer lowest-latency provider), or :fallback (opt-in multi-model failover) to any model or combo slug.',
     defaultModifier: 'default',
     comboTemplateTitle: 'Shared Failover Combo Template',
     comboTemplateSave: 'Save Combo in /keys →',

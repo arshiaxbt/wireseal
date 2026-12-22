@@ -1,8 +1,14 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a Security Vulnerability
-    url: https://github.com/wireseal/wireseal/security/advisories/new
+    url: https://github.com/arshiaxbt/wireseal/security/advisories/new
     about: Privately report cryptographic, BYOK vault, SSRF, or firewall vulnerabilities (48h triage SLA)
+  - name: Community Q&A & Setup Help (GitHub Discussions)
+    url: https://github.com/arshiaxbt/wireseal/discussions
+    about: Ask questions, get client setup help (Claude Code, Cursor, BYOK), or share custom wireseal/combo/* chains
+  - name: Live Model Status & Uptime
+    url: https://wireseal.dev/status
+    about: Check real-time model availability, 24h uptime sparklines, quantization status, and daily quota reset clocks
   - name: Wireseal Portal & Documentation
     url: https://wireseal.dev
     about: Live model Trust Scores, receipt verifier, and API documentation

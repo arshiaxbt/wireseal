@@ -24,15 +24,15 @@ jobs:
           PERSONAL_ACCESS_TOKEN: ${{ secrets.CLA_PERSONAL_ACCESS_TOKEN }}
         with:
           path-to-signatures: 'signatures/cla.json'
-          path-to-document: 'https://github.com/wireseal/wireseal/blob/main/CLA.md'
+          path-to-document: 'https://github.com/arshiaxbt/wireseal/blob/main/CLA.md'
           branch: 'cla-signatures'
           allowlist: dependabot[bot],renovate[bot]
-          remote-organization-name: wireseal
+          remote-organization-name: arshiaxbt
           remote-repository-name: wireseal
           create-file-commit-message: 'chore(cla): initialize signatures/cla.json'
           signed-commit-message: 'chore(cla): record CLA signature for $contributorName'
           custom-notsigned-prcomment: |
-            Thank you for your contribution to Wireseal! Before we can merge this pull request, please review our Harmony-1.0 Contributor License Agreement ([CLA.md](https://github.com/wireseal/wireseal/blob/main/CLA.md)) — you retain full copyright ownership of your work.
+            Thank you for your contribution to Wireseal! Before we can merge this pull request, please review our Harmony-1.0 Contributor License Agreement ([CLA.md](https://github.com/arshiaxbt/wireseal/blob/main/CLA.md)) — you retain full copyright ownership of your work.
 
             To sign, reply with a single comment containing:
             `I have read the CLA Document and I hereby sign the CLA`

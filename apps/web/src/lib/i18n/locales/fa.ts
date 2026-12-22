@@ -109,6 +109,8 @@ export const fa: Messages = {
     endpointAndReceipt: 'نقطه پایانی و رسید',
     zeroCardPools: 'مسیرهای بدون کارت',
     decisionAndMultimodalMatches: 'تصمیم‌گیری و چندرسانه‌ای ({count})',
+    neverStop: 'بدون توقف',
+    neverStopHint: 'جایگزینی خودکار با ۳ مدل هم‌رده هنگام خطای ۴۰۲ یا ۴۲۹',
   },
   keys: {
     title: 'کلیدهای API',
@@ -306,7 +308,7 @@ export const fa: Messages = {
     inspectReceiptDrawer: 'مشاهده رسید امضاشده در پنل راستی‌آزمایی',
     slugModifiersTitle: 'پسوندهای هوشمند نام مدل',
     slugModifiersDesc:
-      'پسوندهای :zdr (فقط مسیر بدون آموزش)، :fast (سریع‌ترین مسیر) یا :fallback (جایگزینی اختیاری) را به انتهای نام هر مدل اضافه کنید.',
+      'پسوندهای :never-stop (جایگزینی خودکار هم‌رده در ۴۰۲/۴۲۹)، :zdr (فقط مسیر بدون آموزش)، :fast (سریع‌ترین مسیر) یا :fallback (جایگزینی اختیاری) را به انتهای نام هر مدل اضافه کنید.',
     defaultModifier: 'پیش‌فرض',
     comboTemplateTitle: 'الگوی اشتراکی زنجیره جایگزینی',
     comboTemplateSave: 'ذخیره در کلیدها ←',

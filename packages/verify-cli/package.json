@@ -4,10 +4,10 @@
   "description": "Independent client-side cryptographic verifier for Wireseal AI API Gateway",
   "license": "Apache-2.0",
   "homepage": "https://wireseal.dev",
-  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "bugs": "https://github.com/arshiaxbt/wireseal/issues",
   "repository": {
     "type": "git",
-    "url": "https://github.com/wireseal/wireseal.git",
+    "url": "https://github.com/arshiaxbt/wireseal.git",
     "directory": "packages/verify-cli"
   },
   "keywords": [

@@ -146,6 +146,8 @@ export interface Messages {
     readonly endpointAndReceipt: string;
     readonly zeroCardPools: string;
     readonly decisionAndMultimodalMatches: string;
+    readonly neverStop: string;
+    readonly neverStopHint: string;
   };
   readonly keys: {
     readonly title: string;

@@ -13,7 +13,7 @@ transparent remediation.
 Instead, report vulnerabilities through either of these private channels:
 
 1. **GitHub Security Advisories (Preferred):** Submit a private report via the
-   repository's **Security -> Advisories -> Report a vulnerability** page.
+   repository's [**Security -> Advisories -> Report a vulnerability**](https://github.com/arshiaxbt/wireseal/security/advisories/new) page.
 2. **Email:** Send an encrypted or plain-text report to
    **`security@wireseal.dev`** with:
    - Affected component (`gateway`, `verifier`, `web`, `shared`, `verify-cli`,

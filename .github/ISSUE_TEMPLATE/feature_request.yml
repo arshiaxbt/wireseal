@@ -1,0 +1,42 @@
+name: Feature Request
+description: Suggest a new capability, routing rule, CLI command, or developer experience improvement
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make Wireseal faster, safer, or easier to integrate? For new zero-card providers or models, please use the **Zero-Card Provider or Model Request** template. For setup questions or sharing `wireseal/combo/*` chains, head to [GitHub Discussions](https://github.com/arshiaxbt/wireseal/discussions).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gateway Routing & Failover (apps/gateway)
+        - Cryptographic Verification & Merkle Log (apps/verifier)
+        - Web Portal & UX (apps/web)
+        - CLI & MCP Bridge (packages/verify-cli)
+        - Shared SDK & Model Catalog (packages/shared)
+        - Documentation / Self-Hosting
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or pain point does this solve?
+      placeholder: e.g. When running Claude Code against free-tier pools, I want...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the API, CLI flag, UI behavior, or routing semantics you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (optional)
+      description: Any workarounds or alternative designs you have tried or considered.

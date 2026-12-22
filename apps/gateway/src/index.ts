@@ -38,6 +38,22 @@ export interface CreateGatewayAppOptions {
 }
 
 const EXPOSED_CORS_HEADERS = [...new Set([...Object.values(WIRESEAL_HEADERS), 'Retry-After'])];
+const DEFAULT_ALLOWED_CORS_HEADERS = [
+  'Authorization',
+  'Content-Type',
+  'Accept',
+  'x-api-key',
+  'anthropic-version',
+  'anthropic-beta',
+  WIRESEAL_HEADERS.PROVIDER_KEY,
+  WIRESEAL_HEADERS.ALLOW_FALLBACK,
+  WIRESEAL_HEADERS.ZDR_ONLY,
+  WIRESEAL_HEADERS.PERSIST_RECEIPT,
+  WIRESEAL_HEADERS.NEVER_STOP,
+  'X-Wireseal-Provider',
+  'X-Wireseal-Provider-Auth',
+  'X-Wireseal-Live-Proof',
+];
 
 export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   const runtimeDeps: GatewayRuntimeDeps = {
@@ -57,6 +73,29 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   };
 
   const app = new Hono<AppEnv>();
+
+  app.use('*', async (c, next) => {
+    await next();
+    if (c.req.method === 'OPTIONS') {
+      const existing = c.res.headers.get('Access-Control-Allow-Headers');
+      if (!existing || existing.trim().length === 0) {
+        c.res.headers.set('Access-Control-Allow-Headers', DEFAULT_ALLOWED_CORS_HEADERS.join(', '));
+      } else {
+        const lowerSet = new Set(
+          existing
+            .split(',')
+            .map((h) => h.trim().toLowerCase())
+            .filter(Boolean),
+        );
+        if (!lowerSet.has(WIRESEAL_HEADERS.NEVER_STOP.toLowerCase())) {
+          c.res.headers.set(
+            'Access-Control-Allow-Headers',
+            `${existing}, ${WIRESEAL_HEADERS.NEVER_STOP}`,
+          );
+        }
+      }
+    }
+  });
 
   app.use(
     '*',

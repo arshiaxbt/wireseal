@@ -24,7 +24,7 @@ export async function GET() {
     info: {
       title: 'Wireseal V3.5 Public Multimodal Gateway, MCP & Authenticity API',
       version: '3.5.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} strictly-2026 verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, and HTTP 402/429 failover.`,
+      description: `Zero-KYC, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} strictly-2026 verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -44,6 +44,16 @@ export async function GET() {
           in: 'header',
           name: 'x-api-key',
           description: 'Wireseal API key for Anthropic Messages API / Claude Code compatibility.',
+        },
+      },
+      parameters: {
+        NeverStopHeader: {
+          name: WIRESEAL_HEADERS.NEVER_STOP,
+          in: 'header',
+          required: false,
+          description:
+            'Opt in to Never-Stop Mode (`true` or `1`) so single-model requests expand into a deterministic 4-model distinct-provider peer chain on HTTP 402/429 (combinable with fail-closed :zdr).',
+          schema: { type: 'string', enum: ['true', '1'] },
         },
       },
       headers: {
@@ -113,7 +123,7 @@ export async function GET() {
         },
         [WIRESEAL_HEADERS.ROUTE_TIER]: {
           description:
-            'Transparent complexity routing tier selected by wireseal/auto or wireseal/auto-code.',
+            'Transparent complexity routing tier selected by wireseal/never-stop, wireseal/auto, or wireseal/auto-code.',
           schema: { type: 'string', enum: ['trivial', 'standard', 'frontier'] },
         },
         [WIRESEAL_HEADERS.ROUTE_REASON]: {
@@ -129,6 +139,11 @@ export async function GET() {
           description:
             'Structured cause of an OmniRoute failover hop (e.g. rate_limit_429, payment_required_402, concurrency_limit, upstream_5xx, timeout).',
           schema: { type: 'string' },
+        },
+        [WIRESEAL_HEADERS.NEVER_STOP_ACTIVE]: {
+          description:
+            'Indicates whether Never-Stop Mode (wireseal/never-stop, :never-stop modifier, or X-Wireseal-Never-Stop: true) was active for automatic cross-provider 402/429 peer failover (also signed inside Ed25519 receipts as neverStopActive).',
+          schema: { type: 'string', enum: ['true', 'false'] },
         },
       },
     },
@@ -189,6 +204,7 @@ export async function GET() {
         post: {
           summary: 'OpenAI-compatible chat completions (streaming SSE & non-streaming)',
           security: [{ BearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/NeverStopHeader' }],
           requestBody: {
             required: true,
             content: {
@@ -197,7 +213,12 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'messages'],
                   properties: {
-                    model: { type: 'string', enum: modelEnum },
+                    model: {
+                      type: 'string',
+                      enum: modelEnum,
+                      description:
+                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated inline failover chain, or wireseal/combo/<slug>. Append :never-stop, :zdr, :fast, or :fallback modifiers.',
+                    },
                     messages: { type: 'array', items: { type: 'object' } },
                     stream: { type: 'boolean', default: false },
                     temperature: { type: 'number' },
@@ -222,6 +243,7 @@ export async function GET() {
         post: {
           summary: 'OpenAI Responses API compatible endpoint (streaming SSE & non-streaming)',
           security: [{ BearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/NeverStopHeader' }],
           requestBody: {
             required: true,
             content: {
@@ -230,7 +252,12 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'input'],
                   properties: {
-                    model: { type: 'string', enum: modelEnum },
+                    model: {
+                      type: 'string',
+                      enum: modelEnum,
+                      description:
+                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated chain, or wireseal/combo/<slug> with optional :never-stop / :zdr / :fast / :fallback modifiers.',
+                    },
                     input: { description: 'Prompt string or structured Responses input items.' },
                     instructions: { type: 'string' },
                     tools: { type: 'array', items: { type: 'object' } },
@@ -253,6 +280,7 @@ export async function GET() {
           summary:
             'Anthropic Messages API compatible endpoint (drop-in for Claude Code & Anthropic SDKs)',
           security: [{ AnthropicApiKey: [] }],
+          parameters: [{ $ref: '#/components/parameters/NeverStopHeader' }],
           requestBody: {
             required: true,
             content: {
@@ -261,7 +289,12 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'max_tokens', 'messages'],
                   properties: {
-                    model: { type: 'string', enum: modelEnum },
+                    model: {
+                      type: 'string',
+                      enum: modelEnum,
+                      description:
+                        'Canonical model ID, semantic alias (including wireseal/never-stop), Claude alias, comma-separated chain, or wireseal/combo/<slug> with optional :never-stop / :zdr / :fast / :fallback modifiers.',
+                    },
                     max_tokens: { type: 'integer' },
                     system: { type: 'string' },
                     messages: { type: 'array', items: { type: 'object' } },

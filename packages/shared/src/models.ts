@@ -85,6 +85,7 @@ export interface EstimatedListPricePer1M {
 }
 
 export type SemanticAliasId =
+  | 'wireseal/never-stop'
   | 'wireseal/auto'
   | 'wireseal/auto-code'
   | 'wireseal/flagship'
@@ -578,6 +579,7 @@ export interface ModelSlugModifiers {
   readonly zdr: boolean;
   readonly fast: boolean;
   readonly fallback: boolean;
+  readonly neverStop: boolean;
 }
 
 export interface ParsedModelSlug {
@@ -667,10 +669,10 @@ export function detectProviderFromKeyPrefix(rawKey: string): UpstreamProviderId 
   return null;
 }
 
-const SLUG_MODIFIER_SUFFIX_REGEX = /:(zdr|fast|fallback)$/i;
+const SLUG_MODIFIER_SUFFIX_REGEX = /:(zdr|fast|fallback|never-stop)$/i;
 
 /**
- * Strips trailing Wireseal routing modifiers (`:zdr`, `:fast`, `:fallback`, case-insensitive)
+ * Strips trailing Wireseal routing modifiers (`:zdr`, `:fast`, `:fallback`, `:never-stop`, case-insensitive)
  * without ever stripping upstream `:free` suffixes, and detects `wireseal/combo/<slug>` targets.
  */
 export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
@@ -679,6 +681,7 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
   let zdr = false;
   let fast = false;
   let fallback = false;
+  let neverStop = false;
 
   for (;;) {
     const match = SLUG_MODIFIER_SUFFIX_REGEX.exec(baseModelId);
@@ -690,6 +693,8 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
       fast = true;
     } else if (mod === 'fallback') {
       fallback = true;
+    } else if (mod === 'never-stop') {
+      neverStop = true;
     }
     baseModelId = baseModelId.slice(0, match.index);
   }
@@ -702,15 +707,18 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
     }
   }
 
-  const modifiers: ModelSlugModifiers = { zdr, fast, fallback };
+  const modifiers: ModelSlugModifiers = { zdr, fast, fallback, neverStop };
   return {
     raw: trimmed,
     baseModelId,
     comboSlug,
     modifiers,
-    hasModifiers: zdr || fast || fallback,
+    hasModifiers: zdr || fast || fallback || neverStop,
   };
 }
+
+/** Alias of `parseModelSlugModifiers` for consumers importing `parseRoutingModifiers`. */
+export const parseRoutingModifiers = parseModelSlugModifiers;
 
 export function extractComboSlug(id: string): string | null {
   return parseModelSlugModifiers(id).comboSlug;
@@ -754,7 +762,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
       raw: trimmed,
       steps: [],
       modelIds: [],
-      modifiers: { zdr: false, fast: false, fallback: false },
+      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
       hasAliasStep: false,
       invalidStep: trimmed,
     };
@@ -765,7 +773,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
       raw: trimmed,
       steps: [],
       modelIds: [],
-      modifiers: { zdr: false, fast: false, fallback: false },
+      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
       hasAliasStep: false,
       exceedsMaxSteps: true,
     };
@@ -774,6 +782,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
   let zdr = false;
   let fast = false;
   let fallback = false;
+  let neverStop = false;
   let hasAliasStep = false;
   const steps: ResolvedModelResult[] = [];
   const seenModelIds = new Set<string>();
@@ -783,6 +792,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
     zdr = zdr || parsedPart.modifiers.zdr;
     fast = fast || parsedPart.modifiers.fast;
     fallback = fallback || parsedPart.modifiers.fallback;
+    neverStop = neverStop || parsedPart.modifiers.neverStop;
 
     const resolved = resolveModelOrAlias(parsedPart.baseModelId);
     if (!resolved) {
@@ -790,7 +800,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
         raw: trimmed,
         steps,
         modelIds: steps.map((s) => s.resolvedModelId),
-        modifiers: { zdr, fast, fallback },
+        modifiers: { zdr, fast, fallback, neverStop },
         hasAliasStep,
         invalidStep: part,
       };
@@ -810,7 +820,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
     raw: trimmed,
     steps,
     modelIds: steps.map((s) => s.resolvedModelId),
-    modifiers: { zdr, fast, fallback },
+    modifiers: { zdr, fast, fallback, neverStop },
     hasAliasStep,
   };
 }
@@ -3029,6 +3039,22 @@ export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
  */
 export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
   {
+    id: 'wireseal/never-stop',
+    targetModelId: 'openai/gpt-6.2-astra',
+    fallbackModelIds: [
+      'google/gemini-helium',
+      'moonshotai/kimi-k3.1-pro',
+      'z-ai/glm-5.3:free',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'google/gemini-4-hydrogen',
+      'qwen/qwen3.8-27b',
+    ],
+    category: 'reasoning',
+    description:
+      'Never-Stop Mode ordered cross-provider flagship cascade with automatic 402/429 failover, trivial-turn single-pool offloading, and Ed25519 receipt attestation.',
+  },
+  {
     id: 'wireseal/auto',
     targetModelId: 'prime-intellect/intellect-4:free',
     fallbackModelIds: [
@@ -3163,6 +3189,158 @@ export function resolveModelOrAlias(modelOrAlias: string): ResolvedModelResult |
   };
 }
 
+export interface NeverStopChainOptions {
+  /** When true, restrict fallback peers strictly to ZDR-capable models. */
+  readonly zdrOnly?: boolean;
+}
+
+const NEVER_STOP_PEER_CHAIN_LENGTH = 4;
+
+/**
+ * Computes a deterministic 4-model ordered Never-Stop peer chain starting with `modelId`,
+ * followed by the strongest peer models in the same category/tier from distinct upstream
+ * providers so HTTP 402/429 on Pool #1 immediately fails over to another provider.
+ *
+ * When `modelId` is `wireseal/never-stop`, returns its ordered cross-provider flagship cascade
+ * (filtered for ZDR when `zdrOnly` is active).
+ */
+export function getNeverStopChainForModel(
+  modelId: string,
+  options: NeverStopChainOptions = {},
+): readonly string[] {
+  const trimmed = modelId.trim();
+  if (!trimmed) return [];
+
+  const parsed = parseModelSlugModifiers(trimmed);
+  const zdrOnly = options.zdrOnly === true || parsed.modifiers.zdr;
+
+  const alias = ALIAS_BY_ID.get(parsed.baseModelId);
+  if (alias) {
+    const cascade = [alias.targetModelId, ...alias.fallbackModelIds];
+    const filtered = zdrOnly
+      ? cascade.filter((id) => {
+          const m = MODEL_BY_ID.get(id);
+          return Boolean(m?.routes.some((r) => r.privacyPolicy === 'zdr'));
+        })
+      : cascade;
+    return filtered.length > 0 ? filtered : cascade;
+  }
+
+  const target = MODEL_BY_ID.get(parsed.baseModelId);
+  if (!target) {
+    return [parsed.baseModelId];
+  }
+
+  const eligibleRoutesOf = (model: WiresealModel): readonly UpstreamRoute[] =>
+    zdrOnly ? model.routes.filter((r) => r.privacyPolicy === 'zdr') : model.routes;
+
+  const targetProviders = new Set<UpstreamProviderId>(
+    eligibleRoutesOf(target).map((r) => r.provider),
+  );
+  const coveredProviders = new Set<UpstreamProviderId>(targetProviders);
+  const chain: WiresealModel[] = [target];
+  const usedIds = new Set<string>([target.id]);
+
+  while (chain.length < NEVER_STOP_PEER_CHAIN_LENGTH) {
+    let bestModel: WiresealModel | null = null;
+    let bestScore = -Infinity;
+
+    for (const candidate of ALL_MODELS) {
+      if (usedIds.has(candidate.id)) continue;
+      const routes = eligibleRoutesOf(candidate);
+      if (routes.length === 0) continue;
+
+      const providers = routes.map((r) => r.provider);
+      const newProviders = providers.filter((p) => !coveredProviders.has(p));
+      const newGlobalProviders = newProviders.filter((p) => p !== 'modelscope');
+      const primaryProvider = routes[0]!.provider;
+      const distinctFromTarget = providers.filter((p) => !targetProviders.has(p));
+      const distinctGlobalFromTarget = distinctFromTarget.filter((p) => p !== 'modelscope');
+
+      let score = 0;
+      if (newGlobalProviders.length > 0) {
+        score += 200 + (!coveredProviders.has(primaryProvider) && primaryProvider !== 'modelscope' ? 6 : 0);
+      } else if (newProviders.length > 0) {
+        score += 90;
+      } else if (distinctGlobalFromTarget.length > 0) {
+        score += 60;
+      } else if (distinctFromTarget.length > 0) {
+        score += 30;
+      } else {
+        score -= 100;
+      }
+
+      if (target.category === 'vision') {
+        score +=
+          (candidate.supportsVision ? 45 : -30) +
+          (candidate.category === 'vision' ? 15 : 0) +
+          (candidate.scores.reasoning + candidate.scores.coding) * 0.45;
+      } else if (target.category === 'fast') {
+        score +=
+          (candidate.category === 'fast' ? 45 : candidate.isSubagent ? 35 : -25) +
+          candidate.scores.speed * 0.55 +
+          (candidate.scores.coding + candidate.scores.reasoning) * 0.2;
+      } else if (target.category === 'coding') {
+        score +=
+          (candidate.category === 'coding' ? 35 : candidate.isFlagship ? 15 : 0) +
+          candidate.scores.coding * 0.7 +
+          candidate.scores.reasoning * 0.3;
+      } else {
+        score +=
+          (candidate.category === 'reasoning' ? 22 : candidate.isFlagship ? 18 : 0) +
+          candidate.scores.reasoning * 0.7 +
+          candidate.scores.coding * 0.3;
+      }
+
+      if (target.isFlagship) {
+        score += candidate.isFlagship ? 35 : -25;
+      }
+      if (candidate.isFeaturedTop) {
+        score += 12;
+      }
+      score += (45 - candidate.popularityRank) * 0.6;
+
+      if (
+        score > bestScore ||
+        (score === bestScore && bestModel !== null && candidate.popularityRank < bestModel.popularityRank)
+      ) {
+        bestScore = score;
+        bestModel = candidate;
+      }
+    }
+
+    if (!bestModel) break;
+    chain.push(bestModel);
+    usedIds.add(bestModel.id);
+
+    const bestProviders = eligibleRoutesOf(bestModel).map((r) => r.provider);
+    const addedProvider =
+      bestProviders.find((p) => !coveredProviders.has(p) && p !== 'modelscope') ??
+      bestProviders.find((p) => !coveredProviders.has(p));
+    if (addedProvider) {
+      coveredProviders.add(addedProvider);
+    }
+  }
+
+  return chain.map((m) => m.id);
+}
+
+/**
+ * Formats a canonical model ID into its comma-separated Never-Stop inline failover chain string
+ * (e.g. `openai/gpt-6.2-astra,google/gemini-helium,moonshotai/kimi-k3.1-pro,nvidia/nemotron-3-ultra-550b-a55b:free`).
+ */
+export function formatNeverStopChain(
+  modelId: string,
+  options: NeverStopChainOptions = {},
+): string {
+  const parsed = parseModelSlugModifiers(modelId);
+  const zdrOnly = options.zdrOnly === true || parsed.modifiers.zdr;
+  const chain = getNeverStopChainForModel(modelId, { zdrOnly });
+  if (chain.length === 0) return '';
+  const joined = chain.join(',');
+  return zdrOnly ? `${joined}:zdr` : joined;
+}
+
 export interface ListPublicModelsOptions {
   readonly includeOptionalByok?: boolean;
   readonly zdrOnly?: boolean;
@@ -3236,6 +3414,7 @@ export interface ReceiptModelMatchInput {
   readonly modelServed: string;
   readonly silentSwapDetected?: boolean;
   readonly failoverCount?: number;
+  readonly neverStopActive?: boolean;
 }
 
 export interface ReceiptModelMatchResult {
@@ -3277,7 +3456,7 @@ export function isValidReceiptModelMatch(
         reason: `Invalid inline model chain requested: ${requested}.`,
       };
     }
-    if (chain.hasAliasStep || chain.modifiers.fallback) {
+    if (chain.hasAliasStep || chain.modifiers.fallback || chain.modifiers.neverStop) {
       if (getModelById(served) !== undefined) {
         return { ok: true };
       }
@@ -3305,6 +3484,8 @@ export function isValidReceiptModelMatch(
     Boolean(mediaResolved?.alias) ||
     CLAUDE_HAIKU_MODEL_REGEX.test(parsed.baseModelId) ||
     parsed.modifiers.fallback ||
+    parsed.modifiers.neverStop ||
+    receipt.neverStopActive === true ||
     (typeof receipt.failoverCount === 'number' && receipt.failoverCount > 0);
 
   if (isDynamicRouting) {

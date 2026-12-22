@@ -42,7 +42,7 @@ export interface CliIo {
 const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup, MCP Bridge & Independent Cryptographic Verifier for Wireseal
 
 Usage:
-  wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
+  wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
   wireseal mcp [--gateway URL] [--api-key KEY]
   wireseal-verify receipt <receipt-id> [--api URL] [--json]
   wireseal-verify log-verify [--api URL] [--state-file PATH] [--json]
@@ -54,6 +54,9 @@ Options:
   --web-url URL          Wireseal web dashboard base URL for receipt verify links (derived automatically by default)
   --api-key, --key KEY   Wireseal API key (default: $WIRESEAL_API_KEY or .env)
   --client TARGET        Target tool for init (${SUPPORTED_INIT_CLIENTS.join(' | ')})
+  --model MODEL          Pin a specific canonical model or alias for init (disables Never-Stop unless --never-stop is also passed)
+  --never-stop / --no-never-stop
+                         Enable/disable Never-Stop Mode cross-provider failover (default: ON when no --model is pinned, using wireseal/never-stop or peer chain)
   --zdr / --no-zdr       Force Zero Data Retention mode on/off (default: ON inside git repos)
   --non-interactive      Run init without interactive prompts
   --dry-run              Preview init config changes without writing files or running live smoke test
@@ -122,12 +125,24 @@ export async function runCli(
           zdr = getBooleanFlag(parsed.flags, 'zdr');
         }
 
+        let neverStop: boolean | undefined;
+        if (
+          getBooleanFlag(parsed.flags, 'no-never-stop') ||
+          parsed.flags['never-stop'] === 'false'
+        ) {
+          neverStop = false;
+        } else if (hasFlag(parsed.flags, 'never-stop')) {
+          neverStop = getBooleanFlag(parsed.flags, 'never-stop');
+        }
+
         const result = await runInit({
           apiKey,
           apiBaseUrl,
           webBaseUrl: getStringFlag(parsed.flags, 'web-url'),
           client,
           zdr,
+          model: getStringFlag(parsed.flags, 'model'),
+          neverStop,
           nonInteractive: getBooleanFlag(parsed.flags, 'non-interactive'),
           dryRun: getBooleanFlag(parsed.flags, 'dry-run'),
           json: jsonMode,

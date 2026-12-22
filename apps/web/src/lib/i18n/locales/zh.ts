@@ -109,6 +109,8 @@ export const zh: Messages = {
     endpointAndReceipt: '接口与回执',
     zeroCardPools: '免卡免费池',
     decisionAndMultimodalMatches: '决策与多模态 ({count})',
+    neverStop: '永不停机',
+    neverStopHint: '遇到 402/429 限额时自动切换至 3 个同级备用模型',
   },
   keys: {
     title: 'API 密钥',
@@ -290,7 +292,8 @@ export const zh: Messages = {
     callingGateway: '正在调用网关...',
     inspectReceiptDrawer: '在证明抽屉中查看签名回执',
     slugModifiersTitle: '内联路由修饰符',
-    slugModifiersDesc: '在任意模型或 Combo 后追加 :zdr（零训练）、:fast（最低延迟优先）或 :fallback（显式允许回退）。',
+    slugModifiersDesc:
+      '在任意模型或 Combo 后追加 :never-stop（遇到 402/429 自动切换同级模型）、:zdr（零训练）、:fast（最低延迟优先）或 :fallback（显式允许回退）。',
     defaultModifier: '默认',
     comboTemplateTitle: '共享故障转移组合模板',
     comboTemplateSave: '前往 /keys 保存组合 →',

@@ -14,13 +14,17 @@ import {
   estimateListPriceSavingsUsd,
   extractComboSlug,
   FEATURED_TOP_MODELS,
+  formatNeverStopChain,
   getMediaModelById,
   getModelById,
+  getNeverStopChainForModel,
   getProviderMetadata,
   HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
   HEADER_WIRESEAL_FAILOVER_COUNT,
   HEADER_WIRESEAL_FAILOVER_REASON,
   HEADER_WIRESEAL_MAPPED_FROM,
+  HEADER_WIRESEAL_NEVER_STOP,
+  HEADER_WIRESEAL_NEVER_STOP_ACTIVE,
   HEADER_WIRESEAL_QUEUED_MS,
   HEADER_WIRESEAL_ROUTE_REASON,
   HEADER_WIRESEAL_ROUTE_TIER,
@@ -44,6 +48,7 @@ import {
   parseCloudflareByokCredential,
   parseInlineModelChain,
   parseModelSlugModifiers,
+  parseRoutingModifiers,
   POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
   PROVIDER_METADATA,
@@ -420,8 +425,8 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
     ]);
   });
 
-  it('resolves all 8 semantic aliases cleanly with valid targets & fallbacks and validates QuotaSource', () => {
-    expect(SEMANTIC_ALIASES).toHaveLength(8);
+  it('resolves all 9 semantic aliases cleanly with valid targets & fallbacks and validates QuotaSource', () => {
+    expect(SEMANTIC_ALIASES).toHaveLength(9);
     for (const alias of SEMANTIC_ALIASES) {
       expect(getModelById(alias.targetModelId)).toBeDefined();
       for (const fallbackId of alias.fallbackModelIds) {
@@ -429,6 +434,17 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       }
     }
 
+    const neverStop = resolveModelOrAlias('wireseal/never-stop');
+    expect(neverStop?.resolvedModelId).toBe('openai/gpt-6.2-astra');
+    expect(neverStop?.alias?.fallbackModelIds).toEqual([
+      'google/gemini-helium',
+      'moonshotai/kimi-k3.1-pro',
+      'z-ai/glm-5.3:free',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'google/gemini-4-hydrogen',
+      'qwen/qwen3.8-27b',
+    ]);
     expect(resolveModelOrAlias('wireseal/auto')?.resolvedModelId).toBe(
       'prime-intellect/intellect-4:free',
     );
@@ -667,7 +683,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       raw: 'z-ai/glm-5.3:free:zdr',
       baseModelId: 'z-ai/glm-5.3:free',
       comboSlug: null,
-      modifiers: { zdr: true, fast: false, fallback: false },
+      modifiers: { zdr: true, fast: false, fallback: false, neverStop: false },
       hasModifiers: true,
     });
 
@@ -676,14 +692,14 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       raw: 'wireseal/auto:zdr:fast',
       baseModelId: 'wireseal/auto',
       comboSlug: null,
-      modifiers: { zdr: true, fast: true, fallback: false },
+      modifiers: { zdr: true, fast: true, fallback: false, neverStop: false },
       hasModifiers: true,
     });
     expect(parseModelSlugModifiers('z-ai/glm-5.3:free:FALLBACK:ZDR:Fast')).toEqual({
       raw: 'z-ai/glm-5.3:free:FALLBACK:ZDR:Fast',
       baseModelId: 'z-ai/glm-5.3:free',
       comboSlug: null,
-      modifiers: { zdr: true, fast: true, fallback: true },
+      modifiers: { zdr: true, fast: true, fallback: true, neverStop: false },
       hasModifiers: true,
     });
 
@@ -692,7 +708,23 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       raw: 'openai/gpt-6.2-astra:fallback',
       baseModelId: 'openai/gpt-6.2-astra',
       comboSlug: null,
-      modifiers: { zdr: false, fast: false, fallback: true },
+      modifiers: { zdr: false, fast: false, fallback: true, neverStop: false },
+      hasModifiers: true,
+    });
+
+    // :never-stop modifier (standalone and combined with :zdr and :fast via parseRoutingModifiers alias)
+    expect(parseRoutingModifiers('openai/gpt-6.2-astra:never-stop')).toEqual({
+      raw: 'openai/gpt-6.2-astra:never-stop',
+      baseModelId: 'openai/gpt-6.2-astra',
+      comboSlug: null,
+      modifiers: { zdr: false, fast: false, fallback: false, neverStop: true },
+      hasModifiers: true,
+    });
+    expect(parseRoutingModifiers('openai/gpt-6.2-astra:zdr:NEVER-STOP:fast')).toEqual({
+      raw: 'openai/gpt-6.2-astra:zdr:NEVER-STOP:fast',
+      baseModelId: 'openai/gpt-6.2-astra',
+      comboSlug: null,
+      modifiers: { zdr: true, fast: true, fallback: false, neverStop: true },
       hasModifiers: true,
     });
 
@@ -701,14 +733,14 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       raw: 'wireseal/fast',
       baseModelId: 'wireseal/fast',
       comboSlug: null,
-      modifiers: { zdr: false, fast: false, fallback: false },
+      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
       hasModifiers: false,
     });
     expect(parseModelSlugModifiers('z-ai/glm-5.3:free')).toEqual({
       raw: 'z-ai/glm-5.3:free',
       baseModelId: 'z-ai/glm-5.3:free',
       comboSlug: null,
-      modifiers: { zdr: false, fast: false, fallback: false },
+      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
       hasModifiers: false,
     });
 
@@ -717,7 +749,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       raw: 'wireseal/combo/swe-daily:zdr',
       baseModelId: 'wireseal/combo/swe-daily',
       comboSlug: 'swe-daily',
-      modifiers: { zdr: true, fast: false, fallback: false },
+      modifiers: { zdr: true, fast: false, fallback: false, neverStop: false },
       hasModifiers: true,
     });
     expect(isComboModelId('wireseal/combo/swe-daily')).toBe(true);
@@ -730,12 +762,12 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
     // resolveModelOrAlias resolves models & aliases carrying trailing modifiers
     const resolvedMod = resolveModelOrAlias('z-ai/glm-5.3:free:zdr:fast');
     expect(resolvedMod?.resolvedModelId).toBe('z-ai/glm-5.3:free');
-    expect(resolvedMod?.modifiers).toEqual({ zdr: true, fast: true, fallback: false });
+    expect(resolvedMod?.modifiers).toEqual({ zdr: true, fast: true, fallback: false, neverStop: false });
 
     const resolvedAutoCode = resolveModelOrAlias('wireseal/auto-code:zdr');
     expect(resolvedAutoCode?.resolvedModelId).toBe('z-ai/glm-5.3:free');
     expect(resolvedAutoCode?.alias?.id).toBe('wireseal/auto-code');
-    expect(resolvedAutoCode?.modifiers).toEqual({ zdr: true, fast: false, fallback: false });
+    expect(resolvedAutoCode?.modifiers).toEqual({ zdr: true, fast: false, fallback: false, neverStop: false });
 
     // isValidReceiptModelMatch handles combos, :fallback, :zdr, and wireseal/auto-code
     expect(
@@ -1048,7 +1080,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       'openai/gpt-6.1-sol',
       'moonshotai/kimi-k3',
     ]);
-    expect(parsedChain?.modifiers).toEqual({ zdr: true, fast: false, fallback: false });
+    expect(parsedChain?.modifiers).toEqual({ zdr: true, fast: false, fallback: false, neverStop: false });
     expect(parsedChain?.invalidStep).toBeUndefined();
 
     expect(
@@ -1069,5 +1101,117 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
     // Structural Zero-Zod invariant for client-safe media-models subpath
     const mediaModelsSrc = readFileSync(resolve(import.meta.dirname, '../media-models.ts'), 'utf8');
     expect(mediaModelsSrc).not.toMatch(/from\s+['"]zod['"]/);
+  });
+
+  it('builds deterministic 4-model cross-provider Never-Stop chains, headers, and receipt model matching (V3.6 Never-Stop Mode)', () => {
+    // Canonical headers
+    expect(WIRESEAL_HEADERS.NEVER_STOP).toBe('X-Wireseal-Never-Stop');
+    expect(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE).toBe('X-Wireseal-Never-Stop-Active');
+    expect(WIRESEAL_HEADERS.neverStop).toBe('X-Wireseal-Never-Stop');
+    expect(WIRESEAL_HEADERS.neverStopActive).toBe('X-Wireseal-Never-Stop-Active');
+    expect(HEADER_WIRESEAL_NEVER_STOP).toBe('X-Wireseal-Never-Stop');
+    expect(HEADER_WIRESEAL_NEVER_STOP_ACTIVE).toBe('X-Wireseal-Never-Stop-Active');
+
+    // Marquee single-pool flagships produce deterministic 4-model chains spanning distinct providers
+    expect(getNeverStopChainForModel('openai/gpt-6.2-astra')).toEqual([
+      'openai/gpt-6.2-astra',
+      'google/gemini-helium',
+      'moonshotai/kimi-k3.1-pro',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ]);
+    expect(formatNeverStopChain('openai/gpt-6.2-astra')).toBe(
+      'openai/gpt-6.2-astra,google/gemini-helium,moonshotai/kimi-k3.1-pro,nvidia/nemotron-3-ultra-550b-a55b:free',
+    );
+    expect(getNeverStopChainForModel('openai/gpt-6.2-sol')).toEqual([
+      'openai/gpt-6.2-sol',
+      'z-ai/glm-5.3:free',
+      'google/gemini-4-hydrogen',
+      'moonshotai/kimi-k3.1-pro',
+    ]);
+    expect(getNeverStopChainForModel('x-ai/grok-4.7')).toEqual([
+      'x-ai/grok-4.7',
+      'google/gemini-helium',
+      'moonshotai/kimi-k3.1-pro',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ]);
+    expect(getNeverStopChainForModel('google/gemini-helium')[0]).toBe('google/gemini-helium');
+    expect(getNeverStopChainForModel('google/gemini-helium')[1]).toBe('openai/gpt-6.2-astra');
+
+    // ZDR-only Never-Stop chain excludes non-ZDR peers (e.g. google/gemini-helium)
+    const zdrChain = getNeverStopChainForModel('openai/gpt-6.2-astra', { zdrOnly: true });
+    expect(zdrChain).toHaveLength(4);
+    expect(zdrChain[0]).toBe('openai/gpt-6.2-astra');
+    expect(zdrChain).not.toContain('google/gemini-helium');
+    for (const id of zdrChain) {
+      expect(getModelById(id)?.routes.some((r) => r.privacyPolicy === 'zdr')).toBe(true);
+    }
+    expect(formatNeverStopChain('openai/gpt-6.2-astra:zdr')).toBe(`${zdrChain.join(',')}:zdr`);
+
+    // Every single LLM in ALL_MODELS yields a valid 4-model unique chain with distinct provider peer #1
+    for (const model of ALL_MODELS) {
+      const chain = getNeverStopChainForModel(model.id);
+      expect(chain).toHaveLength(4);
+      expect(new Set(chain).size).toBe(4);
+      expect(chain[0]).toBe(model.id);
+      const formatted = formatNeverStopChain(model.id);
+      const reparsed = parseInlineModelChain(formatted);
+      expect(reparsed?.invalidStep).toBeUndefined();
+      expect(reparsed?.modelIds).toEqual(chain);
+      if (model.routes.length === 1) {
+        const singleProvider = model.routes[0]!.provider;
+        const peer1 = getModelById(chain[1]!);
+        expect(peer1?.routes.some((r) => r.provider !== singleProvider)).toBe(true);
+      }
+    }
+
+    // wireseal/never-stop alias returns its full ordered cascade
+    expect(getNeverStopChainForModel('wireseal/never-stop')).toEqual([
+      'openai/gpt-6.2-astra',
+      'google/gemini-helium',
+      'moonshotai/kimi-k3.1-pro',
+      'z-ai/glm-5.3:free',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'google/gemini-4-hydrogen',
+      'qwen/qwen3.8-27b',
+    ]);
+
+    // Receipt model-match allows :never-stop, wireseal/never-stop, and neverStopActive receipts,
+    // while strictly rejecting silent swaps and unflagged bare pinned mismatches!
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/never-stop',
+        modelServed: 'google/gemini-helium',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra:never-stop',
+        modelServed: 'google/gemini-helium',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra',
+        modelServed: 'google/gemini-helium',
+        failoverCount: 0,
+        neverStopActive: true,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra',
+        modelServed: 'google/gemini-helium',
+        failoverCount: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-astra:never-stop',
+        modelServed: 'google/gemini-helium',
+        silentSwapDetected: true,
+      }).ok,
+    ).toBe(false);
   });
 });

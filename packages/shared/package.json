@@ -5,10 +5,10 @@
   "description": "Shared cryptographic receipt, C2SP Merkle transparency log, Trust Score, and model catalog SDK for Wireseal",
   "license": "Apache-2.0",
   "homepage": "https://wireseal.dev",
-  "bugs": "https://github.com/wireseal/wireseal/issues",
+  "bugs": "https://github.com/arshiaxbt/wireseal/issues",
   "repository": {
     "type": "git",
-    "url": "https://github.com/wireseal/wireseal.git",
+    "url": "https://github.com/arshiaxbt/wireseal.git",
     "directory": "packages/shared"
   },
   "keywords": [

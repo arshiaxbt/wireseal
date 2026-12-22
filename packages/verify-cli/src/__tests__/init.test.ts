@@ -9,6 +9,7 @@ import {
   generateEd25519KeyPair,
   generateReceiptId,
   HEADER_WIRESEAL_MODEL_SERVED,
+  HEADER_WIRESEAL_NEVER_STOP,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
@@ -90,6 +91,8 @@ describe('wireseal init', () => {
       dryRun: boolean;
       inGitRepo: boolean;
       zdrOnly: boolean;
+      neverStop: boolean;
+      model: string;
       files: Array<{ client: string; filePath: string; written: boolean; content: string }>;
       instructions: Array<{ client: string; snippet: string }>;
       smokeTest: { ran: boolean; skippedReason: string };
@@ -99,6 +102,8 @@ describe('wireseal init', () => {
     expect(parsed.dryRun).toBe(true);
     expect(parsed.inGitRepo).toBe(true);
     expect(parsed.zdrOnly).toBe(true);
+    expect(parsed.neverStop).toBe(true);
+    expect(parsed.model).toBe('wireseal/never-stop');
     expect(parsed.smokeTest.ran).toBe(false);
     expect(parsed.files.every((f) => f.written === false)).toBe(true);
     expect(parsed.files.map((f) => f.client)).toEqual(['claude-code', 'opencode', 'env']);
@@ -109,15 +114,16 @@ describe('wireseal init', () => {
     await expect(fs.access(path.join(cwd, 'opencode.json'))).rejects.toThrow();
     await expect(fs.access(path.join(homeDir, '.claude', 'settings.json'))).rejects.toThrow();
 
-    // Verify generated contents
+    // Verify generated contents (Never-Stop ON by default when no --model is pinned)
     const claudePreview = JSON.parse(
       parsed.files.find((f) => f.client === 'claude-code')!.content,
     ) as { env: Record<string, string> };
     expect(claudePreview.env['ANTHROPIC_BASE_URL']).toBe('https://api.wireseal.dev');
     expect(claudePreview.env['ANTHROPIC_AUTH_TOKEN']).toBe('wsl_live_dryrun_key_123456');
-    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/auto-code');
+    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/never-stop');
     expect(claudePreview.env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('wireseal/fast');
     expect(claudePreview.env['WIRESEAL_ZDR_ONLY']).toBe('true');
+    expect(claudePreview.env['WIRESEAL_NEVER_STOP']).toBe('true');
 
     const opencodePreview = JSON.parse(
       parsed.files.find((f) => f.client === 'opencode')!.content,
@@ -130,30 +136,36 @@ describe('wireseal init', () => {
         };
       };
     };
-    expect(opencodePreview.model).toBe('wireseal/wireseal/auto-code');
+    expect(opencodePreview.model).toBe('wireseal/wireseal/never-stop');
+    expect(opencodePreview.provider.wireseal.models['wireseal/never-stop']).toBeDefined();
     expect(opencodePreview.provider.wireseal.models['wireseal/auto-code']).toBeDefined();
     expect(opencodePreview.provider.wireseal.options.baseURL).toBe('https://api.wireseal.dev/v1');
     expect(opencodePreview.provider.wireseal.options.apiKey).toBe('{env:WIRESEAL_API_KEY}');
     expect(opencodePreview.provider.wireseal.options.headers?.[HEADER_WIRESEAL_ZDR_ONLY]).toBe('true');
+    expect(opencodePreview.provider.wireseal.options.headers?.[HEADER_WIRESEAL_NEVER_STOP]).toBe('true');
 
     const envPreview = parsed.files.find((f) => f.client === 'env')!.content;
     expect(envPreview).toContain('OPENAI_BASE_URL=https://api.wireseal.dev/v1');
     expect(envPreview).toContain('OPENAI_API_KEY=wsl_live_dryrun_key_123456');
-    expect(envPreview).toContain('OPENAI_MODEL=wireseal/auto-code');
+    expect(envPreview).toContain('OPENAI_MODEL=wireseal/never-stop');
     expect(envPreview).toContain('ANTHROPIC_BASE_URL=https://api.wireseal.dev');
     expect(envPreview).toContain('ANTHROPIC_AUTH_TOKEN=wsl_live_dryrun_key_123456');
-    expect(envPreview).toContain('ANTHROPIC_MODEL=wireseal/auto-code');
+    expect(envPreview).toContain('ANTHROPIC_MODEL=wireseal/never-stop');
     expect(envPreview).toContain('WIRESEAL_ZDR_ONLY=true');
+    expect(envPreview).toContain('WIRESEAL_NEVER_STOP=true');
 
     const cursorSnippet = JSON.parse(
       parsed.instructions.find((i) => i.client === 'cursor')!.snippet,
-    ) as { 'cursor.customModels': string[] };
+    ) as { 'cursor.customModels': string[]; 'wireseal.neverStop'?: boolean };
+    expect(cursorSnippet['cursor.customModels']).toContain('wireseal/never-stop');
     expect(cursorSnippet['cursor.customModels']).toContain('wireseal/auto-code');
+    expect(cursorSnippet['wireseal.neverStop']).toBe(true);
 
     const clineSnippet = JSON.parse(
       parsed.instructions.find((i) => i.client === 'cline')!.snippet,
-    ) as { openAiModelId: string };
-    expect(clineSnippet.openAiModelId).toBe('wireseal/auto-code');
+    ) as { openAiModelId: string; openAiHeaders?: Record<string, string> };
+    expect(clineSnippet.openAiModelId).toBe('wireseal/never-stop');
+    expect(clineSnippet.openAiHeaders?.[HEADER_WIRESEAL_NEVER_STOP]).toBe('true');
   });
 
   it('merges into existing Claude Code, OpenCode, and .env files cleanly and runs a verified 4-token smoke test', async () => {
@@ -284,7 +296,8 @@ describe('wireseal init', () => {
     ) as { theme: string; env: Record<string, string> };
     expect(claudeSaved.theme).toBe('dark');
     expect(claudeSaved.env['EXISTING_VAR']).toBe('keep-me');
-    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/auto-code');
+    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/never-stop');
+    expect(claudeSaved.env['WIRESEAL_NEVER_STOP']).toBe('true');
 
     const opencodeSaved = JSON.parse(
       await fs.readFile(path.join(cwd, 'opencode.json'), 'utf8'),
@@ -399,6 +412,75 @@ describe('wireseal init', () => {
     const helpCap = captureCli();
     expect(await runCli(['--help'], helpCap.io)).toBe(0);
     expect(helpCap.out.join('\n')).toContain('--web-url');
+    expect(helpCap.out.join('\n')).toContain('--never-stop');
+    expect(helpCap.out.join('\n')).toContain('--model');
     expect(helpCap.out.join('\n')).toContain('v3.4.0');
+  });
+
+  it('supports --no-never-stop, pinned --model (strict zero-swap default), and --model + --never-stop peer chain expansion', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: false });
+
+    // 1. --no-never-stop falls back to wireseal/auto-code with WIRESEAL_NEVER_STOP=false
+    const noNsCap = captureCli();
+    const noNsCode = await runCli(
+      ['init', '--client', 'env', '--no-never-stop', '--dry-run', '--json'],
+      { ...noNsCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
+    );
+    expect(noNsCode).toBe(0);
+    const noNsParsed = JSON.parse(noNsCap.out.join('\n')) as {
+      neverStop: boolean;
+      model: string;
+      files: Array<{ content: string }>;
+    };
+    expect(noNsParsed.neverStop).toBe(false);
+    expect(noNsParsed.model).toBe('wireseal/auto-code');
+    expect(noNsParsed.files[0]?.content).toContain('OPENAI_MODEL=wireseal/auto-code');
+    expect(noNsParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=false');
+
+    // 2. Pinned --model without --never-stop keeps strict pinned model (neverStop=false)
+    const pinCap = captureCli();
+    const pinCode = await runCli(
+      ['init', '--client', 'env', '--model', 'openai/gpt-6.2-astra', '--dry-run', '--json'],
+      { ...pinCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
+    );
+    expect(pinCode).toBe(0);
+    const pinParsed = JSON.parse(pinCap.out.join('\n')) as {
+      neverStop: boolean;
+      model: string;
+      files: Array<{ content: string }>;
+    };
+    expect(pinParsed.neverStop).toBe(false);
+    expect(pinParsed.model).toBe('openai/gpt-6.2-astra');
+    expect(pinParsed.files[0]?.content).toContain('OPENAI_MODEL=openai/gpt-6.2-astra');
+    expect(pinParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=false');
+
+    // 3. Pinned --model WITH --never-stop expands to the deterministic 4-model peer chain!
+    const chainCap = captureCli();
+    const chainCode = await runCli(
+      [
+        'init',
+        '--client',
+        'env',
+        '--model',
+        'openai/gpt-6.2-astra',
+        '--never-stop',
+        '--no-zdr',
+        '--dry-run',
+        '--json',
+      ],
+      { ...chainCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
+    );
+    expect(chainCode).toBe(0);
+    const chainParsed = JSON.parse(chainCap.out.join('\n')) as {
+      neverStop: boolean;
+      model: string;
+      files: Array<{ content: string }>;
+    };
+    expect(chainParsed.neverStop).toBe(true);
+    expect(chainParsed.model).toBe(
+      'openai/gpt-6.2-astra,google/gemini-helium,moonshotai/kimi-k3.1-pro,nvidia/nemotron-3-ultra-550b-a55b:free',
+    );
+    expect(chainParsed.files[0]?.content).toContain(`OPENAI_MODEL=${chainParsed.model}`);
+    expect(chainParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=true');
   });
 });

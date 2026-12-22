@@ -175,14 +175,14 @@ for (const dirRel of APACHE_SRC_DIRS) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. No leaked staging IDs or personal handles in tracked/non-local files
+// 4. No leaked staging IDs or personal workers.dev URLs in tracked/non-local files
 // ---------------------------------------------------------------------------
 const FORBIDDEN_TOKENS = [
   ['1a1d5578', '03ba', '481a', 'b247', 'e7e56a03176e'].join('-'),
   ['6b1c5ed4', 'c1b7441a', '8edff92e', 'f337a667'].join(''),
   ['28eafa49', '5fa54cb7', '99b654f1', '42097710'].join(''),
   ['0x4AAAAAAG5n9I', 'kG78x8dOGy'].join(''),
-  ['arshia', 'xbt'].join(''),
+  ['arshia', 'xbt', '.workers.dev'].join(''),
 ];
 
 const SKIP_SECRET_FILE_RE =
@@ -200,7 +200,7 @@ for (const filePath of allTextFiles) {
   const content = buf.toString('utf8');
   for (const token of FORBIDDEN_TOKENS) {
     if (content.includes(token)) {
-      errors.push(`[hygiene] Forbidden staging ID or personal handle found in ${rel(filePath)}`);
+      errors.push(`[hygiene] Forbidden staging ID or personal workers.dev URL found in ${rel(filePath)}`);
       break;
     }
   }
@@ -239,5 +239,5 @@ console.log('OSS boundary check PASSED:');
 console.log('  - All root & per-package LICENSE/NOTICE/governance files verified');
 console.log('  - All TypeScript source files carry exact matching SPDX headers');
 console.log('  - Zero AGPL/EE imports found inside Apache-2.0 packages');
-console.log('  - Zero leaked staging IDs or personal handles found in tracked files');
+console.log('  - Zero leaked staging IDs or personal workers.dev URLs found in tracked files');
 console.log('  - packages/verify-cli has zero workspace:* runtime dependencies');

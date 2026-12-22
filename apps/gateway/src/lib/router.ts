@@ -5,6 +5,7 @@ import {
   ELITE_MODELS,
   getAliasById,
   getModelById,
+  getNeverStopChainForModel,
   isInlineModelChain,
   ModelStatusRecordSchema,
   ModelStatusSnapshotSchema,
@@ -71,6 +72,15 @@ export const MODEL_STATUS_ISOLATE_TTL_MS = 15_000;
 export const FAILOVER_UPSTREAM_STATUSES = new Set([402, 429, 502, 503]);
 const RETRYABLE_UPSTREAM_STATUSES = FAILOVER_UPSTREAM_STATUSES;
 
+/**
+ * Parses `X-Wireseal-Never-Stop` header (`true` or `1`, case-insensitive).
+ */
+export function isNeverStopHeaderEnabled(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'true' || normalized === '1';
+}
+
 function classifyFailoverReason(err: UpstreamHttpError): string {
   if (err.status === 402) {
     return BALANCE_EXHAUSTED_COOLDOWN_REASON;
@@ -127,6 +137,7 @@ export interface RoutedExecutionResult {
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
   readonly comboSlug?: string;
+  readonly neverStop?: boolean;
   readonly queuedMs: number;
 }
 
@@ -325,6 +336,43 @@ function cooldownKey(provider: string, keyLabel: string): string {
   return `${provider}:${keyLabel}`;
 }
 
+/**
+ * Ordered multi-pool / high-headroom fast models preferred for `trivial` boilerplate turns
+ * on `wireseal/never-stop`, `wireseal/auto-code`, and `wireseal/auto` so scarce single-pool
+ * Pollinations starter Pollen is reserved for `standard` / `frontier` turns.
+ */
+const NEVER_STOP_TRIVIAL_OFFLOAD_MODELS: readonly string[] = [
+  'qwen/qwen3.8-27b',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'google/gemini-3.8-flash',
+];
+
+function isSinglePoolPollinationsModel(model: WiresealModel): boolean {
+  return model.routes.length === 1 && model.routes[0]?.provider === 'pollinations-byop';
+}
+
+function deprioritizeProviders(
+  candidates: readonly RouteCandidate[],
+  deprioritizedProviders: ReadonlySet<UpstreamProviderId>,
+): RouteCandidate[] {
+  if (candidates.length <= 1 || deprioritizedProviders.size === 0) {
+    return [...candidates];
+  }
+  const preferred: RouteCandidate[] = [];
+  const deferred: RouteCandidate[] = [];
+  for (const candidate of candidates) {
+    if (deprioritizedProviders.has(candidate.route.provider)) {
+      deferred.push(candidate);
+    } else {
+      preferred.push(candidate);
+    }
+  }
+  return [...preferred, ...deferred];
+}
+
+const POLLINATIONS_PROVIDER_SET: ReadonlySet<UpstreamProviderId> = new Set(['pollinations-byop']);
+
 const TRIVIAL_BOOST_MODELS = new Set<string>([
   'qwen/qwen3.8-27b',
   'scaledown/toolcall:free',
@@ -485,6 +533,20 @@ function scoreModelForSemanticAlias(
   const visionBoost = complexity?.requiresVision ? (model.supportsVision ? 500 : -500) : 0;
 
   switch (alias.id) {
+    case 'wireseal/never-stop': {
+      const cascade = [alias.targetModelId, ...alias.fallbackModelIds];
+      const cascadeIdx = cascade.indexOf(model.id);
+
+      if (cascadeIdx !== -1) {
+        return 1000 - cascadeIdx * 30 + visionBoost;
+      }
+      return (
+        200 +
+        (model.isFlagship ? 30 : 0) +
+        (model.scores.reasoning + model.scores.coding) * 0.5 +
+        visionBoost
+      );
+    }
     case 'wireseal/auto-code': {
       let tierBoost = 0;
       if (complexity) {
@@ -721,9 +783,10 @@ export interface RoutePlan {
   readonly targetModel: WiresealModel;
   readonly isSemanticAlias: boolean;
   readonly allowFallback: boolean;
+  readonly neverStop?: boolean;
   readonly zdrOnly: boolean;
   readonly candidates: readonly RouteCandidate[];
-  /** V3.2 transparent micro-router complexity tier (populated for wireseal/auto & wireseal/auto-code). */
+  /** V3.2 transparent micro-router complexity tier (populated for wireseal/auto, wireseal/auto-code & wireseal/never-stop). */
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
   /** V3.2 user custom combo slug (populated for wireseal/combo/<slug>). */
@@ -748,6 +811,7 @@ export interface RoutePlan {
 export async function planRouteExecution(options: {
   readonly requestedModel: string;
   readonly allowFallback: boolean;
+  readonly neverStop?: boolean;
   readonly principal: AuthenticatedPrincipal;
   readonly env: GatewayBindings;
   readonly nowMs?: number;
@@ -798,6 +862,11 @@ export async function planRouteExecution(options: {
   const alias = !inlineChain && !isComboAttempt ? getAliasById(parsedSlug.baseModelId) : undefined;
   const resolved =
     !inlineChain && !isComboAttempt ? resolveModelOrAlias(parsedSlug.raw) : null;
+  const effectiveNeverStop =
+    Boolean(options.neverStop) ||
+    parsedSlug.modifiers.neverStop ||
+    Boolean(inlineChain?.modifiers.neverStop) ||
+    alias?.id === 'wireseal/never-stop';
 
   if (!inlineChain && !isComboAttempt && !resolved) {
     throw new RouteResolutionError({
@@ -837,6 +906,7 @@ export async function planRouteExecution(options: {
     !isComboAttempt &&
     !alias &&
     !effectiveAllowFallback &&
+    !effectiveNeverStop &&
     Boolean(options.principal.statelessProviderKey) &&
     Boolean(defaultStatelessProvider) &&
     Boolean(
@@ -1017,6 +1087,7 @@ export async function planRouteExecution(options: {
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
       allowFallback: true,
+      ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
       ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
@@ -1140,6 +1211,7 @@ export async function planRouteExecution(options: {
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
       allowFallback: true,
+      ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: comboZdrOnly,
       candidates: allCandidates,
       comboSlug: preset.slug,
@@ -1148,9 +1220,12 @@ export async function planRouteExecution(options: {
     };
   }
 
-  // === Branch A: Semantic Alias (OmniRoute-in-the-Cloud Dynamic Auto-Router + V3.2 Prompt-Aware Micro-Router) ===
+  // === Branch A: Semantic Alias (OmniRoute-in-the-Cloud Dynamic Auto-Router + V3.2 Prompt-Aware Micro-Router + V3.6 Never-Stop) ===
   if (alias && resolved) {
-    const isPromptAwareAlias = alias.id === 'wireseal/auto' || alias.id === 'wireseal/auto-code';
+    const isPromptAwareAlias =
+      alias.id === 'wireseal/auto' ||
+      alias.id === 'wireseal/auto-code' ||
+      alias.id === 'wireseal/never-stop';
     const complexity =
       isPromptAwareAlias && options.complexityInput
         ? classifyPromptComplexity(options.complexityInput)
@@ -1205,12 +1280,43 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        // Sort provider routes within each model when :fast is active, preserving complexity tiering & semantic alias ranking
+        // Sort provider routes within each model when :fast is active, preserving complexity tiering & semantic alias ranking.
         const modelCandidates = preferFast
           ? sortProviderRoutesByFastest(res.candidates)
           : res.candidates;
         list.push(...modelCandidates);
       }
+
+      // Single-pool Pollen preservation on `trivial` turns for `wireseal/never-stop`, `wireseal/auto-code`,
+      // and `wireseal/auto`: prefer connected non-Pollinations multi-pool fast routes FIRST so starter Pollen
+      // on single-pool frontier models is reserved for `standard` / `frontier` turns.
+      if (isPromptAwareAlias && complexity?.tier === 'trivial' && list.length > 1) {
+        const offloadBuckets: RouteCandidate[][] = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.map(() => []);
+        const otherNonPoll: RouteCandidate[] = [];
+        const pollCandidates: RouteCandidate[] = [];
+
+        for (const candidate of list) {
+          if (candidate.route.provider === 'pollinations-byop') {
+            pollCandidates.push(candidate);
+            continue;
+          }
+          const offloadIdx = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.indexOf(candidate.model.id);
+          if (
+            offloadIdx !== -1 &&
+            (!complexity.requiresVision || candidate.model.supportsVision)
+          ) {
+            offloadBuckets[offloadIdx]!.push(candidate);
+          } else {
+            otherNonPoll.push(candidate);
+          }
+        }
+
+        const prioritizedOffload = offloadBuckets.flat();
+        if (prioritizedOffload.length > 0 || otherNonPoll.length > 0) {
+          return [...prioritizedOffload, ...otherNonPoll, ...pollCandidates];
+        }
+      }
+
       return list;
     };
 
@@ -1266,6 +1372,7 @@ export async function planRouteExecution(options: {
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
       allowFallback: true,
+      ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
       ...(complexity ? { routeTier: complexity.tier, routeReason: complexity.reason } : {}),
@@ -1274,10 +1381,12 @@ export async function planRouteExecution(options: {
     };
   }
 
-  // === Branch B: Pinned Canonical Model ID (Strict Zero-Silent-Swap) ===
+  // === Branch B: Pinned Canonical Model ID (Strict Zero-Silent-Swap unless :never-stop / X-Wireseal-Never-Stop / :fallback) ===
   const targetModel = resolved!.model;
+  const allowModelFailover = effectiveAllowFallback || effectiveNeverStop;
+  const targetProviderSet = new Set<UpstreamProviderId>(targetModel.routes.map((r) => r.provider));
   const hasAnyZdrRoute = targetModel.routes.some((r) => r.privacyPolicy === 'zdr');
-  if (effectiveZdrOnly && !hasAnyZdrRoute && !effectiveAllowFallback) {
+  if (effectiveZdrOnly && !hasAnyZdrRoute && !allowModelFailover) {
     throw new RouteResolutionError({
       status: 422,
       code: 'zdr_route_unavailable',
@@ -1319,21 +1428,36 @@ export async function planRouteExecution(options: {
         isFallbackModel: true,
         ignoreCooldowns,
       });
-      const stepCandidates = preferFast
+      let stepCandidates = preferFast
         ? sortProviderRoutesByFastest(fb.candidates)
         : fb.candidates;
+      if (effectiveNeverStop) {
+        // Prioritize routes on distinct upstream providers ahead of targetModel's primary pool so 402/429 hops providers immediately!
+        stepCandidates = deprioritizeProviders(stepCandidates, targetProviderSet);
+      }
       list.push(...stepCandidates);
     }
     return list;
   };
 
   let fallbackCandidates: RouteCandidate[] = [];
-  if (effectiveAllowFallback) {
+  if (allowModelFailover) {
     fallbackModelIds = [];
+    if (effectiveNeverStop) {
+      const peerChain = getNeverStopChainForModel(targetModel.id, {
+        zdrOnly: effectiveZdrOnly,
+      });
+      for (const peerId of peerChain) {
+        if (peerId !== targetModel.id && !fallbackModelIds.includes(peerId)) {
+          fallbackModelIds.push(peerId);
+        }
+      }
+    }
     for (const candidateModel of ELITE_MODELS) {
       if (
         candidateModel.id !== targetModel.id &&
-        candidateModel.category === targetModel.category
+        candidateModel.category === targetModel.category &&
+        !fallbackModelIds.includes(candidateModel.id)
       ) {
         fallbackModelIds.push(candidateModel.id);
       }
@@ -1395,11 +1519,11 @@ export async function planRouteExecution(options: {
       const sortedPrimary = preferFast
         ? sortProviderRoutesByFastest(cooledPrimary.candidates)
         : cooledPrimary.candidates;
-      const cooledFallbacks = effectiveAllowFallback ? expandFallbackCandidates(true) : [];
+      const cooledFallbacks = allowModelFailover ? expandFallbackCandidates(true) : [];
       allCandidates = [...sortedPrimary, ...cooledFallbacks];
       preQueueWaitMs = computeMicroQueueWaitMs(primary.minCooldownSeconds);
     }
-  } else if (allCandidates.length === 0 && effectiveAllowFallback && primary.skippedCooldown) {
+  } else if (allCandidates.length === 0 && allowModelFailover && primary.skippedCooldown) {
     // Only fall back to cooled sibling routes if zero uncooled routes exist and primary cooldown exceeds micro-queue window
     allCandidates = expandFallbackCandidates(true);
   }
@@ -1447,7 +1571,8 @@ export async function planRouteExecution(options: {
     requestedModelId: resolved!.requestedId,
     targetModel,
     isSemanticAlias: false,
-    allowFallback: effectiveAllowFallback,
+    allowFallback: allowModelFailover,
+    ...(effectiveNeverStop ? { neverStop: true } : {}),
     zdrOnly: effectiveZdrOnly,
     candidates: allCandidates,
     ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
@@ -1589,6 +1714,7 @@ export async function executeRoutedInference(options: {
         ...(plan.routeTier ? { routeTier: plan.routeTier } : {}),
         ...(plan.routeReason ? { routeReason: plan.routeReason } : {}),
         ...(plan.comboSlug ? { comboSlug: plan.comboSlug } : {}),
+        ...(plan.neverStop ? { neverStop: true } : {}),
         queuedMs,
       };
     } catch (err) {

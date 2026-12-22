@@ -110,6 +110,8 @@ export const es: Messages = {
     endpointAndReceipt: 'Endpoint y recibo',
     zeroCardPools: 'Pools sin tarjeta',
     decisionAndMultimodalMatches: 'Decisión y Multimodal ({count})',
+    neverStop: 'Sin pausas',
+    neverStopHint: 'Cambio automático a 3 modelos equivalentes ante límites 402/429',
   },
   keys: {
     title: 'Claves API',
@@ -307,7 +309,7 @@ export const es: Messages = {
     inspectReceiptDrawer: 'Inspeccionar recibo firmado en el panel',
     slugModifiersTitle: 'Modificadores en el Slug',
     slugModifiersDesc:
-      'Añade :zdr (solo sin entrenamiento), :fast (menor latencia) o :fallback (respaldo explícito) a cualquier modelo o combo.',
+      'Añade :never-stop (respaldo automático entre pares ante 402/429), :zdr (solo sin entrenamiento), :fast (menor latencia) o :fallback (respaldo explícito) a cualquier modelo o combo.',
     defaultModifier: 'predeterminado',
     comboTemplateTitle: 'Plantilla de Combo Compartida',
     comboTemplateSave: 'Guardar Combo en /keys →',

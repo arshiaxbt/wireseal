@@ -47,6 +47,7 @@ import {
 } from '../lib/receipt-stream.js';
 import {
   executeRoutedInference,
+  isNeverStopHeaderEnabled,
   loadUnifiedModelStatusMap,
   planRouteExecution,
   RouteResolutionError,
@@ -137,6 +138,7 @@ const DelegateSubtaskArgsSchema = z.object({
   system_prompt: z.string().max(50_000).optional(),
   model: z.string().min(1).max(200).optional().default('wireseal/auto-code'),
   zdr_only: z.boolean().optional().default(false),
+  never_stop: z.boolean().optional().default(false),
   max_tokens: z.number().int().positive().max(32_768).optional(),
 });
 
@@ -209,11 +211,15 @@ export const MCP_TOOL_DEFINITIONS = [
         model: {
           type: 'string',
           description:
-            'Target model, semantic alias (default: wireseal/auto-code), or custom combo (wireseal/combo/<slug>). Supports :zdr, :fast, :fallback modifiers.',
+            'Target model, semantic alias (default: wireseal/auto-code, or wireseal/never-stop), or custom combo (wireseal/combo/<slug>). Supports :zdr, :fast, :fallback, :never-stop modifiers.',
         },
         zdr_only: {
           type: 'boolean',
           description: 'Enforce Zero-Data-Retention (fail-closed) routing for this subtask.',
+        },
+        never_stop: {
+          type: 'boolean',
+          description: 'Enable Never-Stop cross-provider peer failover for pinned models.',
         },
         max_tokens: {
           type: 'integer',
@@ -842,10 +848,13 @@ async function handleDelegateSubtaskTool(
   const requestSha256Promise = sha256Hex(canonicalReqPayload);
 
   let plan;
+  const neverStop =
+    args.never_stop || isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
   try {
     plan = await planRouteExecution({
       requestedModel: args.model,
       allowFallback: false,
+      neverStop,
       principal: effectivePrincipal,
       env: c.env,
       nowMs: runtime.now(),
@@ -986,6 +995,7 @@ async function handleDelegateSubtaskTool(
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+      ...(routed.neverStop ? { neverStopActive: true } : {}),
     });
   } catch (err) {
     safeWaitUntil(
@@ -1068,13 +1078,16 @@ async function handleDelegateSubtaskTool(
   }
 
   const assistantContent = routed.upstream.completion.choices[0]?.message?.content ?? '';
-  const mcpFailoverHeaders: Record<string, string> | undefined =
-    routed.failoverCount > 0 && routed.failoverReason
-      ? {
-          [WIRESEAL_HEADERS.FAILOVER_COUNT]: String(routed.failoverCount),
-          [WIRESEAL_HEADERS.FAILOVER_REASON]: routed.failoverReason,
-        }
-      : undefined;
+  const mcpExtraHeaders: Record<string, string> = {};
+  if (routed.failoverCount > 0 && routed.failoverReason) {
+    mcpExtraHeaders[WIRESEAL_HEADERS.FAILOVER_COUNT] = String(routed.failoverCount);
+    mcpExtraHeaders[WIRESEAL_HEADERS.FAILOVER_REASON] = routed.failoverReason;
+  }
+  if (routed.neverStop) {
+    mcpExtraHeaders[WIRESEAL_HEADERS.NEVER_STOP_ACTIVE] = 'true';
+  }
+  const mcpFailoverHeaders =
+    Object.keys(mcpExtraHeaders).length > 0 ? mcpExtraHeaders : undefined;
 
   return jsonRpcResult(
     id,
@@ -1088,6 +1101,7 @@ async function handleDelegateSubtaskTool(
       combo_slug: routed.comboSlug ?? null,
       ttft_ms: latencyMs,
       zdr_enforced: plan.zdrOnly,
+      never_stop_active: Boolean(routed.neverStop),
       failover_count: routed.failoverCount,
       failover_reason: routed.failoverCount > 0 ? (routed.failoverReason ?? null) : null,
       queued_ms: routed.queuedMs,

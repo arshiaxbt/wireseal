@@ -33,6 +33,7 @@ import {
 } from '../lib/receipt-stream.js';
 import {
   executeRoutedInference,
+  isNeverStopHeaderEnabled,
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
@@ -177,6 +178,7 @@ export const messagesRoute = new Hono<AppEnv>()
     const declaredTools = extractDeclaredToolNamesFromAnthropic(anthropicReq.tools);
     const allowFallback =
       c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
+    const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
 
     const estimatedTokens = estimateTokens(rawBodyText, anthropicReq.max_tokens);
     const preQuotaSource =
@@ -195,6 +197,7 @@ export const messagesRoute = new Hono<AppEnv>()
       plan = await planRouteExecution({
         requestedModel: effectiveModel,
         allowFallback,
+        neverStop,
         principal: auth.principal,
         env: c.env,
         nowMs: runtime.now(),
@@ -361,6 +364,7 @@ export const messagesRoute = new Hono<AppEnv>()
           ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
           ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
           ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+          ...(routed.neverStop ? { neverStopActive: true } : {}),
         });
       } catch (err) {
         safeWaitUntil(
@@ -397,6 +401,7 @@ export const messagesRoute = new Hono<AppEnv>()
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
         ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+        ...(routed.neverStop ? { neverStopActive: true } : {}),
         signature: signedReceipt.signature,
       });
 
@@ -551,6 +556,7 @@ export const messagesRoute = new Hono<AppEnv>()
           ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
           ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
           ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+          ...(routed.neverStop ? { neverStopActive: true } : {}),
         });
       },
     });
@@ -574,6 +580,7 @@ export const messagesRoute = new Hono<AppEnv>()
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+      ...(routed.neverStop ? { neverStopActive: true } : {}),
       // Omit X-Wireseal-Signature upfront on stream: true
     });
 
@@ -644,6 +651,7 @@ export const messagesRoute = new Hono<AppEnv>()
             ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
             ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
             ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+            ...(routed.neverStop ? { neverStopActive: true } : {}),
           }));
 
         const isIncident =

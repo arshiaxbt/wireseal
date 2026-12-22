@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import type {
+  NormalizedCacheControl,
   NormalizedChatRequest,
   NormalizedContentPart,
   NormalizedMessage,
@@ -13,6 +14,7 @@ import type {
 const AnthropicTextBlockSchema = z.object({
   type: z.literal('text'),
   text: z.string(),
+  cache_control: z.unknown().optional(),
 });
 
 const AnthropicImageSourceSchema = z.discriminatedUnion('type', [
@@ -30,6 +32,7 @@ const AnthropicImageSourceSchema = z.discriminatedUnion('type', [
 const AnthropicImageBlockSchema = z.object({
   type: z.literal('image'),
   source: AnthropicImageSourceSchema,
+  cache_control: z.unknown().optional(),
 });
 
 const AnthropicThinkingBlockSchema = z.object({
@@ -104,6 +107,7 @@ const AnthropicToolResultBlockSchema = z.object({
     ])
     .optional(),
   is_error: z.boolean().optional(),
+  cache_control: z.unknown().optional(),
 });
 
 const AnthropicContentBlockSchema = z.union([
@@ -408,8 +412,27 @@ function mapToolChoice(choice: AnthropicMessagesRequest['tool_choice']): unknown
   }
 }
 
+function extractCacheControl(raw: unknown): NormalizedCacheControl | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.type !== 'string' || obj.type.trim().length === 0) {
+    return undefined;
+  }
+  const normalized: Record<string, unknown> = {
+    type: obj.type.trim(),
+  };
+  if (typeof obj.ttl === 'string' && obj.ttl.trim().length > 0) {
+    normalized.ttl = obj.ttl.trim();
+  }
+  return normalized as NormalizedCacheControl;
+}
+
 /**
- * Translates an Anthropic `/v1/messages` request into an OpenAI-compatible NormalizedChatRequest.
+ * Translates an Anthropic `/v1/messages` request into an OpenAI-compatible NormalizedChatRequest,
+ * preserving `cache_control` breakpoints on system/user blocks and tools so prompt-cache-capable
+ * upstreams (e.g. OpenRouter, Kilo Gateway, Requesty) keep coding-agent prefix caches warm.
  */
 export function anthropicToOpenAiRequest(
   req: AnthropicMessagesRequest,
@@ -417,12 +440,34 @@ export function anthropicToOpenAiRequest(
   const messages: NormalizedMessage[] = [];
 
   if (req.system !== undefined) {
-    const systemText =
-      typeof req.system === 'string'
-        ? req.system
-        : req.system.map((block) => block.text).join('\n\n');
-    if (systemText.length > 0) {
-      messages.push({ role: 'system', content: systemText });
+    if (typeof req.system === 'string') {
+      if (req.system.length > 0) {
+        messages.push({ role: 'system', content: req.system });
+      }
+    } else {
+      const hasCacheControl = req.system.some(
+        (block) => extractCacheControl(block.cache_control) !== undefined,
+      );
+      if (hasCacheControl) {
+        const systemParts: NormalizedContentPart[] = req.system
+          .filter((block) => block.text.length > 0)
+          .map((block) => {
+            const cc = extractCacheControl(block.cache_control);
+            return {
+              type: 'text' as const,
+              text: block.text,
+              ...(cc ? { cache_control: cc } : {}),
+            };
+          });
+        if (systemParts.length > 0) {
+          messages.push({ role: 'system', content: systemParts });
+        }
+      } else {
+        const systemText = req.system.map((block) => block.text).join('\n\n');
+        if (systemText.length > 0) {
+          messages.push({ role: 'system', content: systemText });
+        }
+      }
     }
   }
 
@@ -485,15 +530,26 @@ export function anthropicToOpenAiRequest(
           content: serializeToolResultContent(block.content),
         });
       } else if (block.type === 'text') {
-        userContentParts.push({ type: 'text', text: block.text });
+        const cc = extractCacheControl(block.cache_control);
+        userContentParts.push({
+          type: 'text',
+          text: block.text,
+          ...(cc ? { cache_control: cc } : {}),
+        });
       } else if (block.type === 'document') {
         const docText = extractAnthropicDocumentText(block);
         if (docText.length > 0) {
-          userContentParts.push({ type: 'text', text: docText });
+          const cc = extractCacheControl((block as { cache_control?: unknown }).cache_control);
+          userContentParts.push({
+            type: 'text',
+            text: docText,
+            ...(cc ? { cache_control: cc } : {}),
+          });
         }
       } else if (block.type === 'redacted_thinking') {
         continue;
       } else if (block.type === 'image') {
+        const cc = extractCacheControl(block.cache_control);
         const url =
           block.source.type === 'base64'
             ? `data:${block.source.media_type};base64,${block.source.data}`
@@ -501,32 +557,42 @@ export function anthropicToOpenAiRequest(
         userContentParts.push({
           type: 'image_url',
           image_url: { url },
+          ...(cc ? { cache_control: cc } : {}),
         });
       }
     }
 
     messages.push(...toolResultMessages);
     if (userContentParts.length > 0) {
-      if (userContentParts.length === 1 && userContentParts[0]!.type === 'text') {
-        messages.push({ role: 'user', content: userContentParts[0]!.text });
+      const singlePart = userContentParts[0]!;
+      if (
+        userContentParts.length === 1 &&
+        singlePart.type === 'text' &&
+        singlePart.cache_control === undefined
+      ) {
+        messages.push({ role: 'user', content: singlePart.text });
       } else {
         messages.push({ role: 'user', content: userContentParts });
       }
     }
   }
 
-  const tools: NormalizedToolDefinition[] | undefined = req.tools?.map((t) => ({
-    type: 'function',
-    function: {
-      name: t.name,
-      ...(t.description
-        ? { description: t.description }
-        : t.type
-          ? { description: `Anthropic built-in tool (${t.type})` }
-          : {}),
-      parameters: t.input_schema ?? { type: 'object', properties: {} },
-    },
-  }));
+  const tools: NormalizedToolDefinition[] | undefined = req.tools?.map((t) => {
+    const cc = extractCacheControl((t as { cache_control?: unknown }).cache_control);
+    return {
+      type: 'function',
+      function: {
+        name: t.name,
+        ...(t.description
+          ? { description: t.description }
+          : t.type
+            ? { description: `Anthropic built-in tool (${t.type})` }
+            : {}),
+        parameters: t.input_schema ?? { type: 'object', properties: {} },
+      },
+      ...(cc ? { cache_control: cc } : {}),
+    };
+  });
 
   const reasoningEffort = mapThinkingToReasoningEffort(req.thinking);
 

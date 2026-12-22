@@ -51,19 +51,19 @@
 
 ## Quickstart
 
-Issue a free `wsl_live_` key in 1 click at [wireseal.dev/keys](https://wireseal.dev/keys) (OpenRouter Free or Pollinations BYOP OAuth PKCE, or your own free BYOK keys), then route with an **inline auto-switch chain** or wire up Claude Code directly:
+Issue a free `wsl_live_` key in 1 click at [wireseal.dev/keys](https://wireseal.dev/keys) (OpenRouter Free or Pollinations BYOP OAuth PKCE, or your own free BYOK keys), then route with **Never-Stop Mode** (`wireseal/never-stop` or `<model>:never-stop`) or wire up Claude Code directly:
 
 ```bash
-# 1. OpenAI-compatible request with inline auto-switch failover on HTTP 402/429
+# 1. OpenAI-compatible request with Never-Stop Mode (automatic 402/429 cross-provider failover)
 curl https://api.wireseal.dev/v1/chat/completions \
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3.1-pro",
+    "model": "wireseal/never-stop",
     "messages": [{"role": "user", "content": "Write a minimal RFC 6962 leaf hash in TypeScript."}]
   }'
 
-# 2. Auto-configure Claude Code (/v1/messages), Cursor, Cline, OpenCode, or .env
+# 2. Auto-configure Claude Code (/v1/messages), Cursor, Cline, OpenCode, or .env (--never-stop on by default)
 npx --package=wireseal-verify wireseal init --client claude-code
 
 # 3. Start the local stdio MCP bridge for coding agents
@@ -98,7 +98,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 
 | Capability | **Wireseal** | OpenRouter | LiteLLM | One-API |
 | :--- | :---: | :---: | :---: | :---: |
-| Inline auto-switch chains + saved combos (`402`/`429`) | **Yes** (built-in) | Partial | Manual | Manual |
+| Never-Stop Mode (`wireseal/never-stop`, `:never-stop`) + chains (`402`/`429`) | **Yes** (built-in) | Partial | Manual | Manual |
 | Per-response Ed25519 cryptographic receipts | **Yes** (header + SSE) | No | No | No |
 | RFC 6962 / C2SP Merkle log (`tlog-tiles`) | **Yes** (15m compactor) | No | No | No |
 | Offline verifier CLI (`0` runtime deps) | **Yes** (`Apache-2.0`) | No | No | No |
@@ -120,7 +120,8 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
   <img alt="Wireseal Portal — Live-verified free AI model catalog with cryptographic signature inspector and failover pools" src="docs/assets/preview-dark.png" width="100%">
 </picture>
 
-- **Inline Auto-Switch Model Chains & Custom Combos:** Pass comma-separated fallback chains directly in `model` (e.g. `openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3.1-pro`) or save up to `10` reusable `wireseal/combo/<slug>` chains (`8` steps each) in [wireseal.dev/keys](https://wireseal.dev/keys). On `HTTP 402` or `429`, Wireseal applies a temporary cooldown and fails over transparently — while single-model requests enforce strict **Zero-Silent-Fallback** (`429`/`503`) unless `:fallback` is explicitly appended.
+- **Never-Stop Mode (`wireseal/never-stop` & `:never-stop`):** Use `model: "wireseal/never-stop"` for an 8-model cross-provider flagship cascade (with trivial-turn offloading off single-pool quotas), or append `:never-stop` to any model (e.g. `openai/gpt-6.2-astra:never-stop`) or pass `X-Wireseal-Never-Stop: true` to expand automatically into a deterministic 4-model distinct-provider peer chain on `HTTP 402`/`429` (combinable with fail-closed `:zdr`). Every Never-Stop response emits `X-Wireseal-Never-Stop-Active: true` and signs `neverStopActive: true` inside its Ed25519 receipt, while bare pinned model IDs preserve strict **Zero-Silent-Fallback** (`429`/`503`).
+- **Inline Auto-Switch Model Chains & Custom Combos:** Pass comma-separated fallback chains directly in `model` (e.g. `openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3.1-pro`) or save up to `10` reusable `wireseal/combo/<slug>` chains (`8` steps each) in [wireseal.dev/keys](https://wireseal.dev/keys). On `HTTP 402` or `429`, Wireseal applies a temporary cooldown and fails over transparently — while single-model requests enforce strict **Zero-Silent-Fallback** (`429`/`503`) unless `:never-stop` or `:fallback` is explicitly enabled.
 - **Per-Response Ed25519 Receipts & C2SP Merkle Log:** Every reply emits a canonical Ed25519 signature (`X-Wireseal-Signature` on sync responses, signed receipt metadata on streams) binding requested model, served model, upstream provider, token counts, latency, and SHA-256 request/response digests. Persisted digests compact every 15 minutes into an RFC 6962 `tlog-tiles` Merkle log, verifiable offline via `npx wireseal-verify` or [wireseal.dev/verify](https://wireseal.dev/verify) with zero prompt storage.
 - **Anti-StealC Tool-Call Firewall & Fail-Closed `:zdr`:** Validates emitted agent tool calls against caller-declared JSON schemas to block undeclared or prompt-injected invocations, blocks SSRF egress, and enforces fail-closed Zero-Data-Retention (`HTTP 422`) whenever `:zdr` or `X-Wireseal-Zdr-Only: true` is active.
 - **Universal OpenAI, Anthropic, Responses, MCP, Decision & 8 Multimodal Endpoints:** One `wsl_live_` key routes **92 live-verified strictly-2026 free models** (`42` LLMs + `50` Multimodal & Decision, including **15 Calibrated Decision / System One models**) across OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic Messages (`/v1/messages` for Claude Code), Streamable HTTP MCP (`/mcp`), Calibrated Decisions (`/v1/decisions`), Image (`/v1/images/generations`), Audio TTS/STT (`/v1/audio/speech`, `/v1/audio/transcriptions`), Embeddings (`/v1/embeddings`), Rerank (`/v1/rerank`), OCR (`/v1/ocr`), 3D (`/v1/3d/generations`), and Video (`/v1/videos/generations`).
@@ -152,7 +153,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 | **Jina AI** | Free API Key (BYOK) | `v5` embeddings, `Reranker v3.5`, `OCR v1` (`10M` free tokens, ZDR) |
 | **Tripo3D v3** | Free API Key (BYOK) | `Tripo v3.5` PBR `.glb` 3D mesh generation (`200 credits/mo` forever) |
 
-**Virtual routes & modifiers:** `wireseal/auto`, `wireseal/auto-code`, `wireseal/flagship`, `wireseal/subagent`, `wireseal/reasoning`, `wireseal/coding`, `wireseal/vision`, `wireseal/fast`, `wireseal/decision`, `wireseal/image`, `wireseal/tts`, `wireseal/stt`, `wireseal/embed`, `wireseal/rerank`, `wireseal/3d`, `wireseal/ocr`, `wireseal/combo/<slug>`, plus `:zdr`, `:fast`, and `:fallback`. See the live catalog at [wireseal.dev/llms-full.txt](https://wireseal.dev/llms-full.txt).
+**Virtual routes & modifiers:** `wireseal/never-stop`, `wireseal/auto`, `wireseal/auto-code`, `wireseal/flagship`, `wireseal/subagent`, `wireseal/reasoning`, `wireseal/coding`, `wireseal/vision`, `wireseal/fast`, `wireseal/decision`, `wireseal/image`, `wireseal/tts`, `wireseal/stt`, `wireseal/embed`, `wireseal/rerank`, `wireseal/3d`, `wireseal/ocr`, `wireseal/combo/<slug>`, plus `:never-stop`, `:zdr`, `:fast`, and `:fallback` (and request header `X-Wireseal-Never-Stop: true` / response header `X-Wireseal-Never-Stop-Active: true`). See the live catalog at [wireseal.dev/llms-full.txt](https://wireseal.dev/llms-full.txt).
 
 </details>
 
@@ -180,7 +181,7 @@ The cost-hardened `v3.5` stack runs on **Cloudflare Workers Free + Neon Postgres
 **Prerequisites:** `Node >= 20`, `pnpm 12.x`.
 
 ```bash
-git clone https://github.com/wireseal/wireseal.git
+git clone https://github.com/arshiaxbt/wireseal.git
 cd wireseal
 pnpm install
 cp .env.example .env.local

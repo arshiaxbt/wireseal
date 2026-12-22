@@ -25,6 +25,7 @@ import {
 } from '../lib/receipt-stream.js';
 import {
   executeRoutedInference,
+  isNeverStopHeaderEnabled,
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
@@ -43,14 +44,26 @@ import {
   type ReasoningEffort,
 } from '../lib/upstreams/index.js';
 
+const OpenAiCacheControlSchema = z
+  .object({
+    type: z.string().min(1),
+    ttl: z.string().min(1).optional(),
+  })
+  .passthrough();
+
 const OpenAiContentPartSchema = z.union([
-  z.object({ type: z.literal('text'), text: z.string() }),
+  z.object({
+    type: z.literal('text'),
+    text: z.string(),
+    cache_control: OpenAiCacheControlSchema.optional(),
+  }),
   z.object({
     type: z.literal('image_url'),
     image_url: z.object({
       url: z.string().min(1),
       detail: z.enum(['auto', 'low', 'high']).optional(),
     }),
+    cache_control: OpenAiCacheControlSchema.optional(),
   }),
   z.object({
     type: z.literal('input_audio'),
@@ -93,6 +106,7 @@ const OpenAiToolSchema = z.object({
     parameters: z.record(z.string(), z.unknown()).optional(),
     strict: z.boolean().optional(),
   }),
+  cache_control: OpenAiCacheControlSchema.optional(),
 });
 
 const OpenAiChatCompletionsRequestSchema = z
@@ -216,6 +230,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   const normalizedReasoning = normalizeReasoningEffort(reqData.reasoning_effort);
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
+  const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
   const declaredTools = extractDeclaredToolNamesFromOpenAi(reqData.tools);
 
   const normalizedRequest: NormalizedChatRequest = {
@@ -250,6 +265,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     plan = await planRouteExecution({
       requestedModel: reqData.model,
       allowFallback,
+      neverStop,
       principal: auth.principal,
       env: c.env,
       nowMs: runtime.now(),
@@ -402,6 +418,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
         ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+        ...(routed.neverStop ? { neverStopActive: true } : {}),
       });
     } catch (err) {
       safeWaitUntil(
@@ -437,6 +454,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+      ...(routed.neverStop ? { neverStopActive: true } : {}),
       signature: signedReceipt.signature,
     });
 
@@ -584,6 +602,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
         ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+        ...(routed.neverStop ? { neverStopActive: true } : {}),
       });
     },
   });
@@ -606,6 +625,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
     ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+    ...(routed.neverStop ? { neverStopActive: true } : {}),
     // Intentionally omit `signature` upfront on stream: true (emitted in SSE trailer + persisted receipt)
   });
 
@@ -676,6 +696,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
           ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
           ...(routed.comboSlug ? { comboSlug: routed.comboSlug } : {}),
+          ...(routed.neverStop ? { neverStopActive: true } : {}),
         }));
 
       const isIncident =

@@ -29,10 +29,14 @@ export const WIRESEAL_HEADERS = {
   ROUTE_REASON: 'X-Wireseal-Route-Reason',
   QUEUED_MS: 'X-Wireseal-Queued-Ms',
   FAILOVER_REASON: 'X-Wireseal-Failover-Reason',
+  NEVER_STOP: 'X-Wireseal-Never-Stop',
+  NEVER_STOP_ACTIVE: 'X-Wireseal-Never-Stop-Active',
   routeTier: 'X-Wireseal-Route-Tier',
   routeReason: 'X-Wireseal-Route-Reason',
   queuedMs: 'X-Wireseal-Queued-Ms',
   failoverReason: 'X-Wireseal-Failover-Reason',
+  neverStop: 'X-Wireseal-Never-Stop',
+  neverStopActive: 'X-Wireseal-Never-Stop-Active',
 } as const;
 
 export type WiresealHeaderName = (typeof WIRESEAL_HEADERS)[keyof typeof WIRESEAL_HEADERS];
@@ -72,3 +76,5 @@ export const HEADER_WIRESEAL_ROUTE_TIER = WIRESEAL_HEADERS.ROUTE_TIER;
 export const HEADER_WIRESEAL_ROUTE_REASON = WIRESEAL_HEADERS.ROUTE_REASON;
 export const HEADER_WIRESEAL_QUEUED_MS = WIRESEAL_HEADERS.QUEUED_MS;
 export const HEADER_WIRESEAL_FAILOVER_REASON = WIRESEAL_HEADERS.FAILOVER_REASON;
+export const HEADER_WIRESEAL_NEVER_STOP = WIRESEAL_HEADERS.NEVER_STOP;
+export const HEADER_WIRESEAL_NEVER_STOP_ACTIVE = WIRESEAL_HEADERS.NEVER_STOP_ACTIVE;

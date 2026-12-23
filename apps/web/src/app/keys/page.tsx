@@ -84,19 +84,21 @@ export default async function KeysPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
-      <Suspense
-        fallback={
-          <div className="py-12 text-xs text-muted-foreground">Loading API Keys Console...</div>
-        }
-      >
-        <KeysConsole
-          isDatabaseConfigured={isDatabaseConfigured}
-          isGithubOAuthConfigured={isGithubOAuthConfigured}
-          isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
-          localDemoAllowed={localDemoAllowed}
-          initialDemoSignedIn={initialDemoSignedIn}
-        />
-      </Suspense>
+      <div data-clarity-mask="true">
+        <Suspense
+          fallback={
+            <div className="py-12 text-xs text-muted-foreground">Loading API Keys Console...</div>
+          }
+        >
+          <KeysConsole
+            isDatabaseConfigured={isDatabaseConfigured}
+            isGithubOAuthConfigured={isGithubOAuthConfigured}
+            isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
+            localDemoAllowed={localDemoAllowed}
+            initialDemoSignedIn={initialDemoSignedIn}
+          />
+        </Suspense>
+      </div>
     </>
   );
 }

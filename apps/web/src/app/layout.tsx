@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import { cookies, headers } from 'next/headers';
 import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
 import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
@@ -251,6 +252,9 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
 
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
 
+const CLARITY_PROJECT_ID = 'zxsqx9ilvs';
+const CLARITY_INIT_SCRIPT = `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i+"?ref=bwt";y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_PROJECT_ID}");`;
+
 export default async function RootLayout({
   children,
 }: Readonly<{
@@ -263,6 +267,8 @@ export default async function RootLayout({
     runtimeApiBaseUrl,
     runtimeAppUrl,
     runtimeGithubUrl,
+    envName,
+    reqHeaders,
   ] = await Promise.all([
     cookies(),
     getWiresealDirectoryData(),
@@ -270,6 +276,8 @@ export default async function RootLayout({
     readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
     readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
     readRuntimeEnvVar('NEXT_PUBLIC_GITHUB_URL'),
+    readRuntimeEnvVar('ENVIRONMENT'),
+    headers(),
   ]);
   const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
   const locale: Locale = isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE;
@@ -282,6 +290,10 @@ export default async function RootLayout({
   const effectiveGithubUrl = (runtimeGithubUrl || 'https://github.com/arshiaxbt/wireseal').trim();
 
   const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
+  const reqHost = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host') || '';
+  const isProdPublicHost =
+    !isStagingEnvironment(envName ?? '', rawAppUrl, reqHost) &&
+    (rawAppUrl === PRODUCTION_APP_URL || reqHost.toLowerCase() === 'wireseal.dev');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const jsonLdApiUrl = effectiveApiBaseUrl.includes('.workers.dev')
     ? PRODUCTION_API_URL
@@ -317,6 +329,11 @@ export default async function RootLayout({
           <AppShell>{children}</AppShell>
           <LazyOverlays />
         </AppProviders>
+        {isProdPublicHost && (
+          <Script id="ms-clarity" strategy="afterInteractive">
+            {CLARITY_INIT_SCRIPT}
+          </Script>
+        )}
       </body>
     </html>
   );

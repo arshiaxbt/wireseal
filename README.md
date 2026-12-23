@@ -245,7 +245,15 @@ flowchart LR
 
 ## Self-Hosting
 
-The cost-hardened `v5.0.0` stack runs on **Cloudflare Workers Free + Neon Postgres Free (`$0/mo` up to ~`48K req/day`)**.
+The cost-hardened `v5.0.0` stack runs on **Cloudflare Workers Free + [Neon Serverless Postgres](https://neon.com) Free (`$0/mo` up to ~`48K req/day`)**.
+
+### Recommended Database: [Neon Serverless Postgres](https://neon.com)
+
+Wireseal's auth, scoped virtual API keys, encrypted BYOK vault, routing combos, and telemetry schema ([`packages/db/src/schema.ts`](packages/db/src/schema.ts)) are built directly for **[Neon Serverless Postgres](https://neon.com)** via `@neondatabase/serverless`, Drizzle ORM, and Cloudflare Hyperdrive:
+
+1. Create a free project at [neon.com](https://neon.com) with a `main` branch (and an isolated `staging` branch using Neon database branching).
+2. Copy your pooled `DATABASE_URL` and direct `DATABASE_URL_UNPOOLED` connection strings into `.env.local` (see [`.env.example`](.env.example)).
+3. Push the Drizzle schema with `pnpm --filter @wireseal/db db:push`.
 
 **Prerequisites:** `Node >= 20`, `pnpm 12.x`.
 

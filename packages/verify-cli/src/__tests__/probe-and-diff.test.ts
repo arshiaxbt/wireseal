@@ -1081,7 +1081,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'malibu',
         'malibu-local-key',
         'https://api.malibu.tech/v1/chat/completions',
-        'Solstice-AI/GLM-5.3-Flash-UNCENSORED-mlx-oQ4e-DFlash2',
+        'glm-5.3-flash',
       ],
       [
         'qwen/qwen3.8-27b',

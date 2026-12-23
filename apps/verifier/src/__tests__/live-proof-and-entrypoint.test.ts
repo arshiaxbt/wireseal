@@ -743,7 +743,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       },
       {
         provider: 'malibu',
-        model: 'Solstice-AI/GLM-5.3-Flash-UNCENSORED-mlx-oQ4e-DFlash2',
+        model: 'glm-5.3-flash',
         expectedUrl: 'https://api.malibu.tech/v1/chat/completions',
         expectLogprobs: false,
         expectedQuotaSource: 'byok',

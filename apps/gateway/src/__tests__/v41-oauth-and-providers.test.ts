@@ -117,7 +117,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       { provider: 'merkium', expectedUrl: 'https://chat.merkium.nl/api/v1/chat/completions', model: 'charon-1.2', apiKey: 'merkium_key_1' },
       { provider: 'opentyphoon', expectedUrl: 'https://api.opentyphoon.ai/v1/chat/completions', model: 'typhoon-v2.5-30b-a3b-instruct', apiKey: 'typhoon_key_1' },
       { provider: 'plugsky', expectedUrl: 'https://api.plugsky.com/v1/chat/completions', model: 'plugsky-micro', apiKey: 'plugsky_key_1' },
-      { provider: 'malibu', expectedUrl: 'https://api.malibu.tech/v1/chat/completions', model: 'Solstice-AI/GLM-5.3-Flash-UNCENSORED-mlx-oQ4e-DFlash2', apiKey: 'malibu_key_1' },
+      { provider: 'malibu', expectedUrl: 'https://api.malibu.tech/v1/chat/completions', model: 'glm-5.3-flash', apiKey: 'malibu_key_1' },
       { provider: 'synap402', expectedUrl: 'https://synap402.com/v1/chat/completions', model: 'qwen3-coder-30b', apiKey: 'synap_key_1' },
       { provider: 'moondream', expectedUrl: 'https://api.moondream.ai/v1/chat/completions', model: 'moondream/moondream3-preview', apiKey: 'md_key_1' },
     ];

@@ -575,7 +575,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['amd-token-factory', 'GLM-5.3-Flash'],
       ['runcrate', 'GLM-5.3-Flash'],
       ['gonka', 'GLM-5.3-Flash'],
-      ['malibu', 'Solstice-AI/GLM-5.3-Flash-UNCENSORED-mlx-oQ4e-DFlash2'],
+      ['malibu', 'glm-5.3-flash'],
     ]);
     expect(
       getModelById('google/gemma-4-31b-it:free')?.routes.map((r) => [r.provider, r.upstreamModelId]),
@@ -597,7 +597,6 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['cloudflare-workers-ai', '@cf/qwen/qwen3.8-27b', 'zdr'],
       ['synap402', 'qwen3-coder-30b', 'zdr'],
       ['amd-token-factory', 'Qwen3.8-27B', 'zdr'],
-      ['kitani', 'qwen/qwen3.8-27b-uncensored', 'upstream-logs-no-train'],
       ['llmtr', 'qwen/qwen3.8-27b-free', 'upstream-trains'],
       ['modelscope', 'Qwen/Qwen3.8-27B', 'upstream-trains'],
     ]);
@@ -769,7 +768,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     expect(listPublicModels({ provider: 'munito' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'tokenrouter' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'dl-new' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'kitani' })).toHaveLength(2);
+    expect(listPublicModels({ provider: 'kitani' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'tokenharbor' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'zro' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(7);

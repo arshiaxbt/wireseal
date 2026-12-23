@@ -22,9 +22,9 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V3.5 Public Multimodal Gateway, MCP & Authenticity API',
-      version: '3.5.0',
-      description: `Zero-KYC, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} strictly-2026 verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
+      title: 'Wireseal V4.0 Public Multimodal Gateway, MCP & Authenticity API',
+      version: '4.0.0',
+      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -85,7 +85,7 @@ export async function GET() {
           description: 'User-owned credential pool that fulfilled the request.',
           schema: {
             type: 'string',
-            enum: ['oauth-openrouter', 'oauth-pollinations', 'byok'],
+            enum: ['oauth-openrouter', 'byok'],
           },
         },
         [WIRESEAL_HEADERS.SIGNATURE]: {
@@ -189,7 +189,7 @@ export async function GET() {
                 type: 'string',
                 enum: ['decision', 'image', 'audio', '3d-video', 'rag-ocr'],
               },
-              description: 'Filter by portal tab group (e.g. tab_group=decision returns all 15 Decision models and wireseal/decision).',
+              description: `Filter by portal tab group (e.g. tab_group=decision returns all ${DECISION_MODELS.length} Decision models and wireseal/decision).`,
             },
           ],
           responses: {
@@ -403,9 +403,9 @@ export async function GET() {
       '/api/credentials/balances': {
         get: {
           summary:
-            'Fetch live remaining Pollen/OpenRouter balances for the authenticated user (RAM-only decrypt, Cache-Control: no-store)',
+            'Fetch live OpenRouter free-tier quota status for the authenticated user (RAM-only decrypt, Cache-Control: no-store)',
           responses: {
-            '200': { description: 'Live balances keyed by provider ID (pollinations-byop, openrouter).' },
+            '200': { description: 'Live free-tier quota status keyed by provider ID (openrouter).' },
             '401': { description: 'Authentication required.' },
           },
         },
@@ -465,7 +465,7 @@ export async function GET() {
       },
       '/v1/decisions': {
         post: {
-          summary: `Unified 2026 Calibrated Decision / System One API across ${DECISION_MODELS.length} zero-card models (Google AI Studio, OpenRouter, Cloudflare Clef, Pollinations BYOP, NVIDIA NIM)`,
+          summary: `Unified 2026 Calibrated Decision / System One API across ${DECISION_MODELS.length} zero-card recurring models (Google AI Studio, OpenRouter, Cloudflare Clef, NVIDIA NIM)`,
           security: [{ BearerAuth: [] }],
           requestBody: {
             required: true,
@@ -548,7 +548,8 @@ export async function GET() {
       },
       '/v1/audio/transcriptions': {
         post: {
-          summary: 'OpenAI Whisper-compatible 2026 STT (MAI-Transcribe 2.5, AssemblyAI Universal-3 Pro)',
+          summary:
+            'OpenAI Whisper-compatible 2026 STT (Google Gemini Transcribe 1, ElevenLabs Scribe v3, Cartesia Ink-2, Deepgram Nova-3, Whisper Large v3 Turbo)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'JSON transcription sealed with Ed25519 headers.' } },
         },
@@ -562,21 +563,22 @@ export async function GET() {
       },
       '/v1/rerank': {
         post: {
-          summary: 'Cross-encoder RAG reranking (Jina Reranker v3.5, Nemotron 3.5 Rerank 8B)',
+          summary:
+            'Cross-encoder RAG reranking (Cohere Rerank v5.0 Pro/Fast, Nemotron 3.5 Rerank 8B, BAAI BGE Reranker Base v2)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Ranked document scores sealed with Ed25519 headers.' } },
         },
       },
       '/v1/ocr': {
         post: {
-          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Jina OCR v1)',
+          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'OCR text/layout JSON sealed with Ed25519 headers.' } },
         },
       },
       '/v1/3d/generations': {
         post: {
-          summary: '2026 text/image-to-3D .glb mesh generation (Tripo3D v3.5, Sand3D Instant v1, Dust 9B)',
+          summary: '2026 text/image-to-3D .glb mesh generation (Microsoft TRELLIS)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Binary .glb or task JSON sealed with Ed25519 headers.' } },
         },

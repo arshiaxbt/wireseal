@@ -14,15 +14,17 @@ import type { DurableObjectNamespaceLike, DurableObjectStubLike } from '../env.j
 import { createGatewayApp } from '../index.js';
 import { inferProviderFromKeyPrefix, resetAuthCachesForTests } from '../lib/auth.js';
 import {
+  CLOD_MODELS_API_URL,
   extractLiveModelScopeIds,
+  extractLiveOpenAiCompatFreeIds,
   extractLiveRequestyFreeIds,
-  extractPollinationsWatchlist,
   fetchLiveMultiProviderCatalogSync,
   KV_CATALOG_LIVE_KEY,
   MODELSCOPE_MODELS_API_URL,
-  POLLINATIONS_MODELS_API_URL,
+  ORCAROUTER_MODELS_API_URL,
   REQUESTY_MODELS_API_URL,
   resetCatalogSyncCacheForTests,
+  VAAYA_MODELS_API_URL,
   type ConsolidatedCatalogCacheV2,
 } from '../lib/catalog-sync.js';
 import { resetUserCombosCacheForTests } from '../lib/combos.js';
@@ -40,7 +42,6 @@ import {
 import { resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
-import { UpstreamHttpError } from '../lib/upstreams/types.js';
 import { resetStatusRouteCacheForTests } from '../routes/status.js';
 import {
   createBaseTestEnv,
@@ -101,7 +102,7 @@ function makeChatCompletionResponse(model: string, content: string, reqId = 'req
   );
 }
 
-describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Adapters & Expanded Catalog Sync', () => {
+describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Adapters & Expanded Catalog Sync', () => {
   beforeEach(() => {
     resetAuthCachesForTests();
     resetCatalogSyncCacheForTests();
@@ -112,7 +113,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     resetUserCombosCacheForTests();
   });
 
-  it('1. Pollinations HTTP 402 on moonshotai/kimi-k3.1-pro fails over to nvidia-nim (200), emits X-Wireseal-Failover-Reason & records 900s DO cooldown + signed receipt', async () => {
+  it('1. NVIDIA NIM HTTP 402 on moonshotai/kimi-k3.1-pro fails over to modelscope (200), emits X-Wireseal-Failover-Reason & records 900s DO cooldown + signed receipt', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
     const { ns: quotaNs } = createSqliteQuotaNamespace();
@@ -131,31 +132,31 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          keyLabel: 'primary',
-          apiKey: 'sk_pollinations_empty_pollen',
-          quotaSource: 'oauth-pollinations',
-        },
-        {
           provider: 'nvidia-nim',
           keyLabel: 'primary',
-          apiKey: 'nvapi-nim-backup-key',
+          apiKey: 'nvapi-nim-empty-balance',
+          quotaSource: 'byok',
+        },
+        {
+          provider: 'modelscope',
+          keyLabel: 'primary',
+          apiKey: 'ms-backup-key',
           quotaSource: 'byok',
         },
       ],
       fetchImpl: async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         upstreamUrls.push(url);
-        if (url.startsWith('https://gen.pollinations.ai/')) {
+        if (url.startsWith('https://integrate.api.nvidia.com/')) {
           return new Response(
             JSON.stringify({
-              error: { message: 'Insufficient pollen balance', code: 'insufficient_balance' },
+              error: { message: 'Insufficient credits balance', code: 'insufficient_balance' },
             }),
             { status: 402, headers: { 'Content-Type': 'application/json' } },
           );
         }
-        if (url.startsWith('https://integrate.api.nvidia.com/')) {
-          return makeChatCompletionResponse('moonshotai/kimi-k3.1-pro', 'Served cleanly via NIM', 'nim_402_ok');
+        if (url.startsWith('https://api-inference.modelscope.cn/')) {
+          return makeChatCompletionResponse('moonshotai/Kimi-K3.1-Pro', 'Served cleanly via ModelScope', 'ms_402_ok');
         }
         throw new Error(`Unexpected upstream URL: ${url}`);
       },
@@ -176,7 +177,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          'X-Wireseal-Provider': 'pollinations-byop',
+          'X-Wireseal-Provider': 'nvidia-nim',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
@@ -193,27 +194,27 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(sleepCalls).toBe(0);
     expect(res.headers.get(WIRESEAL_HEADERS.QUEUED_MS)).toBeNull();
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('moonshotai/kimi-k3.1-pro');
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('modelscope');
     expect(res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(res.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe(
       BALANCE_EXHAUSTED_COOLDOWN_REASON,
     );
     expect(res.headers.get(WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS)).toBe(
-      'pollinations-byop,nvidia-nim',
+      'nvidia-nim,modelscope',
     );
     expect(upstreamUrls).toEqual([
-      'https://gen.pollinations.ai/v1/chat/completions',
       'https://integrate.api.nvidia.com/v1/chat/completions',
+      'https://api-inference.modelscope.cn/v1/chat/completions',
     ]);
 
-    // Verify 900s DO cooldown was recorded for pollinations-byop
+    // Verify 900s DO cooldown was recorded for nvidia-nim
     const cooldowns = await getActiveProviderCooldowns(env, {
       userId: 'user_v34_kimi',
       nowMs,
     });
     expect(cooldowns).toHaveLength(1);
     expect(cooldowns[0]).toMatchObject({
-      provider: 'pollinations-byop',
+      provider: 'nvidia-nim',
       keyLabel: 'primary',
       reason: BALANCE_EXHAUSTED_COOLDOWN_REASON,
       remainingSeconds: BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
@@ -235,7 +236,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(receipt.failoverCount).toBe(1);
     expect(receipt.failoverReason).toBe(BALANCE_EXHAUSTED_COOLDOWN_REASON);
 
-    // Verify subsequent request skips cooled Pollinations immediately and goes straight to NIM
+    // Verify subsequent request skips cooled NIM immediately and goes straight to ModelScope
     upstreamUrls.length = 0;
     const secondRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -244,7 +245,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          'X-Wireseal-Provider': 'pollinations-byop',
+          'X-Wireseal-Provider': 'nvidia-nim',
         },
         body: JSON.stringify({
           model: 'moonshotai/kimi-k3.1-pro',
@@ -256,10 +257,10 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(secondRes.status).toBe(200);
     expect(secondRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('0');
     expect(secondRes.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBeNull();
-    expect(upstreamUrls).toEqual(['https://integrate.api.nvidia.com/v1/chat/completions']);
+    expect(upstreamUrls).toEqual(['https://api-inference.modelscope.cn/v1/chat/completions']);
   });
 
-  it('2. Pollinations HTTP 402 cascades across :fallback, wireseal/flagship, wireseal/combo/endless-flagship, /v1/messages, /v1/responses & MCP without 4s micro-queue', async () => {
+  it('2. HTTP 402 cascades across :fallback, wireseal/flagship, wireseal/combo/endless-flagship, /v1/messages, /v1/responses & MCP without 4s micro-queue', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv('wireseal-v34-cascade');
@@ -291,10 +292,10 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         resolveUserCombos: async () => [comboPreset],
         resolveUserCredentials: async () => [
           {
-            provider: 'pollinations-byop',
+            provider: 'nvidia-nim',
             keyLabel: 'primary',
-            apiKey: 'sk_pollinations_depleted',
-            quotaSource: 'oauth-pollinations',
+            apiKey: 'nvapi-nim-depleted',
+            quotaSource: 'byok',
           },
           {
             provider: 'openrouter',
@@ -305,9 +306,9 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         ],
         fetchImpl: async (input, init) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-          if (url.startsWith('https://gen.pollinations.ai/')) {
+          if (url.startsWith('https://integrate.api.nvidia.com/')) {
             return new Response(
-              JSON.stringify({ error: { message: 'Quest pollen exhausted' } }),
+              JSON.stringify({ error: { message: 'NVIDIA NIM free credits exhausted' } }),
               { status: 402, headers: { 'Content-Type': 'application/json' } },
             );
           }
@@ -330,7 +331,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     const jwks = (await jwksRes.json()) as WiresealJwks;
     const pubKey = await importPublicKeyFromJwk(jwks.keys[0]!);
 
-    // (a) openai/gpt-6.2-astra:fallback -> Pollinations 402 -> cascades to connected OpenRouter frontier model
+    // (a) thinkingmachines/inkling-2-small:fallback -> NIM 402 -> cascades to connected OpenRouter frontier model
     const { executionCtx: ctxA, flushWaitUntil: flushA } = createMockExecutionContext();
     const fallbackRes = await app.fetch(
       new Request('http://api.wireseal.dev/v1/chat/completions', {
@@ -338,11 +339,11 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          'X-Wireseal-Provider': 'pollinations-byop',
+          'X-Wireseal-Provider': 'nvidia-nim',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra:fallback',
+          model: 'thinkingmachines/inkling-2-small:fallback',
           messages: [{ role: 'user', content: 'Solve hard math' }],
         }),
       }),
@@ -357,7 +358,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     );
     expect(fallbackRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
     const servedFallbackModel = fallbackRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)!;
-    expect(servedFallbackModel).not.toBe('openai/gpt-6.2-astra');
+    expect(servedFallbackModel).not.toBe('thinkingmachines/inkling-2-small');
 
     const fbReceiptId = fallbackRes.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)!;
     const fbReceipt = (await (
@@ -368,9 +369,9 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(fbReceipt.failoverReason).toBe(BALANCE_EXHAUSTED_COOLDOWN_REASON);
 
     // Clear cooldown before testing wireseal/flagship
-    await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'pollinations-byop' });
+    await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'nvidia-nim' });
 
-    // (b) wireseal/flagship -> Pollinations 402 on top flagship -> cascades to OpenRouter flagship
+    // (b) wireseal/flagship -> NIM 402 on top connected flagship (inkling-2-small) -> cascades to OpenRouter flagship
     const { executionCtx: ctxB, flushWaitUntil: flushB } = createMockExecutionContext();
     const flagshipRes = await app.fetch(
       new Request('http://api.wireseal.dev/v1/messages', {
@@ -397,9 +398,9 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(flagshipRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
 
     // Clear cooldown before testing wireseal/combo/endless-flagship on /v1/responses
-    await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'pollinations-byop' });
+    await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'nvidia-nim' });
 
-    // (c) wireseal/combo/endless-flagship via /v1/responses -> Step 1 (gpt-6.2-astra) 402 -> cascades to OpenRouter step!
+    // (c) wireseal/combo/endless-flagship via /v1/responses -> inkling-2-small (NIM 402) -> cascades to OpenRouter step!
     const { executionCtx: ctxC, flushWaitUntil: flushC } = createMockExecutionContext();
     const comboRes = await app.fetch(
       new Request('http://api.wireseal.dev/v1/responses', {
@@ -407,7 +408,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          'X-Wireseal-Provider': 'pollinations-byop',
+          'X-Wireseal-Provider': 'nvidia-nim',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
@@ -436,7 +437,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(comboReceipt.failoverReason).toBe(BALANCE_EXHAUSTED_COOLDOWN_REASON);
 
     // Clear cooldown before testing MCP wireseal_delegate_subtask
-    await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'pollinations-byop' });
+    await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'nvidia-nim' });
 
     // (d) MCP wireseal_delegate_subtask emits X-Wireseal-Failover-Reason + failover_reason in payload
     const mcpRes = await app.request(
@@ -507,7 +508,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     // Seed a 900s 402 cooldown in SQLite DO
     const setRes = await setProviderCooldown(env, {
       userId: 'user_v34_clear',
-      provider: 'pollinations-byop',
+      provider: 'vaaya',
       keyLabel: 'primary',
       durationSeconds: BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
       reason: BALANCE_EXHAUSTED_COOLDOWN_REASON,
@@ -516,20 +517,20 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(setRes.remainingSeconds).toBe(900);
     expect(await getActiveProviderCooldowns(env, { userId: 'user_v34_clear', nowMs })).toHaveLength(1);
 
-    let pollinationsHits = 0;
+    let vaayaHits = 0;
     const app = createGatewayApp({
       now: () => nowMs,
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
+          provider: 'vaaya',
           keyLabel: 'primary',
-          apiKey: 'sk_pollinations_refreshed',
-          quotaSource: 'oauth-pollinations',
+          apiKey: 'vaaya_sk_refreshed',
+          quotaSource: 'byok',
         },
       ],
       fetchImpl: async () => {
-        pollinationsHits++;
-        return makeChatCompletionResponse('openai/gpt-6.2-astra', 'Refreshed key works!');
+        vaayaHits++;
+        return makeChatCompletionResponse('deepseek/deepseek-v4.1-flash:free', 'Refreshed key works!');
       },
     });
 
@@ -544,7 +545,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         },
         body: JSON.stringify({
           userId: 'other_user',
-          provider: 'pollinations-byop',
+          provider: 'vaaya',
         }),
       },
       env,
@@ -562,7 +563,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         },
         body: JSON.stringify({
           userId: 'user_v34_clear',
-          provider: 'pollinations-byop',
+          provider: 'vaaya',
         }),
       },
       env,
@@ -579,7 +580,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          provider: 'pollinations-byop',
+          provider: 'vaaya',
           keyLabel: 'primary',
         }),
       },
@@ -594,7 +595,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(clearJson).toMatchObject({ ok: true, cleared: true, clearedCount: 1 });
     expect(await getActiveProviderCooldowns(env, { userId: 'user_v34_clear', nowMs })).toHaveLength(0);
 
-    // Subsequent inference immediately uses the refreshed Pollinations key!
+    // Subsequent inference immediately uses the refreshed Vaaya key!
     const okRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -604,19 +605,19 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra',
+          model: 'deepseek/deepseek-v4.1-flash-1017',
           messages: [{ role: 'user', content: 'After clear' }],
         }),
       },
       env,
     );
     expect(okRes.status).toBe(200);
-    expect(pollinationsHits).toBe(1);
+    expect(vaayaHits).toBe(1);
 
     // Also test internal secret clearing all labels for a provider
     await setProviderCooldown(env, {
       userId: 'user_v34_clear',
-      provider: 'pollinations-byop',
+      provider: 'vaaya',
       keyLabel: 'backup',
       durationSeconds: 900,
       reason: BALANCE_EXHAUSTED_COOLDOWN_REASON,
@@ -632,7 +633,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         },
         body: JSON.stringify({
           userId: 'user_v34_clear',
-          provider: 'pollinations-byop',
+          provider: 'vaaya',
         }),
       },
       env,
@@ -641,7 +642,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(await getActiveProviderCooldowns(env, { userId: 'user_v34_clear', nowMs })).toHaveLength(0);
   });
 
-  it('4. Routes all 5 new zero-card adapters (cloudflare-workers-ai + SSRF guard, requesty, z-ai + 1302/1305 -> 429 failover, cohere, modelscope)', async () => {
+  it('4. Routes zero-card V4.0 adapters (cloudflare-workers-ai + SSRF guard, requesty, cohere, modelscope, vaaya, clod, freeinference, orcarouter, bazaarlink, nous-portal, amd-token-factory)', async () => {
     const kv = new MockKVNamespace();
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv('wireseal-v34-adapters');
     const rawKey = 'wsl_live_v34_adapters';
@@ -649,7 +650,6 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
 
     const validCfAccount = '0123456789abcdef0123456789abcdef';
     const validCfToken = 'cf_user_byok_token_987654321';
-    const validZaiKey = `${validCfAccount}.ZaiSecretToken123456`;
 
     // Verify inferProviderFromKeyPrefix delegates to shared detectProviderFromKeyPrefix
     expect(inferProviderFromKeyPrefix(`${validCfAccount}:${validCfToken}`)).toBe(
@@ -657,7 +657,9 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     );
     expect(inferProviderFromKeyPrefix('rqsty-free-user-key-123')).toBe('requesty');
     expect(inferProviderFromKeyPrefix('ms-modelscope-key-123')).toBe('modelscope');
-    expect(inferProviderFromKeyPrefix(validZaiKey)).toBe('z-ai');
+    expect(inferProviderFromKeyPrefix('vaaya_sk_live_key_123')).toBe('vaaya');
+    expect(inferProviderFromKeyPrefix('sk-bl-bazaarlink-123')).toBe('bazaarlink');
+    expect(inferProviderFromKeyPrefix('rc-amd-token-factory-123')).toBe('amd-token-factory');
 
     const seenCalls: Array<{
       readonly url: string;
@@ -665,7 +667,6 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       readonly model: string;
       readonly logprobs: unknown;
     }> = [];
-    let zaiCallNum = 0;
 
     const app = createGatewayApp({
       fetchImpl: async (input, init) => {
@@ -678,28 +679,6 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
           model: body.model,
           logprobs: body.logprobs,
         });
-
-        // Z.ai concurrency error codes 1302 (HTTP 429/400) and 1305 (HTTP 200 JSON error)
-        if (url === 'https://api.z.ai/api/paas/v4/chat/completions') {
-          zaiCallNum++;
-          if (zaiCallNum === 1) {
-            return new Response(
-              JSON.stringify({
-                error: { code: '1302', message: 'High concurrency usage on this account' },
-              }),
-              { status: 400, headers: { 'Content-Type': 'application/json' } },
-            );
-          }
-          if (zaiCallNum === 2) {
-            return new Response(
-              JSON.stringify({
-                error: { code: 1305, message: 'Temporary concurrency limit' },
-              }),
-              { status: 200, headers: { 'Content-Type': 'application/json' } },
-            );
-          }
-        }
-
         return makeChatCompletionResponse(body.model, `ok from ${url}`);
       },
     });
@@ -732,7 +711,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(seenCalls[0]).toEqual({
       url: `https://api.cloudflare.com/client/v4/accounts/${validCfAccount}/ai/v1/chat/completions`,
       auth: `Bearer ${validCfToken}`,
-      model: '@cf/qwen/qwen-3.8-27b',
+      model: '@cf/qwen/qwen3.8-27b',
       logprobs: undefined,
     });
 
@@ -782,15 +761,15 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(seenCalls[1]?.url).toBe('https://router.requesty.ai/v1/chat/completions');
     expect(seenCalls[1]?.auth).toBe('Bearer rqsty-user-free-token-01');
 
-    // (d) Cohere adapter -> https://api.cohere.com/compatibility/v1/chat/completions (adapter-level check, keeping ALL_MODELS strictly 2026)
+    // (d) Cohere adapter -> https://api.cohere.com/compatibility/v1/chat/completions
     const cohereCalls: Array<{ url: string; auth: string; model: string }> = [];
     const cohereResult = await invokeOpenAiCompat({
       provider: 'cohere',
-      upstreamModelId: 'command-a-03-2025',
-      servedModelId: 'cohere/command-a',
+      upstreamModelId: 'command-a-plus-05-2026',
+      servedModelId: 'cohere/command-a-plus-05-2026',
       apiKey: 'cohere-trial-user-key-99',
       request: {
-        model: 'cohere/command-a',
+        model: 'cohere/command-a-plus-05-2026',
         messages: [{ role: 'user', content: 'hi cohere' }],
         stream: false,
       },
@@ -807,7 +786,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
     expect(cohereCalls[0]).toEqual({
       url: 'https://api.cohere.com/compatibility/v1/chat/completions',
       auth: 'Bearer cohere-trial-user-key-99',
-      model: 'command-a-03-2025',
+      model: 'command-a-plus-05-2026',
     });
 
     // (e) ModelScope -> https://api-inference.modelscope.cn/v1/chat/completions (deepseek/deepseek-v4.1-flash-1214 with logprobs!)
@@ -837,62 +816,104 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       logprobs: true,
     });
 
-    // (f) Z.ai adapter concurrency error codes 1302 (non-2xx) and 1305 (200 JSON) mapped cleanly to UpstreamHttpError(429) for failover!
-    let zaiErr1: unknown = null;
-    try {
-      await invokeOpenAiCompat({
-        provider: 'z-ai',
-        upstreamModelId: 'glm-4.7-flash',
-        servedModelId: 'z-ai/glm-4.7-flash',
-        apiKey: validZaiKey,
-        request: {
-          model: 'z-ai/glm-4.7-flash',
-          messages: [{ role: 'user', content: 'test 1302' }],
-          stream: false,
-        },
-        fetchImpl: async (input) => {
-          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-          expect(url).toBe('https://api.z.ai/api/paas/v4/chat/completions');
-          return new Response(
-            JSON.stringify({ error: { code: '1302', message: 'Concurrency limit 1302' } }),
-            { status: 400, headers: { 'Content-Type': 'application/json' } },
-          );
-        },
-        nowMs: Date.parse('2026-12-22T12:00:00.000Z'),
-      });
-    } catch (err) {
-      zaiErr1 = err;
-    }
-    expect(zaiErr1).toBeInstanceOf(UpstreamHttpError);
-    expect((zaiErr1 as UpstreamHttpError).status).toBe(429);
+    // (f) All 7 new V4.0 $0.00 recurring providers end-to-end through /v1/chat/completions!
+    const v4Routes: ReadonlyArray<{
+      provider: string;
+      apiKey: string;
+      canonicalModel: string;
+      expectedUrl: string;
+      expectedUpstreamModel: string;
+      explicitProviderHeader?: boolean;
+    }> = [
+      {
+        provider: 'vaaya',
+        apiKey: 'vaaya_sk_e2e_1',
+        canonicalModel: 'deepseek/deepseek-v4.1-flash-1017',
+        expectedUrl: 'https://vaaya.ai/api/llm/v1/chat/completions',
+        expectedUpstreamModel: 'deepseek/deepseek-v4.1-flash:free',
+      },
+      {
+        provider: 'clod',
+        apiKey: 'clod_e2e_token_1',
+        canonicalModel: 'google/gemma-4-31b-it:free',
+        expectedUrl: 'https://api.clod.io/v1/chat/completions',
+        expectedUpstreamModel: 'clod/gemma-4-31b-it',
+        explicitProviderHeader: true,
+      },
+      {
+        provider: 'freeinference',
+        apiKey: 'freeinf_e2e_token_1',
+        canonicalModel: 'qwen/qwen4-35b-a3b',
+        expectedUrl: 'https://freeinference.org/v1/chat/completions',
+        expectedUpstreamModel: 'qwen4-35b-a3b',
+        explicitProviderHeader: true,
+      },
+      {
+        provider: 'orcarouter',
+        apiKey: 'orca_e2e_token_1',
+        canonicalModel: 'deepseek/deepseek-v4.1-flash-1214',
+        expectedUrl: 'https://api.orcarouter.ai/v1/chat/completions',
+        expectedUpstreamModel: 'deepseek/deepseek-v4.1-flash-1214-free',
+        explicitProviderHeader: true,
+      },
+      {
+        provider: 'bazaarlink',
+        apiKey: 'sk-bl-e2e-token-1',
+        canonicalModel: 'deepseek/deepseek-v4.1-flash-1017',
+        expectedUrl: 'https://api.bazaarlink.ai/v1/chat/completions',
+        expectedUpstreamModel: 'deepseek/deepseek-flash-free:free',
+      },
+      {
+        provider: 'nous-portal',
+        apiKey: 'nous_e2e_token_1',
+        canonicalModel: 'upstage/solar-mini-4-5-free',
+        expectedUrl: 'https://inference-api.nousresearch.com/v1/chat/completions',
+        expectedUpstreamModel: 'upstage/solar-mini-4-5:free',
+        explicitProviderHeader: true,
+      },
+      {
+        provider: 'amd-token-factory',
+        apiKey: 'rc-amd-e2e-token-1',
+        canonicalModel: 'tencent/hy4-flash',
+        expectedUrl: 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
+        expectedUpstreamModel: 'Hy4-flash',
+      },
+    ];
 
-    let zaiErr2: unknown = null;
-    try {
-      await invokeOpenAiCompat({
-        provider: 'z-ai',
-        upstreamModelId: 'glm-4.7-flash',
-        servedModelId: 'z-ai/glm-4.7-flash',
-        apiKey: validZaiKey,
-        request: {
-          model: 'z-ai/glm-4.7-flash',
-          messages: [{ role: 'user', content: 'test 1305' }],
-          stream: false,
+    for (const tc of v4Routes) {
+      const idxBefore = seenCalls.length;
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${rawKey}`,
+        'Content-Type': 'application/json',
+        [WIRESEAL_HEADERS.PROVIDER_KEY]: tc.apiKey,
+      };
+      if (tc.explicitProviderHeader) {
+        headers['X-Wireseal-Provider'] = tc.provider;
+      }
+      const res = await app.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: tc.canonicalModel,
+            messages: [{ role: 'user', content: `hi ${tc.provider}` }],
+          }),
         },
-        fetchImpl: async () =>
-          new Response(
-            JSON.stringify({ error: { code: 1305, message: 'Concurrency limit 1305' } }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-        nowMs: Date.parse('2026-12-22T12:00:00.000Z'),
+        env,
+      );
+      expect(res.status, tc.provider).toBe(200);
+      expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER), tc.provider).toBe(tc.provider);
+      expect(seenCalls[idxBefore], tc.provider).toEqual({
+        url: tc.expectedUrl,
+        auth: `Bearer ${tc.apiKey}`,
+        model: tc.expectedUpstreamModel,
+        logprobs: undefined,
       });
-    } catch (err) {
-      zaiErr2 = err;
     }
-    expect(zaiErr2).toBeInstanceOf(UpstreamHttpError);
-    expect((zaiErr2 as UpstreamHttpError).status).toBe(429);
   });
 
-  it('5. catalog-sync.ts enforces Requesty $0/$0 filter, ModelScope live IDs, and Pollinations watchlist paid_only tracking in catalog:live:v2', async () => {
+  it('5. catalog-sync.ts enforces Requesty $0/$0 filter, ModelScope live IDs, and best-effort non-fatal /models sync across new V4.0 providers in catalog:live:v2', async () => {
     // Unit-check extractors directly
     const requestyIds = extractLiveRequestyFreeIds({
       data: [
@@ -916,27 +937,16 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       'moonshotai/Kimi-K3.1-Pro',
     ]);
 
-    const watchPaid = extractPollinationsWatchlist([
-      { id: 'openai/gpt-6.2-astra', community: false, paid_only: false, output_modalities: ['text'] },
-      { id: 'openai/gpt-6.3-astra', community: false, paid_only: true, output_modalities: ['text'] },
-      { id: 'deepseek/deepseek-v4.1-flash-1214', community: false, paid_only: true, output_modalities: ['text'] },
-    ]);
-    expect(watchPaid).toMatchObject({
-      'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: true },
-      'openai/gpt-6.3-astra': { live: true, paidOnly: true },
+    const openAiCompatIds = extractLiveOpenAiCompatFreeIds({
+      data: [
+        { id: 'deepseek/deepseek-v4.1-flash:free', pricing: { prompt: '0', completion: '0' } },
+        { id: 'clod/gemma-4-31b-it' },
+        { id: 'paid/model-x', pricing: { prompt: '0.001', completion: '0.002' } },
+      ],
     });
+    expect(openAiCompatIds).toEqual(['deepseek/deepseek-v4.1-flash:free', 'clod/gemma-4-31b-it']);
 
-    const watchFlipped = extractPollinationsWatchlist([
-      { id: 'openai/gpt-6.3-astra', community: false, paid_only: false, output_modalities: ['text'] },
-      { id: 'google/gemini-nano-banana-3', community: false, paid_only: false, output_modalities: ['image'] },
-    ]);
-    expect(watchFlipped).toMatchObject({
-      'deepseek/deepseek-v4.1-flash-1214': { live: false, paidOnly: false },
-      'openai/gpt-6.3-astra': { live: true, paidOnly: false },
-      'google/gemini-nano-banana-3': { live: true, paidOnly: false },
-    });
-
-    // Full consolidated multi-provider sync into catalog:live:v2
+    // Full consolidated multi-provider sync into catalog:live:v2 (with non-fatal 401/500 on auth-gated /models feeds!)
     const kv = new MockKVNamespace();
     const env = createBaseTestEnv({ GATEWAY_KV: kv });
     const nowMs = Date.parse('2026-12-21T20:30:00.000Z');
@@ -946,22 +956,12 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
       nowMs,
       fetchImpl: async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        if (url === POLLINATIONS_MODELS_API_URL) {
-          return new Response(
-            JSON.stringify([
-              { id: 'openai/gpt-6.2-astra', community: false, paid_only: false, output_modalities: ['text'] },
-              { id: 'openai/gpt-6.3-astra', community: false, paid_only: true, output_modalities: ['text'] },
-              { id: 'deepseek/deepseek-v4.1-flash-1214', community: false, paid_only: false, output_modalities: ['text'] },
-            ]),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
         if (url === REQUESTY_MODELS_API_URL) {
           return new Response(
             JSON.stringify({
               data: [
                 { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', input_price: 0, output_price: 0 },
-                { id: 'openai/gpt-6-paid', input_price: 5, output_price: 15 },
+                { id: 'paid/premium-xl', input_price: 5, output_price: 15 },
               ],
             }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -978,6 +978,21 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
+        if (url === VAAYA_MODELS_API_URL) {
+          return new Response(
+            JSON.stringify({ data: [{ id: 'deepseek/deepseek-v4.1-flash:free' }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === CLOD_MODELS_API_URL) {
+          return new Response(
+            JSON.stringify({ data: [{ id: 'clod/gemma-4-31b-it' }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === ORCAROUTER_MODELS_API_URL) {
+          return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
+        }
         return new Response(JSON.stringify({ data: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -987,24 +1002,25 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
 
     expect(syncRes.providers.requesty.source).toBe('live-fetch');
     expect(syncRes.providers.requesty.ids.has('nvidia/nemotron-3-ultra-550b-a55b:free')).toBe(true);
-    expect(syncRes.providers.requesty.ids.has('openai/gpt-6-paid')).toBe(false);
+    expect(syncRes.providers.requesty.ids.has('paid/premium-xl')).toBe(false);
 
     expect(syncRes.providers.modelscope.source).toBe('live-fetch');
     expect(syncRes.providers.modelscope.ids.has('deepseek-ai/DeepSeek-V4.1-Flash-1214')).toBe(true);
 
-    expect(syncRes.pollinationsWatch).toMatchObject({
-      'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: false },
-      'openai/gpt-6.3-astra': { live: true, paidOnly: true },
-      'google/gemini-nano-banana-3': { live: false, paidOnly: false },
-    });
+    expect(syncRes.providers.vaaya.source).toBe('live-fetch');
+    expect(syncRes.providers.vaaya.ids.has('deepseek/deepseek-v4.1-flash:free')).toBe(true);
+
+    expect(syncRes.providers.clod.source).toBe('live-fetch');
+    expect(syncRes.providers.clod.ids.has('clod/gemma-4-31b-it')).toBe(true);
+
+    // Best-effort non-fatal fallback when a provider's /models requires auth (HTTP 401)
+    expect(syncRes.providers.orcarouter.source).toBe('fallback-catalog');
 
     // Verify persisted inside consolidated catalog:live:v2 KV key (1 write!)
     expect(kv.putCount).toBe(1);
     const stored = await kv.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');
-    expect(stored?.pollinationsWatch).toMatchObject({
-      'deepseek/deepseek-v4.1-flash-1214': { live: true, paidOnly: false },
-      'openai/gpt-6.3-astra': { live: true, paidOnly: true },
-    });
-    expect(ALL_MODELS.length).toBe(42);
+    expect(stored?.providers.vaaya?.ids).toContain('deepseek/deepseek-v4.1-flash:free');
+    expect(stored?.providers.clod?.ids).toContain('clod/gemma-4-31b-it');
+    expect(ALL_MODELS.length).toBe(38);
   });
 });

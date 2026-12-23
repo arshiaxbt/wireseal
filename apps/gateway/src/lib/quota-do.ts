@@ -1,7 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { DurableObject } from 'cloudflare:workers';
-import { estimateListPriceSavingsUsd, type QuotaSource } from '@wireseal/shared';
+import {
+  estimateListPriceSavingsUsd,
+  type LlmUpstreamProviderId,
+  type QuotaSource,
+} from '@wireseal/shared';
 import { parsePositiveInt, type GatewayBindings } from '../env.js';
+
+export interface ProviderRateWindowDefault {
+  readonly rpm: number;
+  readonly rpd: number;
+  readonly defaultCooldownSeconds: number;
+}
+
+/**
+ * Per-provider conservative rate/window defaults across all 16 recurring `$0.00` LLM providers
+ * (derived from live-verified V4.0 zero-card free tiers).
+ */
+export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
+  Record<LlmUpstreamProviderId, ProviderRateWindowDefault>
+> = {
+  openrouter: { rpm: 20, rpd: 50, defaultCooldownSeconds: 45 },
+  'google-ai-studio': { rpm: 15, rpd: 1000, defaultCooldownSeconds: 45 },
+  'nvidia-nim': { rpm: 40, rpd: 400, defaultCooldownSeconds: 45 },
+  groq: { rpm: 10, rpd: 400, defaultCooldownSeconds: 30 },
+  'cloudflare-workers-ai': { rpm: 30, rpd: 500, defaultCooldownSeconds: 30 },
+  'kilo-gateway': { rpm: 20, rpd: 150, defaultCooldownSeconds: 45 },
+  requesty: { rpm: 20, rpd: 200, defaultCooldownSeconds: 45 },
+  cohere: { rpm: 20, rpd: 33, defaultCooldownSeconds: 60 },
+  vaaya: { rpm: 30, rpd: 200, defaultCooldownSeconds: 45 },
+  clod: { rpm: 10, rpd: 50, defaultCooldownSeconds: 45 },
+  freeinference: { rpm: 15, rpd: 100, defaultCooldownSeconds: 45 },
+  orcarouter: { rpm: 10, rpd: 50, defaultCooldownSeconds: 45 },
+  bazaarlink: { rpm: 10, rpd: 60, defaultCooldownSeconds: 45 },
+  'nous-portal': { rpm: 50, rpd: 200, defaultCooldownSeconds: 30 },
+  'amd-token-factory': { rpm: 25, rpd: 300, defaultCooldownSeconds: 45 },
+  modelscope: { rpm: 30, rpd: 2000, defaultCooldownSeconds: 45 },
+};
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
 export const DO_FLUSH_ALARM_INTERVAL_MS = 30_000;

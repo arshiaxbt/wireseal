@@ -46,6 +46,7 @@ async function makeSignedV3Receipt(params: {
   readonly keyId: string;
   readonly modelId: string;
   readonly upstreamProvider?: string;
+  readonly quotaSource?: 'sandbox' | 'byok' | 'oauth-openrouter' | 'oauth-pollinations';
   readonly upstreamOrigin?: string;
   readonly upstreamModelRequested?: string;
   readonly upstreamModelReturned?: string;
@@ -69,7 +70,7 @@ async function makeSignedV3Receipt(params: {
       upstreamProvider: params.upstreamProvider ?? 'openrouter',
       upstreamRequestId: `req_${Math.random().toString(36).slice(2, 10)}`,
       proofTier: 'T1-Audited',
-      quotaSource: 'oauth-openrouter',
+      quotaSource: params.quotaSource ?? 'oauth-openrouter',
       stream: false,
       requestSha256: reqHash,
       responseSha256: resHash,
@@ -115,8 +116,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     //    - `prime-intellect/intellect-4:free` is live on OpenRouter with quantization summary
     //    - `z-ai/glm-5.3:free` is live on OpenRouter (will have real passive traffic!)
     //    - `nvidia/nemotron-3.5-super-vl:free` is live on OpenRouter (0 samples -> 'catalog-live', trustScore: null!)
-    //    - `subquadratic/subq-savant-1.4` is explicitly marked offline (`liveAvailable: false`)
-    //    - `openai/gpt-6.2-astra` is omitted from Pollinations live IDs -> also `'offline'`!
+    //    - `qwen/qwen3.8-27b` is explicitly marked offline (`liveAvailable: false`)
+    //    - `thinkingmachines/inkling-2-small` is omitted from NVIDIA NIM live IDs -> also `'offline'`!
+    //    - Stale retired `pollinations-byop` provider block in KV MUST be ignored without crashing!
     await kv.put(
       KV_CATALOG_LIVE_KEY,
       JSON.stringify({
@@ -133,10 +135,15 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
               'google/gemma-4-31b-it:free',
             ],
           },
+          'nvidia-nim': {
+            source: 'live-fetch',
+            syncedAt: nowIso,
+            ids: ['moonshotai/kimi-k3.1-pro'], // omits thinkingmachines/inkling-2-small -> offline!
+          },
           'pollinations-byop': {
             source: 'live-fetch',
             syncedAt: nowIso,
-            ids: ['openai/gpt-6.2-sol'], // omits openai/gpt-6.2-astra -> offline!
+            ids: ['openai/gpt-6.2-sol'],
           },
         },
         models: {
@@ -204,15 +211,26 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       modelId: 'nvidia/nemotron-3.5-super-vl:free',
       issuedAt: tenDaysAgoIso,
     });
+    // Historical receipt from retired provider (`pollinations-byop` / `oauth-pollinations`) MUST compact & verify cleanly!
+    const rHistoricalPollinations = await makeSignedV3Receipt({
+      privateKey: keyFixture.privateKey,
+      keyId: keyFixture.keyId,
+      modelId: 'openai/gpt-6.2-astra',
+      upstreamProvider: 'pollinations-byop',
+      quotaSource: 'oauth-pollinations',
+      upstreamOrigin: 'https://gen.pollinations.ai',
+      issuedAt: oneHourAgoIso,
+    });
 
     await store.putReceipt(rNormal1);
     await store.putReceipt(rNormal2);
     await store.putReceipt(rSwapIncident);
     await store.putReceipt(rToolBlockIncident);
     await store.putReceipt(rExpiredOld);
+    await store.putReceipt(rHistoricalPollinations);
 
-    // Verify all 5 are initially un-merklized
-    expect(await store.listUnmerklizedReceipts(500)).toHaveLength(5);
+    // Verify all 6 are initially un-merklized
+    expect(await store.listUnmerklizedReceipts(500)).toHaveLength(6);
 
     // 3. Run the 15-min zero-token batch compactor
     const summary = await runBatchCompaction({
@@ -221,18 +239,18 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       nowMs,
     });
 
-    expect(summary.receiptsCompacted).toBe(5);
+    expect(summary.receiptsCompacted).toBe(6);
     expect(summary.receiptsPruned).toBe(1); // 10-day old receipt pruned!
-    expect(summary.treeSize).toBe(5);
+    expect(summary.treeSize).toBe(6);
     expect(summary.checkpointUpdated).toBe(true);
     expect(summary.checkpoint).not.toBeNull();
-    expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 33 curated models!
+    expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 38 curated models!
     expect(summary.incidentsObserved).toBe(2); // silent-swap + forged-tool-blocked
     expect(summary.kvWrites).toBe(1);
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
     expect(kv.totalPuts()).toBe(1);
 
-    // 4. Confirm zero un-merklized receipts remain & every live receipt now has merkleIndex + merkleRoot
+    // 4. Confirm zero un-merklized receipts remain & every live receipt (including historical oauth-pollinations) now has merkleIndex + merkleRoot
     expect(await store.listUnmerklizedReceipts(500)).toHaveLength(0);
     expect(await store.getReceipt(rExpiredOld.receiptId)).toBeNull();
 
@@ -242,14 +260,20 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       'wireseal.dev/transparency/v1',
     );
     expect(verifiedCp.valid).toBe(true);
-    expect(verifiedCp.treeSize).toBe(5);
+    expect(verifiedCp.treeSize).toBe(6);
 
-    // Verify C2SP tile `tile/0/000.p/5` and offline RFC 6962 inclusion proof for compacted receipts!
-    const tileBytes = await store.getTile(tilePathFor(0, 0, 5));
+    // Verify C2SP tile `tile/0/000.p/6` and offline RFC 6962 inclusion proof for compacted receipts!
+    const tileBytes = await store.getTile(tilePathFor(0, 0, 6));
     expect(tileBytes).not.toBeNull();
-    expect(parseTileBytes(tileBytes!)).toHaveLength(5);
+    expect(parseTileBytes(tileBytes!)).toHaveLength(6);
 
-    for (const r of [rNormal1, rNormal2, rSwapIncident, rToolBlockIncident]) {
+    for (const r of [
+      rNormal1,
+      rNormal2,
+      rSwapIncident,
+      rToolBlockIncident,
+      rHistoricalPollinations,
+    ]) {
       const stored = await store.getReceipt(r.receiptId);
       expect(stored).not.toBeNull();
       expect(stored!.merkleIndex).not.toBeNull();
@@ -258,11 +282,11 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
 
       const { signature: _s, merkleIndex: idx, merkleRoot: _root, ...core } = stored!;
       const leafHash = await hashLeaf(canonicalReceiptPayload(core));
-      const proof = await buildInclusionProofFromTiles(store, 5, idx!);
-      expect(await verifyInclusionProof(leafHash, idx!, 5, proof, verifiedCp.rootHash!)).toBe(true);
+      const proof = await buildInclusionProofFromTiles(store, 6, idx!);
+      expect(await verifyInclusionProof(leafHash, idx!, 6, proof, verifiedCp.rootHash!)).toBe(true);
     }
 
-    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 33 models + 86400s TTL!)
+    // 5. Inspect consolidated `models:status:latest` KV payload (root `updatedAt` + 38 models + 86400s TTL!)
     const rawKv = await kv.get(KV_MODELS_STATUS_KEY);
     expect(rawKv).not.toBeNull();
     const published = JSON.parse(rawKv!) as Record<string, unknown>;
@@ -314,7 +338,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(offlineDirect.verificationState).toBe('offline');
     expect(offlineDirect.trustScore).toBeNull();
 
-    const offlineOmitted = parsedById.get('openai/gpt-6.2-astra')!;
+    const offlineOmitted = parsedById.get('thinkingmachines/inkling-2-small')!;
     expect(offlineOmitted.liveAvailable).toBe(false);
     expect(offlineOmitted.verificationState).toBe('offline');
     expect(offlineOmitted.trustScore).toBeNull();
@@ -567,7 +591,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       return origGetReceiptsByIds(ids);
     };
 
-    // Mock 0-token GET /models responses omitting `subquadratic/subq-savant-1.4` and `openai/gpt-6.2-astra`!
+    // Mock 0-token GET /models responses omitting `z-ai/glm-5.3:free` and `thinkingmachines/inkling-2-small`!
     const fetchedUrls: string[] = [];
     const mockFetch: typeof globalThis.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -584,17 +608,20 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('pollinations')) {
+      if (url.includes('integrate.api.nvidia.com')) {
         return new Response(
           JSON.stringify({
             data: [
-              {
-                id: 'openai/gpt-6.2-sol',
-                community: false,
-                paid_only: false,
-                category: 'text',
-              },
-            ], // omits openai/gpt-6.2-astra!
+              { id: 'moonshotai/kimi-k3.1-pro' }, // omits thinkingmachines/inkling-2-small!
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('vaaya.ai')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: 'deepseek/deepseek-v4.1-flash:free' }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
@@ -620,8 +647,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       fetchFn: mockFetch,
     });
 
-    // Lightweight GET /models fetched across all 6 synced catalog providers (0 AI tokens, strictly 1 KV write!)
-    expect(fetchedUrls).toHaveLength(6);
+    // Lightweight GET /models fetched across all 11 synced catalog providers (0 AI tokens, strictly 1 KV write, zero Pollinations calls!)
+    expect(fetchedUrls).toHaveLength(11);
+    expect(fetchedUrls.some((u) => u.includes('pollinations'))).toBe(false);
     expect(summary.kvWrites).toBe(1);
     expect(kv.totalPuts()).toBe(1);
     expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(86400);
@@ -634,9 +662,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(published['updatedAt']).toBe(nowIso);
 
     // Models omitted from live GET /models are honestly marked offline (NOT blindly marked online!)
-    const absentPollinations = ModelStatusRecordSchema.parse(published['openai/gpt-6.2-astra']);
-    expect(absentPollinations.liveAvailable).toBe(false);
-    expect(absentPollinations.verificationState).toBe('offline');
+    const absentNim = ModelStatusRecordSchema.parse(published['thinkingmachines/inkling-2-small']);
+    expect(absentNim.liveAvailable).toBe(false);
+    expect(absentNim.verificationState).toBe('offline');
 
     const absentOpenRouter = ModelStatusRecordSchema.parse(published['z-ai/glm-5.3:free']);
     expect(absentOpenRouter.liveAvailable).toBe(false);

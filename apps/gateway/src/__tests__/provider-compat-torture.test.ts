@@ -12,7 +12,6 @@ import {
 import {
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   getActiveProviderCooldowns,
-  PARTIAL_BALANCE_COOLDOWN_REASON,
   resetFallbackQuotaLimiterForTests,
   setProviderCooldown,
 } from '../lib/quota-do.js';
@@ -52,7 +51,7 @@ function makeOkCompletion(model: string, content = 'ok'): Response {
   );
 }
 
-describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failover & Safe-Egress Torture Suite', () => {
+describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Egress Torture Suite', () => {
   beforeEach(() => {
     resetAuthCachesForTests();
     resetCatalogSyncCacheForTests();
@@ -61,206 +60,147 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     resetSigningKeyCacheForTests();
   });
 
-  it('prevents Pollinations $1.9809 402 pre-auth explosion: always sets Pollen-safe max_tokens, strips unsupported model params, and retries once at max_tokens=1024 on tight-budget 402', async () => {
-    const capturedBodies: Array<Record<string, unknown>> = [];
+  it('dispatches all 7 new V4.0 $0.00 OpenAI-compat providers to exact endpoints with safe sanitization and maps HTTP 402 cleanly', async () => {
     const nowMs = Date.parse('2026-12-23T00:00:00.000Z');
-
-    // 1. gpt-6.2-astra with OMITTED max_tokens AND Claude Code max_tokens=64000 -> BOTH cap to 4096 (<= $0.123 reserve!)
-    //    AND strip temperature, top_p, stop, seed!
-    for (const reqMaxTokens of [undefined, 64_000]) {
-      capturedBodies.length = 0;
-      await invokeOpenAiCompat({
-        provider: 'pollinations-byop',
-        upstreamModelId: 'openai/gpt-6.2-astra',
-        servedModelId: 'openai/gpt-6.2-astra',
-        apiKey: 'sk_poll_starter_25c',
-        maxOutputTokens: 131_072,
-        outputPricePer1M: 30,
-        request: {
-          model: 'openai/gpt-6.2-astra',
-          messages: [{ role: 'user', content: 'Design a lock-free queue.' }],
-          stream: false,
-          ...(reqMaxTokens !== undefined ? { max_tokens: reqMaxTokens } : {}),
-          temperature: 0.7,
-          top_p: 0.9,
-          stop: ['DONE'],
-          seed: 42,
-        },
-        fetchImpl: async (_url, init) => {
-          capturedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-          return makeOkCompletion('openai/gpt-6.2-astra', 'safe astra reply');
-        },
-        nowMs,
-      });
-      const body = capturedBodies[0]!;
-      expect(body.max_tokens).toBe(4096);
-      expect(body.temperature).toBeUndefined();
-      expect(body.top_p).toBeUndefined();
-      expect(body.stop).toBeUndefined();
-      expect(body.seed).toBeUndefined();
-    }
-
-    // 2. Model-specific Pollinations caps & unsupported param stripping across all tiers
-    const modelExpectations: Array<{
+    const newProviders: ReadonlyArray<{
+      provider: OpenAiCompatProviderId;
+      expectedUrl: string;
       model: string;
-      expectedCap: number;
-      stripped: string[];
-      kept: string[];
+      apiKey: string;
     }> = [
       {
-        model: 'openai/gpt-6-astra',
-        expectedCap: 4096,
-        stripped: ['temperature', 'top_p', 'stop', 'seed'],
-        kept: [],
+        provider: 'vaaya',
+        expectedUrl: 'https://vaaya.ai/api/llm/v1/chat/completions',
+        model: 'deepseek/deepseek-v4.1-flash:free',
+        apiKey: 'vaaya_sk_torture_1',
       },
       {
-        model: 'moonshotai/kimi-k3',
-        expectedCap: 8192,
-        stripped: ['top_p', 'seed'],
-        kept: ['temperature', 'stop'],
+        provider: 'clod',
+        expectedUrl: 'https://api.clod.io/v1/chat/completions',
+        model: 'clod/gemma-4-31b-it',
+        apiKey: 'clod_torture_key_1',
       },
       {
-        model: 'moonshotai/kimi-k3.1-pro',
-        expectedCap: 12288,
-        stripped: ['temperature', 'top_p', 'seed'],
-        kept: ['stop'],
+        provider: 'freeinference',
+        expectedUrl: 'https://freeinference.org/v1/chat/completions',
+        model: 'deepseek-v4-flash',
+        apiKey: 'freeinf_torture_key_1',
       },
       {
-        model: 'openai/gpt-6.2-sol',
-        expectedCap: 16384,
-        stripped: ['temperature', 'top_p', 'stop', 'seed'],
-        kept: [],
+        provider: 'orcarouter',
+        expectedUrl: 'https://api.orcarouter.ai/v1/chat/completions',
+        model: 'deepseek/deepseek-v4.1-flash-1214-free',
+        apiKey: 'orca_torture_key_1',
       },
       {
-        model: 'x-ai/grok-4.7',
-        expectedCap: 16384,
-        stripped: ['stop'],
-        kept: ['temperature', 'top_p', 'seed'],
+        provider: 'bazaarlink',
+        expectedUrl: 'https://api.bazaarlink.ai/v1/chat/completions',
+        model: 'deepseek/deepseek-flash-free:free',
+        apiKey: 'sk-bl-torture-key-1',
       },
       {
-        model: 'x-ai/grok-4.20',
-        expectedCap: 16384,
-        stripped: ['temperature', 'top_p', 'stop', 'seed'],
-        kept: [],
+        provider: 'nous-portal',
+        expectedUrl: 'https://inference-api.nousresearch.com/v1/chat/completions',
+        model: 'upstage/solar-mini-4-5:free',
+        apiKey: 'nous_torture_key_1',
       },
       {
-        model: 'meta/muse-spark-open',
-        expectedCap: 16384,
-        stripped: ['seed', 'response_format'],
-        kept: ['temperature', 'top_p', 'stop'],
+        provider: 'amd-token-factory',
+        expectedUrl: 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
+        model: 'Hy4-flash',
+        apiKey: 'rc-amd-torture-key-1',
       },
     ];
 
-    for (const spec of modelExpectations) {
+    for (const spec of newProviders) {
+      let seenUrl = '';
+      let seenAuth = '';
       let sentBody: Record<string, unknown> = {};
-      await invokeOpenAiCompat({
-        provider: 'pollinations-byop',
+      const res = await invokeOpenAiCompat({
+        provider: spec.provider,
         upstreamModelId: spec.model,
         servedModelId: spec.model,
-        apiKey: 'sk_poll_matrix_key',
-        maxOutputTokens: 131_072,
+        apiKey: spec.apiKey,
+        maxOutputTokens: 16_384,
         request: {
           model: spec.model,
-          messages: [{ role: 'user', content: 'test' }],
+          messages: [
+            { role: 'developer', content: 'Be terse.' },
+            { role: 'user', content: 'Ping.' },
+            {
+              role: 'assistant',
+              content: null,
+              reasoning_content: 'hidden thought',
+              tool_calls: [
+                { id: 'call_1', type: 'function', function: { name: 'ping', arguments: '{}' } },
+              ],
+            },
+            { role: 'tool', tool_call_id: 'call_1', content: 'pong' },
+          ],
+          tools: [{ type: 'function', function: { name: 'ping', strict: true } }],
           stream: false,
           max_tokens: 64_000,
-          temperature: 0.5,
-          top_p: 0.95,
-          stop: ['END'],
-          seed: 7,
-          response_format: { type: 'json_object' },
+          reasoning_effort: 'high',
+          seed: 42,
+          user: 'usr_v4',
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'out', schema: { type: 'object' } },
+          },
         },
-        fetchImpl: async (_url, init) => {
+        fetchImpl: async (input, init) => {
+          seenUrl = String(input);
+          seenAuth = new Headers(init?.headers).get('authorization') ?? '';
           sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-          return makeOkCompletion(spec.model);
+          return makeOkCompletion(spec.model, `ok from ${spec.provider}`);
         },
         nowMs,
       });
-      expect(sentBody.max_tokens, spec.model).toBe(spec.expectedCap);
-      for (const field of spec.stripped) {
-        expect(sentBody[field], `${spec.model} should strip ${field}`).toBeUndefined();
-      }
-      for (const field of spec.kept) {
-        expect(sentBody[field], `${spec.model} should keep ${field}`).toBeDefined();
-      }
+
+      expect(res.stream).toBe(false);
+      expect(seenUrl, spec.provider).toBe(spec.expectedUrl);
+      expect(seenAuth, spec.provider).toBe(`Bearer ${spec.apiKey}`);
+      expect(sentBody.max_tokens, spec.provider).toBe(16_384);
+      expect(sentBody.reasoning_effort, spec.provider).toBeUndefined();
+      expect(sentBody.seed, spec.provider).toBeUndefined();
+      expect(sentBody.user, spec.provider).toBeUndefined();
+      expect(sentBody.response_format, spec.provider).toEqual({ type: 'json_object' });
+      const msgs = sentBody.messages as Array<Record<string, unknown>>;
+      expect(msgs[0]?.role, spec.provider).toBe('system');
+      expect(msgs[2]?.content, spec.provider).toBe('');
+      expect(msgs[2]?.reasoning_content, spec.provider).toBeUndefined();
+      const tools = sentBody.tools as Array<{ function: Record<string, unknown> }>;
+      expect(tools[0]?.function.strict, spec.provider).toBeUndefined();
+      expect(tools[0]?.function.parameters, spec.provider).toEqual({ type: 'object', properties: {} });
     }
 
-    // 3. In-flight 402 tight-budget retry: remaining $0.05 balance fails at 4096 ($0.123),
-    //    immediately retries ONCE at max_tokens=1024 ($0.031) and succeeds 200!
-    const retryMaxTokensSeen: number[] = [];
-    const tightResult = await invokeOpenAiCompat({
-      provider: 'pollinations-byop',
-      upstreamModelId: 'openai/gpt-6.2-astra',
-      servedModelId: 'openai/gpt-6.2-astra',
-      apiKey: 'sk_poll_low_5c',
-      maxOutputTokens: 131_072,
-      outputPricePer1M: 30,
-      request: {
-        model: 'openai/gpt-6.2-astra',
-        messages: [{ role: 'user', content: 'Quick answer please.' }],
-        stream: false,
-        max_tokens: 32_000,
-      },
-      fetchImpl: async (_url, init) => {
-        const body = JSON.parse(String(init?.body)) as { max_tokens: number };
-        retryMaxTokensSeen.push(body.max_tokens);
-        if (body.max_tokens > 1024) {
-          return new Response(
-            JSON.stringify({
-              error: {
-                message: 'This request needs about $0.1230, which is more than your balance of $0.0500.',
-              },
-            }),
-            { status: 402, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
-        return makeOkCompletion('openai/gpt-6.2-astra', 'Rescued at 1024 max_tokens!');
-      },
-      nowMs,
-    });
-    expect(retryMaxTokensSeen).toEqual([4096, 1024]);
-    expect(tightResult.stream).toBe(false);
-    if (!tightResult.stream) {
-      expect(tightResult.completion.choices[0]?.message.content).toBe('Rescued at 1024 max_tokens!');
-    }
-
-    // 4. Explicit $0.00 balance does NOT waste a retry and throws UpstreamHttpError(402)
-    let zeroBalanceAttempts = 0;
+    // Explicit HTTP 402 maps cleanly to UpstreamHttpError(402, upstream_402_balance_exhausted)
     await expect(
       invokeOpenAiCompat({
-        provider: 'pollinations-byop',
-        upstreamModelId: 'openai/gpt-6.2-astra',
-        servedModelId: 'openai/gpt-6.2-astra',
-        apiKey: 'sk_poll_zero',
-        maxOutputTokens: 131_072,
-        outputPricePer1M: 30,
+        provider: 'vaaya',
+        upstreamModelId: 'deepseek/deepseek-v4.1-flash:free',
+        servedModelId: 'deepseek/deepseek-v4.1-flash-1017',
+        apiKey: 'vaaya_sk_zero',
+        maxOutputTokens: 16_384,
         request: {
-          model: 'openai/gpt-6.2-astra',
+          model: 'deepseek/deepseek-v4.1-flash-1017',
           messages: [{ role: 'user', content: 'Zero balance' }],
           stream: false,
           max_tokens: 4096,
         },
-        fetchImpl: async () => {
-          zeroBalanceAttempts++;
-          return new Response(
-            JSON.stringify({
-              error: {
-                message: 'This request needs about $0.1230, which is more than your balance of $0.0000.',
-              },
-            }),
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ error: { message: 'Account balance exhausted ($0.00).' } }),
             { status: 402, headers: { 'Content-Type': 'application/json' } },
-          );
-        },
+          ),
         nowMs,
       }),
     ).rejects.toMatchObject({ status: 402, code: 'upstream_402_balance_exhausted' });
-    expect(zeroBalanceAttempts).toBe(1);
   });
 
-  it('sanitizes all 11 OpenAI-compat providers cleanly (developer->system, reasoning_content stripped, multi-text flattened, tools.strict stripped, Mistral 9-char tool_call_id, provider param gating, max_tokens clamping)', async () => {
+  it('sanitizes all 15 OpenAI-compat providers cleanly (developer->system, reasoning_content stripped, multi-text flattened, tools.strict stripped, Mistral 9-char tool_call_id, provider param gating, max_tokens clamping)', async () => {
     const nowMs = Date.parse('2026-12-23T00:05:00.000Z');
     const cfKey = '0123456789abcdef0123456789abcdef:cf_tok_1234567890';
-    const zaiKey = '0123456789abcdef0123456789abcdef.ZaiSecretToken123456';
 
     const providers: Array<{
       provider: OpenAiCompatProviderId;
@@ -291,20 +231,6 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         expectMaxTokens: 16_384,
       },
       {
-        provider: 'pollinations-byop',
-        model: 'openai/gpt-6.2-sol',
-        apiKey: 'sk_poll_test_key',
-        maxOut: 131_072,
-        expectStreamOptions: true,
-        expectReasoningEffort: true,
-        expectSeedAndUser: false, // gpt-6* strips seed; user is still allowed (tested separately below)
-        expectStrictTool: true,
-        expectDeveloperPreserved: true,
-        expectJsonSchemaDowngraded: false,
-        expectNullAssistantCoerced: false,
-        expectMaxTokens: 16_384,
-      },
-      {
         provider: 'groq',
         model: 'qwen/qwen3.8-27b',
         apiKey: 'gsk_groq_test_key',
@@ -319,22 +245,8 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         expectMaxTokens: 16_384,
       },
       {
-        provider: 'sambanova',
-        model: 'GLM-5.3',
-        apiKey: 'samba-test-key',
-        maxOut: 32_768,
-        expectStreamOptions: true,
-        expectReasoningEffort: false,
-        expectSeedAndUser: false,
-        expectStrictTool: false,
-        expectDeveloperPreserved: false,
-        expectJsonSchemaDowngraded: true,
-        expectNullAssistantCoerced: false,
-        expectMaxTokens: 32_768,
-      },
-      {
         provider: 'cloudflare-workers-ai',
-        model: '@cf/qwen/qwen-3.8-27b',
+        model: '@cf/qwen/qwen3.8-27b',
         apiKey: cfKey,
         maxOut: 16_384,
         expectStreamOptions: false,
@@ -389,10 +301,10 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         expectMaxTokens: 8192, // Requesty gemma-4-31b-it provider cap!
       },
       {
-        provider: 'z-ai',
-        model: 'glm-5.3-flash',
-        apiKey: zaiKey,
-        maxOut: 32_768,
+        provider: 'cohere',
+        model: 'command-a-plus-05-2026',
+        apiKey: 'cohere-trial-key',
+        maxOut: 16_384,
         expectStreamOptions: false,
         expectReasoningEffort: false,
         expectSeedAndUser: false,
@@ -400,14 +312,98 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         expectDeveloperPreserved: false,
         expectJsonSchemaDowngraded: true,
         expectNullAssistantCoerced: true,
-        expectMaxTokens: 32_768,
+        expectMaxTokens: 16_384,
       },
       {
-        provider: 'cohere',
-        model: 'command-a-03-2025',
-        apiKey: 'cohere-trial-key',
+        provider: 'vaaya',
+        model: 'deepseek/deepseek-v4.1-flash:free',
+        apiKey: 'vaaya_sk_matrix_key',
         maxOut: 16_384,
-        expectStreamOptions: false,
+        expectStreamOptions: true,
+        expectReasoningEffort: false,
+        expectSeedAndUser: false,
+        expectStrictTool: false,
+        expectDeveloperPreserved: false,
+        expectJsonSchemaDowngraded: true,
+        expectNullAssistantCoerced: true,
+        expectMaxTokens: 16_384,
+      },
+      {
+        provider: 'clod',
+        model: 'clod/gemma-4-31b-it',
+        apiKey: 'clod_matrix_key',
+        maxOut: 16_384,
+        expectStreamOptions: true,
+        expectReasoningEffort: false,
+        expectSeedAndUser: false,
+        expectStrictTool: false,
+        expectDeveloperPreserved: false,
+        expectJsonSchemaDowngraded: true,
+        expectNullAssistantCoerced: true,
+        expectMaxTokens: 16_384,
+      },
+      {
+        provider: 'freeinference',
+        model: 'deepseek-v4-flash',
+        apiKey: 'freeinf_matrix_key',
+        maxOut: 16_384,
+        expectStreamOptions: true,
+        expectReasoningEffort: false,
+        expectSeedAndUser: false,
+        expectStrictTool: false,
+        expectDeveloperPreserved: false,
+        expectJsonSchemaDowngraded: true,
+        expectNullAssistantCoerced: true,
+        expectMaxTokens: 16_384,
+      },
+      {
+        provider: 'orcarouter',
+        model: 'deepseek/deepseek-v4.1-flash-1214-free',
+        apiKey: 'orca_matrix_key',
+        maxOut: 16_384,
+        expectStreamOptions: true,
+        expectReasoningEffort: false,
+        expectSeedAndUser: false,
+        expectStrictTool: false,
+        expectDeveloperPreserved: false,
+        expectJsonSchemaDowngraded: true,
+        expectNullAssistantCoerced: true,
+        expectMaxTokens: 16_384,
+      },
+      {
+        provider: 'bazaarlink',
+        model: 'deepseek/deepseek-flash-free:free',
+        apiKey: 'sk-bl-matrix-key',
+        maxOut: 16_384,
+        expectStreamOptions: true,
+        expectReasoningEffort: false,
+        expectSeedAndUser: false,
+        expectStrictTool: false,
+        expectDeveloperPreserved: false,
+        expectJsonSchemaDowngraded: true,
+        expectNullAssistantCoerced: true,
+        expectMaxTokens: 16_384,
+      },
+      {
+        provider: 'nous-portal',
+        model: 'upstage/solar-mini-4-5:free',
+        apiKey: 'nous_matrix_key',
+        maxOut: 16_384,
+        expectStreamOptions: true,
+        expectReasoningEffort: false,
+        expectSeedAndUser: false,
+        expectStrictTool: false,
+        expectDeveloperPreserved: false,
+        expectJsonSchemaDowngraded: true,
+        expectNullAssistantCoerced: true,
+        expectMaxTokens: 16_384,
+      },
+      {
+        provider: 'amd-token-factory',
+        model: 'Hy4-flash',
+        apiKey: 'rc-amd-matrix-key',
+        maxOut: 16_384,
+        expectStreamOptions: true,
         expectReasoningEffort: false,
         expectSeedAndUser: false,
         expectStrictTool: false,
@@ -554,11 +550,9 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       if (cfg.expectSeedAndUser) {
         expect(sent.seed, `${cfg.provider} seed`).toBe(123);
         expect(sent.user, `${cfg.provider} user`).toBe('usr_abc');
-      } else if (cfg.provider !== 'pollinations-byop') {
-        expect(sent.seed, `${cfg.provider} seed`).toBeUndefined();
-        expect(sent.user, `${cfg.provider} user`).toBeUndefined();
       } else {
         expect(sent.seed, `${cfg.provider} seed`).toBeUndefined();
+        expect(sent.user, `${cfg.provider} user`).toBeUndefined();
       }
       // 11. response_format json_schema downgrade
       if (cfg.expectJsonSchemaDowngraded) {
@@ -571,7 +565,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     let cfDefaultBody: Record<string, unknown> = {};
     await invokeOpenAiCompat({
       provider: 'cloudflare-workers-ai',
-      upstreamModelId: '@cf/qwen/qwen-3.8-27b',
+      upstreamModelId: '@cf/qwen/qwen3.8-27b',
       servedModelId: 'qwen/qwen3.8-27b',
       apiKey: cfKey,
       maxOutputTokens: 16_384,
@@ -583,7 +577,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       },
       fetchImpl: async (_url, init) => {
         cfDefaultBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        return makeOkCompletion('@cf/qwen/qwen-3.8-27b');
+        return makeOkCompletion('@cf/qwen/qwen3.8-27b');
       },
       nowMs,
     });
@@ -613,12 +607,12 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
 
     let mistralBody: Record<string, unknown> = {};
     await invokeOpenAiCompat({
-      provider: 'pollinations-byop',
-      upstreamModelId: 'mistralai/mistral-large-4',
-      servedModelId: 'mistralai/mistral-large-4',
-      apiKey: 'sk_poll_mistral',
+      provider: 'openrouter',
+      upstreamModelId: 'mistralai/mistral-small-3.2:free',
+      servedModelId: 'mistralai/mistral-small-3.2:free',
+      apiKey: 'sk-or-v1-mistral',
       request: {
-        model: 'mistralai/mistral-large-4',
+        model: 'mistralai/mistral-small-3.2:free',
         stream: false,
         tools: [{ type: 'function', function: { name: 'lookup', strict: true } }],
         messages: [
@@ -637,7 +631,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       },
       fetchImpl: async (_url, init) => {
         mistralBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        return makeOkCompletion('mistralai/mistral-large-4');
+        return makeOkCompletion('mistralai/mistral-small-3.2:free');
       },
       nowMs,
     });
@@ -668,7 +662,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     await expect(
       invokeOpenAiCompat({
         provider: 'cloudflare-workers-ai',
-        upstreamModelId: '@cf/qwen/qwen-3.8-27b',
+        upstreamModelId: '@cf/qwen/qwen3.8-27b',
         servedModelId: 'qwen/qwen3.8-27b',
         apiKey: '0123456789abcdef0123456789abcdef:cf_secret_tok',
         request: { model: 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: 'hi' }], stream: false },
@@ -684,10 +678,10 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     await expect(
       invokeOpenAiCompat({
         provider: 'cohere',
-        upstreamModelId: 'command-a-03-2025',
-        servedModelId: 'cohere/command-a',
+        upstreamModelId: 'command-a-plus-05-2026',
+        servedModelId: 'cohere/command-a-plus-05-2026',
         apiKey: 'cohere-key',
-        request: { model: 'cohere/command-a', messages: [{ role: 'user', content: 'hi' }], stream: false },
+        request: { model: 'cohere/command-a-plus-05-2026', messages: [{ role: 'user', content: 'hi' }], stream: false },
         fetchImpl: async () =>
           new Response(JSON.stringify({ message: 'invalid api token' }), { status: 401 }),
         nowMs,
@@ -740,12 +734,12 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       }),
     ).rejects.toMatchObject({ status: 502, code: 'invalid_upstream_json' });
 
-    // 3. End-to-end router failover on OpenRouter HTTP 200 `{ error: { code: 429, ... } }` -> SambaNova 200!
+    // 3. End-to-end router failover on OpenRouter HTTP 200 `{ error: { code: 429, ... } }` -> Vaaya 200!
     const app = createGatewayApp({
       now: () => nowMs,
       resolveUserCredentials: async () => [
         { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-v1-200err', quotaSource: 'oauth-openrouter' },
-        { provider: 'sambanova', keyLabel: 'primary', apiKey: 'samba-backup-key', quotaSource: 'byok' },
+        { provider: 'vaaya', keyLabel: 'primary', apiKey: 'vaaya_sk_backup_key', quotaSource: 'byok' },
       ],
       fetchImpl: async (input) => {
         const url = String(input);
@@ -761,7 +755,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
-        return makeOkCompletion('GLM-5.3', 'Recovered from OpenRouter HTTP 200 error!');
+        return makeOkCompletion('google/gemma-4-26b-a4b-it:free', 'Recovered from OpenRouter HTTP 200 error!');
       },
     });
     const env = createBaseTestEnv({
@@ -775,18 +769,18 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'z-ai/glm-5.3:free',
+          model: 'google/gemma-4-26b-a4b-it:free',
           messages: [{ role: 'user', content: 'recover from 200 error' }],
         }),
       },
       env,
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('vaaya');
     expect(res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
   });
 
-  it('fails over cleanly on 413 (Groq->Cloudflare), 404 (Requesty->NIM), 400 (provider rejected), 401 (expired key), and 408 without writing global cooldowns on 4xx, and scopes Pollinations partial-balance 402 cooldowns', async () => {
+  it('fails over cleanly on 413 (Groq->Cloudflare), 404 (Requesty->NIM), 400 (provider rejected), 401 (expired key), and 408 without writing global cooldowns on 4xx, and returns honest 402 on balance-exhausted cooldowns', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_router_4xx_failover';
     await seedApiKeyInKv(kv, rawKey, { userId: 'user_4xx_failover' });
@@ -808,7 +802,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         { provider: 'cloudflare-workers-ai', keyLabel: 'primary', apiKey: cfKey, quotaSource: 'byok' },
         { provider: 'requesty', keyLabel: 'primary', apiKey: 'rqsty_1', quotaSource: 'byok' },
         { provider: 'nvidia-nim', keyLabel: 'primary', apiKey: 'nvapi_1', quotaSource: 'byok' },
-        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_expired_poll', quotaSource: 'oauth-pollinations' },
+        { provider: 'vaaya', keyLabel: 'primary', apiKey: 'vaaya_sk_expired', quotaSource: 'byok' },
         { provider: 'google-ai-studio', keyLabel: 'primary', apiKey: 'AIza_healthy_google', quotaSource: 'byok' },
       ],
       fetchImpl: async (input, init) => {
@@ -820,13 +814,14 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
         if (url.includes('router.requesty.ai') && (failureStatus === 404 || failureStatus === 400 || failureStatus === 408)) {
           return new Response(JSON.stringify({ error: { message: `Requesty ${failureStatus}` } }), { status: failureStatus });
         }
-        if (url.includes('gen.pollinations.ai') && failureStatus === 401) {
+        if (url.includes('vaaya.ai') && failureStatus === 401) {
           return new Response(JSON.stringify({ error: { message: 'Token expired' } }), { status: 401 });
         }
         if (url.includes('generativelanguage.googleapis.com')) {
+          const gemModel = url.split('/models/')[1]?.split(':')[0] ?? 'gemini-4-hydrogen';
           return new Response(
             JSON.stringify({
-              modelVersion: 'gemini-helium',
+              modelVersion: gemModel,
               candidates: [{ content: { role: 'model', parts: [{ text: 'Gemini backup ok' }] }, finishReason: 'STOP' }],
               usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
             }),
@@ -863,7 +858,11 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'requesty',
+        },
         body: JSON.stringify({ model: 'nvidia/nemotron-3.5-lightning:free', messages: [{ role: 'user', content: 'hi' }] }),
       },
       env,
@@ -881,7 +880,11 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'requesty',
+        },
         body: JSON.stringify({ model: 'nvidia/nemotron-3.5-lightning:free', messages: [{ role: 'user', content: 'hi' }] }),
       },
       env,
@@ -890,14 +893,14 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     expect(res400.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(res400.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe('upstream_400_provider_rejected');
 
-    // 4. 401 expired Pollinations token on openai/gpt-6.2-astra:never-stop -> fails over to Google Gemini Helium!
+    // 4. 401 expired Vaaya token on deepseek/deepseek-v4.1-flash-1017:never-stop -> fails over to Google AI Studio!
     failureStatus = 401;
     const res401 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openai/gpt-6.2-astra:never-stop', messages: [{ role: 'user', content: 'hi' }] }),
+        body: JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash-1017:never-stop', messages: [{ role: 'user', content: 'hi' }] }),
       },
       env,
     );
@@ -912,7 +915,11 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'requesty',
+        },
         body: JSON.stringify({ model: 'nvidia/nemotron-3.5-lightning:free', messages: [{ role: 'user', content: 'hi' }] }),
       },
       env,
@@ -923,80 +930,46 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     expect(res408.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(res408.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe('upstream_408_timeout');
 
-    // 6. Scoped Pollinations partial-balance 402 cooldown: high-cost gpt-6.2-astra gets 120s cooldown
-    //    returning honest HTTP 402 balance-cooldown error (NOT "in 429 cooldown"!), while cheap gpt-6-luna STILL runs!
-    const pollUserKey = 'wsl_live_poll_scoped_402';
-    await seedApiKeyInKv(kv, pollUserKey, { id: 'key_poll_scoped', userId: 'user_poll_scoped' });
+    // 6. Full BALANCE_EXHAUSTED_COOLDOWN_REASON blocks cleanly with honest HTTP 402 (NOT "in 429 cooldown"!)
+    const balUserKey = 'wsl_live_bal_cooldown_402';
+    await seedApiKeyInKv(kv, balUserKey, { id: 'key_bal_cd', userId: 'user_bal_cd' });
     await setProviderCooldown(env, {
-      userId: 'user_poll_scoped',
-      provider: 'pollinations-byop',
-      keyLabel: 'primary',
-      durationSeconds: 120,
-      reason: PARTIAL_BALANCE_COOLDOWN_REASON,
-      nowMs,
-    });
-
-    const pollApp = createGatewayApp({
-      now: () => nowMs,
-      resolveUserCredentials: async () => [
-        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_poll_2cents', quotaSource: 'oauth-pollinations' },
-      ],
-      fetchImpl: async (_url, init) => {
-        const body = JSON.parse(String(init?.body)) as { model: string };
-        return makeOkCompletion(body.model, 'cheap model still works!');
-      },
-    });
-
-    // High-cost Astra is cooled -> returns honest HTTP 402 balance-exhausted cooldown!
-    const astraBlocked = await pollApp.request(
-      'http://api.wireseal.dev/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${pollUserKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openai/gpt-6.2-astra', messages: [{ role: 'user', content: 'hi' }] }),
-      },
-      env,
-    );
-    expect(astraBlocked.status).toBe(402);
-    const astraErr = (await astraBlocked.json()) as { error: { code: string; message: string } };
-    expect(astraErr.error.code).toBe('all_provider_routes_balance_exhausted');
-    expect(astraErr.error.message).toContain('402 balance-exhausted cooldown');
-    expect(astraErr.error.message).not.toContain('429 cooldown');
-
-    // Cheap gpt-6-luna ($1.60/M < $5/M) bypasses PARTIAL_BALANCE_COOLDOWN_REASON and succeeds 200!
-    const lunaOk = await pollApp.request(
-      'http://api.wireseal.dev/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${pollUserKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openai/gpt-6-luna', messages: [{ role: 'user', content: 'hi' }] }),
-      },
-      env,
-    );
-    expect(lunaOk.status).toBe(200);
-
-    // Full BALANCE_EXHAUSTED_COOLDOWN_REASON ($0) blocks ALL models cleanly with honest 402!
-    await setProviderCooldown(env, {
-      userId: 'user_poll_scoped',
-      provider: 'pollinations-byop',
+      userId: 'user_bal_cd',
+      provider: 'openrouter',
       keyLabel: 'primary',
       durationSeconds: 900,
       reason: BALANCE_EXHAUSTED_COOLDOWN_REASON,
       nowMs,
     });
-    const lunaBlocked = await pollApp.request(
+
+    const balApp = createGatewayApp({
+      now: () => nowMs,
+      resolveUserCredentials: async () => [
+        { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-v1-zero', quotaSource: 'oauth-openrouter' },
+      ],
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as { model: string };
+        return makeOkCompletion(body.model, 'should be cooled');
+      },
+    });
+
+    const glmBlocked = await balApp.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${pollUserKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openai/gpt-6-luna', messages: [{ role: 'user', content: 'hi' }] }),
+        headers: { Authorization: `Bearer ${balUserKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'z-ai/glm-5.3:free', messages: [{ role: 'user', content: 'hi' }] }),
       },
       env,
     );
-    expect(lunaBlocked.status).toBe(402);
+    expect(glmBlocked.status).toBe(402);
+    const glmErr = (await glmBlocked.json()) as { error: { code: string; message: string } };
+    expect(glmErr.error.code).toBe('all_provider_routes_balance_exhausted');
+    expect(glmErr.error.message).toContain('402 balance-exhausted cooldown');
+    expect(glmErr.error.message).not.toContain('429 cooldown');
   });
 
-  it('prefers free-daily-reset flagships BEFORE burning finite Pollinations starter Pollen on wireseal/auto, wireseal/auto-code, and standard wireseal/never-stop', async () => {
+  it('prefers frontier flagships on wireseal/auto, wireseal/auto-code, and standard wireseal/never-stop while reserving Groq for trivial offload', async () => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_free_daily_first';
     await seedApiKeyInKv(kv, rawKey, { userId: 'user_free_daily_first' });
@@ -1007,22 +980,22 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    let pollinationsHits = 0;
+    let groqHits = 0;
     const app = createGatewayApp({
       now: () => Date.parse('2026-12-23T00:20:00.000Z'),
       resolveUserCredentials: async () => [
-        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_poll_precious', quotaSource: 'oauth-pollinations' },
+        { provider: 'groq', keyLabel: 'primary', apiKey: 'gsk_groq_fast_pool', quotaSource: 'byok' },
         { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-v1-daily-reset', quotaSource: 'oauth-openrouter' },
       ],
       fetchImpl: async (input, init) => {
         const url = String(input);
-        if (url.includes('pollinations.ai')) pollinationsHits++;
+        if (url.includes('api.groq.com')) groqHits++;
         const body = JSON.parse(String(init?.body)) as { model: string };
         return makeOkCompletion(body.model, 'daily reset flagship ok');
       },
     });
 
-    // 1. wireseal/auto-code frontier -> OpenRouter flagship (0 Pollen burned!)
+    // 1. wireseal/auto-code frontier -> OpenRouter flagship
     const autoCodeFrontier = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -1038,7 +1011,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     expect(autoCodeFrontier.status).toBe(200);
     expect(autoCodeFrontier.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
 
-    // 2. wireseal/auto frontier -> OpenRouter flagship (0 Pollen burned!)
+    // 2. wireseal/auto frontier -> OpenRouter flagship
     const autoFrontier = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -1054,7 +1027,7 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     expect(autoFrontier.status).toBe(200);
     expect(autoFrontier.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
 
-    // 3. wireseal/never-stop standard code turn -> OpenRouter flagship (0 Pollen burned!)
+    // 3. wireseal/never-stop standard code turn -> OpenRouter flagship
     const neverStopStandard = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -1070,10 +1043,10 @@ describe('Provider Compatibility, Pollinations 402 Pre-Auth Safety, Router Failo
     expect(neverStopStandard.status).toBe(200);
     expect(neverStopStandard.headers.get(WIRESEAL_HEADERS.ROUTE_TIER)).toBe('standard');
     expect(neverStopStandard.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
-    expect(pollinationsHits).toBe(0);
+    expect(groqHits).toBe(0);
   });
 
-  it('keeps Safe-Egress immune to repeated tool-name chunks (vLLM/Cloudflare/SambaNova) AND fixes live Requesty Array pricing + OpenRouter :free endpoints lookup', async () => {
+  it('keeps Safe-Egress immune to repeated tool-name chunks (vLLM/Cloudflare/Vaaya) AND fixes live Requesty Array pricing + OpenRouter :free endpoints lookup', async () => {
     // 1. Safe-Egress repeated full tool name on subsequent argument chunks MUST NOT corrupt to "read_fileread_file"
     const repeatedStream = createSafeEgressOpenAiSseStream({
       source: createSseStream([

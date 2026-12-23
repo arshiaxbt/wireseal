@@ -22,8 +22,6 @@ export interface DispatchUpstreamOptions {
   readonly apiKey?: string;
   /** Canonical model maximum output token ceiling used for safe upstream `max_tokens` clamping. */
   readonly maxOutputTokens?: number;
-  /** Reference paid output price ($ per 1M output tokens) for Pollinations Pollen pre-auth safety caps. */
-  readonly outputPricePer1M?: number;
   readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
@@ -39,7 +37,6 @@ export async function dispatchToUpstream(
     env,
     apiKey,
     maxOutputTokens,
-    outputPricePer1M,
     ttfbTimeoutMs,
     fetchImpl,
     nowMs,
@@ -57,7 +54,6 @@ export async function dispatchToUpstream(
 
   const sharedCompatLimits = {
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
-    ...(outputPricePer1M !== undefined ? { outputPricePer1M } : {}),
   };
 
   switch (route.provider) {
@@ -84,22 +80,6 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.OPENROUTER_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'pollinations-byop': {
-      return invokeOpenAiCompat({
-        provider: 'pollinations-byop',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.POLLINATIONS_BASE_URL,
         ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
@@ -139,38 +119,6 @@ export async function dispatchToUpstream(
       });
     }
 
-    case 'kilo-gateway': {
-      return invokeOpenAiCompat({
-        provider: 'kilo-gateway',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.KILO_GATEWAY_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'sambanova': {
-      return invokeOpenAiCompat({
-        provider: 'sambanova',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.SAMBANOVA_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
     case 'cloudflare-workers-ai': {
       return invokeOpenAiCompat({
         provider: 'cloudflare-workers-ai',
@@ -180,6 +128,22 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.CLOUDFLARE_AI_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'kilo-gateway': {
+      return invokeOpenAiCompat({
+        provider: 'kilo-gateway',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.KILO_GATEWAY_BASE_URL,
         ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
@@ -203,22 +167,6 @@ export async function dispatchToUpstream(
       });
     }
 
-    case 'z-ai': {
-      return invokeOpenAiCompat({
-        provider: 'z-ai',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.Z_AI_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
     case 'cohere': {
       return invokeOpenAiCompat({
         provider: 'cohere',
@@ -228,6 +176,118 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.COHERE_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'vaaya': {
+      return invokeOpenAiCompat({
+        provider: 'vaaya',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.VAAYA_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'clod': {
+      return invokeOpenAiCompat({
+        provider: 'clod',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.CLOD_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'freeinference': {
+      return invokeOpenAiCompat({
+        provider: 'freeinference',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.FREEINFERENCE_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'orcarouter': {
+      return invokeOpenAiCompat({
+        provider: 'orcarouter',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.ORCAROUTER_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'bazaarlink': {
+      return invokeOpenAiCompat({
+        provider: 'bazaarlink',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.BAZAARLINK_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'nous-portal': {
+      return invokeOpenAiCompat({
+        provider: 'nous-portal',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.NOUS_PORTAL_BASE_URL,
+        ...sharedCompatLimits,
+        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+        fetchImpl,
+        nowMs,
+      });
+    }
+
+    case 'amd-token-factory': {
+      return invokeOpenAiCompat({
+        provider: 'amd-token-factory',
+        upstreamModelId: route.upstreamModelId,
+        servedModelId,
+        request,
+        apiKey: userKey,
+        supportsLogprobs: route.supportsLogprobs,
+        baseUrlOverride: env.AMD_TOKEN_FACTORY_BASE_URL,
         ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,

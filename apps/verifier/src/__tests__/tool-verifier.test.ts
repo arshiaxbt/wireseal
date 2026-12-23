@@ -11,7 +11,7 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
         const lastMsg = req.messages[req.messages.length - 1]!;
         if (lastMsg.role === 'tool') {
           return makeMockResponse({
-            text: 'Audit ledger shows 95 passes and 1 failure for openai/gpt-oss-120b with Trust Score 84.',
+            text: 'Audit ledger shows 95 passes and 1 failure for z-ai/glm-5.3:free with Trust Score 84.',
             finishReason: 'stop',
             toolCalls: [],
           });
@@ -46,7 +46,7 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
                 function: {
                   name: 'query_audit_ledger',
                   arguments: JSON.stringify({
-                    model_id: 'openai/gpt-oss-120b',
+                    model_id: 'z-ai/glm-5.3:free',
                     window_hours: 24,
                     filters: { include_failures: true },
                   }),
@@ -105,7 +105,7 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
                 type: 'function',
                 function: {
                   name: 'query_audit_ledger',
-                  arguments: '{"model_id": "openai/gpt-oss-120b", "window_hours": 24, broken_json',
+                  arguments: '{"model_id": "z-ai/glm-5.3:free", "window_hours": 24, broken_json',
                 },
               },
             ],
@@ -117,7 +117,7 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
 
     const outcome = await runToolVerifier({
       provider: 'groq',
-      upstreamModelId: 'openai/gpt-oss-120b',
+      upstreamModelId: 'qwen/qwen3.8-27b',
       invoker,
     });
 
@@ -165,7 +165,7 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
                   name: 'query_audit_ledger',
                   // Missing required nested `filters.include_failures`
                   arguments: JSON.stringify({
-                    model_id: 'openai/gpt-oss-120b',
+                    model_id: 'z-ai/glm-5.3:free',
                     window_hours: 24,
                     filters: {},
                   }),

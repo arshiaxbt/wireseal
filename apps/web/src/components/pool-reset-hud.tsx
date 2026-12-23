@@ -13,7 +13,7 @@ import {
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatProviderShort } from '@/lib/utils';
+import { cn, formatProviderShort, isRetiredProvider } from '@/lib/utils';
 
 export interface PoolHudCredentialItem {
   readonly id: string;
@@ -200,24 +200,10 @@ export function PoolResetHud({
   const utcSec = secondsUntilUtcMidnight(nowMs);
   const ptSec = secondsUntilPacificMidnight(nowMs);
 
-  const pollinationsExpiry = React.useMemo(() => {
-    const found = credentials.find(
-      (c) => c.provider === 'pollinations-byop' && Boolean(c.expiresAt),
-    );
-    if (!found?.expiresAt) return null;
-    const expMs = Date.parse(found.expiresAt);
-    if (!Number.isFinite(expMs)) return null;
-    const remainingMs = expMs - nowMs;
-    const daysLeft = remainingMs / (24 * 60 * 60 * 1000);
-    const tone: 'verified' | 'degraded' | 'failed' =
-      daysLeft <= 2 ? 'failed' : daysLeft <= 5 ? 'degraded' : 'verified';
-    return {
-      daysLeft: Math.max(0, Math.floor(daysLeft)),
-      hoursLeft: Math.max(0, Math.floor((remainingMs % (24 * 60 * 60 * 1000)) / 3_600_000)),
-      expired: remainingMs <= 0,
-      tone,
-    };
-  }, [credentials, nowMs]);
+  const testableCredentials = React.useMemo(
+    () => credentials.filter((c) => !isRetiredProvider(c.provider)),
+    [credentials],
+  );
 
   const activeCooldowns = React.useMemo(() => {
     const raw = telemetry?.activeCooldowns ?? [];
@@ -230,17 +216,17 @@ export function PoolResetHud({
   }, [telemetry?.activeCooldowns, nowMs]);
 
   async function handleTestAllKeys() {
-    if (testingAll || credentials.length === 0) return;
+    if (testingAll || testableCredentials.length === 0) return;
     setTestingAll(true);
 
     const initial: Record<string, KeyProbeOutcome> = {};
-    for (const cred of credentials) {
+    for (const cred of testableCredentials) {
       initial[cred.id] = { status: 'testing', message: s.probing };
     }
     setProbeResults(initial);
 
     await Promise.all(
-      credentials.map(async (cred) => {
+      testableCredentials.map(async (cred) => {
         const started = performance.now();
         try {
           const res = await fetch('/api/credentials/test', {
@@ -365,42 +351,6 @@ export function PoolResetHud({
               </span>
             </span>
           )}
-
-          {pollinationsExpiry && (
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 text-[11px] font-semibold',
-                  pollinationsExpiry.tone === 'verified'
-                    ? 'text-verified'
-                    : pollinationsExpiry.tone === 'degraded'
-                      ? 'text-degraded'
-                      : 'text-failed',
-                )}
-              >
-                <span dir="ltr" className="font-mono">
-                  Pollinations
-                </span>
-                {pollinationsExpiry.expired ? (
-                  <span>{t.keys.expired}</span>
-                ) : (
-                  <span dir="ltr" className="font-mono tabular-nums">
-                    {pollinationsExpiry.daysLeft >= 1
-                      ? `${pollinationsExpiry.daysLeft}d`
-                      : `${pollinationsExpiry.hoursLeft}h`}
-                  </span>
-                )}
-              </span>
-              {pollinationsExpiry.tone !== 'verified' && (
-                <a
-                  href="/api/oauth/pollinations/start"
-                  className="text-[11px] font-medium text-foreground underline underline-offset-4"
-                >
-                  {t.keys.renewOneClick}
-                </a>
-              )}
-            </div>
-          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
@@ -418,7 +368,7 @@ export function PoolResetHud({
           <button
             type="button"
             onClick={() => void handleTestAllKeys()}
-            disabled={testingAll || credentials.length === 0}
+            disabled={testingAll || testableCredentials.length === 0}
             className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
           >
             {testingAll ? (
@@ -427,7 +377,7 @@ export function PoolResetHud({
               <FlaskConical className="size-3 text-verified" />
             )}
             <span>
-              {testingAll ? t.keys.testingAllKeys : `${s.testKeys} (${credentials.length})`}
+              {testingAll ? t.keys.testingAllKeys : `${s.testKeys} (${testableCredentials.length})`}
             </span>
           </button>
         </div>
@@ -436,7 +386,7 @@ export function PoolResetHud({
       {/* Hairline Per-Key Probe Results */}
       {probeEntries.length > 0 && (
         <div className="mt-3 divide-y divide-border/60 border-t border-border/70">
-          {credentials.map((cred) => {
+          {testableCredentials.map((cred) => {
             const outcome = probeResults[cred.id];
             if (!outcome) return null;
             return (

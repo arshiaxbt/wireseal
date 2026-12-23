@@ -19,7 +19,11 @@ import {
 } from '@wireseal/shared';
 import { KV_MODELS_STATUS_TTL_SECONDS, loadModelStatusRecords } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './crypto-keys.js';
-import { createUpstreamInvoker, type FetchLike } from './upstream-client.js';
+import {
+  createUpstreamInvoker,
+  resolveQuotaSourceForProvider,
+  type FetchLike,
+} from './upstream-client.js';
 import {
   appendReceiptToMerkleLog,
   DEFAULT_TLOG_ORIGIN,
@@ -308,12 +312,7 @@ export async function executeLiveProof(
       upstreamProvider: route.provider,
       upstreamRequestId: response.upstreamRequestId,
       proofTier: 'T1-Audited',
-      quotaSource:
-        route.provider === 'openrouter'
-          ? 'oauth-openrouter'
-          : route.provider === 'pollinations-byop'
-            ? 'oauth-pollinations'
-            : 'byok',
+      quotaSource: resolveQuotaSourceForProvider(route.provider),
       stream: false,
       requestSha256,
       responseSha256,

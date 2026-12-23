@@ -8,39 +8,32 @@ import {
 import type { GatewayBindings } from '../env.js';
 
 export const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
-export const POLLINATIONS_MODELS_API_URL = 'https://gen.pollinations.ai/v1/models';
 export const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
 export const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
 export const REQUESTY_MODELS_API_URL = 'https://router.requesty.ai/v1/models';
 export const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1/models';
-
-export const POLLINATIONS_WATCHLIST_MODELS = [
-  'deepseek/deepseek-v4.1-flash-1214',
-  'openai/gpt-6.3-astra',
-  'anthropic/claude-opus-5.6',
-  'google/gemini-nano-banana-3',
-  'openai/gpt-image-2.6-flare',
-  'black-forest-labs/flux-3-1-image',
-  'bytedance-seed/seedream-5-5',
-  'google/veo-3.1',
-  'kuaishou/kling-v4',
-] as const;
-
-export interface PollinationsWatchEntry {
-  readonly live: boolean;
-  readonly paidOnly: boolean;
-}
+export const VAAYA_MODELS_API_URL = 'https://vaaya.ai/api/llm/v1/models';
+export const CLOD_MODELS_API_URL = 'https://api.clod.io/v1/models';
+export const FREEINFERENCE_MODELS_API_URL = 'https://freeinference.org/v1/models';
+export const ORCAROUTER_MODELS_API_URL = 'https://api.orcarouter.ai/v1/models';
+export const BAZAARLINK_MODELS_API_URL = 'https://api.bazaarlink.ai/v1/models';
+export const NOUS_PORTAL_MODELS_API_URL = 'https://inference-api.nousresearch.com/v1/models';
 
 /** Consolidated single KV key (<= 144 writes/day across ALL providers + OpenRouter quantization metadata). */
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
 
-/** Legacy read-compatibility keys (never written in V3.0). */
+/** Legacy read-compatibility keys (never written in V3.0+). */
 export const KV_OPENROUTER_FREE_SYNC_KEY = 'openrouter:free:live-ids:v1';
-export const KV_POLLINATIONS_BYOP_SYNC_KEY = 'pollinations:byop:live-ids:v1';
 export const KV_NVIDIA_NIM_SYNC_KEY = 'nvidia-nim:free:live-ids:v1';
 export const KV_KILO_GATEWAY_FREE_SYNC_KEY = 'kilo-gateway:free:live-ids:v1';
 export const KV_REQUESTY_FREE_SYNC_KEY = 'requesty:free:live-ids:v1';
 export const KV_MODELSCOPE_SYNC_KEY = 'modelscope:free:live-ids:v1';
+export const KV_VAAYA_SYNC_KEY = 'vaaya:free:live-ids:v1';
+export const KV_CLOD_SYNC_KEY = 'clod:free:live-ids:v1';
+export const KV_FREEINFERENCE_SYNC_KEY = 'freeinference:free:live-ids:v1';
+export const KV_ORCAROUTER_SYNC_KEY = 'orcarouter:free:live-ids:v1';
+export const KV_BAZAARLINK_SYNC_KEY = 'bazaarlink:free:live-ids:v1';
+export const KV_NOUS_PORTAL_SYNC_KEY = 'nous-portal:free:live-ids:v1';
 
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes logical freshness
 export const CATALOG_SYNC_KV_TTL_SECONDS = 86_400; // 24 hours KV TTL for true SWR
@@ -51,20 +44,32 @@ const ENDPOINTS_CONCURRENCY = 3;
 
 export type SyncedCatalogProviderId =
   | 'openrouter'
-  | 'pollinations-byop'
   | 'nvidia-nim'
   | 'kilo-gateway'
   | 'requesty'
-  | 'modelscope';
+  | 'modelscope'
+  | 'vaaya'
+  | 'clod'
+  | 'freeinference'
+  | 'orcarouter'
+  | 'bazaarlink'
+  | 'nous-portal';
 
 export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] = [
   'openrouter',
-  'pollinations-byop',
   'nvidia-nim',
   'kilo-gateway',
   'requesty',
   'modelscope',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
 ] as const;
+
+const SYNCED_CATALOG_PROVIDER_SET = new Set<string>(SYNCED_CATALOG_PROVIDERS);
 
 export type CatalogSyncSource = 'memory-cache' | 'kv-cache' | 'live-fetch' | 'fallback-catalog';
 
@@ -79,17 +84,18 @@ export interface ConsolidatedCatalogCacheV2 {
   readonly syncedAt: string | null;
   readonly fetchedAtMs: number;
   readonly providers: Readonly<
-    Record<
-      SyncedCatalogProviderId,
-      {
-        readonly ids: readonly string[];
-        readonly source: CatalogSyncSource;
-        readonly syncedAt: string | null;
-      }
+    Partial<
+      Record<
+        SyncedCatalogProviderId,
+        {
+          readonly ids: readonly string[];
+          readonly source: CatalogSyncSource;
+          readonly syncedAt: string | null;
+        }
+      >
     >
   >;
   readonly quantization: Readonly<Record<string, QuantizationSummary>>;
-  readonly pollinationsWatch?: Readonly<Record<string, PollinationsWatchEntry>>;
 }
 
 export interface ProviderCatalogSyncResult {
@@ -115,7 +121,6 @@ export interface MultiProviderCatalogSyncResult {
   readonly providers: Readonly<Record<SyncedCatalogProviderId, ProviderCatalogSyncResult>>;
   readonly openrouter: ProviderCatalogSyncResult;
   readonly quantization: Readonly<Record<string, QuantizationSummary>>;
-  readonly pollinationsWatch: Readonly<Record<string, PollinationsWatchEntry>>;
   readonly summary: MultiProviderCatalogSyncSummary;
 }
 
@@ -231,65 +236,6 @@ export function extractLiveOpenRouterFreeIds(payload: unknown): string[] {
 }
 
 /**
- * Extracts live official Pollinations BYOP text model IDs from `GET /v1/models`.
- * Strictly requires `community === false && paid_only === false` and text capability.
- */
-export function extractLivePollinationsByopIds(payload: unknown): string[] {
-  const items = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
-      ? ((payload as { data: unknown[] }).data)
-      : null;
-
-  if (!items) {
-    return [];
-  }
-
-  const ids: string[] = [];
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue;
-    const record = item as {
-      id?: unknown;
-      name?: unknown;
-      community?: unknown;
-      paid_only?: unknown;
-      category?: unknown;
-      output_modalities?: unknown;
-    };
-
-    if (record.community !== false || record.paid_only !== false) {
-      continue;
-    }
-
-    if (typeof record.category === 'string' && record.category.trim().toLowerCase() !== 'text') {
-      continue;
-    }
-
-    if (Array.isArray(record.output_modalities) && record.output_modalities.length > 0) {
-      const hasTextOut = record.output_modalities.some(
-        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
-      );
-      if (!hasTextOut) {
-        continue;
-      }
-    }
-
-    const rawId =
-      typeof record.id === 'string' && record.id.trim().length > 0
-        ? record.id.trim()
-        : typeof record.name === 'string' && record.name.trim().length > 0
-          ? record.name.trim()
-          : null;
-
-    if (rawId) {
-      ids.push(rawId);
-    }
-  }
-
-  return ids;
-}
-
-/**
  * Extracts live model IDs from NVIDIA NIM `GET /v1/models`.
  */
 export function extractLiveNvidiaNimIds(payload: unknown): string[] {
@@ -313,54 +259,67 @@ export function extractLiveNvidiaNimIds(payload: unknown): string[] {
 }
 
 /**
- * Inspects Pollinations' full `/v1/models` response for watchlist flagships
- * (`deepseek/deepseek-v4.1-flash-1214` and `openai/gpt-6.3-astra`) so Wireseal can detect
- * immediately if either flips `paid_only: false`.
+ * Extracts live model IDs from OpenAI-compatible `/v1/models` responses (best-effort non-fatal).
+ * Accepts `{ data: [{ id, ... }] }` or `[{ id, ... }]` and excludes any entry carrying a
+ * positive non-zero price so paid models are never advertised as `$0`.
  */
-export function extractPollinationsWatchlist(
-  payload: unknown,
-): Record<string, PollinationsWatchEntry> {
-  const result: Record<string, PollinationsWatchEntry> = {};
-  const watchMap = new Map<string, string>();
-  for (const modelId of POLLINATIONS_WATCHLIST_MODELS) {
-    result[modelId] = { live: false, paidOnly: false };
-    watchMap.set(modelId.toLowerCase(), modelId);
+export function extractLiveOpenAiCompatFreeIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') {
+    return [];
   }
-
   const items = Array.isArray(payload)
     ? payload
-    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
+    : Array.isArray((payload as { data?: unknown }).data)
       ? ((payload as { data: unknown[] }).data)
       : null;
-
   if (!items) {
-    return result;
+    return [];
   }
 
+  const ids: string[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const record = item as {
       id?: unknown;
-      name?: unknown;
-      paid_only?: unknown;
+      isFree?: unknown;
+      is_free?: unknown;
+      pricing?: {
+        prompt?: unknown;
+        completion?: unknown;
+        request?: unknown;
+        input?: unknown;
+        output?: unknown;
+      };
     };
-    const candidates = [
-      typeof record.id === 'string' ? record.id.trim() : '',
-      typeof record.name === 'string' ? record.name.trim() : '',
-    ];
-    for (const candidate of candidates) {
-      if (!candidate) continue;
-      const canonical = watchMap.get(candidate.toLowerCase());
-      if (canonical) {
-        result[canonical] = {
-          live: true,
-          paidOnly: record.paid_only === true,
-        };
+    if (typeof record.id !== 'string') continue;
+    const id = record.id.trim();
+    if (!id) continue;
+
+    // Exclude song-billed Google Lyria models and non-text-only models
+    if (id.toLowerCase().includes('lyria')) {
+      continue;
+    }
+
+    if (record.isFree === false || record.is_free === false) {
+      continue;
+    }
+
+    if (record.pricing && typeof record.pricing === 'object' && !Array.isArray(record.pricing)) {
+      const p = record.pricing;
+      if (
+        hasPositiveNonZeroPrice(p.prompt) ||
+        hasPositiveNonZeroPrice(p.completion) ||
+        hasPositiveNonZeroPrice(p.request) ||
+        hasPositiveNonZeroPrice(p.input) ||
+        hasPositiveNonZeroPrice(p.output)
+      ) {
+        continue;
       }
     }
-  }
 
-  return result;
+    ids.push(id);
+  }
+  return ids;
 }
 
 function isFreeRequestyPricingObject(obj: Record<string, unknown>): boolean {
@@ -478,9 +437,65 @@ export function extractLiveModelScopeIds(payload: unknown): string[] {
 
 /**
  * Extracts live `$0` text-capable Kilo Gateway model IDs from `GET /api/v1/models`.
+ * Supports BOTH Kilo's explicit `isFree` / `is_free` boolean flag AND OpenRouter-style `$0/$0` pricing.
  */
 export function extractLiveKiloGatewayFreeIds(payload: unknown): string[] {
-  return extractFreePricingModelIds(payload);
+  if (!payload || typeof payload !== 'object') {
+    return [];
+  }
+  const data = (payload as { data?: unknown }).data;
+  if (!Array.isArray(data)) {
+    return [];
+  }
+
+  const ids: string[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as {
+      id?: unknown;
+      isFree?: unknown;
+      is_free?: unknown;
+      pricing?: {
+        prompt?: unknown;
+        completion?: unknown;
+        request?: unknown;
+      };
+      architecture?: {
+        output_modalities?: unknown;
+      };
+    };
+    if (typeof record.id !== 'string') continue;
+    const id = record.id.trim();
+    if (!id || id.toLowerCase().includes('lyria')) continue;
+    if (hasPositiveNonZeroPrice(record.pricing?.request)) continue;
+
+    const explicitFree = record.isFree === true || record.is_free === true;
+    const zeroPriced =
+      isZeroPrice(record.pricing?.prompt) && isZeroPrice(record.pricing?.completion);
+    if (!explicitFree && !zeroPriced) {
+      continue;
+    }
+    if (
+      explicitFree &&
+      (hasPositiveNonZeroPrice(record.pricing?.prompt) ||
+        hasPositiveNonZeroPrice(record.pricing?.completion))
+    ) {
+      continue;
+    }
+
+    const outMods = record.architecture?.output_modalities;
+    if (Array.isArray(outMods) && outMods.length > 0) {
+      const hasTextOut = outMods.some(
+        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
+      );
+      if (!hasTextOut) {
+        continue;
+      }
+    }
+
+    ids.push(id);
+  }
+  return ids;
 }
 
 /**
@@ -568,12 +583,6 @@ const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSync
     resolveEndpoint: (env) => env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL,
     extractIds: extractLiveOpenRouterFreeIds,
   },
-  'pollinations-byop': {
-    provider: 'pollinations-byop',
-    legacyKvKey: KV_POLLINATIONS_BYOP_SYNC_KEY,
-    resolveEndpoint: (env) => env.POLLINATIONS_MODELS_URL?.trim() || POLLINATIONS_MODELS_API_URL,
-    extractIds: extractLivePollinationsByopIds,
-  },
   'nvidia-nim': {
     provider: 'nvidia-nim',
     legacyKvKey: KV_NVIDIA_NIM_SYNC_KEY,
@@ -598,6 +607,42 @@ const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSync
     resolveEndpoint: (env) => env.MODELSCOPE_MODELS_URL?.trim() || MODELSCOPE_MODELS_API_URL,
     extractIds: extractLiveModelScopeIds,
   },
+  vaaya: {
+    provider: 'vaaya',
+    legacyKvKey: KV_VAAYA_SYNC_KEY,
+    resolveEndpoint: (env) => env.VAAYA_MODELS_URL?.trim() || VAAYA_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  clod: {
+    provider: 'clod',
+    legacyKvKey: KV_CLOD_SYNC_KEY,
+    resolveEndpoint: (env) => env.CLOD_MODELS_URL?.trim() || CLOD_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  freeinference: {
+    provider: 'freeinference',
+    legacyKvKey: KV_FREEINFERENCE_SYNC_KEY,
+    resolveEndpoint: (env) => env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  orcarouter: {
+    provider: 'orcarouter',
+    legacyKvKey: KV_ORCAROUTER_SYNC_KEY,
+    resolveEndpoint: (env) => env.ORCAROUTER_MODELS_URL?.trim() || ORCAROUTER_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  bazaarlink: {
+    provider: 'bazaarlink',
+    legacyKvKey: KV_BAZAARLINK_SYNC_KEY,
+    resolveEndpoint: (env) => env.BAZAARLINK_MODELS_URL?.trim() || BAZAARLINK_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  'nous-portal': {
+    provider: 'nous-portal',
+    legacyKvKey: KV_NOUS_PORTAL_SYNC_KEY,
+    resolveEndpoint: (env) => env.NOUS_PORTAL_MODELS_URL?.trim() || NOUS_PORTAL_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
 };
 
 function buildMultiProviderResultFromSets(
@@ -605,103 +650,52 @@ function buildMultiProviderResultFromSets(
   preBuiltSets: Readonly<Record<SyncedCatalogProviderId, ReadonlySet<string>>>,
   sourceOverride?: 'memory-cache' | 'kv-cache',
 ): MultiProviderCatalogSyncResult {
-  const buildEntry = (provider: SyncedCatalogProviderId): ProviderCatalogSyncResult => {
-    const raw = cache.providers[provider];
+  const providers = {} as Record<SyncedCatalogProviderId, ProviderCatalogSyncResult>;
+  const summaryProviders = {} as MultiProviderCatalogSyncSummary['providers'];
+  const syncedTimestamps: string[] = [];
+
+  for (const provider of SYNCED_CATALOG_PROVIDERS) {
+    const raw = cache.providers?.[provider];
     const source: CatalogSyncSource =
-      raw?.source === 'fallback-catalog'
+      !raw || raw.source === 'fallback-catalog'
         ? 'fallback-catalog'
-        : (sourceOverride ?? raw?.source ?? 'fallback-catalog');
-    return {
+        : (sourceOverride ?? raw.source ?? 'fallback-catalog');
+    const syncedAt = raw?.syncedAt ?? null;
+    if (syncedAt) {
+      syncedTimestamps.push(syncedAt);
+    }
+    const entry: ProviderCatalogSyncResult = {
       provider,
       ids: preBuiltSets[provider],
       source,
-      syncedAt: raw?.syncedAt ?? null,
+      syncedAt,
     };
-  };
+    providers[provider] = entry;
+    summaryProviders[provider] = {
+      source: entry.source,
+      synced_at: entry.syncedAt,
+      live_count: entry.ids.size,
+    };
+  }
 
-  const openrouter = buildEntry('openrouter');
-  const pollinations = buildEntry('pollinations-byop');
-  const nvidiaNim = buildEntry('nvidia-nim');
-  const kiloGateway = buildEntry('kilo-gateway');
-  const requesty = buildEntry('requesty');
-  const modelscope = buildEntry('modelscope');
-
-  const providers: Readonly<Record<SyncedCatalogProviderId, ProviderCatalogSyncResult>> = {
-    openrouter,
-    'pollinations-byop': pollinations,
-    'nvidia-nim': nvidiaNim,
-    'kilo-gateway': kiloGateway,
-    requesty,
-    modelscope,
-  };
-
-  const latestSyncedAt =
-    cache.syncedAt ??
-    ([
-      openrouter.syncedAt,
-      pollinations.syncedAt,
-      nvidiaNim.syncedAt,
-      kiloGateway.syncedAt,
-      requesty.syncedAt,
-      modelscope.syncedAt,
-    ]
-      .filter((ts): ts is string => ts !== null)
-      .sort()
-      .pop() ??
-      null);
+  const latestSyncedAt = cache.syncedAt ?? (syncedTimestamps.sort().pop() ?? null);
 
   return {
     providers,
-    openrouter,
+    openrouter: providers.openrouter,
     quantization: cache.quantization ?? {},
-    pollinationsWatch: cache.pollinationsWatch ?? {},
     summary: {
       synced_at: latestSyncedAt,
-      providers: {
-        openrouter: {
-          source: openrouter.source,
-          synced_at: openrouter.syncedAt,
-          live_count: openrouter.ids.size,
-        },
-        'pollinations-byop': {
-          source: pollinations.source,
-          synced_at: pollinations.syncedAt,
-          live_count: pollinations.ids.size,
-        },
-        'nvidia-nim': {
-          source: nvidiaNim.source,
-          synced_at: nvidiaNim.syncedAt,
-          live_count: nvidiaNim.ids.size,
-        },
-        'kilo-gateway': {
-          source: kiloGateway.source,
-          synced_at: kiloGateway.syncedAt,
-          live_count: kiloGateway.ids.size,
-        },
-        requesty: {
-          source: requesty.source,
-          synced_at: requesty.syncedAt,
-          live_count: requesty.ids.size,
-        },
-        modelscope: {
-          source: modelscope.source,
-          synced_at: modelscope.syncedAt,
-          live_count: modelscope.ids.size,
-        },
-      },
+      providers: summaryProviders,
     },
   };
 }
 
 function buildMemoryConsolidatedEntry(cache: ConsolidatedCatalogCacheV2): MemoryConsolidatedEntry {
-  const preBuiltSets: Readonly<Record<SyncedCatalogProviderId, ReadonlySet<string>>> = {
-    openrouter: new Set(cache.providers.openrouter?.ids ?? []),
-    'pollinations-byop': new Set(cache.providers['pollinations-byop']?.ids ?? []),
-    'nvidia-nim': new Set(cache.providers['nvidia-nim']?.ids ?? []),
-    'kilo-gateway': new Set(cache.providers['kilo-gateway']?.ids ?? []),
-    requesty: new Set(cache.providers.requesty?.ids ?? []),
-    modelscope: new Set(cache.providers.modelscope?.ids ?? []),
-  };
+  const preBuiltSets = {} as Record<SyncedCatalogProviderId, ReadonlySet<string>>;
+  for (const provider of SYNCED_CATALOG_PROVIDERS) {
+    preBuiltSets[provider] = new Set(cache.providers?.[provider]?.ids ?? []);
+  }
   return {
     raw: cache,
     memoryResult: buildMultiProviderResultFromSets(cache, preBuiltSets, 'memory-cache'),
@@ -766,7 +760,6 @@ async function fetchSingleProviderLive(
   readonly ids: string[];
   readonly source: CatalogSyncSource;
   readonly syncedAt: string | null;
-  readonly pollinationsWatch?: Record<string, PollinationsWatchEntry>;
 }> {
   const spec = PROVIDER_SYNC_SPECS[provider];
   const endpoint = spec.resolveEndpoint(options.env);
@@ -783,15 +776,12 @@ async function fetchSingleProviderLive(
     }
 
     const json = (await response.json()) as unknown;
-    const pollinationsWatch =
-      provider === 'pollinations-byop' ? extractPollinationsWatchlist(json) : undefined;
     const ids = spec.extractIds(json);
     if (ids.length === 0) {
       return {
         ids: [],
         source: 'fallback-catalog',
         syncedAt: null,
-        ...(pollinationsWatch ? { pollinationsWatch } : {}),
       };
     }
 
@@ -799,7 +789,6 @@ async function fetchSingleProviderLive(
       ids,
       source: 'live-fetch',
       syncedAt: new Date(nowMs).toISOString(),
-      ...(pollinationsWatch ? { pollinationsWatch } : {}),
     };
   } catch {
     return { ids: [], source: 'fallback-catalog', syncedAt: null };
@@ -883,62 +872,52 @@ async function runDeduplicatedLiveMultiRefresh(
   }
 
   const refreshPromise = (async (): Promise<MultiProviderCatalogSyncResult> => {
-    const [
-      openrouterRaw,
-      pollinationsRaw,
-      nvidiaNimRaw,
-      kiloGatewayRaw,
-      requestyRaw,
-      modelscopeRaw,
-    ] = await Promise.all([
-      fetchSingleProviderLive('openrouter', options, nowMs),
-      fetchSingleProviderLive('pollinations-byop', options, nowMs),
-      fetchSingleProviderLive('nvidia-nim', options, nowMs),
-      fetchSingleProviderLive('kilo-gateway', options, nowMs),
-      fetchSingleProviderLive('requesty', options, nowMs),
-      fetchSingleProviderLive('modelscope', options, nowMs),
-    ]);
+    const fetchedEntries = await Promise.all(
+      SYNCED_CATALOG_PROVIDERS.map(async (provider) => ({
+        provider,
+        raw: await fetchSingleProviderLive(provider, options, nowMs),
+      })),
+    );
+
+    const providerCacheMap = {} as Record<
+      SyncedCatalogProviderId,
+      {
+        readonly ids: readonly string[];
+        readonly source: CatalogSyncSource;
+        readonly syncedAt: string | null;
+      }
+    >;
+    let anyLive = false;
+    let openrouterIds: string[] = [];
+
+    for (const { provider, raw } of fetchedEntries) {
+      if (raw.source === 'live-fetch') {
+        anyLive = true;
+      }
+      if (provider === 'openrouter') {
+        openrouterIds = raw.ids;
+      }
+      providerCacheMap[provider] = {
+        ids: raw.ids,
+        source: raw.source,
+        syncedAt: raw.syncedAt,
+      };
+    }
 
     const syncedAtIso = new Date(nowMs).toISOString();
     const quantization = await fetchOpenRouterEndpointsQuantization({
       env: options.env,
       fetchImpl: options.fetchImpl,
-      liveOpenRouterIds: new Set(openrouterRaw.ids),
+      liveOpenRouterIds: new Set(openrouterIds),
       syncedAtIso,
-    });
-
-    const anyLive =
-      openrouterRaw.source === 'live-fetch' ||
-      pollinationsRaw.source === 'live-fetch' ||
-      nvidiaNimRaw.source === 'live-fetch' ||
-      kiloGatewayRaw.source === 'live-fetch' ||
-      requestyRaw.source === 'live-fetch' ||
-      modelscopeRaw.source === 'live-fetch';
-
-    const toProviderCache = (raw: {
-      readonly ids: string[];
-      readonly source: CatalogSyncSource;
-      readonly syncedAt: string | null;
-    }) => ({
-      ids: raw.ids,
-      source: raw.source,
-      syncedAt: raw.syncedAt,
     });
 
     const record: ConsolidatedCatalogCacheV2 = {
       version: 2,
       syncedAt: anyLive ? syncedAtIso : null,
       fetchedAtMs: nowMs,
-      providers: {
-        openrouter: toProviderCache(openrouterRaw),
-        'pollinations-byop': toProviderCache(pollinationsRaw),
-        'nvidia-nim': toProviderCache(nvidiaNimRaw),
-        'kilo-gateway': toProviderCache(kiloGatewayRaw),
-        requesty: toProviderCache(requestyRaw),
-        modelscope: toProviderCache(modelscopeRaw),
-      },
+      providers: providerCacheMap,
       quantization,
-      pollinationsWatch: pollinationsRaw.pollinationsWatch ?? {},
     };
 
     const entry = buildMemoryConsolidatedEntry(record);
@@ -1076,10 +1055,10 @@ export async function fetchLiveProviderCatalogIds(
 }
 
 /**
- * Syncs live free catalogs across OpenRouter, Pollinations BYOP, NVIDIA NIM, and Kilo Gateway
- * plus OpenRouter `/endpoints` quantization & 30m uptime metadata, consolidated into
- * **1 single KV key (`catalog:live:v2`, 24h KV TTL)** with 10-minute logical freshness and
- * true **stale-while-revalidate** via `ctx.waitUntil` + in-flight refresh deduplication!
+ * Syncs live free catalogs across OpenRouter, NVIDIA NIM, Kilo Gateway, Requesty, ModelScope,
+ * plus best-effort non-fatal `/models` sync for Vaaya, CLōD, FreeInference, OrcaRouter,
+ * BazaarLink, and Nous Portal, consolidated into **1 single KV key (`catalog:live:v2`, 24h KV TTL)**
+ * with 10-minute logical freshness and true **stale-while-revalidate** via `ctx.waitUntil`.
  */
 export async function fetchLiveMultiProviderCatalogSync(
   options: FetchLiveCatalogOptions,
@@ -1118,14 +1097,7 @@ export async function fetchLiveMultiProviderCatalogSync(
 }
 
 function isSyncedProvider(provider: string): provider is SyncedCatalogProviderId {
-  return (
-    provider === 'openrouter' ||
-    provider === 'pollinations-byop' ||
-    provider === 'nvidia-nim' ||
-    provider === 'kilo-gateway' ||
-    provider === 'requesty' ||
-    provider === 'modelscope'
-  );
+  return SYNCED_CATALOG_PROVIDER_SET.has(provider);
 }
 
 /**

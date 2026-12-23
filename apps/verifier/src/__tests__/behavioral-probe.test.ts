@@ -88,7 +88,7 @@ describe('Track B — Behavioral Probe (LLMmap, Stability Gap, Long-Context Need
 
     const outcome0 = await runBehavioralProbe({
       provider: 'groq',
-      upstreamModelId: 'openai/gpt-oss-120b',
+      upstreamModelId: 'qwen/qwen3.8-27b',
       invoker: createAuthenticBehavioralInvoker({ captureRequests: reqSeed0 }),
       rotationSeed: 0,
       includeNeedleProbe: true,
@@ -97,7 +97,7 @@ describe('Track B — Behavioral Probe (LLMmap, Stability Gap, Long-Context Need
 
     const outcome1 = await runBehavioralProbe({
       provider: 'groq',
-      upstreamModelId: 'openai/gpt-oss-120b',
+      upstreamModelId: 'qwen/qwen3.8-27b',
       invoker: createAuthenticBehavioralInvoker({ captureRequests: reqSeed1 }),
       rotationSeed: 1,
       includeNeedleProbe: true,
@@ -127,7 +127,7 @@ describe('Track B — Behavioral Probe (LLMmap, Stability Gap, Long-Context Need
   it('catches INT4 quantization Stability Gap decision flip-rate degradation', async () => {
     const outcome = await runBehavioralProbe({
       provider: 'groq',
-      upstreamModelId: 'openai/gpt-oss-120b',
+      upstreamModelId: 'qwen/qwen3.8-27b',
       invoker: createAuthenticBehavioralInvoker({ flipStabilityChoices: true }),
       includeNeedleProbe: false,
     });

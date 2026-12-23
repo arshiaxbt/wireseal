@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { parseCloudflareByokCredential, type UpstreamProviderId } from '@wireseal/shared';
+import {
+  parseCloudflareByokCredential,
+  type QuotaSource,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
 import type {
   CallerProviderKeys,
   TokenLogprobEntry,
@@ -18,17 +22,30 @@ export type FetchLike = (
 
 const OPENAI_COMPAT_ENDPOINTS: Partial<Record<UpstreamProviderId, string>> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-  'pollinations-byop': 'https://gen.pollinations.ai/v1/chat/completions',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
-  'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-  sambanova: 'https://api.sambanova.ai/v1/chat/completions',
   'cloudflare-workers-ai': 'https://api.cloudflare.com/client/v4',
+  'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
   requesty: 'https://router.requesty.ai/v1/chat/completions',
-  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
   cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
+  vaaya: 'https://vaaya.ai/api/llm/v1/chat/completions',
+  clod: 'https://api.clod.io/v1/chat/completions',
+  freeinference: 'https://freeinference.org/v1/chat/completions',
+  orcarouter: 'https://api.orcarouter.ai/v1/chat/completions',
+  bazaarlink: 'https://api.bazaarlink.ai/v1/chat/completions',
+  'nous-portal': 'https://inference-api.nousresearch.com/v1/chat/completions',
+  'amd-token-factory': 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
   modelscope: 'https://api-inference.modelscope.cn/v1/chat/completions',
 };
+
+/**
+ * Maps any active V4.0 upstream provider to its signed receipt `QuotaSource`.
+ * Note: `'oauth-pollinations'` remains valid in `QuotaSourceSchema` strictly for
+ * verifying historical compacted C2SP Merkle receipts and is never issued for new probes.
+ */
+export function resolveQuotaSourceForProvider(provider: UpstreamProviderId): QuotaSource {
+  return provider === 'openrouter' ? 'oauth-openrouter' : 'byok';
+}
 
 const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter', 'modelscope']);
 
@@ -303,12 +320,6 @@ async function invokeOpenAiCompatible(
     effectiveBearerToken = parsedCf.apiToken;
   }
 
-  if (request.provider === 'pollinations-byop' && apiKey.startsWith('pk_')) {
-    throw new Error(
-      'Pollinations BYOP requires a secret user token (sk_...) via Authorization: Bearer; publishable pk_ keys are rejected',
-    );
-  }
-
   const bodyObj: Record<string, unknown> = {
     model: request.upstreamModelId,
     messages: request.messages.map((m) => ({
@@ -326,7 +337,7 @@ async function invokeOpenAiCompatible(
     bodyObj.temperature = request.temperature;
   }
 
-  // Only forward logprobs on verified logprob-capable providers (prevents HTTP 400 on Groq/SambaNova/etc.)
+  // Only forward logprobs on verified logprob-capable providers (prevents HTTP 400 on Groq/Cohere/etc.)
   const providerAllowsLogprobs = LOGPROB_CAPABLE_PROVIDERS.has(request.provider);
   if (request.logprobs && providerAllowsLogprobs) {
     bodyObj.logprobs = true;

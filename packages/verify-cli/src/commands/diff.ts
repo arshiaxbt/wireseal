@@ -9,6 +9,7 @@ import {
   HEADER_WIRESEAL_SILENT_SWAP,
   isValidReceiptModelMatch,
   logprobsToDistribution,
+  parseCloudflareByokCredential,
   resolveModelOrAlias,
   sha256Hex,
 } from '@wireseal/shared';
@@ -31,19 +32,29 @@ import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const SUPPORTED_DIFF_PROVIDERS = [
   'openrouter',
-  'pollinations-byop',
-  'nvidia-nim',
   'google-ai-studio',
   'google',
+  'nvidia-nim',
   'groq',
+  'cloudflare-workers-ai',
   'kilo-gateway',
-  'sambanova',
+  'requesty',
+  'cohere',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+  'amd-token-factory',
+  'modelscope',
   'openai',
   'deepseek',
 ] as const;
 
 const LOGPROB_SUPPORTED_DIFF_PROVIDERS = new Set<DiffProvider>([
   'openrouter',
+  'modelscope',
   'openai',
   'deepseek',
 ]);
@@ -109,12 +120,16 @@ function assertNoByokLeakToWireseal(
   byokKey: string,
 ): void {
   if (!byokKey) return;
-  if (url.includes(byokKey) || body.includes(byokKey)) {
-    throw new Error('SECURITY VIOLATION: Refusing to transmit local BYOK key to Wireseal URL');
-  }
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === 'x-provider-key' || v.includes(byokKey)) {
-      throw new Error('SECURITY VIOLATION: Refusing to transmit local BYOK key in Wireseal headers');
+  const parsedCf = parseCloudflareByokCredential(byokKey);
+  const secrets = parsedCf ? [byokKey, parsedCf.apiToken] : [byokKey];
+  for (const secret of secrets) {
+    if (url.includes(secret) || body.includes(secret)) {
+      throw new Error('SECURITY VIOLATION: Refusing to transmit local BYOK key to Wireseal URL');
+    }
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === 'x-provider-key' || v.includes(secret)) {
+        throw new Error('SECURITY VIOLATION: Refusing to transmit local BYOK key in Wireseal headers');
+      }
     }
   }
 }
@@ -134,20 +149,47 @@ function resolveOfficialModelId(provider: DiffProvider, model: string): string {
   return model;
 }
 
-function getOfficialEndpoint(provider: DiffProvider, model: string): string {
+function getOfficialEndpoint(
+  provider: DiffProvider,
+  model: string,
+  cfAccountId?: string,
+): string {
   switch (provider) {
     case 'groq':
       return 'https://api.groq.com/openai/v1/chat/completions';
     case 'openrouter':
       return 'https://openrouter.ai/api/v1/chat/completions';
-    case 'pollinations-byop':
-      return 'https://gen.pollinations.ai/v1/chat/completions';
     case 'nvidia-nim':
       return 'https://integrate.api.nvidia.com/v1/chat/completions';
+    case 'cloudflare-workers-ai':
+      if (!cfAccountId) {
+        throw new Error(
+          'Invalid Cloudflare Workers AI BYOK credential. Expected "<32-char-lowercase-hex-accountId>:<apiToken>"',
+        );
+      }
+      return `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions`;
     case 'kilo-gateway':
       return 'https://ai-gateway.kilo.ai/api/v1/chat/completions';
-    case 'sambanova':
-      return 'https://api.sambanova.ai/v1/chat/completions';
+    case 'requesty':
+      return 'https://router.requesty.ai/v1/chat/completions';
+    case 'cohere':
+      return 'https://api.cohere.com/compatibility/v1/chat/completions';
+    case 'vaaya':
+      return 'https://vaaya.ai/api/llm/v1/chat/completions';
+    case 'clod':
+      return 'https://api.clod.io/v1/chat/completions';
+    case 'freeinference':
+      return 'https://freeinference.org/v1/chat/completions';
+    case 'orcarouter':
+      return 'https://api.orcarouter.ai/v1/chat/completions';
+    case 'bazaarlink':
+      return 'https://api.bazaarlink.ai/v1/chat/completions';
+    case 'nous-portal':
+      return 'https://inference-api.nousresearch.com/v1/chat/completions';
+    case 'amd-token-factory':
+      return 'https://developer.amd.com.cn/radeon/api/v1/chat/completions';
+    case 'modelscope':
+      return 'https://api-inference.modelscope.cn/v1/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':
@@ -225,13 +267,21 @@ async function callOfficialUpstream(
   readonly parsed: ParsedChatResponse;
 }> {
   const officialModel = resolveOfficialModelId(provider, model);
-  const url = getOfficialEndpoint(provider, officialModel);
+  let effectiveBearerToken = byokKey;
+  let cfAccountId: string | undefined;
 
-  if (provider === 'pollinations-byop' && byokKey.startsWith('pk_')) {
-    throw new Error(
-      'Pollinations BYOP requires a secret user key (sk_...) via Authorization: Bearer; publishable pk_ keys are rejected',
-    );
+  if (provider === 'cloudflare-workers-ai') {
+    const parsedCf = parseCloudflareByokCredential(byokKey);
+    if (!parsedCf) {
+      throw new Error(
+        'Invalid Cloudflare Workers AI BYOK credential. Expected "<32-char-lowercase-hex-accountId>:<apiToken>"',
+      );
+    }
+    cfAccountId = parsedCf.accountId;
+    effectiveBearerToken = parsedCf.apiToken;
   }
+
+  const url = getOfficialEndpoint(provider, officialModel, cfAccountId);
 
   if (provider === 'google' || provider === 'google-ai-studio') {
     const bodyObj: Record<string, unknown> = {
@@ -280,7 +330,7 @@ async function callOfficialUpstream(
     };
   }
 
-  // OpenAI-compatible upstream (all 6 non-Google active providers + openai/deepseek)
+  // OpenAI-compatible upstream (all 15 non-Google V4.0 LLM providers + openai/deepseek)
   const payload: Record<string, unknown> = {
     model: officialModel,
     messages: promptCase.messages,
@@ -292,7 +342,7 @@ async function callOfficialUpstream(
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
   }
-  // Only request logprobs on providers that support them (avoid 400 on Groq, SambaNova, etc.)
+  // Only request logprobs on providers that support them (avoid 400 on Groq, Cohere, etc.)
   if (promptCase.requestLogprobs && LOGPROB_SUPPORTED_DIFF_PROVIDERS.has(provider)) {
     payload['logprobs'] = true;
     payload['top_logprobs'] = 5;
@@ -303,7 +353,7 @@ async function callOfficialUpstream(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${byokKey}`,
+      Authorization: `Bearer ${effectiveBearerToken}`,
     },
     body: JSON.stringify(payload),
   });

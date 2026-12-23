@@ -53,7 +53,6 @@ import {
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
   getActiveProviderCooldowns,
   PARTIAL_BALANCE_COOLDOWN_REASON,
-  PARTIAL_BALANCE_COOLDOWN_SECONDS,
   releaseQuotaLease,
   setProviderCooldown,
   type AcquireQuotaInput,
@@ -78,28 +77,6 @@ const RETRYABLE_UPSTREAM_STATUSES = FAILOVER_UPSTREAM_STATUSES;
  * when another candidate exists, WITHOUT writing a global key-wide DO cooldown.
  */
 export const ROUTE_FAILOVER_4XX_STATUSES = new Set([400, 401, 403, 404, 413, 422]);
-
-const NON_ZERO_BALANCE_402_REGEX =
-  /balance\s*(?:of\s*|is\s*|:\s*)?\$?0?\.[0-9]*[1-9]|more than your balance|needs about \$/i;
-const EXPLICIT_ZERO_BALANCE_402_REGEX =
-  /balance\s*(?:of\s*|is\s*|:\s*)?\$?0(?:\.0+)?(?!(?:\.\d|\d))/i;
-
-function isPollinationsHighCostPartialBalance402(
-  candidate: RouteCandidate,
-  err: UpstreamHttpError,
-): boolean {
-  if (candidate.route.provider !== 'pollinations-byop' || err.status !== 402) {
-    return false;
-  }
-  const outputPrice = candidate.model.estimatedListPricePer1M?.output ?? 0;
-  if (outputPrice < 5) {
-    return false;
-  }
-  if (EXPLICIT_ZERO_BALANCE_402_REGEX.test(err.message)) {
-    return false;
-  }
-  return NON_ZERO_BALANCE_402_REGEX.test(err.message);
-}
 
 function isBalanceCooldownReason(reason: string): boolean {
   return (
@@ -428,14 +405,15 @@ function cooldownKey(provider: string, keyLabel: string): string {
 
 /**
  * Ordered multi-pool / high-headroom fast models preferred for `trivial` boilerplate turns
- * on `wireseal/never-stop`, `wireseal/auto-code`, and `wireseal/auto` so scarce single-pool
- * Pollinations starter Pollen is reserved for `standard` / `frontier` turns.
+ * on `wireseal/never-stop`, `wireseal/auto-code`, and `wireseal/auto` so scarce daily RPD
+ * on flagship models is reserved for `standard` / `frontier` turns.
  */
 const NEVER_STOP_TRIVIAL_OFFLOAD_MODELS: readonly string[] = [
   'qwen/qwen3.8-27b',
   'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
   'google/gemini-3.8-flash',
+  'deepseek/deepseek-v4.1-flash-1017',
 ];
 
 function deprioritizeProviders(
@@ -459,17 +437,21 @@ function deprioritizeProviders(
 
 const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = {
   groq: 1,
-  sambanova: 2,
-  'cloudflare-workers-ai': 3,
-  'google-ai-studio': 4,
-  openrouter: 5,
-  requesty: 6,
-  'z-ai': 7,
-  'nvidia-nim': 8,
-  'kilo-gateway': 9,
-  cohere: 10,
-  modelscope: 11,
-  'pollinations-byop': 12,
+  'cloudflare-workers-ai': 2,
+  'google-ai-studio': 3,
+  vaaya: 4,
+  clod: 5,
+  freeinference: 6,
+  orcarouter: 7,
+  bazaarlink: 8,
+  'nous-portal': 9,
+  openrouter: 10,
+  'kilo-gateway': 11,
+  requesty: 12,
+  'nvidia-nim': 13,
+  cohere: 14,
+  'amd-token-factory': 15,
+  modelscope: 16,
 };
 
 const TRIVIAL_BOOST_MODELS = new Set<string>([
@@ -478,22 +460,27 @@ const TRIVIAL_BOOST_MODELS = new Set<string>([
   'qwen/qwen4-35b-a3b',
   'google/gemma-4-31b-it:free',
   'google/gemini-3.8-flash',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
 ]);
 
 const STANDARD_BOOST_MODELS = new Set<string>([
   'z-ai/glm-5.3:free',
-  'openai/gpt-6.1-sol',
+  'deepseek/deepseek-v4.1-flash-1214',
   'deepseek/deepseek-v4-pro',
   'prime-intellect/intellect-4:free',
   'google/gemini-4-hydrogen',
+  'deepseek/deepseek-v4.1-flash-1017',
+  'cohere/north-mini-code-1.0',
 ]);
 
 const FRONTIER_BOOST_MODELS = new Set<string>([
-  'openai/gpt-6.2-astra',
-  'openai/gpt-6.2-sol',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'x-ai/grok-4.7',
   'google/gemini-helium',
+  'thinkingmachines/inkling-2-small',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'moonshotai/kimi-k3.1-pro',
+  'z-ai/glm-5.3:free',
+  'cohere/command-a-plus-05-2026',
 ]);
 
 const AUTO_CODE_TRIVIAL_MODELS = new Set<string>([
@@ -503,22 +490,26 @@ const AUTO_CODE_TRIVIAL_MODELS = new Set<string>([
   'google/gemma-4-31b-it:free',
   'google/gemini-3.8-flash',
   'deepseek/deepseek-v4.1-flash-1017',
+  'nvidia/nemotron-3.5-lightning:free',
 ]);
 
 const AUTO_CODE_STANDARD_MODELS = new Set<string>([
   'z-ai/glm-5.3:free',
-  'openai/gpt-6.1-sol',
+  'deepseek/deepseek-v4.1-flash-1214',
   'deepseek/deepseek-v4-pro',
   'deepseek/deepseek-v4.1-flash-1017',
+  'cohere/north-mini-code-1.0',
   'prime-intellect/intellect-4:free',
+  'google/gemini-4-hydrogen',
 ]);
 
 const AUTO_CODE_FRONTIER_MODELS = new Set<string>([
-  'openai/gpt-6.2-astra',
-  'openai/gpt-6.2-sol',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'z-ai/glm-5.3:free',
+  'deepseek/deepseek-v4.1-flash-1214',
+  'moonshotai/kimi-k3.1-pro',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'google/gemini-helium',
+  'poolside/laguna-xs-2.1',
 ]);
 
 const MAX_MICRO_QUEUE_MS = 4_000;
@@ -1392,19 +1383,14 @@ export async function planRouteExecution(options: {
         list.push(...modelCandidates);
       }
 
-      // Single-pool Pollen preservation on `trivial` turns for `wireseal/never-stop`, `wireseal/auto-code`,
-      // and `wireseal/auto`: prefer connected non-Pollinations multi-pool fast routes FIRST so starter Pollen
-      // on single-pool frontier models is reserved for harder turns.
+      // Multi-pool fast offload on `trivial` turns for `wireseal/never-stop`, `wireseal/auto-code`,
+      // and `wireseal/auto`: prefer connected high-headroom fast routes FIRST so flagship daily
+      // quotas are reserved for `standard` and `frontier` turns.
       if (isPromptAwareAlias && complexity?.tier === 'trivial' && list.length > 1) {
         const offloadBuckets: RouteCandidate[][] = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.map(() => []);
-        const otherNonPoll: RouteCandidate[] = [];
-        const pollCandidates: RouteCandidate[] = [];
+        const otherCandidates: RouteCandidate[] = [];
 
         for (const candidate of list) {
-          if (candidate.route.provider === 'pollinations-byop') {
-            pollCandidates.push(candidate);
-            continue;
-          }
           const offloadIdx = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.indexOf(candidate.model.id);
           if (
             offloadIdx !== -1 &&
@@ -1412,51 +1398,13 @@ export async function planRouteExecution(options: {
           ) {
             offloadBuckets[offloadIdx]!.push(candidate);
           } else {
-            otherNonPoll.push(candidate);
+            otherCandidates.push(candidate);
           }
         }
 
         const prioritizedOffload = offloadBuckets.flat();
-        if (prioritizedOffload.length > 0 || otherNonPoll.length > 0) {
-          return [...prioritizedOffload, ...otherNonPoll, ...pollCandidates];
-        }
-      }
-
-      // Free-daily-reset flagship preservation on `wireseal/auto`, `wireseal/auto-code`, and
-      // routine `standard` turns of `wireseal/never-stop`: when the user has free-daily-reset
-      // flagship routes connected alongside finite `$0.25` Pollinations starter Pollen, prefer
-      // those free-daily-reset flagship routes FIRST (without ever downgrading frontier turns
-      // to non-flagship fast models or breaking Pollinations-only accounts!).
-      const shouldPreferDailyResetFlagships =
-        !options.principal.preferredProvider &&
-        list.length > 1 &&
-        (alias.id === 'wireseal/auto' ||
-          alias.id === 'wireseal/auto-code' ||
-          (alias.id === 'wireseal/never-stop' && complexity?.tier === 'standard'));
-
-      if (shouldPreferDailyResetFlagships) {
-        const requiresVision = Boolean(complexity?.requiresVision);
-        const dailyResetFlagships: RouteCandidate[] = [];
-        const remaining: RouteCandidate[] = [];
-        for (const candidate of list) {
-          const isDailyResetPool = candidate.route.provider !== 'pollinations-byop';
-          const isQualifiedFlagship =
-            candidate.model.isFlagship === true ||
-            (complexity?.tier === 'frontier' &&
-              (FRONTIER_BOOST_MODELS.has(candidate.model.id) ||
-                AUTO_CODE_FRONTIER_MODELS.has(candidate.model.id))) ||
-            (complexity?.tier === 'standard' &&
-              (STANDARD_BOOST_MODELS.has(candidate.model.id) ||
-                AUTO_CODE_STANDARD_MODELS.has(candidate.model.id)));
-          const meetsVision = !requiresVision || candidate.model.supportsVision;
-          if (isDailyResetPool && isQualifiedFlagship && meetsVision) {
-            dailyResetFlagships.push(candidate);
-          } else {
-            remaining.push(candidate);
-          }
-        }
-        if (dailyResetFlagships.length > 0) {
-          return [...dailyResetFlagships, ...remaining];
+        if (prioritizedOffload.length > 0) {
+          return [...prioritizedOffload, ...otherCandidates];
         }
       }
 
@@ -1484,7 +1432,7 @@ export async function planRouteExecution(options: {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
-          message: `No Zero-Data-Retention (ZDR) route is currently connected or available for "${alias.id}". Connect a ZDR provider (OpenRouter, Pollinations BYOP, Groq, or SambaNova).`,
+          message: `No Zero-Data-Retention (ZDR) route is currently connected or available for "${alias.id}". Connect a ZDR provider (OpenRouter, Groq, Cloudflare Workers AI, Vaaya, CLōD, or Nous Portal).`,
         });
       }
       if (anySkippedCooldown) {
@@ -1505,7 +1453,7 @@ export async function planRouteExecution(options: {
       throw new RouteResolutionError({
         status: 401,
         code: 'user_credential_required',
-        message: `Alias "${alias.id}" requires at least one connected free provider credential (1-Click OpenRouter / Pollinations BYOP OAuth or X-Provider-Key). Wireseal never uses operator API keys.`,
+        message: `Alias "${alias.id}" requires at least one connected free provider credential (1-Click OpenRouter OAuth or X-Provider-Key). Wireseal never uses operator API keys.`,
       });
     }
 
@@ -1583,7 +1531,7 @@ export async function planRouteExecution(options: {
       }
       list.push(...stepCandidates);
     }
-    return list;
+    return effectiveNeverStop ? deprioritizeProviders(list, targetProviderSet) : list;
   };
 
   let fallbackCandidates: RouteCandidate[] = [];
@@ -1719,7 +1667,7 @@ export async function planRouteExecution(options: {
     throw new RouteResolutionError({
       status: 401,
       code: 'user_credential_required',
-      message: `Model "${targetModel.id}" requires your own free provider credential (connect 1-Click OpenRouter / Pollinations BYOP OAuth or pass X-Provider-Key). Wireseal never uses operator API keys.`,
+      message: `Model "${targetModel.id}" requires your own free provider credential (connect 1-Click OpenRouter OAuth or pass X-Provider-Key). Wireseal never uses operator API keys.`,
     });
   }
 
@@ -1830,9 +1778,6 @@ export async function executeRoutedInference(options: {
         route: candidate.route,
         servedModelId: candidate.model.id,
         maxOutputTokens: candidate.model.maxOutputTokens,
-        ...(candidate.model.estimatedListPricePer1M?.output !== undefined
-          ? { outputPricePer1M: candidate.model.estimatedListPricePer1M.output }
-          : {}),
         request: {
           ...request,
           model: candidate.route.upstreamModelId,
@@ -1951,21 +1896,13 @@ export async function executeRoutedInference(options: {
       // Record DO cooldown ONLY on global availability/rate-limit/balance errors (402/408/429/5xx) —
       // NEVER write a global key-wide DO cooldown on model/request-specific 400/401/403/404/413/422!
       if (isGlobalFailoverStatus && userId) {
-        const isPartialPollinationsBudget402 = isPollinationsHighCostPartialBalance402(
-          candidate,
-          err,
-        );
         const cooldownDurationSeconds =
           err.status === 402
-            ? isPartialPollinationsBudget402
-              ? PARTIAL_BALANCE_COOLDOWN_SECONDS
-              : BALANCE_EXHAUSTED_COOLDOWN_SECONDS
+            ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
             : (err.retryAfterSeconds ?? undefined);
         const cooldownReason =
           err.status === 402
-            ? isPartialPollinationsBudget402
-              ? PARTIAL_BALANCE_COOLDOWN_REASON
-              : BALANCE_EXHAUSTED_COOLDOWN_REASON
+            ? BALANCE_EXHAUSTED_COOLDOWN_REASON
             : err.code === 'upstream_ttfb_timeout'
               ? 'upstream_timeout'
               : `upstream_${err.status}`;

@@ -67,6 +67,23 @@ export function truncateMiddle(value: string, head = 10, tail = 6): string {
   return `${value.slice(0, head)}...${value.slice(-tail)}`;
 }
 
+export const RETIRED_PROVIDER_IDS = [
+  'pollinations-byop',
+  'sambanova',
+  'z-ai',
+  'tripo3d',
+  'assemblyai',
+  'jina',
+] as const;
+
+export type RetiredProviderId = (typeof RETIRED_PROVIDER_IDS)[number];
+
+const RETIRED_PROVIDER_SET = new Set<string>(RETIRED_PROVIDER_IDS);
+
+export function isRetiredProvider(provider: string): provider is RetiredProviderId {
+  return RETIRED_PROVIDER_SET.has(provider);
+}
+
 export function formatProviderName(provider: string): string {
   const meta = getProviderMetadata(provider);
   return meta ? meta.name : provider;
@@ -125,29 +142,26 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'Particle AI';
     case 'liquid':
       return 'Liquid AI';
+    case 'thinkingmachines':
+      return 'Thinking Machines';
+    case 'poolside':
+      return 'Poolside';
+    case 'moondream':
+      return 'Moondream';
+    case 'deepgram':
+      return 'Deepgram';
+    case 'canopylabs':
+      return 'Canopy Labs';
+    case 'baai':
+      return 'BAAI';
     case 'black-forest-labs':
       return 'Black Forest Labs';
     case 'elevenlabs':
       return 'ElevenLabs';
     case 'cartesia':
       return 'Cartesia';
-    case 'zyphra':
-      return 'Zyphra';
     case 'inworld':
       return 'Inworld AI';
-    case 'assemblyai':
-      return 'AssemblyAI';
-    case 'tripo3d':
-      return 'Tripo3D';
-    case 'sandflow':
-      return 'Sandflow';
-    case 'jina':
-    case 'jina-ai':
-      return 'Jina AI';
-    case 'openmoss':
-      return 'OpenMOSS';
-    case 'pollinations':
-      return 'Pollinations';
     case 'cloudflare':
       return 'Cloudflare';
     case 'perplexity':
@@ -195,16 +209,8 @@ export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
   if (routeCount >= 3) {
     return `${routeCount} Free Routes · Auto-Failover`;
   }
-  if (model.accessMode === 'pollinations-byop') {
-    return '1-Click Pollinations';
-  }
   if (model.accessMode === 'openrouter-free') {
     return routeCount > 1 ? `OpenRouter Free · ${routeCount} Routes` : 'OpenRouter Free';
-  }
-  if (primaryProvider === 'pollinations-byop') {
-    return routeCount > 1
-      ? `1-Click Pollinations · ${routeCount} Routes`
-      : '1-Click Pollinations';
   }
   if (primaryProvider) {
     const short = PROVIDER_METADATA[primaryProvider]?.shortName ?? primaryProvider;
@@ -214,7 +220,7 @@ export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
 }
 
 /**
- * Concise micro-tag for rows in the curated model list (`OAuth`, `Pollinations`, `BYOK`).
+ * Concise micro-tag for rows in the curated model list (`OAuth`, `OAuth · BYOK`, or primary provider short name).
  */
 export function formatModelRowTag(model: WiresealModel): {
   readonly label: string;
@@ -223,10 +229,7 @@ export function formatModelRowTag(model: WiresealModel): {
   if (model.accessMode === 'openrouter-free') {
     return { label: 'OAuth', isOAuth: true };
   }
-  if (model.accessMode === 'pollinations-byop') {
-    return { label: 'Pollinations', isOAuth: true };
-  }
-  if (model.routes.some((r) => r.provider === 'pollinations-byop' || r.provider === 'openrouter')) {
+  if (model.routes.some((r) => r.provider === 'openrouter')) {
     return { label: 'OAuth · BYOK', isOAuth: true };
   }
   const primary = model.routes[0]?.provider;
@@ -237,29 +240,18 @@ export function formatModelRowTag(model: WiresealModel): {
 }
 
 export interface DirectOAuthRouteInfo {
-  readonly provider: 'pollinations-byop' | 'openrouter';
+  readonly provider: 'openrouter';
   readonly providerName: string;
   readonly ctaLabel: string;
   readonly startPath: string;
 }
 
-function buildDirectOAuthRouteInfo(
-  provider: 'openrouter' | 'pollinations-byop',
-  encodedModel: string,
-): DirectOAuthRouteInfo {
-  if (provider === 'openrouter') {
-    return {
-      provider: 'openrouter',
-      providerName: 'OpenRouter',
-      ctaLabel: 'Get Free API Key (1-Click via OpenRouter)',
-      startPath: `/api/oauth/openrouter/start?model=${encodedModel}`,
-    };
-  }
+function buildDirectOAuthRouteInfo(encodedModel: string): DirectOAuthRouteInfo {
   return {
-    provider: 'pollinations-byop',
-    providerName: 'Pollinations',
-    ctaLabel: 'Get Free API Key (1-Click via Pollinations)',
-    startPath: `/api/oauth/pollinations/start?model=${encodedModel}`,
+    provider: 'openrouter',
+    providerName: 'OpenRouter',
+    ctaLabel: 'Get Free API Key (1-Click via OpenRouter)',
+    startPath: `/api/oauth/openrouter/start?model=${encodedModel}`,
   };
 }
 
@@ -267,23 +259,19 @@ function buildDirectOAuthRouteInfo(
  * Resolves the primary 1-click OAuth start route for a model when available.
  * Precedence:
  * 1. `model.accessMode === 'openrouter-free'` -> OpenRouter 1-Click
- * 2. `model.accessMode === 'pollinations-byop'` -> Pollinations 1-Click
- * 3. Highest-priority direct OAuth route (`openrouter` / `pollinations-byop`) sorted by `priority`
+ * 2. Highest-priority direct OAuth route (`openrouter`) sorted by `priority`
  */
 export function getModelDirectOAuthStart(model: WiresealModel): DirectOAuthRouteInfo | null {
   const encodedModel = encodeURIComponent(model.id);
 
   if (model.accessMode === 'openrouter-free') {
-    return buildDirectOAuthRouteInfo('openrouter', encodedModel);
-  }
-  if (model.accessMode === 'pollinations-byop') {
-    return buildDirectOAuthRouteInfo('pollinations-byop', encodedModel);
+    return buildDirectOAuthRouteInfo(encodedModel);
   }
 
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
   for (const route of sortedRoutes) {
-    if (route.provider === 'openrouter' || route.provider === 'pollinations-byop') {
-      return buildDirectOAuthRouteInfo(route.provider, encodedModel);
+    if (route.provider === 'openrouter') {
+      return buildDirectOAuthRouteInfo(encodedModel);
     }
   }
 
@@ -301,18 +289,6 @@ export function formatModelUnlockHint(model: WiresealModel): {
 } {
   const primaryProvider: UpstreamProviderId = model.routes[0]?.provider ?? 'openrouter';
   const primaryMeta = PROVIDER_METADATA[primaryProvider];
-
-  if (model.accessMode === 'pollinations-byop' || primaryProvider === 'pollinations-byop') {
-    return {
-      headline: '1-Click Free via Pollinations',
-      detail:
-        model.routes.length > 1
-          ? `Instant account + wsl_live_ key via Pollinations (zero card), or use a free ${formatProviderName(model.routes[1]!.provider)} key.`
-          : 'Instant account + wsl_live_ key in 1 click (zero card, uses starter & Quest Pollen).',
-      isOAuth: true,
-      primaryProvider: 'pollinations-byop',
-    };
-  }
 
   if (model.accessMode === 'openrouter-free') {
     return {
@@ -350,8 +326,7 @@ export function formatModelUnlockHint(model: WiresealModel): {
 export function isModelOAuthAccessible(model: WiresealModel): boolean {
   return (
     model.accessMode === 'openrouter-free' ||
-    model.accessMode === 'pollinations-byop' ||
-    model.routes.some((r) => r.provider === 'openrouter' || r.provider === 'pollinations-byop')
+    model.routes.some((r) => r.provider === 'openrouter')
   );
 }
 

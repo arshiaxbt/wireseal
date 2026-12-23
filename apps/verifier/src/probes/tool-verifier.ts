@@ -113,7 +113,7 @@ const K2VV_TASKS: readonly StandardToolTask[] = [
       {
         role: 'user',
         content:
-          'Look up audit ledger probes for openai/gpt-oss-120b over the last 24 hours, including failures.',
+          'Look up audit ledger probes for z-ai/glm-5.3:free over the last 24 hours, including failures.',
       },
     ],
     tools: STANDARD_TOOLS,
@@ -121,7 +121,7 @@ const K2VV_TASKS: readonly StandardToolTask[] = [
     schema: AUDIT_QUERY_SCHEMA,
     followUp: {
       toolResultJson: JSON.stringify({
-        model_id: 'openai/gpt-oss-120b',
+        model_id: 'z-ai/glm-5.3:free',
         window_hours: 24,
         passed: 95,
         failed: 1,
@@ -129,7 +129,7 @@ const K2VV_TASKS: readonly StandardToolTask[] = [
       }),
       expectedTurn2ToolName: null,
       expectedTurn2Schema: null,
-      expectedTextPattern: /(84|95|gpt-oss-120b)/i,
+      expectedTextPattern: /(84|95|glm-5\.3)/i,
     },
   },
   {

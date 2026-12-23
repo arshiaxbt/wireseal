@@ -27,6 +27,7 @@ import {
   Shield,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   detectProviderFromKeyPrefix,
@@ -35,6 +36,7 @@ import {
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
+  type ComplianceGate,
   type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
@@ -59,6 +61,7 @@ import {
   formatProviderName,
   formatProviderShort,
   formatRelativeTime,
+  isRetiredProvider,
 } from '@/lib/utils';
 
 interface ApiKeyItem {
@@ -111,77 +114,116 @@ export interface KeysConsoleProps {
 }
 
 type ConsoleTab = 'keys' | 'sources' | 'combos';
-type ByokFilter = 'all' | 'connected' | 'llm' | 'media' | 'regional';
+type ByokFilter = 'all' | 'connected' | 'daily' | 'specialist' | 'optin' | 'media';
 
-const OAUTH_PROVIDER_IDS: readonly UpstreamProviderId[] = ['pollinations-byop', 'openrouter'];
+const OAUTH_PROVIDER_IDS: readonly UpstreamProviderId[] = ['openrouter'];
 
-const FREE_BYOK_PROVIDER_IDS: readonly UpstreamProviderId[] = [
+const DAILY_CLOUD_BYOK_IDS: readonly UpstreamProviderId[] = [
   'google-ai-studio',
   'groq',
   'cloudflare-workers-ai',
-  'requesty',
   'nvidia-nim',
   'kilo-gateway',
-  'sambanova',
-  'z-ai',
+  'requesty',
   'cohere',
 ];
 
-const REGIONAL_OPTIN_PROVIDER_IDS: readonly UpstreamProviderId[] = ['modelscope'];
+const SPECIALIST_BYOK_IDS: readonly UpstreamProviderId[] = [
+  'vaaya',
+  'clod',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+];
 
-const FREE_BYOK_PROVIDERS: readonly ProviderMetadata[] = FREE_BYOK_PROVIDER_IDS.map(
+const OPTIN_BYOK_IDS: readonly UpstreamProviderId[] = [
+  'freeinference',
+  'amd-token-factory',
+  'modelscope',
+];
+
+const DAILY_CLOUD_BYOK_PROVIDERS: readonly ProviderMetadata[] = DAILY_CLOUD_BYOK_IDS.map(
+  (id) => PROVIDER_METADATA[id],
+);
+const SPECIALIST_BYOK_PROVIDERS: readonly ProviderMetadata[] = SPECIALIST_BYOK_IDS.map(
+  (id) => PROVIDER_METADATA[id],
+);
+const OPTIN_BYOK_PROVIDERS: readonly ProviderMetadata[] = OPTIN_BYOK_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
 const MEDIA_BYOK_PROVIDERS: readonly ProviderMetadata[] = MEDIA_ONLY_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
 );
-const REGIONAL_OPTIN_PROVIDERS: readonly ProviderMetadata[] = REGIONAL_OPTIN_PROVIDER_IDS.map(
-  (id) => PROVIDER_METADATA[id],
-);
 const ALL_BYOK_PROVIDERS: readonly ProviderMetadata[] = [
-  ...FREE_BYOK_PROVIDERS,
+  ...DAILY_CLOUD_BYOK_PROVIDERS,
+  ...SPECIALIST_BYOK_PROVIDERS,
+  ...OPTIN_BYOK_PROVIDERS,
   ...MEDIA_BYOK_PROVIDERS,
-  ...REGIONAL_OPTIN_PROVIDERS,
 ];
 
 const ALL_BYOK_ID_SET: ReadonlySet<string> = new Set(ALL_BYOK_PROVIDERS.map((p) => p.id));
 
 const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
-  'pollinations-byop': '$0.25 starter Pollen + earnable Quests',
-  openrouter: '50 RPD ($0) · 1,000 RPD (≥$10 balance)',
-  'google-ai-studio': '~250–1,500 RPD · resets PT',
-  groq: '~400 RPD pooled · 8K TPM',
-  'cloudflare-workers-ai': '10,000 Neurons/day · UTC reset',
-  requesty: '200 RPD · 20 RPM · UTC reset',
-  'nvidia-nim': '~40 RPM shared eval pool',
-  'kilo-gateway': 'Free-model request allowance',
-  sambanova: '20 RPD · 200K TPD · 20 RPM',
-  'z-ai': 'Unlimited $0 GLM Flash tier',
-  cohere: '1,000 req/mo · 20 RPM Trial',
-  modelscope: '2,000 req/day · CN KYC',
-  elevenlabs: '10,000 credits/mo (~10m TTS)',
-  cartesia: '20,000 credits/mo Sonic 3.6',
-  inworld: 'Free developer TTS sandbox',
-  assemblyai: '$50 starter (~185h STT)',
-  jina: '10M free tokens (Embed/Rerank/OCR)',
-  tripo3d: '200 credits/mo 3D meshes',
+  openrouter: '50 RPD ($0) · 1,000 RPD (≥$10 balance) · 00:00 UTC',
+  'google-ai-studio': '~250–1,500 RPD + 10K Decisions · Midnight PT',
+  groq: '100 RPD/model · 8K TPM + 2h/d Whisper & Orpheus',
+  'cloudflare-workers-ai': '10,000 Neurons/day (~750K tok) · 00:00 UTC',
+  requesty: '200 RPD · 20 RPM · 00:00 UTC',
+  'nvidia-nim': '~40 RPM shared eval pool · SMS verify',
+  'kilo-gateway': 'Free-model request allowance · Rolling 24h',
+  cohere: '1,000 req/mo + north-mini-code $0 · Monthly',
+  vaaya: '30 RPM · 200K TPD chat + 1M embed · 18:30 UTC',
+  clod: '50 RPD · 200K TPD self-hosted ZDR · 00:00 UTC',
+  freeinference: 'Harvard SEAS 1M-ctx daily flagship · 00:00 UTC',
+  orcarouter: '10 RPM · 50 RPD workspace hard stop · 00:00 UTC',
+  bazaarlink: '10 RPM · 60 weighted units/day · 00:00 UTC',
+  'nous-portal': '~50 RPM · 500K TPM :free ZDR · Rolling 24h',
+  'amd-token-factory': 'AMD ROCm daily points · 20–30 RPM · 00:00 CST',
+  modelscope: '2,000 req/day · 500/model · CN KYC',
+  elevenlabs: '10,000 credits/mo (~10m TTS / 4.5h STT)',
+  cartesia: '20,000 credits/mo Sonic 3.6 & Ink-2',
+  inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
 };
 
 const PROVIDER_BRAND_KEY_MAP: Partial<Record<UpstreamProviderId, BrandKey>> = {
   openrouter: 'openrouter',
-  'pollinations-byop': 'pollinations',
   'google-ai-studio': 'google',
   'nvidia-nim': 'nvidia',
   'cloudflare-workers-ai': 'cloudflare',
-  'z-ai': 'z-ai',
   cohere: 'cohere',
+  vaaya: 'vaaya',
+  clod: 'clod',
+  freeinference: 'freeinference',
+  orcarouter: 'orcarouter',
+  bazaarlink: 'bazaarlink',
+  'nous-portal': 'nous-portal',
+  'amd-token-factory': 'amd-token-factory',
   elevenlabs: 'elevenlabs',
   cartesia: 'cartesia',
   inworld: 'inworld',
-  assemblyai: 'assemblyai',
-  jina: 'jina',
-  tripo3d: 'tripo3d',
 };
+
+function formatCompliancePill(
+  gate: ComplianceGate | undefined,
+): { readonly label: string; readonly highlight: boolean } | null {
+  switch (gate) {
+    case 'harvard-research-logging':
+      return { label: 'Academic Logging', highlight: true };
+    case 'amd-rocm-optin':
+      return { label: 'ROCm Opt-In', highlight: true };
+    case 'modelscope-cn-kyc':
+      return { label: 'CN KYC', highlight: true };
+    case 'nim-non-commercial':
+    case 'cohere-non-commercial':
+    case 'elevenlabs-non-commercial':
+    case 'cartesia-non-commercial':
+      return { label: 'Non-Commercial', highlight: false };
+    case 'google-geo':
+      return { label: 'Regional', highlight: false };
+    default:
+      return null;
+  }
+}
 
 const CUSTOM_PROVIDER_SVG_PATHS: Partial<
   Record<UpstreamProviderId, { readonly d: string; readonly fillRule?: 'evenodd' | 'nonzero' }>
@@ -195,10 +237,6 @@ const CUSTOM_PROVIDER_SVG_PATHS: Partial<
   },
   'kilo-gateway': {
     d: 'M5 4h3.2v6.9L15.1 4H19l-6.8 7.3L19.5 20h-4l-5.6-6.7-1.7 1.8V20H5V4Z',
-  },
-  sambanova: {
-    fillRule: 'evenodd',
-    d: 'M12 3l8 4.6v8.8L12 21l-8-4.6V7.6L12 3Zm0 3.4L7.2 9.2v5.6l4.8 2.8 4.8-2.8V9.2L12 6.4Zm0 2.9 2.6 1.5v3L12 15.3l-2.6-1.5v-3L12 9.3Z',
   },
   modelscope: {
     fillRule: 'evenodd',
@@ -286,9 +324,10 @@ interface KeysUiStrings {
   readonly backupKey: string;
   readonly filterAll: string;
   readonly filterConnected: string;
-  readonly filterLlm: string;
+  readonly filterDaily: string;
+  readonly filterSpecialist: string;
+  readonly filterOptIn: string;
   readonly filterMedia: string;
-  readonly filterRegional: string;
   readonly slotsUnit: string;
   readonly addKeyInline: string;
   readonly keySingular: string;
@@ -375,9 +414,10 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
     backupKey: '+ Backup key',
     filterAll: 'All',
     filterConnected: 'Connected',
-    filterLlm: 'LLMs & Decision',
-    filterMedia: 'Media & 3D',
-    filterRegional: 'Regional',
+    filterDaily: 'Daily Cloud',
+    filterSpecialist: 'Specialist',
+    filterOptIn: 'Opt-In',
+    filterMedia: 'Audio Media',
     slotsUnit: 'slots',
     addKeyInline: '+ Add key',
     keySingular: 'key',
@@ -428,8 +468,6 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
       missing_code: 'Provider did not return an authorization code. Please retry.',
       exchange_failed: 'Could not complete server-side OAuth token exchange. Please try again.',
       invalid_token: 'Provider returned an empty credential. Please retry.',
-      invalid_token_type:
-        'Pollinations returned a non-secret token (sk_... required; pk_... keys are rejected).',
     },
     compliance: {
       'google-ai-studio': {
@@ -446,6 +484,16 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
         title: 'Cohere Trial Non-Commercial Attestation',
         body: 'Cohere Trial keys (20 RPM / 1,000 req/mo, zero card) are licensed strictly for non-commercial evaluation, research, and prototyping.',
         checkbox: 'I attest this Cohere Trial key is used strictly for non-commercial development.',
+      },
+      freeinference: {
+        title: 'Harvard FreeInference Research Notice',
+        body: 'Hosted by Harvard SEAS MadSys Lab for academic research. Requests may be logged for research analysis — never send sensitive PII or secrets.',
+        checkbox: 'I acknowledge Harvard FreeInference research logging terms and will not send private PII.',
+      },
+      'amd-token-factory': {
+        title: 'AMD Token Factory Regional Opt-In',
+        body: 'Routes to developer.amd.com.cn/radeon (no training, daily ROCm points resetting 00:00 CST) using your AMD developer SSO token.',
+        checkbox: 'I opt in to AMD Token Factory regional routing and confirm account eligibility.',
       },
       elevenlabs: {
         title: 'ElevenLabs Free Tier Attestation',
@@ -508,9 +556,10 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
     backupKey: '+ کلید پشتیبان',
     filterAll: 'همه',
     filterConnected: 'متصل',
-    filterLlm: 'LLM و تصمیم‌گیری',
-    filterMedia: 'رسانه و سه‌بعدی',
-    filterRegional: 'منطقه‌ای',
+    filterDaily: 'ابری روزانه',
+    filterSpecialist: 'تخصصی',
+    filterOptIn: 'اختیاری/پژوهشی',
+    filterMedia: 'صوت و رسانه',
     slotsUnit: 'جایگاه',
     addKeyInline: '+ افزودن کلید',
     keySingular: 'کلید',
@@ -561,8 +610,6 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
       missing_code: 'سرویس‌دهنده کد مجوز برنگرداند. لطفاً دوباره تلاش کنید.',
       exchange_failed: 'تبدیل توکن OAuth در سرور ناموفق بود. لطفاً دوباره تلاش کنید.',
       invalid_token: 'سرویس‌دهنده کلید خالی برگرداند. لطفاً دوباره تلاش کنید.',
-      invalid_token_type:
-        'Pollinations توکن غیرمحرمانه برگرداند (کلید sk_... لازم است و pk_... پذیرفته نمی‌شود).',
     },
     compliance: {
       'google-ai-studio': {
@@ -579,6 +626,16 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
         title: 'تأییدیه استفاده غیرتجاری Cohere Trial',
         body: 'کلید آزمایشی Cohere (۲۰ درخواست/دقیقه و ۱٬۰۰۰ درخواست/ماه، بدون کارت) صرفاً برای ارزیابی و پژوهش غیرتجاری است.',
         checkbox: 'تأیید می‌کنم این کلید Cohere Trial صرفاً برای توسعه غیرتجاری استفاده می‌شود.',
+      },
+      freeinference: {
+        title: 'اطلاعیه پژوهشی Harvard FreeInference',
+        body: 'توسط آزمایشگاه MadSys دانشگاه هاروارد برای پژوهش دانشگاهی میزبانی می‌شود و درخواست‌ها ممکن است برای تحلیل پژوهشی ثبت شوند (اطلاعات حساس یا محرمانه ارسال نکنید).',
+        checkbox: 'شرایط ثبت پژوهشی Harvard FreeInference را می‌پذیرم و داده خصوصی حساس ارسال نمی‌کنم.',
+      },
+      'amd-token-factory': {
+        title: 'تأییدیه منطقه‌ای AMD Token Factory',
+        body: 'درخواست‌ها به developer.amd.com.cn/radeon (بدون آموزش روی داده، امتیاز روزانه ROCm با بازنشانی 00:00 CST) هدایت می‌شوند.',
+        checkbox: 'مسیریابی منطقه‌ای AMD Token Factory را می‌پذیرم و واجد شرایط بودن حساب را تأیید می‌کنم.',
       },
       elevenlabs: {
         title: 'تأییدیه پلن رایگان ElevenLabs',
@@ -641,9 +698,10 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
     backupKey: '+ 备用密钥',
     filterAll: '全部',
     filterConnected: '已连接',
-    filterLlm: 'LLM 与决策',
-    filterMedia: '媒体与 3D',
-    filterRegional: '区域',
+    filterDaily: '每日云池',
+    filterSpecialist: '社区专池',
+    filterOptIn: '可选/研究',
+    filterMedia: '音频媒体',
     slotsUnit: '个槽位',
     addKeyInline: '+ 添加密钥',
     keySingular: '个密钥',
@@ -691,7 +749,6 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
       missing_code: '供应商未返回授权码，请重试。',
       exchange_failed: '无法完成服务端 OAuth 令牌交换，请重试。',
       invalid_token: '供应商返回了空凭证，请重试。',
-      invalid_token_type: 'Pollinations 返回了非机密令牌（需要 sk_...，拒绝 pk_...）。',
     },
     compliance: {
       'google-ai-studio': {
@@ -708,6 +765,16 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
         title: 'Cohere Trial 非商业用途声明',
         body: 'Cohere Trial 密钥（20 RPM / 1,000 次/月，免绑卡）仅限非商业评估与研究。',
         checkbox: '我声明此 Cohere Trial 密钥仅用于非商业开发。',
+      },
+      freeinference: {
+        title: 'Harvard FreeInference 学术研究提示',
+        body: '由哈佛 SEAS MadSys 实验室托管用于学术研究，请求可能被记录用于科研分析（请勿发送敏感个人隐私或机密数据）。',
+        checkbox: '我知晓 Harvard FreeInference 的科研日志条款且不会发送敏感隐私数据。',
+      },
+      'amd-token-factory': {
+        title: 'AMD Token Factory 区域路由声明',
+        body: '路由至 developer.amd.com.cn/radeon（不用于模型训练，每日 00:00 CST 重置 ROCm 积分），需使用 AMD 开发者账号令牌。',
+        checkbox: '我选择开启 AMD Token Factory 区域路由并确认账号资格。',
       },
       elevenlabs: {
         title: 'ElevenLabs 免费层声明',
@@ -770,9 +837,10 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
     backupKey: '+ Clave de respaldo',
     filterAll: 'Todas',
     filterConnected: 'Conectadas',
-    filterLlm: 'LLMs y Decisión',
-    filterMedia: 'Media y 3D',
-    filterRegional: 'Regional',
+    filterDaily: 'Nube Diaria',
+    filterSpecialist: 'Especialistas',
+    filterOptIn: 'Opt-In',
+    filterMedia: 'Audio Media',
     slotsUnit: 'ranuras',
     addKeyInline: '+ Añadir clave',
     keySingular: 'clave',
@@ -823,8 +891,6 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
       missing_code: 'El proveedor no devolvió un código de autorización. Reintenta.',
       exchange_failed: 'No se pudo completar el intercambio OAuth en servidor. Reintenta.',
       invalid_token: 'El proveedor devolvió una credencial vacía. Reintenta.',
-      invalid_token_type:
-        'Pollinations devolvió un token no secreto (se requiere sk_...; pk_... es rechazado).',
     },
     compliance: {
       'google-ai-studio': {
@@ -841,6 +907,16 @@ const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
         title: 'Declaración No Comercial Cohere Trial',
         body: 'Las claves Cohere Trial (20 RPM / 1,000 pet./mes, sin tarjeta) son solo para evaluación e investigación no comercial.',
         checkbox: 'Declaro que esta clave Cohere Trial se usa solo para desarrollo no comercial.',
+      },
+      freeinference: {
+        title: 'Aviso de Investigación Harvard FreeInference',
+        body: 'Alojado por Harvard SEAS MadSys Lab para investigación académica. Las peticiones pueden registrarse para análisis (no envíes PII ni secretos).',
+        checkbox: 'Acepto el registro académico de Harvard FreeInference y no enviaré datos sensibles.',
+      },
+      'amd-token-factory': {
+        title: 'Opt-In Regional AMD Token Factory',
+        body: 'Enruta a developer.amd.com.cn/radeon (sin entrenamiento, puntos ROCm diarios reiniciados 00:00 CST) con token de desarrollador AMD.',
+        checkbox: 'Acepto el enrutamiento regional de AMD Token Factory y confirmo elegibilidad.',
       },
       elevenlabs: {
         title: 'Declaración Nivel Gratis ElevenLabs',
@@ -931,9 +1007,11 @@ export function KeysConsole({
   const connectedParam = searchParams.get('connected')?.trim() ?? null;
   const cancelledParam = searchParams.get('oauth_cancelled')?.trim() ?? null;
   const oauthErrorParam = searchParams.get('oauth_error')?.trim() ?? null;
+  const noticeParam = searchParams.get('notice')?.trim() ?? null;
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
   const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
   const modelParam = searchParams.get('model')?.trim() ?? null;
+  const [noticeDismissed, setNoticeDismissed] = React.useState(false);
 
   const [consoleTab, setConsoleTab] = React.useState<ConsoleTab>(() => {
     if (comboParam || tabParam === 'combos') return 'combos';
@@ -993,7 +1071,7 @@ export function KeysConsole({
     Record<string, ProviderTestFeedback>
   >({});
 
-  // Live OAuth Provider Balances (OpenRouter & Pollinations BYOP)
+  // Live OAuth Provider Balances (OpenRouter Free)
   const [balances, setBalances] = React.useState<CredentialBalancesPayload['balances']>({});
   const [balancesLoading, setBalancesLoading] = React.useState(false);
 
@@ -1071,16 +1149,23 @@ export function KeysConsole({
     return count;
   }, [credsByProvider]);
 
+  const retiredCredentials = React.useMemo(
+    () => credentials.filter((c) => isRetiredProvider(c.provider)),
+    [credentials],
+  );
+
   const filteredByokProviders = React.useMemo(() => {
     switch (byokFilter) {
       case 'connected':
         return ALL_BYOK_PROVIDERS.filter((p) => (credsByProvider.get(p.id)?.length ?? 0) > 0);
-      case 'llm':
-        return FREE_BYOK_PROVIDERS;
+      case 'daily':
+        return DAILY_CLOUD_BYOK_PROVIDERS;
+      case 'specialist':
+        return SPECIALIST_BYOK_PROVIDERS;
+      case 'optin':
+        return OPTIN_BYOK_PROVIDERS;
       case 'media':
         return MEDIA_BYOK_PROVIDERS;
-      case 'regional':
-        return REGIONAL_OPTIN_PROVIDERS;
       case 'all':
       default:
         return ALL_BYOK_PROVIDERS;
@@ -1474,7 +1559,7 @@ export function KeysConsole({
         },
       }));
       await loadConsoleData();
-      if (provider === 'openrouter' || provider === 'pollinations-byop') {
+      if (provider === 'openrouter') {
         void loadBalances();
       }
     } catch {
@@ -1502,13 +1587,10 @@ export function KeysConsole({
   }
 
   const openrouterCreds = credsByProvider.get('openrouter') ?? [];
-  const pollinationsCreds = credsByProvider.get('pollinations-byop') ?? [];
 
   const hasActiveOAuthBalanceTarget = React.useMemo(() => {
-    return [...openrouterCreds, ...pollinationsCreds].some(
-      (c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs,
-    );
-  }, [openrouterCreds, pollinationsCreds, nowMs]);
+    return openrouterCreds.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
+  }, [openrouterCreds, nowMs]);
 
   const loadBalances = React.useCallback(async () => {
     if (!isAuthenticated || demoSignedIn || !hasActiveOAuthBalanceTarget) return;
@@ -1630,7 +1712,7 @@ export function KeysConsole({
         }),
       });
       await loadConsoleData();
-      if (savedProvider === 'openrouter' || savedProvider === 'pollinations-byop') {
+      if (savedProvider === 'openrouter') {
         void loadBalances();
       }
     } catch {
@@ -1781,8 +1863,40 @@ export function KeysConsole({
         </div>
       </section>
 
-      {/* OAuth Callback Notices */}
+      {/* OAuth & Policy Notices */}
       <AnimatePresence initial={false}>
+        {noticeParam === 'zero_dollar_only' && !noticeDismissed && (
+          <motion.div
+            key="zero-dollar-only-notice"
+            initial={
+              reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'translateY(0px)',
+              transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
+            }}
+            exit={{ opacity: 0, transition: { duration: reduceMotion ? 0.01 : 0.11 } }}
+            className="flex items-start justify-between gap-3 rounded-xl border border-verified-border bg-verified-bg/45 px-4 py-3 text-xs text-foreground"
+          >
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-verified" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <div className="font-semibold text-verified">{t.keys.zeroDollarPledgeBadge}</div>
+                <p className="text-secondary-foreground">{t.keys.zeroDollarNoticeBanner}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNoticeDismissed(true)}
+              aria-label={ui.dismiss}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </motion.div>
+        )}
+
         {connectedParam && (
           <motion.div
             key={`oauth-connected-${connectedParam}`}
@@ -1873,42 +1987,34 @@ export function KeysConsole({
               </p>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <a
-                href={`/api/oauth/pollinations/start${modelQuerySuffix}`}
+                href={`/api/oauth/openrouter/start${modelQuerySuffix}`}
                 className="cta-glint group flex w-full items-center justify-between gap-4 rounded-xl bg-primary px-5 py-4 text-start text-primary-foreground transition-opacity hover:opacity-92 instrument-press"
               >
                 <div className="flex min-w-0 items-center gap-3.5">
                   <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-foreground/10">
-                    <ProviderMark providerId="pollinations-byop" size={18} />
+                    <ProviderMark providerId="openrouter" size={18} />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold">{t.keys.continueWithPollinations}</div>
-                    <p dir="ltr" className="mt-0.5 truncate font-mono text-[11.5px] opacity-75">
-                      GPT-6.2 · Grok 4.7 · DeepSeek · Kimi
+                    <div className="text-sm font-semibold">{t.keys.continueWithOpenRouter}</div>
+                    <p dir="ltr" className="mt-0.5 truncate font-mono text-[11.5px] opacity-80">
+                      GLM-5.3 · Nemotron 550B · Gemma 4 · Works at $0
                     </p>
                   </div>
                 </div>
                 <ArrowRight className="size-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
               </a>
 
-              <a
-                href={`/api/oauth/openrouter/start${modelQuerySuffix}`}
-                className="group flex w-full items-center justify-between gap-4 rounded-xl border border-border-strong bg-transparent px-5 py-4 text-start text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover instrument-press"
-              >
-                <div className="flex min-w-0 items-center gap-3.5">
-                  <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-verified">
-                    <ProviderMark providerId="openrouter" size={18} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold">{t.keys.continueWithOpenRouter}</div>
-                    <p dir="ltr" className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">
-                      GLM-5.3 · Nemotron 550B · Gemma 4
-                    </p>
-                  </div>
+              <div className="flex items-start gap-3 rounded-xl border border-verified-border/60 bg-verified-bg/30 px-4 py-3.5 text-xs">
+                <ShieldCheck className="mt-0.5 size-4 shrink-0 text-verified" aria-hidden="true" />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-semibold text-verified">{t.keys.zeroDollarPledgeBadge}</div>
+                  <p className="leading-relaxed text-secondary-foreground">
+                    {t.keys.zeroDollarPledgeBody}
+                  </p>
                 </div>
-                <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
-              </a>
+              </div>
             </div>
           </div>
 
@@ -2963,9 +3069,9 @@ export function KeysConsole({
                 </AnimatePresence>
               </section>
 
-              {/* Recommended 1-Click OAuth Row (Pollinations BYOP & OpenRouter Free) */}
+              {/* Recommended 1-Click OAuth (OpenRouter Free) + 100% Truly $0.00 Recurring Pledge */}
               <section className="space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2
                     className={cn(
                       'text-xs font-semibold text-muted-foreground',
@@ -2974,24 +3080,21 @@ export function KeysConsole({
                   >
                     {t.keys.oauthProvidersTitle}
                   </h2>
-                  <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                    {OAUTH_PROVIDER_IDS.length}
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[10.5px] font-semibold text-verified">
+                    <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
+                    <span>{t.keys.zeroDollarPledgeBadge}</span>
                   </span>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-4 md:grid-cols-12">
                   {OAUTH_PROVIDER_IDS.map((providerId) => {
                     const meta = PROVIDER_METADATA[providerId];
-                    const storedList =
-                      providerId === 'openrouter' ? openrouterCreds : pollinationsCreds;
+                    const storedList = openrouterCreds;
                     const isConnected = storedList.length > 0;
                     const hasActiveSlot = storedList.some(
                       (c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs,
                     );
-                    const oauthStartHref =
-                      providerId === 'openrouter'
-                        ? '/api/oauth/openrouter/start'
-                        : '/api/oauth/pollinations/start';
+                    const oauthStartHref = '/api/oauth/openrouter/start';
                     const backupOpen = Boolean(oauthBackupOpen[providerId]);
                     const feedback = providerFeedback[providerId];
                     const testing = feedback?.status === 'testing';
@@ -3000,17 +3103,14 @@ export function KeysConsole({
                     const labelVal = providerLabels[providerId] ?? '';
                     const suggestedLabel = suggestNextKeyLabel(storedList);
                     const modelCount = modelCountsByProvider.get(providerId) ?? 0;
-                    const liveBalance =
-                      providerId === 'openrouter'
-                        ? balances.openrouter
-                        : balances['pollinations-byop'];
+                    const liveBalance = balances.openrouter;
 
                     return (
                       <div
                         key={providerId}
                         data-provider-row={providerId}
                         className={cn(
-                          'flex min-w-0 flex-col justify-between gap-4 rounded-xl border p-5 transition-colors duration-150',
+                          'flex min-w-0 flex-col justify-between gap-4 rounded-xl border p-5 transition-colors duration-150 md:col-span-7',
                           focusedProviderParam === providerId
                             ? 'border-verified/65 bg-verified-bg/20'
                             : 'border-border bg-transparent hover:border-border-strong',
@@ -3300,10 +3400,33 @@ export function KeysConsole({
                       </div>
                     );
                   })}
+
+                  {/* 100% Truly $0.00 Recurring Pledge Panel */}
+                  <div className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-verified-border/65 bg-verified-bg/25 p-5 md:col-span-5">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-verified">
+                        <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+                        <span>{t.keys.zeroDollarPledgeBadge}</span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-secondary-foreground">
+                        {t.keys.zeroDollarPledgeBody}
+                      </p>
+                    </div>
+                    <div
+                      dir="ltr"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-verified-border/40 pt-3 font-mono text-[11px] text-muted-foreground"
+                    >
+                      <span className="text-foreground">{PROVIDER_LIST.length} recurring pools</span>
+                      <span>·</span>
+                      <span className="text-foreground">{totalCatalogModels} models</span>
+                      <span>·</span>
+                      <span className="text-verified">Hard-stop $0</span>
+                    </div>
+                  </div>
                 </div>
               </section>
 
-              {/* Flat Collapsible 3C · Inline Ledger for ALL 16 BYOK Providers */}
+              {/* Flat Collapsible 3C · Inline Ledger for ALL 18 Free Recurring BYOK Providers */}
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
                   <LayoutGroup id="keys-byok-filter-pills">
@@ -3321,19 +3444,24 @@ export function KeysConsole({
                             count: connectedByokCount,
                           },
                           {
-                            id: 'llm' as const,
-                            label: ui.filterLlm,
-                            count: FREE_BYOK_PROVIDERS.length,
+                            id: 'daily' as const,
+                            label: ui.filterDaily,
+                            count: DAILY_CLOUD_BYOK_PROVIDERS.length,
+                          },
+                          {
+                            id: 'specialist' as const,
+                            label: ui.filterSpecialist,
+                            count: SPECIALIST_BYOK_PROVIDERS.length,
+                          },
+                          {
+                            id: 'optin' as const,
+                            label: ui.filterOptIn,
+                            count: OPTIN_BYOK_PROVIDERS.length,
                           },
                           {
                             id: 'media' as const,
                             label: ui.filterMedia,
                             count: MEDIA_BYOK_PROVIDERS.length,
-                          },
-                          {
-                            id: 'regional' as const,
-                            label: ui.filterRegional,
-                            count: REGIONAL_OPTIN_PROVIDERS.length,
                           },
                         ]
                       ).map((pill) => {
@@ -3417,6 +3545,112 @@ export function KeysConsole({
                           {ui.showAllSources}
                         </button>
                       </div>
+                    ) : byokFilter === 'all' ? (
+                      <div className="space-y-6">
+                        {(
+                          [
+                            {
+                              key: 'daily',
+                              title: t.keys.dailyCloudPools,
+                              providers: DAILY_CLOUD_BYOK_PROVIDERS,
+                            },
+                            {
+                              key: 'specialist',
+                              title: t.keys.specialistCommunityPools,
+                              providers: SPECIALIST_BYOK_PROVIDERS,
+                            },
+                            {
+                              key: 'optin',
+                              title: t.keys.optInRegionalResearchPools,
+                              providers: OPTIN_BYOK_PROVIDERS,
+                            },
+                            {
+                              key: 'media',
+                              title: t.keys.audioMediaPools,
+                              providers: MEDIA_BYOK_PROVIDERS,
+                            },
+                          ]
+                        ).map((group) => (
+                          <div key={group.key} className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 px-1 pb-1">
+                              <h3
+                                className={cn(
+                                  'text-[11px] font-semibold text-muted-foreground',
+                                  locale === 'en' && 'uppercase tracking-[0.06em]',
+                                )}
+                              >
+                                {group.title}
+                              </h3>
+                              <span
+                                dir="ltr"
+                                className="font-mono text-[10.5px] text-muted-foreground/80 tabular-nums"
+                              >
+                                {group.providers.length}
+                              </span>
+                            </div>
+                            <div role="list" className="border-t border-border/80">
+                              {group.providers.map((providerMeta) => {
+                                const storedList = credsByProvider.get(providerMeta.id) ?? [];
+                                const isOpen = expandedProviderId === providerMeta.id;
+                                return (
+                                  <ProviderLedgerRow
+                                    key={providerMeta.id}
+                                    providerMeta={providerMeta}
+                                    displayName={
+                                      providerMeta.id === 'cloudflare-workers-ai'
+                                        ? 'Cloudflare Workers AI'
+                                        : providerMeta.name
+                                    }
+                                    shortLimit={SHORT_FREE_LIMITS[providerMeta.id]}
+                                    modelCount={modelCountsByProvider.get(providerMeta.id) ?? 0}
+                                    storedList={storedList}
+                                    isOpen={isOpen}
+                                    highlighted={focusedProviderParam === providerMeta.id}
+                                    inputValue={providerInputs[providerMeta.id] ?? ''}
+                                    keyLabelValue={providerLabels[providerMeta.id] ?? ''}
+                                    suggestedLabel={suggestNextKeyLabel(storedList)}
+                                    attested={Boolean(providerAttested[providerMeta.id])}
+                                    saving={Boolean(providerSaving[providerMeta.id])}
+                                    feedback={providerFeedback[providerMeta.id]}
+                                    compliance={ui.compliance[providerMeta.id]}
+                                    ui={ui}
+                                    removeLabel={t.common.remove}
+                                    reduceMotion={reduceMotion}
+                                    onToggle={() =>
+                                      setExpandedProviderId((prev) =>
+                                        prev === providerMeta.id ? null : providerMeta.id,
+                                      )
+                                    }
+                                    onInputChange={(val) =>
+                                      setProviderInputs((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: val,
+                                      }))
+                                    }
+                                    onKeyLabelChange={(val) =>
+                                      setProviderLabels((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: val,
+                                      }))
+                                    }
+                                    onAttestChange={(checked) =>
+                                      setProviderAttested((prev) => ({
+                                        ...prev,
+                                        [providerMeta.id]: checked,
+                                      }))
+                                    }
+                                    onTest={() => void handleTestProviderKey(providerMeta.id)}
+                                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                    onRemove={(label) =>
+                                      void handleRemoveCredential(providerMeta.id, label)
+                                    }
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     ) : (
                       <div role="list" className="border-t border-border/80">
                         {filteredByokProviders.map((providerMeta) => {
@@ -3479,6 +3713,56 @@ export function KeysConsole({
                     )}
                   </motion.div>
                 </AnimatePresence>
+
+                {/* Legacy Retired Credentials — 1-Click Cleanup Row */}
+                {retiredCredentials.length > 0 && (
+                  <div className="space-y-2.5 border-t border-dashed border-border pt-6">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3
+                        className={cn(
+                          'text-[11px] font-semibold text-muted-foreground',
+                          locale === 'en' && 'uppercase tracking-[0.06em]',
+                        )}
+                      >
+                        {t.keys.retiredLegacyTitle}
+                      </h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t.keys.retiredLegacyHint}
+                      </p>
+                    </div>
+                    <div className="divide-y divide-border/70 border-y border-border/70">
+                      {retiredCredentials.map((cred) => (
+                        <div
+                          key={cred.id}
+                          className="flex items-center justify-between gap-3 px-2 py-2.5 text-xs"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                            <span className="rounded-full border border-border-strong px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {t.keys.retiredBadge}
+                            </span>
+                            <span className="font-medium text-secondary-foreground">
+                              {formatProviderName(cred.provider)}
+                            </span>
+                            <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                              {cred.keyLabel}
+                            </span>
+                            <code dir="ltr" className="truncate font-mono text-[11px] text-muted-foreground">
+                              {cred.keyHint}
+                            </code>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveCredential(cred.provider, cred.keyLabel)}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-failed instrument-press"
+                          >
+                            <Trash2 className="size-3" aria-hidden="true" />
+                            <span>{t.common.remove}</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </section>
             </div>
           )}
@@ -3622,6 +3906,22 @@ function ProviderLedgerRow({
               </span>
               <span>{modelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
             </span>
+
+            {(() => {
+              const compliancePill = formatCompliancePill(providerMeta.complianceGate);
+              return compliancePill ? (
+                <span
+                  className={cn(
+                    'hidden shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium lg:inline-flex',
+                    compliancePill.highlight
+                      ? 'border-degraded/45 bg-degraded/10 text-degraded'
+                      : 'border-border text-muted-foreground',
+                  )}
+                >
+                  {compliancePill.label}
+                </span>
+              ) : null;
+            })()}
 
             {providerMeta.privacyPolicy === 'zdr' && (
               <span className="hidden font-mono text-[10.5px] text-verified sm:inline">ZDR</span>

@@ -17,7 +17,11 @@ import {
   type WiresealModel,
 } from '@wireseal/shared';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
-import { createUpstreamInvoker, isProviderConfigured } from '../lib/upstream-client.js';
+import {
+  createUpstreamInvoker,
+  isProviderConfigured,
+  resolveQuotaSourceForProvider,
+} from '../lib/upstream-client.js';
 import type {
   BehavioralProbeOutcome,
   CallerProviderKeys,
@@ -93,8 +97,8 @@ export function selectProbeRoute(
 /**
  * Dynamically selects Track A (Logprob Tracking + API-TAIL) vs Track B (LLMmap +
  * Stability Gap + Needle Recall) from @wireseal/shared route capability metadata.
- * In Dec-2026 roster: `prime-intellect/intellect-4:free` runs Track A;
- * all other routes run Track B behavioral + stability probes.
+ * In the V4.0 38-LLM roster, logprob-capable routes (OpenRouter Track-A models and
+ * ModelScope DeepSeek V4.1 Flash) run Track A; all other routes run Track B behavioral + stability probes.
  */
 export function resolveAdaptiveProbeTrack(
   model: WiresealModel,
@@ -383,12 +387,7 @@ export async function runModelProbe(
       upstreamProvider: route.provider,
       upstreamRequestId: representativeResponse?.upstreamRequestId ?? null,
       proofTier: 'T1-Audited',
-      quotaSource:
-        route.provider === 'openrouter'
-          ? 'oauth-openrouter'
-          : route.provider === 'pollinations-byop'
-            ? 'oauth-pollinations'
-            : 'byok',
+      quotaSource: resolveQuotaSourceForProvider(route.provider),
       stream: false,
       requestSha256,
       responseSha256,

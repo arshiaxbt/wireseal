@@ -140,7 +140,7 @@ function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null 
   }
 }
 
-const DEFAULT_MODEL_ID = ALL_MODELS[0]?.id ?? 'openai/gpt-6.2-astra';
+const DEFAULT_MODEL_ID = ALL_MODELS[0]?.id ?? 'google/gemini-helium';
 
 interface EditorStep extends UserRoutingPresetStep {
   readonly _uid: string;

@@ -195,7 +195,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         resolveUserCredentials: async () => [
           { provider: 'openrouter', apiKey: 'sk-or-v1-a2-key', quotaSource: 'oauth-openrouter' },
           { provider: 'groq', apiKey: 'gsk_a2_groq_key', quotaSource: 'byok' },
-          { provider: 'pollinations-byop', apiKey: 'sk_a2_poll_key', quotaSource: 'oauth-pollinations' },
+          { provider: 'nvidia-nim', apiKey: 'nvapi-a2-nim-key', quotaSource: 'byok' },
         ],
         fetchImpl: async (_url, init) => {
           const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
@@ -266,8 +266,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'explicit_high_reasoning',
       );
       expect([
-        'openai/gpt-6.2-astra',
-        'openai/gpt-6.2-sol',
+        'thinkingmachines/inkling-2-small',
+        'moonshotai/kimi-k3.1-pro',
         'nvidia/nemotron-3-ultra-550b-a55b:free',
         'z-ai/glm-5.3:free',
         'google/gemini-helium',
@@ -617,8 +617,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
             apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_fast_token_1234',
             quotaSource: 'byok',
           },
-          { provider: 'sambanova', apiKey: 'samba_fast_key', quotaSource: 'byok' },
-          { provider: 'pollinations-byop', apiKey: 'sk_fast_poll_key', quotaSource: 'oauth-pollinations' },
+          { provider: 'vaaya', apiKey: 'vaaya_sk_fast_key', quotaSource: 'byok' },
+          { provider: 'clod', apiKey: 'clod_fast_key', quotaSource: 'byok' },
         ],
         resolveUserCombos: async () => userCombos,
         fetchImpl: async (_url, init) => {
@@ -650,8 +650,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(frontierAutoCodeFastRes.status).toBe(200);
       expect(frontierAutoCodeFastRes.headers.get(WIRESEAL_HEADERS.ROUTE_TIER)).toBe('frontier');
       expect([
-        'openai/gpt-6.2-astra',
-        'openai/gpt-6.2-sol',
+        'thinkingmachines/inkling-2-small',
+        'moonshotai/kimi-k3.1-pro',
         'nvidia/nemotron-3-ultra-550b-a55b:free',
         'z-ai/glm-5.3:free',
         'google/gemini-helium',
@@ -1072,9 +1072,9 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
             keyLabel: 'primary',
           },
           {
-            provider: 'pollinations-byop',
-            apiKey: 'sk_poll_expiring_soon',
-            quotaSource: 'oauth-pollinations',
+            provider: 'kilo-gateway',
+            apiKey: 'kilo_pat_expiring_soon',
+            quotaSource: 'byok',
             keyLabel: 'primary',
             expiresAt: new Date(nowMs + 3 * 24 * 60 * 60 * 1000).toISOString(),
           },
@@ -1264,7 +1264,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         ctxDelegate.executionCtx,
       );
       expect(delegateRes.status).toBe(200);
-      expect(['Bearer sk-or-v1-mcp-user-vault-key', 'Bearer sk_poll_expiring_soon']).toContain(
+      expect(['Bearer sk-or-v1-mcp-user-vault-key', 'Bearer kilo_pat_expiring_soon']).toContain(
         capturedUpstreamAuth,
       );
       const delegateJson = (await delegateRes.json()) as {
@@ -1284,7 +1284,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(delegatePayload.zdr_enforced).toBe(true);
       await ctxDelegate.flushWaitUntil();
 
-      // 6. Authenticated wireseal_check_pool_health returns connected providers, cooldowns, daily stats, combos, & Pollinations expiry alert!
+      // 6. Authenticated wireseal_check_pool_health returns connected providers, cooldowns, daily stats, combos, & token expiry alert!
       await setProviderCooldown(env, {
         userId: 'user_mcp',
         provider: 'openrouter',
@@ -1327,7 +1327,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(healthPayload.requests_today).toBe(1);
       expect(healthPayload.custom_combos_count).toBe(1);
       expect(healthPayload.token_expiry_alerts).toHaveLength(1);
-      expect(healthPayload.token_expiry_alerts[0]?.provider).toBe('pollinations-byop');
+      expect(healthPayload.token_expiry_alerts[0]?.provider).toBe('kilo-gateway');
       expect(healthPayload.token_expiry_alerts[0]?.severity).toBe('expiring_soon');
 
       // 7. Public tool: wireseal_verify_receipt verifies Ed25519 signature + C2SP Merkle inclusion proof!

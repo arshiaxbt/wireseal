@@ -33,7 +33,7 @@ export interface AuthenticatedPrincipal {
   readonly rateLimitRpd?: number;
   readonly rateLimitTpd?: number;
   readonly statelessProviderKey?: string;
-  readonly statelessProviderAuth?: 'byok' | 'oauth-openrouter' | 'oauth-pollinations';
+  readonly statelessProviderAuth?: 'byok' | 'oauth-openrouter';
   readonly preferredProvider?: UpstreamProviderId;
 }
 
@@ -474,14 +474,11 @@ function parsePreferredProvider(headers: Headers): UpstreamProviderId | undefine
 function parseStatelessProviderAuth(
   headers: Headers,
   providerKey: string | undefined,
-): 'byok' | 'oauth-openrouter' | 'oauth-pollinations' | undefined {
+): 'byok' | 'oauth-openrouter' | undefined {
   if (!providerKey) return undefined;
   const explicit = headers.get('x-wireseal-provider-auth')?.trim().toLowerCase();
   if (explicit === 'oauth-openrouter') {
     return 'oauth-openrouter';
-  }
-  if (explicit === 'oauth-pollinations') {
-    return 'oauth-pollinations';
   }
   return 'byok';
 }
@@ -708,7 +705,6 @@ function isCredentialExpired(expiresAt: string | Date | null | undefined, nowMs:
 
 function mapCredentialTypeToQuotaSource(credentialType: string): QuotaSource {
   if (credentialType === 'oauth-openrouter') return 'oauth-openrouter';
-  if (credentialType === 'oauth-pollinations') return 'oauth-pollinations';
   return 'byok';
 }
 
@@ -736,9 +732,11 @@ function normalizeEntries(
 }
 
 /**
- * Loads ALL user provider credentials across all 12 approved zero-card providers,
+ * Loads ALL user provider credentials across all 19 approved zero-card providers,
  * including multiple labeled keys per provider (`keyLabel`) for OmniRoute multi-key rotation.
- * Automatically excludes expired credentials (`expiresAt <= nowMs`).
+ * Automatically excludes expired credentials (`expiresAt <= nowMs`) and silently skips any
+ * legacy/retired provider rows (e.g. `pollinations-byop`, `sambanova`, `z-ai`, `tripo3d`,
+ * `assemblyai`, `jina`) so existing users never hit HTTP 500.
  */
 export async function resolveAllUserProviderCredentials(options: {
   readonly principal: AuthenticatedPrincipal;
@@ -777,14 +775,11 @@ export async function resolveAllUserProviderCredentials(options: {
       inferProviderFromKeyPrefix(principal.statelessProviderKey) ??
       defaultStatelessProvider;
 
-    if (targetProvider) {
+    if (targetProvider && VALID_PROVIDERS.has(targetProvider)) {
       const quotaSource: QuotaSource =
         principal.statelessProviderAuth === 'oauth-openrouter' && targetProvider === 'openrouter'
           ? 'oauth-openrouter'
-          : principal.statelessProviderAuth === 'oauth-pollinations' &&
-              targetProvider === 'pollinations-byop'
-            ? 'oauth-pollinations'
-            : 'byok';
+          : 'byok';
       pushUnique({
         provider: targetProvider,
         keyLabel: 'stateless',
@@ -799,7 +794,13 @@ export async function resolveAllUserProviderCredentials(options: {
     const bulk = await runtimeListResolver(principal.userId);
     for (let i = 0; i < bulk.length; i++) {
       const entry = bulk[i]!;
-      if (!VALID_PROVIDERS.has(entry.provider) || !entry.apiKey?.trim()) continue;
+      if (
+        typeof entry?.provider !== 'string' ||
+        !VALID_PROVIDERS.has(entry.provider) ||
+        !entry.apiKey?.trim()
+      ) {
+        continue;
+      }
       if (isCredentialExpired(entry.expiresAt, nowMs)) continue;
       pushUnique({
         provider: entry.provider,
@@ -872,8 +873,14 @@ export async function resolveAllUserProviderCredentials(options: {
             where: (table, { eq }) => eq(table.userId, principal.userId),
           });
 
+          // Silently skip any legacy/retired provider rows (e.g. pollinations-byop, sambanova, z-ai,
+          // tripo3d, assemblyai, jina) so existing Neon rows never break credential loading.
+          const activeRows = rows.filter(
+            (row) => typeof row.provider === 'string' && VALID_PROVIDERS.has(row.provider),
+          );
+
           // Order 'primary' first, then by createdAt ascending
-          const sortedRows = [...rows].sort((a, b) => {
+          const sortedRows = [...activeRows].sort((a, b) => {
             const aPrimary = (a.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
             const bPrimary = (b.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
             if (aPrimary !== bPrimary) return aPrimary - bPrimary;
@@ -924,7 +931,11 @@ export async function resolveAllUserProviderCredentials(options: {
     if (encryptedRows && encryptedRows.length > 0) {
       const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
       const eligibleRows = encryptedRows.filter(
-        (row) => VALID_PROVIDERS.has(row.provider) && !isCredentialExpired(row.expiresAt, nowMs),
+        (row) =>
+          row &&
+          typeof row.provider === 'string' &&
+          VALID_PROVIDERS.has(row.provider) &&
+          !isCredentialExpired(row.expiresAt, nowMs),
       );
 
       // Parallelize AES-256-GCM decryption across all user credentials (uses cached CryptoKey in @wireseal/shared!)

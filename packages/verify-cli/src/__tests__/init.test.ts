@@ -212,7 +212,7 @@ describe('wireseal init', () => {
         const receiptId = generateReceiptId();
         const responseText = JSON.stringify({
           id: 'chatcmpl-smoke-1',
-          model: 'openai/gpt-oss-120b',
+          model: 'qwen/qwen3.8-27b',
           choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }],
         });
         const receipt = await signReceipt(
@@ -222,7 +222,7 @@ describe('wireseal init', () => {
             issuedAt: new Date().toISOString(),
             keyId: kid,
             modelRequested: 'wireseal/fast',
-            modelServed: 'openai/gpt-oss-120b',
+            modelServed: 'qwen/qwen3.8-27b',
             upstreamProvider: 'groq',
             upstreamRequestId: 'groq-smoke-1',
             proofTier: 'T1-Audited',
@@ -235,8 +235,8 @@ describe('wireseal init', () => {
             ttftMs: 42,
             latencyMs: 68,
             upstreamOrigin: 'https://api.groq.com',
-            upstreamModelRequested: 'openai/gpt-oss-120b',
-            upstreamModelReturned: 'openai/gpt-oss-120b',
+            upstreamModelRequested: 'qwen/qwen3.8-27b',
+            upstreamModelReturned: 'qwen/qwen3.8-27b',
             silentSwapDetected: false,
             zdrEnforced: true,
             privacyPolicy: 'zdr',
@@ -250,7 +250,7 @@ describe('wireseal init', () => {
           headers: {
             'Content-Type': 'application/json',
             [HEADER_WIRESEAL_RECEIPT_ID]: receiptId,
-            [HEADER_WIRESEAL_MODEL_SERVED]: 'openai/gpt-oss-120b',
+            [HEADER_WIRESEAL_MODEL_SERVED]: 'qwen/qwen3.8-27b',
             [HEADER_WIRESEAL_UPSTREAM_PROVIDER]: 'groq',
           },
         });
@@ -440,7 +440,7 @@ describe('wireseal init', () => {
     // 2. Pinned --model without --never-stop keeps strict pinned model (neverStop=false)
     const pinCap = captureCli();
     const pinCode = await runCli(
-      ['init', '--client', 'env', '--model', 'openai/gpt-6.2-astra', '--dry-run', '--json'],
+      ['init', '--client', 'env', '--model', 'google/gemini-helium', '--dry-run', '--json'],
       { ...pinCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
     );
     expect(pinCode).toBe(0);
@@ -450,8 +450,8 @@ describe('wireseal init', () => {
       files: Array<{ content: string }>;
     };
     expect(pinParsed.neverStop).toBe(false);
-    expect(pinParsed.model).toBe('openai/gpt-6.2-astra');
-    expect(pinParsed.files[0]?.content).toContain('OPENAI_MODEL=openai/gpt-6.2-astra');
+    expect(pinParsed.model).toBe('google/gemini-helium');
+    expect(pinParsed.files[0]?.content).toContain('OPENAI_MODEL=google/gemini-helium');
     expect(pinParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=false');
 
     // 3. Pinned --model WITH --never-stop expands to the deterministic 4-model peer chain!
@@ -462,7 +462,7 @@ describe('wireseal init', () => {
         '--client',
         'env',
         '--model',
-        'openai/gpt-6.2-astra',
+        'google/gemini-helium',
         '--never-stop',
         '--no-zdr',
         '--dry-run',
@@ -478,7 +478,7 @@ describe('wireseal init', () => {
     };
     expect(chainParsed.neverStop).toBe(true);
     expect(chainParsed.model).toBe(
-      'openai/gpt-6.2-astra,google/gemini-helium,moonshotai/kimi-k3.1-pro,nvidia/nemotron-3-ultra-550b-a55b:free',
+      'google/gemini-helium,moonshotai/kimi-k3.1-pro,cohere/command-a-plus-05-2026,deepseek/deepseek-v4.1-flash-1017',
     );
     expect(chainParsed.files[0]?.content).toContain(`OPENAI_MODEL=${chainParsed.model}`);
     expect(chainParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=true');

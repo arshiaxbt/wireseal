@@ -98,12 +98,16 @@ export default function TermsPage() {
               are restricted to non-commercial development, research, and prototyping.
             </li>
             <li>
-              <strong className="font-medium text-foreground">Pollinations BYOP:</strong> 30-day
-              Bring-Your-Own-Pollen OAuth tokens and starter quota terms.
+              <strong className="font-medium text-foreground">Harvard FreeInference:</strong>{' '}
+              Academic research logging terms (do not submit confidential or PII data).
             </li>
             <li>
-              <strong className="font-medium text-foreground">OpenRouter, Groq, Kilo &amp; SambaNova:</strong>{' '}
-              Account quotas, acceptable-use policies, and multi-key restrictions where applicable.
+              <strong className="font-medium text-foreground">AMD Token Factory &amp; ModelScope:</strong>{' '}
+              Opt-in regional/SSO developer terms and KYC eligibility where applicable.
+            </li>
+            <li>
+              <strong className="font-medium text-foreground">OpenRouter, Groq, Cloudflare, Kilo, Vaaya, CLōD &amp; others:</strong>{' '}
+              Recurring free-tier quotas, acceptable-use policies, and non-commercial limits (Cohere Trial, ElevenLabs, Cartesia) where applicable.
             </li>
           </ul>
         </section>

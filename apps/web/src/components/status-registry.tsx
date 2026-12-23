@@ -48,30 +48,44 @@ function formatCompactLimitSummary(
   const provider = formatProviderShort(entry.activeProvider);
   const reset = entry.model.resetSchedule;
   switch (entry.activeProvider) {
-    case 'pollinations-byop':
-      return `${provider} · Starter Pollen (30d)`;
     case 'openrouter':
-      return `${provider} · 50 req/d (${reset})`;
+      return `${provider} · 50–1,000 req/d (${reset})`;
     case 'google-ai-studio':
-      return `${provider} · 1,000 req/d (${reset})`;
+      return `${provider} · 250–1,500 req/d (${reset})`;
     case 'nvidia-nim':
-      return `${provider} · 40 rpm trial`;
+      return `${provider} · ~40 rpm eval`;
     case 'groq':
-      return `${provider} · 1,000 req/d (${reset})`;
+      return `${provider} · 100 req/d/model (${reset})`;
     case 'kilo-gateway':
-      return `${provider} · Free tier (${reset})`;
-    case 'sambanova':
-      return `${provider} · Free daily (${reset})`;
+      return `${provider} · $0 free tier (${reset})`;
     case 'cloudflare-workers-ai':
       return 'Cloudflare · 10K Neurons/d (ZDR)';
     case 'requesty':
       return 'Requesty · 200 req/d (00:00 UTC)';
-    case 'z-ai':
-      return 'Z.ai · $0 Flash (Concurrency)';
     case 'cohere':
-      return 'Cohere · 1,000 req/mo (Trial)';
+      return 'Cohere · 1,000 req/mo (Monthly)';
+    case 'vaaya':
+      return 'Vaaya · 200K tok/d (18:30 UTC)';
+    case 'clod':
+      return 'CLōD · 50 req/d ZDR (00:00 UTC)';
+    case 'freeinference':
+      return 'Harvard · 1M-ctx daily (00:00 UTC)';
+    case 'orcarouter':
+      return 'OrcaRouter · 50 req/d (00:00 UTC)';
+    case 'bazaarlink':
+      return 'BazaarLink · 60 units/d (00:00 UTC)';
+    case 'nous-portal':
+      return 'Nous Portal · 500K TPM ZDR';
+    case 'amd-token-factory':
+      return 'AMD ROCm · Daily points (00:00 CST)';
     case 'modelscope':
       return 'ModelScope · 2,000 req/d (CN KYC)';
+    case 'elevenlabs':
+      return 'ElevenLabs · 10K cr/mo (Monthly)';
+    case 'cartesia':
+      return 'Cartesia · 20K cr/mo (Monthly)';
+    case 'inworld':
+      return 'Inworld · 70m TTS / 400m STT (Monthly)';
     default:
       return primaryMeta
         ? `${provider} · ${reset}`
@@ -563,9 +577,13 @@ export function StatusRegistry() {
 
                 <div className="grid gap-x-8 gap-y-0 sm:grid-cols-2 lg:grid-cols-3">
                   {directory.providers.map((provider) => {
-                    const count = directory.models.filter((e) =>
+                    const llmCount = directory.models.filter((e) =>
                       e.model.routes.some((r) => r.provider === provider.id),
                     ).length;
+                    const mediaCount = MEDIA_MODELS.filter((m) =>
+                      m.routes.some((r) => r.provider === provider.id),
+                    ).length;
+                    const count = llmCount + mediaCount;
                     return (
                       <div
                         key={provider.id}

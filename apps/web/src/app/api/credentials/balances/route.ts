@@ -3,19 +3,13 @@ import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { decryptSecret } from '@wireseal/shared';
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   getVaultMasterKey,
   normalizeKeyLabel,
   readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
-
-export interface PollinationsBalanceSummary {
-  readonly ok: boolean;
-  readonly balanceUsd: number | null;
-  readonly label: string;
-}
 
 export interface OpenRouterBalanceSummary {
   readonly ok: boolean;
@@ -27,7 +21,6 @@ export interface OpenRouterBalanceSummary {
 
 export interface CredentialBalancesPayload {
   readonly balances: {
-    readonly 'pollinations-byop'?: PollinationsBalanceSummary;
     readonly openrouter?: OpenRouterBalanceSummary;
   };
 }
@@ -60,30 +53,6 @@ async function decryptRowKey(
     } catch {
       return null;
     }
-  }
-}
-
-async function fetchPollinationsBalance(apiKey: string): Promise<PollinationsBalanceSummary> {
-  try {
-    const res = await fetch('https://gen.pollinations.ai/account/balance', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      return { ok: false, balanceUsd: null, label: `Unavailable (HTTP ${res.status})` };
-    }
-    const json = (await res.json()) as { balance?: unknown };
-    const balanceUsd =
-      typeof json.balance === 'number' && Number.isFinite(json.balance) ? json.balance : null;
-    const label =
-      balanceUsd !== null ? `$${balanceUsd.toFixed(2)} Pollen` : 'Connected · Active';
-    return { ok: true, balanceUsd, label };
-  } catch {
-    return { ok: false, balanceUsd: null, label: 'Balance check timed out' };
   }
 }
 
@@ -198,49 +167,29 @@ export async function GET(request: Request) {
     .where(
       and(
         eq(userProviderCredentials.userId, actor.userId),
-        inArray(userProviderCredentials.provider, ['pollinations-byop', 'openrouter']),
+        eq(userProviderCredentials.provider, 'openrouter'),
       ),
     );
 
   const nowMs = Date.now();
-  const pickPrimary = (providerId: 'pollinations-byop' | 'openrouter') =>
-    rows
-      .filter(
-        (r) =>
-          r.provider === providerId &&
-          (!r.expiresAt || r.expiresAt.getTime() > nowMs),
-      )
-      .sort((a, b) => {
-        const aPrimary = normalizeKeyLabel(a.keyLabel) === 'primary' ? 0 : 1;
-        const bPrimary = normalizeKeyLabel(b.keyLabel) === 'primary' ? 0 : 1;
-        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
-        return a.createdAt.getTime() - b.createdAt.getTime();
-      })[0];
+  const orRow = rows
+    .filter((r) => !r.expiresAt || r.expiresAt.getTime() > nowMs)
+    .sort((a, b) => {
+      const aPrimary = normalizeKeyLabel(a.keyLabel) === 'primary' ? 0 : 1;
+      const bPrimary = normalizeKeyLabel(b.keyLabel) === 'primary' ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      return a.createdAt.getTime() - b.createdAt.getTime();
+    })[0];
 
-  const pollRow = pickPrimary('pollinations-byop');
-  const orRow = pickPrimary('openrouter');
+  const orKey = orRow
+    ? await decryptRowKey(actor.userId, 'openrouter', orRow.keyLabel, orRow, masterKey)
+    : null;
 
-  const [pollKey, orKey] = await Promise.all([
-    pollRow
-      ? decryptRowKey(actor.userId, 'pollinations-byop', pollRow.keyLabel, pollRow, masterKey)
-      : Promise.resolve(null),
-    orRow
-      ? decryptRowKey(actor.userId, 'openrouter', orRow.keyLabel, orRow, masterKey)
-      : Promise.resolve(null),
-  ]);
-
-  const [pollinationsBal, openrouterBal] = await Promise.all([
-    pollKey ? fetchPollinationsBalance(pollKey) : Promise.resolve(undefined),
-    orKey ? fetchOpenRouterBalance(orKey) : Promise.resolve(undefined),
-  ]);
+  const openrouterBal = orKey ? await fetchOpenRouterBalance(orKey) : undefined;
 
   const balances: {
-    'pollinations-byop'?: PollinationsBalanceSummary;
     openrouter?: OpenRouterBalanceSummary;
   } = {};
-  if (pollinationsBal) {
-    balances['pollinations-byop'] = pollinationsBal;
-  }
   if (openrouterBal) {
     balances.openrouter = openrouterBal;
   }

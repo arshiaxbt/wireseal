@@ -5,10 +5,12 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
+const LLM_COUNT = ALL_MODELS.length;
+const MEDIA_COUNT = MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
-const HOME_TITLE = `Wireseal — Free Verified AI API Gateway · ${TOTAL_MODELS} Models`;
-const HOME_DESCRIPTION = `Free OpenAI, Anthropic & MCP gateway: ${TOTAL_MODELS} Ed25519-verified LLMs, Decision, Image, Audio, 3D & RAG models across ${PROVIDER_COUNT} zero-card providers. 0% markup.`;
+const HOME_TITLE = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${TOTAL_MODELS} Models`;
+const HOME_DESCRIPTION = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${TOTAL_MODELS} verified 2026 models (${LLM_COUNT} LLMs + ${MEDIA_COUNT} Media/Decision) across ${PROVIDER_COUNT} zero-card providers.`;
 
 export const metadata: Metadata = {
   title: {

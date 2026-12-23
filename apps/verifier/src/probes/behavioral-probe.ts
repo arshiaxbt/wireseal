@@ -177,7 +177,7 @@ function scoreLlmmapResponse(
 }
 
 /**
- * Track B — Non-Logprob Upstream Authenticity Verifier (Groq, Google AI Studio, Pollinations).
+ * Track B — Non-Logprob Upstream Authenticity Verifier (Groq, Google AI Studio, NVIDIA NIM, Cohere, etc.).
  *
  * Strictly NEVER passes `logprobs: true` (avoiding Groq HTTP 400).
  * Combines:

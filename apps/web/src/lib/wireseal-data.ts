@@ -5,7 +5,6 @@ import {
   ELITE_MODELS,
   ModelStatusRecordSchema,
   OPTIONAL_BYOK_MODELS,
-  POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
   QuantizationSummarySchema,
   SEMANTIC_ALIASES,
@@ -46,7 +45,6 @@ const JWKS_EMPTY_CACHE_TTL_MS = 15_000;
 
 const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
   'openrouter',
-  'pollinations-byop',
   'nvidia-nim',
   'kilo-gateway',
 ]);
@@ -69,7 +67,7 @@ export interface EnrichedModelEntry {
   readonly model: WiresealModel;
   readonly aliasIds: readonly string[];
   readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
+  readonly quotaBadge: 'PKCE' | 'BYOK';
   readonly quotaSource: QuotaSource;
   readonly liveAvailable: boolean;
   readonly verificationState: VerificationState;
@@ -143,13 +141,11 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string | null;
   readonly jwks: WiresealJwks;
   readonly checkpoint: StoredCheckpoint | null;
-  /** Complete curated V3.4 33-model roster across 12 zero-card providers (ordered by popularityRank). */
+  /** Complete curated V4.0 38-model LLM roster across 19 zero-card recurring providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
   /** Tier 1 — 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
-  /** Tier 2 — 1-Click Pollinations BYOP OAuth 2.1 PKCE models. */
-  readonly pollinationsModels: readonly EnrichedModelEntry[];
-  /** Tiers 3 & 4 — Zero-Card Free BYOK models. */
+  /** Zero-Card Free BYOK models (100% truly $0.00 recurring). */
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
@@ -166,16 +162,13 @@ function deriveQuotaInfo(
   activeProviderOverride?: UpstreamProviderId,
 ): {
   readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
+  readonly quotaBadge: 'PKCE' | 'BYOK';
   readonly quotaSource: QuotaSource;
 } {
   const activeProvider: UpstreamProviderId =
     activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
   if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
-  }
-  if (model.accessMode === 'pollinations-byop' || activeProvider === 'pollinations-byop') {
-    return { activeProvider, quotaBadge: 'BYOP', quotaSource: 'oauth-pollinations' };
   }
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }
@@ -776,7 +769,6 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
 
   const eliteIds = new Set(ELITE_MODELS.map((m) => m.id));
-  const pollinationsIds = new Set(POLLINATIONS_BYOP_MODELS.map((m) => m.id));
   const optionalByokIds = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
 
   return {
@@ -787,7 +779,6 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     checkpoint,
     models,
     eliteModels: models.filter((e) => eliteIds.has(e.model.id)),
-    pollinationsModels: models.filter((e) => pollinationsIds.has(e.model.id)),
     optionalByokModels: models.filter((e) => optionalByokIds.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,

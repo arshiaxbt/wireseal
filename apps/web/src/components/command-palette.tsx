@@ -114,7 +114,7 @@ export function CommandPalette() {
         label: `API Keys & Free Providers`,
         hint: '/keys',
         keywords:
-          'api keys wsl_live auth github magic link byok openrouter pollinations nim google groq kilo sambanova cloudflare requesty zai modelscope',
+          'api keys wsl_live auth github magic link byok openrouter nim google groq kilo cloudflare requesty cohere vaaya clod freeinference harvard orcarouter bazaarlink nous amd rocm modelscope elevenlabs cartesia inworld',
         icon: KeyRound,
         run: () => router.push('/keys'),
       },

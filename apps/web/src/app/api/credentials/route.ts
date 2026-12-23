@@ -18,20 +18,23 @@ import {
   type StoredCredentialSummary,
 } from '@/lib/credentials-store';
 import { getCloudflareExecutionContext, getGatewayServiceBinding } from '@/lib/runtime-env';
+import { RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
 
 const SaveCredentialSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS),
   keyLabel: z.string().trim().min(1).max(32).optional().default('primary'),
-  credentialType: z.enum(['oauth-openrouter', 'oauth-pollinations', 'byok']).default('byok'),
+  credentialType: z.enum(['oauth-openrouter', 'byok']).default('byok'),
   apiKey: z.string().trim().min(6).max(512),
   complianceAttested: z.boolean().default(false),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+const DELETABLE_PROVIDER_IDS = [...UPSTREAM_PROVIDER_IDS, ...RETIRED_PROVIDER_IDS] as const;
+
 const DeleteCredentialSchema = z.object({
-  provider: z.enum(UPSTREAM_PROVIDER_IDS),
+  provider: z.enum(DELETABLE_PROVIDER_IDS),
   keyLabel: z.string().trim().min(1).max(32).optional(),
 });
 
@@ -77,19 +80,6 @@ export async function POST(request: Request) {
   const keyLabel = normalizeKeyLabel(parsed.data.keyLabel);
   const secretToStore = parsed.data.apiKey.trim();
   const expiresAt = parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
-
-  // Strictly reject publishable pk_... keys on pollinations-byop
-  if (provider === 'pollinations-byop') {
-    if (secretToStore.startsWith('pk_') || !secretToStore.startsWith('sk_')) {
-      return NextResponse.json(
-        {
-          error:
-            'Pollinations BYOP requires a secret sk_... key (publishable pk_... keys are rejected). Use 1-Click Pollinations OAuth or paste an sk_... key.',
-        },
-        { status: 400 },
-      );
-    }
-  }
 
   // Strictly validate Cloudflare Workers AI BYOK `<accountId>:<apiToken>` format (32-char lowercase hex accountId)
   if (provider === 'cloudflare-workers-ai') {
@@ -139,6 +129,28 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+  } else if (provider === 'freeinference') {
+    complianceGate = 'harvard-research-logging';
+    if (!complianceAttested) {
+      return NextResponse.json(
+        {
+          error:
+            'Harvard FreeInference (SEAS MadSys Lab) requires acknowledging academic research prompt logging terms.',
+        },
+        { status: 400 },
+      );
+    }
+  } else if (provider === 'amd-token-factory') {
+    complianceGate = 'amd-rocm-optin';
+    if (!complianceAttested) {
+      return NextResponse.json(
+        {
+          error:
+            'AMD Token Factory (ROCm) is an opt-in regional/SSO provider requiring AMD ROCm developer terms attestation.',
+        },
+        { status: 400 },
+      );
+    }
   } else if (provider === 'modelscope') {
     complianceGate = 'modelscope-cn-kyc';
     if (!complianceAttested) {
@@ -150,8 +162,6 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-  } else if (provider === 'pollinations-byop') {
-    complianceGate = 'pollinations-quest-balance';
   } else if (provider === 'elevenlabs') {
     complianceGate = 'elevenlabs-non-commercial';
     if (!complianceAttested) {

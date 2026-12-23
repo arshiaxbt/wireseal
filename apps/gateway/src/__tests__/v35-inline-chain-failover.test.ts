@@ -23,7 +23,7 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
     resetSigningKeyCacheForTests();
   });
 
-  it('switches sequentially GPT-6.2 Astra (429) -> GPT-6.1 Sol (429) -> Kimi K3.1 Pro (200) and issues a valid Ed25519 receipt', async () => {
+  it('switches sequentially GLM-5.3 (429) -> Intellect 4 (429) -> Kimi K3.1 Pro (200) and issues a valid Ed25519 receipt', async () => {
     const kv = new MockKVNamespace();
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
     const apiKey = 'wsl_live_test_chain_429_1234567890';
@@ -35,7 +35,7 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
       const model = body.model ?? '';
       seenModels.push(model);
 
-      if (model === 'openai/gpt-6.2-astra' || model === 'openai/gpt-6.1-sol') {
+      if (model === 'z-ai/glm-5.3:free' || model === 'prime-intellect/intellect-4:free') {
         return new Response(
           JSON.stringify({ error: { message: 'Per-model rate limit reached' } }),
           { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '30' } },
@@ -71,10 +71,10 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
       sleepImpl: async () => {},
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_test_1',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-chain-test-1',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
         {
           provider: 'nvidia-nim',
@@ -100,7 +100,7 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3.1-pro',
+          model: 'z-ai/glm-5.3:free,prime-intellect/intellect-4:free,moonshotai/kimi-k3.1-pro',
           messages: [{ role: 'user', content: 'Hello chain!' }],
         }),
       },
@@ -112,8 +112,8 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
     expect(res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('2');
     expect(res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)).toMatch(/^rcpt_/);
     expect(seenModels).toEqual([
-      'openai/gpt-6.2-astra',
-      'openai/gpt-6.1-sol',
+      'z-ai/glm-5.3:free',
+      'prime-intellect/intellect-4:free',
       'moonshotai/kimi-k3.1-pro',
     ]);
   });
@@ -131,9 +131,9 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
       const model = body.model ?? '';
       seenCalls.push({ url, model });
 
-      if (url.includes('pollinations.ai')) {
+      if (url.includes('openrouter.ai')) {
         return new Response(
-          JSON.stringify({ error: { message: 'Starter Pollen balance exhausted' } }),
+          JSON.stringify({ error: { message: 'Account balance exhausted' } }),
           { status: 402, headers: { 'Content-Type': 'application/json' } },
         );
       }
@@ -163,10 +163,10 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
       sleepImpl: async () => {},
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_empty',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-empty',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
         {
           provider: 'nvidia-nim',
@@ -192,7 +192,7 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3.1-pro',
+          model: 'z-ai/glm-5.3:free,prime-intellect/intellect-4:free,moonshotai/kimi-k3.1-pro',
           messages: [{ role: 'user', content: 'Bypass 402 key!' }],
         }),
       },
@@ -203,9 +203,9 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('moonshotai/kimi-k3.1-pro');
     expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
-    // Zero wasted call to Pollinations for GPT-6.1 Sol after Pollinations returned 402!
+    // Zero wasted call to OpenRouter for Intellect 4 after OpenRouter returned 402!
     expect(seenCalls.map((c) => c.model)).toEqual([
-      'openai/gpt-6.2-astra',
+      'z-ai/glm-5.3:free',
       'moonshotai/kimi-k3.1-pro',
     ]);
   });
@@ -222,10 +222,10 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
       sleepImpl: async () => {},
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_test_1',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-test-1',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
       ],
     });
@@ -245,7 +245,7 @@ describe('V3.5 Inline Ordered Auto-Switch Model Chains (model1,model2,model3)', 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra,fake/nonexistent-model',
+          model: 'z-ai/glm-5.3:free,fake/nonexistent-model',
           messages: [{ role: 'user', content: 'Hi' }],
         }),
       },

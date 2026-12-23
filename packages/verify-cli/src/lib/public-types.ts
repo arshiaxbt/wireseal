@@ -47,6 +47,7 @@ export interface WiresealVerifiedReceipt {
   readonly routeTier?: string;
   readonly routeReason?: string;
   readonly comboSlug?: string;
+  readonly neverStopActive?: boolean;
   readonly signature: string;
   readonly merkleIndex?: number | null;
   readonly merkleRoot?: string | null;

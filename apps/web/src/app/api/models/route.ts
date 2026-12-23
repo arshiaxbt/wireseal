@@ -62,7 +62,6 @@ export async function GET(request: Request) {
           ...data,
           models,
           eliteModels: data.eliteModels.filter((m) => filteredIds.has(m.model.id)),
-          pollinationsModels: data.pollinationsModels.filter((m) => filteredIds.has(m.model.id)),
           optionalByokModels: data.optionalByokModels.filter((m) => filteredIds.has(m.model.id)),
           recentReceipts: [],
         };

@@ -490,8 +490,8 @@ describe('wireseal-verify receipt', () => {
     const jwks = buildJwks([await exportPublicJwk(keyPair.publicKey, kid)]);
 
     const cases: Array<Partial<WiresealReceiptPayload>> = [
-      { modelRequested: 'wireseal/auto', modelServed: 'openai/gpt-6.2-astra' },
-      { modelRequested: 'wireseal/coding', modelServed: 'openai/gpt-6.2-sol' },
+      { modelRequested: 'wireseal/auto', modelServed: 'google/gemini-helium' },
+      { modelRequested: 'wireseal/coding', modelServed: 'deepseek/deepseek-v4.1-flash-1214' },
       { modelRequested: 'claude-3-5-haiku-20241022', modelServed: 'qwen/qwen3.8-27b' },
       {
         modelRequested: 'z-ai/glm-5.3:free',
@@ -510,10 +510,10 @@ describe('wireseal-verify receipt', () => {
           keyId: kid,
           modelRequested: overrides.modelRequested!,
           modelServed: overrides.modelServed!,
-          upstreamProvider: 'pollinations-byop',
+          upstreamProvider: 'openrouter',
           upstreamRequestId: 'req-v31',
           proofTier: 'T1-Audited',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
           stream: false,
           requestSha256: await sha256Hex('req'),
           responseSha256: await sha256Hex('res'),
@@ -551,6 +551,112 @@ describe('wireseal-verify receipt', () => {
       };
       expect(parsed.ok).toBe(true);
       expect(parsed.silentFallbackDetected).toBe(false);
+    }
+  });
+
+  it('preserves 100% cryptographic & C2SP Merkle verification for historical oauth-pollinations and retired-provider receipts forever', async () => {
+    const keyPair = await generateEd25519KeyPair(true);
+    const kid = 'wireseal-prod-v1';
+    const jwks = buildJwks([await exportPublicJwk(keyPair.publicKey, kid)]);
+
+    const historicalPayloads: WiresealReceiptPayload[] = [
+      {
+        version: '1',
+        receiptId: generateReceiptId(),
+        issuedAt: '2026-12-20T18:00:00.000Z',
+        keyId: kid,
+        modelRequested: 'openai/gpt-6.2-astra',
+        modelServed: 'openai/gpt-6.2-astra',
+        upstreamProvider: 'pollinations-byop',
+        upstreamRequestId: 'poll-hist-1',
+        proofTier: 'T1-Audited',
+        quotaSource: 'oauth-pollinations',
+        stream: false,
+        requestSha256: await sha256Hex('hist-poll-req'),
+        responseSha256: await sha256Hex('hist-poll-res'),
+        promptTokens: 16,
+        completionTokens: 8,
+        ttftMs: 55,
+        latencyMs: 140,
+      },
+      {
+        version: '1',
+        receiptId: generateReceiptId(),
+        issuedAt: '2026-12-20T18:05:00.000Z',
+        keyId: kid,
+        modelRequested: 'z-ai/glm-5.3:free',
+        modelServed: 'z-ai/glm-5.3:free',
+        upstreamProvider: 'sambanova',
+        upstreamRequestId: 'samba-hist-1',
+        proofTier: 'T1-Audited',
+        quotaSource: 'byok',
+        stream: false,
+        requestSha256: await sha256Hex('hist-samba-req'),
+        responseSha256: await sha256Hex('hist-samba-res'),
+        promptTokens: 12,
+        completionTokens: 6,
+        ttftMs: 42,
+        latencyMs: 110,
+      },
+    ];
+
+    const signedReceipts = await Promise.all(
+      historicalPayloads.map((p) => signReceipt(p, keyPair.privateKey)),
+    );
+    const leaves = await Promise.all(
+      historicalPayloads.map((p) => hashLeaf(canonicalReceiptPayload(p))),
+    );
+    const root = await computeMerkleRoot(leaves);
+    const checkpoint = await signCheckpoint(
+      { origin: 'wireseal.dev/transparency/v1', treeSize: leaves.length, rootHash: root },
+      keyPair.privateKey,
+      kid,
+    );
+
+    for (let i = 0; i < signedReceipts.length; i++) {
+      const receipt = signedReceipts[i]!;
+      const proof = await buildInclusionProof(leaves, i);
+      const mockFetch: FetchLike = async (input) => {
+        const url = String(input);
+        if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+          return new Response(JSON.stringify(jwks), { status: 200 });
+        }
+        if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+          return new Response(
+            JSON.stringify({
+              receipt: { ...receipt, merkleIndex: i, merkleRoot: bytesToBase64(root) },
+              merkleProof: {
+                index: i,
+                treeSize: leaves.length,
+                hashes: proof.map((h) => bytesToBase64(h)),
+                leafHash: bytesToBase64(leaves[i]!),
+              },
+              checkpoint: checkpoint.note,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      };
+
+      const { out, io } = captureCli();
+      const exitCode = await runCli(
+        ['receipt', receipt.receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+        { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+      );
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(out.join('\n')) as {
+        ok: boolean;
+        signatureValid: boolean;
+        silentFallbackDetected: boolean;
+        merkle: { checked: boolean; inclusionValid: boolean; checkpointValid: boolean };
+      };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.signatureValid).toBe(true);
+      expect(parsed.silentFallbackDetected).toBe(false);
+      expect(parsed.merkle.checked).toBe(true);
+      expect(parsed.merkle.inclusionValid).toBe(true);
+      expect(parsed.merkle.checkpointValid).toBe(true);
     }
   });
 });

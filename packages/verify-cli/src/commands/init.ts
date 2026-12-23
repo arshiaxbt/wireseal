@@ -44,7 +44,7 @@ export interface InitCommandOptions {
   readonly client?: InitClientTarget;
   /** Explicitly force ZDR on (`true`) or off (`false`); omitted auto-enables inside a git repo. */
   readonly zdr?: boolean;
-  /** Optional pinned canonical model ID or alias (e.g. `openai/gpt-6.2-astra`). */
+  /** Optional pinned canonical model ID or alias (e.g. `google/gemini-helium`). */
   readonly model?: string;
   /** Enable Never-Stop Mode (default ON when no pinned `--model` is supplied). */
   readonly neverStop?: boolean;

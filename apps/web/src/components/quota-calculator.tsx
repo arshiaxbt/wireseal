@@ -34,12 +34,12 @@ const WORKLOAD_PRESETS: readonly WorkloadPreset[] = [
 
 const DEFAULT_FREE_STACK: readonly UpstreamProviderId[] = [
   'openrouter',
-  'pollinations-byop',
   'google-ai-studio',
   'groq',
   'cloudflare-workers-ai',
+  'vaaya',
+  'clod',
   'requesty',
-  'z-ai',
 ];
 
 function formatCompact(n: number): string {
@@ -62,7 +62,7 @@ export function QuotaCalculator({
   const { directory } = useWireseal();
   const { t } = useI18n();
 
-  // Only list providers that actually serve >= 1 curated model in the live catalog (excludes retired providers like Cohere).
+  // Only list LLM providers that actively serve >= 1 curated LLM model in the live catalog.
   const activeProviders = React.useMemo(() => {
     const activeIds = new Set<string>();
     for (const entry of directory.models) {
@@ -374,6 +374,16 @@ export function QuotaCalculator({
                     {provider.privacyPolicy === 'zdr' && (
                       <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-verified">
                         ZDR
+                      </span>
+                    )}
+                    {provider.complianceGate === 'harvard-research-logging' && (
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        Academic
+                      </span>
+                    )}
+                    {provider.complianceGate === 'amd-rocm-optin' && (
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        ROCm Opt-In
                       </span>
                     )}
                     {provider.id === 'modelscope' && (

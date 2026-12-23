@@ -43,9 +43,6 @@ import { parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
 const MAX_MEDIA_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB cap for STT uploads
-const ASSEMBLYAI_POLL_MAX_ATTEMPTS = 8;
-const ASSEMBLYAI_POLL_INTERVAL_MS = 1_500;
-const ASSEMBLYAI_POLL_DEADLINE_MS = 15_000;
 
 const GENERIC_OPENAI_TTS_VOICES = new Set([
   'alloy',
@@ -61,11 +58,13 @@ const NON_OPENAI_TTS_PROVIDERS = new Set<UpstreamProviderId>([
   'elevenlabs',
   'google-ai-studio',
   'inworld',
+  'cloudflare-workers-ai',
+  'groq',
 ]);
 
 const DECISION_ALLOWED_EXTRAS_BY_PROVIDER: Readonly<
   Record<
-    'google-ai-studio' | 'openrouter' | 'pollinations-byop' | 'nvidia-nim' | 'cloudflare-workers-ai',
+    'google-ai-studio' | 'openrouter' | 'nvidia-nim' | 'cloudflare-workers-ai',
     ReadonlySet<string>
   >
 > = {
@@ -86,14 +85,6 @@ const DECISION_ALLOWED_EXTRAS_BY_PROVIDER: Readonly<
     'instructions',
     'temperature',
     'seed',
-  ]),
-  'pollinations-byop': new Set([
-    'seed',
-    'private',
-    'system_prompt',
-    'instructions',
-    'temperature',
-    'metadata',
   ]),
   'nvidia-nim': new Set([
     'system_prompt',
@@ -280,40 +271,25 @@ async function fetchWithTimeout(
   }
 }
 
-async function sleepWithAbort(
-  ms: number,
-  sleepImpl: (ms: number) => Promise<void>,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  if (signal?.aborted) return false;
-  if (!signal) {
-    await sleepImpl(ms);
-    return true;
+function inferAudioMimeType(fileType?: string, fileName?: string): string {
+  const trimmedType = fileType?.trim().toLowerCase();
+  if (trimmedType && trimmedType.startsWith('audio/')) {
+    return trimmedType;
   }
-  let aborted = false;
-  await new Promise<void>((resolve) => {
-    const onAbort = () => {
-      aborted = true;
-      resolve();
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    void sleepImpl(ms).then(
-      () => {
-        signal.removeEventListener('abort', onAbort);
-        resolve();
-      },
-      () => {
-        signal.removeEventListener('abort', onAbort);
-        resolve();
-      },
-    );
-  });
-  return !aborted && !signal.aborted;
+  const lowerName = (fileName ?? '').trim().toLowerCase();
+  if (lowerName.endsWith('.wav')) return 'audio/wav';
+  if (lowerName.endsWith('.ogg') || lowerName.endsWith('.oga')) return 'audio/ogg';
+  if (lowerName.endsWith('.flac')) return 'audio/flac';
+  if (lowerName.endsWith('.m4a') || lowerName.endsWith('.mp4')) return 'audio/mp4';
+  if (lowerName.endsWith('.webm')) return 'audio/webm';
+  if (lowerName.endsWith('.aac')) return 'audio/aac';
+  return 'audio/mpeg';
 }
 
-function normalizeCloudflareEmbeddingInputs(
+function normalizeTextEmbeddingInputs(
   rawInput: unknown,
   provider: UpstreamProviderId,
+  providerLabel: string,
 ): string[] {
   if (typeof rawInput === 'string') {
     if (rawInput.length === 0) {
@@ -321,7 +297,7 @@ function normalizeCloudflareEmbeddingInputs(
         status: 400,
         provider,
         code: 'invalid_embeddings_input',
-        message: 'Cloudflare Workers AI embeddings require a non-empty string or string[] input.',
+        message: `${providerLabel} embeddings require a non-empty string or string[] input.`,
       });
     }
     return [rawInput];
@@ -332,7 +308,7 @@ function normalizeCloudflareEmbeddingInputs(
         status: 400,
         provider,
         code: 'invalid_embeddings_input',
-        message: 'Cloudflare Workers AI embeddings require a non-empty string[] input.',
+        message: `${providerLabel} embeddings require a non-empty string[] input.`,
       });
     }
     const out: string[] = [];
@@ -351,8 +327,7 @@ function normalizeCloudflareEmbeddingInputs(
           status: 400,
           provider,
           code: 'invalid_embeddings_input',
-          message:
-            'Cloudflare Workers AI embeddings only accept string or string[] text inputs.',
+          message: `${providerLabel} embeddings only accept string or string[] text inputs.`,
         });
       }
     }
@@ -369,8 +344,55 @@ function normalizeCloudflareEmbeddingInputs(
     status: 400,
     provider,
     code: 'invalid_embeddings_input',
-    message: 'Cloudflare Workers AI embeddings only accept string or string[] text inputs.',
+    message: `${providerLabel} embeddings only accept string or string[] text inputs.`,
   });
+}
+
+function normalizeGeminiEmbeddingContents(
+  rawInput: unknown,
+  provider: UpstreamProviderId,
+): Array<{ readonly parts: readonly Record<string, unknown>[] }> {
+  const toContent = (item: unknown): { readonly parts: readonly Record<string, unknown>[] } => {
+    if (typeof item === 'string') {
+      if (item.length === 0) {
+        throw new MediaUpstreamError({
+          status: 400,
+          provider,
+          code: 'invalid_embeddings_input',
+          message: 'Google Gemini embeddings require non-empty input.',
+        });
+      }
+      return { parts: [{ text: item }] };
+    }
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const obj = item as Record<string, unknown>;
+      if (Array.isArray(obj.parts) && obj.parts.length > 0) {
+        return { parts: obj.parts as Record<string, unknown>[] };
+      }
+      if (typeof obj.text === 'string' && obj.text.length > 0) {
+        return { parts: [{ text: obj.text }] };
+      }
+    }
+    throw new MediaUpstreamError({
+      status: 400,
+      provider,
+      code: 'invalid_embeddings_input',
+      message: 'Google Gemini embeddings require string, string[], or Gemini content parts.',
+    });
+  };
+
+  if (Array.isArray(rawInput)) {
+    if (rawInput.length === 0) {
+      throw new MediaUpstreamError({
+        status: 400,
+        provider,
+        code: 'invalid_embeddings_input',
+        message: 'Google Gemini embeddings require a non-empty input array.',
+      });
+    }
+    return rawInput.map(toContent);
+  }
+  return [toContent(rawInput)];
 }
 
 function inferExplicitMediaProvider(options: {
@@ -383,22 +405,7 @@ function inferExplicitMediaProvider(options: {
     return explicitProviderRaw as UpstreamProviderId;
   }
 
-  const resolvedProviders = new Set(resolvedModel.routes.map((r) => r.provider));
   const detected = detectProviderFromKeyPrefix(explicitKey);
-
-  // Scope ambiguous `sk_...` prefix inference strictly to `resolved.model.routes`:
-  // ElevenLabs API keys share the `sk_...` prefix with Pollinations BYOP.
-  // If the requested model routes to `elevenlabs` and NOT `pollinations-byop`,
-  // route `sk_...` to `elevenlabs` instead of colliding with Pollinations BYOP.
-  if (
-    detected === 'pollinations-byop' &&
-    explicitKey.startsWith('sk_') &&
-    !resolvedProviders.has('pollinations-byop') &&
-    resolvedProviders.has('elevenlabs')
-  ) {
-    return 'elevenlabs';
-  }
-
   if (detected) {
     return detected;
   }
@@ -513,15 +520,6 @@ async function buildMediaCandidates(options: {
       explicitProviderRaw,
       resolvedModel: resolved.model,
     });
-    if (inferred === 'pollinations-byop' && explicitKey.startsWith('pk_')) {
-      return {
-        ok: false,
-        status: 401,
-        code: 'invalid_pollinations_key_type',
-        message:
-          'Pollinations BYOP requires a secret user token (sk_...) sent via Authorization: Bearer; publishable pk_ keys are rejected.',
-      };
-    }
     if (inferred) {
       credsByProvider.set(inferred, [
         { provider: inferred, keyLabel: 'header', apiKey: explicitKey, quotaSource: 'byok' },
@@ -665,19 +663,6 @@ async function runMediaPipeline(options: {
     attemptedProviders.push(candidate.route.provider);
 
     try {
-      if (
-        candidate.route.provider === 'pollinations-byop' &&
-        candidate.apiKey.trim().startsWith('pk_')
-      ) {
-        throw new MediaUpstreamError({
-          status: 401,
-          provider: 'pollinations-byop',
-          code: 'invalid_pollinations_key_type',
-          message:
-            'Pollinations BYOP requires a secret user token (sk_...) sent via Authorization: Bearer; publishable pk_ keys are rejected.',
-        });
-      }
-
       const output = await invoker(candidate);
       const endMs = runtime.now();
       const latencyMs = Math.max(1, endMs - startMs);
@@ -965,25 +950,6 @@ mediaRoute.post('/v1/images/generations', async (c) => {
     requestBytes: new TextEncoder().encode(rawBodyText),
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
-      if (provider === 'pollinations-byop') {
-        const endpoint = 'https://gen.pollinations.ai/v1/images/generations';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${candidate.apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ ...parsed, model: upstreamModelId, prompt }),
-        });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
-        const bytes = new Uint8Array(await res.arrayBuffer());
-        return {
-          body: bytes,
-          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://gen.pollinations.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
-        };
-      }
 
       if (provider === 'nvidia-nim') {
         const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
@@ -1050,13 +1016,16 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         const { width, height } = parseSizeDimensions(
           typeof parsed.size === 'string' ? parsed.size : undefined,
         );
+        const cfBody: Record<string, unknown> = { prompt, width, height };
+        if (typeof parsed.steps === 'number') cfBody.steps = parsed.steps;
+        if (typeof parsed.seed === 'number') cfBody.seed = parsed.seed;
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ prompt, width, height }),
+          body: JSON.stringify(cfBody),
         });
         await assertUpstreamOk(res, provider, cf.apiToken);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -1132,25 +1101,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           Boolean(candidate.model.defaultVoice))
           ? (candidate.model.defaultVoice ?? 'alloy')
           : rawVoice;
-
-      if (provider === 'pollinations-byop') {
-        const endpoint = 'https://gen.pollinations.ai/v1/audio/speech';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${candidate.apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ ...parsed, model: upstreamModelId, input: inputText, voice: requestedVoice }),
-        });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
-        return {
-          body: new Uint8Array(await res.arrayBuffer()),
-          contentType: res.headers.get('content-type') || 'audio/mpeg',
-          upstreamOrigin: 'https://gen.pollinations.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
-        };
-      }
 
       if (provider === 'elevenlabs') {
         const voiceId = encodeURIComponent(requestedVoice);
@@ -1272,6 +1222,82 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         };
       }
 
+      if (provider === 'cloudflare-workers-ai') {
+        const cf = parseCloudflareByokCredential(candidate.apiKey);
+        if (!cf) {
+          throw new MediaUpstreamError({
+            status: 400,
+            provider,
+            code: 'invalid_cloudflare_credential',
+            message: 'Cloudflare Workers AI requires "<32-hex-accountId>:<apiToken>".',
+          });
+        }
+        const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cf.apiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            text: inputText,
+            speaker: requestedVoice,
+            ...(typeof parsed.response_format === 'string' && parsed.response_format.trim()
+              ? { encoding: parsed.response_format.trim() }
+              : {}),
+          }),
+        });
+        await assertUpstreamOk(res, provider, cf.apiToken);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          const json = (await res.json()) as {
+            result?: { audio?: string };
+            audio?: string;
+          };
+          const b64 = json.result?.audio ?? json.audio ?? '';
+          return {
+            body: b64 ? base64ToUint8(b64) : new Uint8Array(),
+            contentType: 'audio/mpeg',
+            upstreamOrigin: 'https://api.cloudflare.com',
+            upstreamRequestId: res.headers.get('cf-ray'),
+          };
+        }
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'audio/mpeg',
+          upstreamOrigin: 'https://api.cloudflare.com',
+          upstreamRequestId: res.headers.get('cf-ray'),
+        };
+      }
+
+      if (provider === 'groq') {
+        const endpoint = 'https://api.groq.com/openai/v1/audio/speech';
+        const responseFormat =
+          typeof parsed.response_format === 'string' && parsed.response_format.trim()
+            ? parsed.response_format.trim()
+            : 'wav';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: upstreamModelId,
+            input: inputText,
+            voice: requestedVoice,
+            response_format: responseFormat,
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'audio/wav',
+          upstreamOrigin: 'https://api.groq.com',
+          upstreamRequestId: res.headers.get('x-groq-id') ?? res.headers.get('x-request-id'),
+        };
+      }
+
       throw new MediaUpstreamError({
         status: 400,
         provider,
@@ -1342,171 +1368,250 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     requestBytes: fileBytes,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
+      const audioMimeType = inferAudioMimeType(fileEntry.type, fileEntry.name);
+      const audioFileName = fileEntry.name || 'audio.mp3';
 
-      if (provider === 'pollinations-byop') {
+      if (provider === 'google-ai-studio') {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:generateContent`;
+        const promptHint =
+          typeof formData.get('prompt') === 'string' && String(formData.get('prompt')).trim()
+            ? String(formData.get('prompt')).trim()
+            : language
+              ? `Transcribe the spoken audio verbatim in language "${language}". Return only the transcription text.`
+              : 'Transcribe the spoken audio accurately verbatim. Return only the transcription text.';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            'x-goog-api-key': candidate.apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: audioMimeType,
+                      data: uint8ToBase64(fileBytes),
+                    },
+                  },
+                  { text: promptHint },
+                ],
+              },
+            ],
+          }),
+          signal: c.req.raw.signal,
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const text = (json.candidates?.[0]?.content?.parts ?? [])
+          .map((p) => (typeof p.text === 'string' ? p.text : ''))
+          .join('')
+          .trim();
+        const normalized = JSON.stringify({
+          text,
+          model: candidate.model.id,
+          ...(language ? { language } : {}),
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://generativelanguage.googleapis.com',
+          upstreamRequestId: res.headers.get('x-goog-request-id') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'elevenlabs') {
         const outbound = new FormData();
         const blobCopy = new Uint8Array(fileBytes.byteLength);
         blobCopy.set(fileBytes);
         outbound.append(
           'file',
-          new Blob([blobCopy.buffer], { type: fileEntry.type || 'audio/mpeg' }),
-          fileEntry.name || 'audio.mp3',
+          new Blob([blobCopy.buffer], { type: audioMimeType }),
+          audioFileName,
+        );
+        outbound.append('model_id', upstreamModelId);
+        if (language) outbound.append('language_code', language);
+        const res = await fetchWithTimeout(
+          runtime.fetchImpl,
+          'https://api.elevenlabs.io/v1/speech-to-text',
+          {
+            method: 'POST',
+            headers: {
+              'xi-api-key': candidate.apiKey,
+            },
+            body: outbound,
+            signal: c.req.raw.signal,
+          },
+        );
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as Record<string, unknown> & {
+          text?: string;
+          language_code?: string;
+        };
+        const normalized = JSON.stringify({
+          ...json,
+          text: typeof json.text === 'string' ? json.text : '',
+          language: json.language_code ?? language ?? null,
+          model: candidate.model.id,
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.elevenlabs.io',
+          upstreamRequestId: res.headers.get('request-id') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'cartesia') {
+        const outbound = new FormData();
+        const blobCopy = new Uint8Array(fileBytes.byteLength);
+        blobCopy.set(fileBytes);
+        outbound.append(
+          'file',
+          new Blob([blobCopy.buffer], { type: audioMimeType }),
+          audioFileName,
         );
         outbound.append('model', upstreamModelId);
         if (language) outbound.append('language', language);
+        const cartesiaToken = candidate.apiKey.trim().replace(/^Bearer\s+/i, '');
+        const res = await fetchWithTimeout(runtime.fetchImpl, 'https://api.cartesia.ai/stt', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cartesiaToken}`,
+            'Cartesia-Version': CARTESIA_API_VERSION,
+          },
+          body: outbound,
+          signal: c.req.raw.signal,
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as Record<string, unknown> & {
+          text?: string;
+          language?: string;
+        };
+        const normalized = JSON.stringify({
+          ...json,
+          text: typeof json.text === 'string' ? json.text : '',
+          language: json.language ?? language ?? null,
+          model: candidate.model.id,
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.cartesia.ai',
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'groq') {
+        const outbound = new FormData();
+        const blobCopy = new Uint8Array(fileBytes.byteLength);
+        blobCopy.set(fileBytes);
+        outbound.append(
+          'file',
+          new Blob([blobCopy.buffer], { type: audioMimeType }),
+          audioFileName,
+        );
+        outbound.append('model', upstreamModelId);
+        if (language) outbound.append('language', language);
+        const responseFormat = formData.get('response_format');
+        if (typeof responseFormat === 'string' && responseFormat.trim()) {
+          outbound.append('response_format', responseFormat.trim());
+        }
+        const promptField = formData.get('prompt');
+        if (typeof promptField === 'string' && promptField.trim()) {
+          outbound.append('prompt', promptField.trim());
+        }
         const res = await fetchWithTimeout(
           runtime.fetchImpl,
-          'https://gen.pollinations.ai/v1/audio/transcriptions',
+          'https://api.groq.com/openai/v1/audio/transcriptions',
           {
             method: 'POST',
-            headers: { Authorization: `Bearer ${candidate.apiKey}` },
+            headers: {
+              Authorization: `Bearer ${candidate.apiKey}`,
+            },
             body: outbound,
+            signal: c.req.raw.signal,
           },
         );
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://gen.pollinations.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
+          upstreamOrigin: 'https://api.groq.com',
+          upstreamRequestId: res.headers.get('x-groq-id') ?? res.headers.get('x-request-id'),
         };
       }
 
-      if (provider === 'assemblyai') {
-        const uploadBody = new Uint8Array(fileBytes.byteLength);
-        uploadBody.set(fileBytes);
-        const uploadRes = await fetchWithTimeout(
-          runtime.fetchImpl,
-          'https://api.assemblyai.com/v2/upload',
-          {
-            method: 'POST',
-            headers: {
-              Authorization: candidate.apiKey,
-              'Content-Type': 'application/octet-stream',
-            },
-            body: uploadBody.buffer,
-            signal: c.req.raw.signal,
-          },
-        );
-        await assertUpstreamOk(uploadRes, provider, candidate.apiKey);
-        const uploaded = (await uploadRes.json()) as { upload_url?: string };
-        if (!uploaded.upload_url) {
+      if (provider === 'cloudflare-workers-ai') {
+        const cf = parseCloudflareByokCredential(candidate.apiKey);
+        if (!cf) {
           throw new MediaUpstreamError({
-            status: 502,
+            status: 400,
             provider,
-            message: 'AssemblyAI upload did not return an upload_url.',
+            code: 'invalid_cloudflare_credential',
+            message: 'Cloudflare Workers AI requires "<32-hex-accountId>:<apiToken>".',
           });
         }
-
-        const createRes = await fetchWithTimeout(
-          runtime.fetchImpl,
-          'https://api.assemblyai.com/v2/transcript',
-          {
-            method: 'POST',
-            headers: {
-              Authorization: candidate.apiKey,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              audio_url: uploaded.upload_url,
-              speech_models: [upstreamModelId],
-              ...(language ? { language_code: language } : { language_detection: true }),
-            }),
-            signal: c.req.raw.signal,
-          },
-        );
-        await assertUpstreamOk(createRes, provider, candidate.apiKey);
-        let job = (await createRes.json()) as {
-          id?: string;
-          status?: string;
-          text?: string | null;
-          language_code?: string | null;
-          error?: string | null;
-        };
-
-        if ((job.status ?? '').toLowerCase() === 'error') {
-          throw new MediaUpstreamError({
-            status: 502,
-            provider,
-            code: 'assemblyai_transcription_failed',
-            message: scrubSecret(
-              typeof job.error === 'string' && job.error.trim()
-                ? job.error.trim()
-                : 'AssemblyAI transcription job failed.',
-              candidate.apiKey,
-            ),
-          });
-        }
-
-        const needsPoll = (current: typeof job): boolean => {
-          const st = (current.status ?? '').toLowerCase();
-          const hasText = typeof current.text === 'string' && current.text.trim().length > 0;
-          return Boolean(current.id) && !hasText && (st === 'queued' || st === 'processing' || st === '');
-        };
-
-        if (needsPoll(job) && job.id) {
-          const pollUrl = `https://api.assemblyai.com/v2/transcript/${encodeURIComponent(job.id)}`;
-          const pollStartedAtMs = runtime.now();
-          for (let attempt = 0; attempt < ASSEMBLYAI_POLL_MAX_ATTEMPTS; attempt++) {
-            const elapsedMs = runtime.now() - pollStartedAtMs;
-            if (elapsedMs >= ASSEMBLYAI_POLL_DEADLINE_MS) {
-              break;
-            }
-            const remainingMs = ASSEMBLYAI_POLL_DEADLINE_MS - elapsedMs;
-            const waitMs = Math.min(ASSEMBLYAI_POLL_INTERVAL_MS, remainingMs);
-            const continued = await sleepWithAbort(waitMs, runtime.sleepImpl, c.req.raw.signal);
-            if (!continued) {
-              break;
-            }
-            const pollRes = await fetchWithTimeout(
-              runtime.fetchImpl,
-              pollUrl,
-              {
-                method: 'GET',
-                headers: {
-                  Authorization: candidate.apiKey,
-                },
-                signal: c.req.raw.signal,
+        const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
+        const isWhisper = upstreamModelId.includes('whisper');
+        const res = isWhisper
+          ? await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${cf.apiToken}`,
+                'Content-Type': 'application/json',
               },
-              Math.min(
-                DEFAULT_MEDIA_TIMEOUT_MS,
-                Math.max(1_000, ASSEMBLYAI_POLL_DEADLINE_MS - (runtime.now() - pollStartedAtMs)),
-              ),
-            );
-            await assertUpstreamOk(pollRes, provider, candidate.apiKey);
-            const polled = (await pollRes.json()) as typeof job;
-            job = { ...job, ...polled };
-            if ((job.status ?? '').toLowerCase() === 'error') {
-              throw new MediaUpstreamError({
-                status: 502,
-                provider,
-                code: 'assemblyai_transcription_failed',
-                message: scrubSecret(
-                  typeof job.error === 'string' && job.error.trim()
-                    ? job.error.trim()
-                    : 'AssemblyAI transcription job failed.',
-                  candidate.apiKey,
-                ),
-              });
-            }
-            if (!needsPoll(job)) {
-              break;
-            }
-          }
-        }
-
+              body: JSON.stringify({
+                audio: uint8ToBase64(fileBytes),
+                ...(language ? { language } : {}),
+              }),
+              signal: c.req.raw.signal,
+            })
+          : await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${cf.apiToken}`,
+                'Content-Type': audioMimeType,
+              },
+              body: (() => {
+                const rawCopy = new Uint8Array(fileBytes.byteLength);
+                rawCopy.set(fileBytes);
+                return rawCopy.buffer;
+              })(),
+              signal: c.req.raw.signal,
+            });
+        await assertUpstreamOk(res, provider, cf.apiToken);
+        const json = (await res.json()) as {
+          text?: string;
+          result?: {
+            text?: string;
+            results?: {
+              channels?: Array<{
+                alternatives?: Array<{ transcript?: string }>;
+              }>;
+            };
+          };
+        };
+        const text =
+          json.result?.text ??
+          json.result?.results?.channels?.[0]?.alternatives?.[0]?.transcript ??
+          json.text ??
+          '';
         const normalized = JSON.stringify({
-          text: job.text ?? '',
-          id: job.id ?? null,
-          status: job.status ?? 'queued',
-          language: job.language_code ?? language ?? null,
+          text,
           model: candidate.model.id,
+          ...(language ? { language } : {}),
         });
         return {
           body: new TextEncoder().encode(normalized),
           contentType: 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://api.assemblyai.com',
-          upstreamRequestId: job.id ?? createRes.headers.get('x-request-id'),
+          upstreamOrigin: 'https://api.cloudflare.com',
+          upstreamRequestId: res.headers.get('cf-ray'),
         };
       }
 
@@ -1551,17 +1656,154 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
-      if (
-        provider === 'openrouter' ||
-        provider === 'pollinations-byop' ||
-        provider === 'nvidia-nim' ||
-        provider === 'jina'
-      ) {
-        const endpointMap: Record<'openrouter' | 'pollinations-byop' | 'nvidia-nim' | 'jina', string> = {
+      if (provider === 'google-ai-studio') {
+        const contents = normalizeGeminiEmbeddingContents(parsed.input, provider);
+        const outputDim =
+          typeof parsed.dimensions === 'number' && parsed.dimensions > 0
+            ? Math.floor(parsed.dimensions)
+            : undefined;
+        const taskType =
+          typeof parsed.task_type === 'string' && parsed.task_type.trim()
+            ? parsed.task_type.trim()
+            : undefined;
+
+        if (contents.length === 1) {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:embedContent`;
+          const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+            method: 'POST',
+            headers: {
+              'x-goog-api-key': candidate.apiKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: `models/${upstreamModelId}`,
+              content: contents[0],
+              ...(outputDim !== undefined ? { outputDimensionality: outputDim } : {}),
+              ...(taskType ? { taskType } : {}),
+            }),
+          });
+          await assertUpstreamOk(res, provider, candidate.apiKey);
+          const json = (await res.json()) as { embedding?: { values?: number[] } };
+          const values = Array.isArray(json.embedding?.values) ? json.embedding!.values! : [];
+          const normalized = JSON.stringify({
+            object: 'list',
+            model: candidate.model.id,
+            data: [{ object: 'embedding', index: 0, embedding: values }],
+          });
+          return {
+            body: new TextEncoder().encode(normalized),
+            contentType: 'application/json; charset=utf-8',
+            upstreamOrigin: 'https://generativelanguage.googleapis.com',
+            upstreamRequestId:
+              res.headers.get('x-goog-request-id') ?? res.headers.get('x-request-id'),
+          };
+        }
+
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:batchEmbedContents`;
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            'x-goog-api-key': candidate.apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            requests: contents.map((content) => ({
+              model: `models/${upstreamModelId}`,
+              content,
+              ...(outputDim !== undefined ? { outputDimensionality: outputDim } : {}),
+              ...(taskType ? { taskType } : {}),
+            })),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as {
+          embeddings?: Array<{ values?: number[] }>;
+        };
+        const vectors = (json.embeddings ?? []).map((e) =>
+          Array.isArray(e.values) ? e.values : [],
+        );
+        const normalized = JSON.stringify({
+          object: 'list',
+          model: candidate.model.id,
+          data: vectors.map((embedding, index) => ({
+            object: 'embedding',
+            index,
+            embedding,
+          })),
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://generativelanguage.googleapis.com',
+          upstreamRequestId:
+            res.headers.get('x-goog-request-id') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'cohere') {
+        const endpoint = 'https://api.cohere.com/v2/embed';
+        const inputType =
+          typeof parsed.input_type === 'string' && parsed.input_type.trim()
+            ? parsed.input_type.trim()
+            : 'search_document';
+        const cohereBody: Record<string, unknown> = {
+          model: upstreamModelId,
+          input_type: inputType,
+          embedding_types: ['float'],
+          ...(typeof parsed.dimensions === 'number' && parsed.dimensions > 0
+            ? { output_dimension: Math.floor(parsed.dimensions) }
+            : {}),
+        };
+        if (Array.isArray(parsed.inputs) && parsed.inputs.length > 0) {
+          cohereBody.inputs = parsed.inputs;
+        } else {
+          cohereBody.texts = normalizeTextEmbeddingInputs(parsed.input, provider, 'Cohere');
+        }
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(cohereBody),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as {
+          id?: string;
+          embeddings?: number[][] | { float?: number[][] };
+          meta?: { billed_units?: { input_tokens?: number } };
+        };
+        const vectors = Array.isArray(json.embeddings)
+          ? json.embeddings
+          : Array.isArray(json.embeddings?.float)
+            ? json.embeddings.float
+            : [];
+        const inputTokens = json.meta?.billed_units?.input_tokens;
+        const normalized = JSON.stringify({
+          object: 'list',
+          model: candidate.model.id,
+          data: vectors.map((embedding, index) => ({
+            object: 'embedding',
+            index,
+            embedding,
+          })),
+          ...(typeof inputTokens === 'number'
+            ? { usage: { prompt_tokens: inputTokens, total_tokens: inputTokens } }
+            : {}),
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.cohere.com',
+          upstreamRequestId: json.id ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'openrouter' || provider === 'nvidia-nim' || provider === 'vaaya') {
+        const endpointMap: Record<'openrouter' | 'nvidia-nim' | 'vaaya', string> = {
           openrouter: 'https://openrouter.ai/api/v1/embeddings',
-          'pollinations-byop': 'https://gen.pollinations.ai/v1/embeddings',
           'nvidia-nim': 'https://integrate.api.nvidia.com/v1/embeddings',
-          jina: 'https://api.jina.ai/v1/embeddings',
+          vaaya: 'https://vaaya.ai/api/llm/v1/embeddings',
         };
         const endpoint = endpointMap[provider];
         const headers: Record<string, string> = {
@@ -1604,7 +1846,11 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           });
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
-        const textInputs = normalizeCloudflareEmbeddingInputs(parsed.input, provider);
+        const textInputs = normalizeTextEmbeddingInputs(
+          parsed.input,
+          provider,
+          'Cloudflare Workers AI',
+        );
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
           headers: {
@@ -1644,7 +1890,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
 });
 
 // ============================================================================
-// 5. POST /v1/rerank (Cohere / Jina-compatible Cross-Encoder Reranking)
+// 5. POST /v1/rerank (Cohere / NVIDIA NIM / Cloudflare Workers AI Reranking)
 // ============================================================================
 mediaRoute.post('/v1/rerank', async (c) => {
   const auth = await requireMediaAuth(c);
@@ -1677,8 +1923,11 @@ mediaRoute.post('/v1/rerank', async (c) => {
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
-      if (provider === 'jina') {
-        const endpoint = 'https://api.jina.ai/v1/rerank';
+      if (provider === 'cohere') {
+        const endpoint = 'https://api.cohere.com/v2/rerank';
+        const stringDocs = documents.map((doc) =>
+          typeof doc === 'string' ? doc : JSON.stringify(doc),
+        );
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
           headers: {
@@ -1688,17 +1937,26 @@ mediaRoute.post('/v1/rerank', async (c) => {
           body: JSON.stringify({
             model: upstreamModelId,
             query,
-            documents,
+            documents: stringDocs,
             top_n: topN,
-            return_documents: parsed.return_documents !== false,
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as {
+          id?: string;
+          results?: Array<{ index: number; relevance_score: number }>;
+        };
+        const results = (json.results ?? []).slice(0, topN).map((r) => ({
+          index: r.index,
+          relevance_score: r.relevance_score,
+          ...(parsed.return_documents !== false ? { document: documents[r.index] } : {}),
+        }));
+        const normalized = JSON.stringify({ model: candidate.model.id, results });
         return {
-          body: new Uint8Array(await res.arrayBuffer()),
-          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://api.jina.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.cohere.com',
+          upstreamRequestId: json.id ?? res.headers.get('x-request-id'),
         };
       }
 
@@ -1734,6 +1992,55 @@ mediaRoute.post('/v1/rerank', async (c) => {
           contentType: 'application/json; charset=utf-8',
           upstreamOrigin: 'https://ai.api.nvidia.com',
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'cloudflare-workers-ai') {
+        const cf = parseCloudflareByokCredential(candidate.apiKey);
+        if (!cf) {
+          throw new MediaUpstreamError({
+            status: 400,
+            provider,
+            code: 'invalid_cloudflare_credential',
+            message: 'Cloudflare Workers AI requires "<32-hex-accountId>:<apiToken>".',
+          });
+        }
+        const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
+        const contexts = documents.map((doc) => ({
+          text: typeof doc === 'string' ? doc : JSON.stringify(doc),
+        }));
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cf.apiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            query,
+            contexts,
+            top_k: topN,
+          }),
+        });
+        await assertUpstreamOk(res, provider, cf.apiToken);
+        const json = (await res.json()) as {
+          result?: { response?: Array<{ id: number; score: number }> };
+          response?: Array<{ id: number; score: number }>;
+        };
+        const rawRanked = json.result?.response ?? json.response ?? [];
+        const results = [...rawRanked]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, topN)
+          .map((r) => ({
+            index: r.id,
+            relevance_score: r.score,
+            ...(parsed.return_documents !== false ? { document: documents[r.id] } : {}),
+          }));
+        const normalized = JSON.stringify({ model: candidate.model.id, results });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.cloudflare.com',
+          upstreamRequestId: res.headers.get('cf-ray'),
         };
       }
 
@@ -1806,46 +2113,58 @@ mediaRoute.post('/v1/ocr', async (c) => {
         };
       }
 
-      if (provider === 'jina') {
-        const endpoint = 'https://api.jina.ai/v1/chat/completions';
+      if (provider === 'cloudflare-workers-ai') {
+        const cf = parseCloudflareByokCredential(candidate.apiKey);
+        if (!cf) {
+          throw new MediaUpstreamError({
+            status: 400,
+            provider,
+            code: 'invalid_cloudflare_credential',
+            message: 'Cloudflare Workers AI requires "<32-hex-accountId>:<apiToken>".',
+          });
+        }
+        const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
+        const ocrPrompt =
+          typeof parsed.prompt === 'string' && parsed.prompt.trim()
+            ? parsed.prompt.trim()
+            : 'Extract all text and tables into clean Markdown.';
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${candidate.apiKey}`,
+            Authorization: `Bearer ${cf.apiToken}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: upstreamModelId,
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  {
-                    type: 'text',
-                    text:
-                      typeof parsed.prompt === 'string' && parsed.prompt.trim()
-                        ? parsed.prompt.trim()
-                        : 'Extract all text and tables into clean Markdown.',
-                  },
-                  { type: 'image_url', image_url: { url: imageUrl } },
-                ],
-              },
-            ],
+            image: imageUrl,
+            prompt: ocrPrompt,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
+        await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await res.json()) as {
+          result?: { description?: string; response?: string; text?: string };
+          description?: string;
+          response?: string;
+          text?: string;
           choices?: Array<{ message?: { content?: string } }>;
         };
+        const text =
+          json.result?.text ??
+          json.result?.response ??
+          json.result?.description ??
+          json.text ??
+          json.response ??
+          json.description ??
+          json.choices?.[0]?.message?.content ??
+          '';
         const normalized = JSON.stringify({
           model: candidate.model.id,
-          text: json.choices?.[0]?.message?.content ?? '',
+          text,
         });
         return {
           body: new TextEncoder().encode(normalized),
           contentType: 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://api.jina.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
+          upstreamOrigin: 'https://api.cloudflare.com',
+          upstreamRequestId: res.headers.get('cf-ray'),
         };
       }
 
@@ -1860,7 +2179,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
 });
 
 // ============================================================================
-// 7. POST /v1/3d/generations (Text/Image-to-3D .glb Mesh Generation)
+// 7. POST /v1/3d/generations (Text/Image-to-3D .glb Mesh Generation via NVIDIA NIM)
 // ============================================================================
 mediaRoute.post('/v1/3d/generations', async (c) => {
   const auth = await requireMediaAuth(c);
@@ -1870,9 +2189,10 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
   const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
-  if (!prompt) {
+  const hasImage = typeof parsed.image === 'string' && parsed.image.trim().length > 0;
+  if (!prompt && !hasImage) {
     return c.json(
-      { error: { message: 'Field "prompt" is required.', type: 'invalid_request_error', code: 'missing_prompt' } },
+      { error: { message: 'Field "prompt" (or "image") is required.', type: 'invalid_request_error', code: 'missing_prompt' } },
       400,
     );
   }
@@ -1891,46 +2211,33 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
-      if (provider === 'pollinations-byop') {
-        const qs = new URLSearchParams({ model: upstreamModelId });
-        if (typeof parsed.image === 'string' && parsed.image.trim()) {
-          qs.set('image', parsed.image.trim());
-        }
-        const endpoint = `https://gen.pollinations.ai/3d/${encodeURIComponent(prompt)}?${qs.toString()}`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${candidate.apiKey}` },
-        });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
-        const linkHeader = res.headers.get('link');
-        return {
-          body: new Uint8Array(await res.arrayBuffer()),
-          contentType: res.headers.get('content-type') || 'model/gltf-binary',
-          upstreamOrigin: 'https://gen.pollinations.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
-          ...(linkHeader ? { extraHeaders: { Link: linkHeader } } : {}),
+      if (provider === 'nvidia-nim') {
+        const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
+        const trellisBody: Record<string, unknown> = {
+          ...(prompt ? { prompt } : {}),
+          ...(hasImage ? { image: parsed.image } : {}),
+          ...(typeof parsed.seed === 'number' ? { seed: parsed.seed } : {}),
+          ...(typeof parsed.slat_cfg_scale === 'number'
+            ? { slat_cfg_scale: parsed.slat_cfg_scale }
+            : {}),
+          ...(typeof parsed.ss_cfg_scale === 'number' ? { ss_cfg_scale: parsed.ss_cfg_scale } : {}),
+          ...(typeof parsed.samples === 'number' ? { samples: parsed.samples } : {}),
         };
-      }
-
-      if (provider === 'tripo3d') {
-        const endpoint = 'https://openapi.tripo3d.ai/v3/generation/text-to-model';
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
+            Accept: 'application/json',
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            prompt,
-            model: upstreamModelId,
-          }),
+          body: JSON.stringify(trellisBody),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://openapi.tripo3d.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
+          upstreamOrigin: 'https://ai.api.nvidia.com',
+          upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }
 
@@ -2011,8 +2318,8 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
 // ============================================================================
 // 9. POST /v1/decisions (Unified 2026 Calibrated Decision / System One API)
 //    Routes seamlessly across Google AI Studio (v1beta/decisions), OpenRouter
-//    (/api/v1/decisions), Cloudflare Workers AI (Clef), Pollinations BYOP
-//    (/alpha/decisions), and NVIDIA NIM (/v1/decisions).
+//    (/api/v1/decisions), Cloudflare Workers AI (Clef & Clairic), and NVIDIA NIM
+//    (/v1/decisions).
 // ============================================================================
 function normalizeDecisionQuestionsForProvider(
   questions: Record<string, unknown>,
@@ -2182,34 +2489,6 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: new Uint8Array(await res.arrayBuffer()),
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://openrouter.ai',
-          upstreamRequestId: res.headers.get('x-request-id'),
-        };
-      }
-
-      if (provider === 'pollinations-byop') {
-        const endpoint = 'https://gen.pollinations.ai/alpha/decisions';
-        const pollinationsExtras = filterDecisionExtrasForProvider(
-          passthroughExtras,
-          'pollinations-byop',
-        );
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${candidate.apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            ...pollinationsExtras,
-            model: upstreamModelId,
-            state: effectiveState,
-            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
-          }),
-        });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
-        return {
-          body: new Uint8Array(await res.arrayBuffer()),
-          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://gen.pollinations.ai',
           upstreamRequestId: res.headers.get('x-request-id'),
         };
       }

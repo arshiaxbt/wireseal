@@ -19,7 +19,7 @@ const DEFAULT_RELEASED_AT = '2026-01-01';
 /**
  * Converts a canonical Wireseal model ID into URL-safe path segments with ZERO colons.
  * Example:
- * - `openai/gpt-6.2-astra` -> `['openai', 'gpt-6.2-astra']`
+ * - `google/gemini-helium` -> `['google', 'gemini-helium']`
  * - `z-ai/glm-5.3:free` -> `['z-ai', 'glm-5.3-free']`
  */
 export function modelIdToSlugSegments(modelId: string): string[] {
@@ -33,7 +33,7 @@ export function modelIdToSlugSegments(modelId: string): string[] {
 
 /**
  * Returns the canonical portal path for any Wireseal LLM or Multimodal/Decision model.
- * Guaranteed colon-free and collision-free across all 92 catalog models.
+ * Guaranteed colon-free and collision-free across all 83 catalog models.
  */
 export function getModelPageHref(modelId: string): string {
   const segments = modelIdToSlugSegments(modelId);
@@ -139,7 +139,7 @@ const ALL_CANONICAL_MODEL_PATHS: readonly CanonicalModelPathEntry[] = [
 ];
 
 /**
- * Returns canonical URL entries for every model in the Wireseal catalog (42 LLMs + 50 Media/Decision).
+ * Returns canonical URL entries for every model in the Wireseal catalog (38 LLMs + 45 Media/Decision).
  * Used by `sitemap.ts` and `llms*.txt`.
  */
 export function getAllCanonicalModelPaths(): ReadonlyArray<CanonicalModelPathEntry> {

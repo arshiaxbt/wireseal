@@ -76,7 +76,6 @@ interface ConsentCopy {
   readonly signInTitle: string;
   readonly signInSubtitle: (client: string) => string;
   readonly continueWithGithub: string;
-  readonly continueWithPollinations: string;
   readonly continueWithOpenRouter: string;
   readonly orManageKeys: string;
   readonly localPreviewBtn: string;
@@ -121,12 +120,11 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInSubtitle: (client) =>
       `Sign in to review and authorize ${client} to connect to your Wireseal MCP server.`,
     continueWithGithub: 'Continue with GitHub',
-    continueWithPollinations: 'Continue with Pollinations',
     continueWithOpenRouter: 'Continue with OpenRouter',
     orManageKeys: 'Open API Keys & Vault (/keys)',
     localPreviewBtn: 'Continue in Local Preview',
     githubUnavailable:
-      'GitHub OAuth is not configured on this instance. Use Pollinations, OpenRouter, or /keys.',
+      'GitHub OAuth is not configured on this instance. Use OpenRouter or /keys.',
     githubFailed: 'GitHub sign-in could not be started. Please retry.',
     authorizeHeading: (client) => `Authorize ${client}`,
     authorizeSubline: 'wants to connect to your Wireseal Verified Free AI MCP server.',
@@ -146,7 +144,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': 'Run Verified Free AI Inference',
     },
     scopeDescs: {
-      'mcp:read': 'List 92 live models, inspect pool health, and verify Ed25519 receipts.',
+      'mcp:read': 'List 83 live $0.00 recurring models, inspect pool health, and verify Ed25519 receipts.',
       'mcp:inference': 'Route completions through your encrypted BYOK / OAuth vault ($0 markup).',
     },
     zdrTitle: 'Enforce ZDR-Only',
@@ -174,12 +172,11 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInSubtitle: (client) =>
       `برای بررسی و صدور مجوز اتصال ${client} به سرور MCP وایرسیل وارد حساب خود شوید.`,
     continueWithGithub: 'ادامه با GitHub',
-    continueWithPollinations: 'ادامه با Pollinations',
     continueWithOpenRouter: 'ادامه با OpenRouter',
     orManageKeys: 'مدیریت کلیدها و خزانه (/keys)',
     localPreviewBtn: 'ادامه در پیش‌نمایش محلی',
     githubUnavailable:
-      'ورود با GitHub روی این سرور پیکربندی نشده است. از Pollinations، OpenRouter یا /keys استفاده کنید.',
+      'ورود با GitHub روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
     githubFailed: 'شروع ورود با GitHub ناموفق بود. لطفاً دوباره تلاش کنید.',
     authorizeHeading: (client) => `صدور مجوز برای ${client}`,
     authorizeSubline: 'درخواست اتصال به سرور MCP مدل‌های رایگان تاییدشده وایرسیل را دارد.',
@@ -198,7 +195,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': 'اجرای مدل‌های رایگان تاییدشده',
     },
     scopeDescs: {
-      'mcp:read': 'مشاهده ۹۲ مدل زنده، وضعیت سهمیه‌ها و تایید امضای Ed25519.',
+      'mcp:read': 'مشاهده ۸۳ مدل زنده و رایگان دوره‌ای، وضعیت سهمیه‌ها و تایید امضای Ed25519.',
       'mcp:inference': 'اجرای درخواست‌ها از طریق خزانه رمزنگاری‌شده شما (بدون کارمزد).',
     },
     zdrTitle: 'الزام حالت ZDR-Only',
@@ -224,11 +221,10 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInTitle: '登录 Wireseal',
     signInSubtitle: (client) => `请先登录以审核并授权 ${client} 连接到你的 Wireseal MCP 服务器。`,
     continueWithGithub: '使用 GitHub 继续',
-    continueWithPollinations: '使用 Pollinations 继续',
     continueWithOpenRouter: '使用 OpenRouter 继续',
     orManageKeys: '打开密钥与保险库 (/keys)',
     localPreviewBtn: '使用本地预览会话继续',
-    githubUnavailable: '此实例未配置 GitHub OAuth，请使用 Pollinations、OpenRouter 或 /keys。',
+    githubUnavailable: '此实例未配置 GitHub OAuth，请使用 OpenRouter 或 /keys。',
     githubFailed: '无法启动 GitHub 登录，请重试。',
     authorizeHeading: (client) => `授权 ${client}`,
     authorizeSubline: '请求连接到你的 Wireseal 免费验证 AI MCP 服务器。',
@@ -247,7 +243,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': '调用已验证免费 AI 推理',
     },
     scopeDescs: {
-      'mcp:read': '列出 92 个实时模型、查看池健康度并核验 Ed25519 回执。',
+      'mcp:read': '列出 83 个真正 $0.00 循环免费模型、查看池健康度并核验 Ed25519 回执。',
       'mcp:inference': '通过你的加密 BYOK / OAuth 保险库路由免费推理（零加价）。',
     },
     zdrTitle: '强制仅限 ZDR',
@@ -273,12 +269,11 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInSubtitle: (client) =>
       `Inicia sesión para revisar y autorizar a ${client} a conectarse con tu servidor MCP de Wireseal.`,
     continueWithGithub: 'Continuar con GitHub',
-    continueWithPollinations: 'Continuar con Pollinations',
     continueWithOpenRouter: 'Continuar con OpenRouter',
     orManageKeys: 'Abrir Claves y Bóveda (/keys)',
     localPreviewBtn: 'Continuar en vista previa local',
     githubUnavailable:
-      'GitHub OAuth no está configurado en esta instancia. Usa Pollinations, OpenRouter o /keys.',
+      'GitHub OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
     githubFailed: 'No se pudo iniciar sesión con GitHub. Inténtalo de nuevo.',
     authorizeHeading: (client) => `Autorizar a ${client}`,
     authorizeSubline: 'solicita conectarse a tu servidor MCP verificado de Wireseal.',
@@ -298,7 +293,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': 'Ejecutar inferencia IA gratuita verificada',
     },
     scopeDescs: {
-      'mcp:read': 'Listar 92 modelos en vivo, estado de pools y verificar firmas Ed25519.',
+      'mcp:read': 'Listar 83 modelos en vivo $0.00 recurrentes, estado de pools y verificar firmas Ed25519.',
       'mcp:inference': 'Enrutar inferencia mediante tu bóveda cifrada BYOK / OAuth (0% margen).',
     },
     zdrTitle: 'Exigir solo ZDR',
@@ -637,7 +632,7 @@ export function McpOAuthConsent({
                   )}
 
                   <a
-                    href={`/api/oauth/pollinations/start?return_to=${encodedReturnTo}`}
+                    href={`/api/oauth/openrouter/start?return_to=${encodedReturnTo}`}
                     className={cn(
                       'group flex h-10 w-full items-center justify-between gap-3 rounded-full px-4 text-xs font-medium transition-colors instrument-press',
                       isGithubOAuthConfigured
@@ -646,25 +641,15 @@ export function McpOAuthConsent({
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5">
-                      <BrandIcon brandKey="pollinations" size={15} />
-                      <span>{copy.continueWithPollinations}</span>
-                    </span>
-                    <ArrowRight
-                      className="size-3.5 opacity-70 transition-transform duration-150 group-hover:translate-x-0.5"
-                      aria-hidden="true"
-                    />
-                  </a>
-
-                  <a
-                    href={`/api/oauth/openrouter/start?return_to=${encodedReturnTo}`}
-                    className="group flex h-10 w-full items-center justify-between gap-3 rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover instrument-press"
-                  >
-                    <span className="inline-flex items-center gap-2.5">
-                      <BrandIcon brandKey="openrouter" size={15} className="text-verified" />
+                      <BrandIcon
+                        brandKey="openrouter"
+                        size={15}
+                        className={isGithubOAuthConfigured ? 'text-verified' : undefined}
+                      />
                       <span>{copy.continueWithOpenRouter}</span>
                     </span>
                     <ArrowRight
-                      className="size-3.5 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground"
+                      className="size-3.5 opacity-70 transition-transform duration-150 group-hover:translate-x-0.5"
                       aria-hidden="true"
                     />
                   </a>

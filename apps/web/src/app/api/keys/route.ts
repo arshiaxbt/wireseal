@@ -24,7 +24,7 @@ import {
 } from '@/lib/runtime-env';
 import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
 import { verifyTurnstileToken } from '@/lib/turnstile';
-import { getPublicApiBaseUrl } from '@/lib/utils';
+import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { findReceiptById } from '@/lib/wireseal-data';
 import {
   apikey,
@@ -37,7 +37,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 export type { MaskedApiKeyRecord };
 
 const ECHOED_API_KEY_PATTERN =
-  /\b(?:sk-or-v1-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{8,}|kilo_(?:pat|bot)_[A-Za-z0-9_-]{8,}|wsl_live_[A-Za-z0-9_-]{8,})\b/g;
+  /\b(?:sk-or-v1-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{8,}|kilo_(?:pat|bot)_[A-Za-z0-9_-]{8,}|rqsty-[A-Za-z0-9_-]{8,}|vaaya_sk_[A-Za-z0-9_-]{8,}|sk-bl-[A-Za-z0-9_-]{8,}|rc-[A-Za-z0-9_-]{8,}|ms-[A-Za-z0-9_-]{8,}|sk_car_[A-Za-z0-9_-]{8,}|wsl_live_[A-Za-z0-9_-]{8,})\b/g;
 
 function scrubSecretFromText(
   text: string,
@@ -265,7 +265,11 @@ export async function POST(request: Request) {
     const activeProviderIds = Array.from(
       new Set(
         connectedCreds
-          .filter((c) => !c.expiresAt || Date.parse(c.expiresAt) > Date.now())
+          .filter(
+            (c) =>
+              !isRetiredProvider(c.provider) &&
+              (!c.expiresAt || Date.parse(c.expiresAt) > Date.now()),
+          )
           .map((c) => c.provider),
       ),
     );
@@ -276,7 +280,7 @@ export async function POST(request: Request) {
           connected: false,
           code: 'no_connected_providers',
           error:
-            'No active free provider credentials connected yet. Connect OpenRouter, Pollinations, or a Free BYOK key below before running a live Gateway test ping.',
+            'No active free provider credentials connected yet. Connect OpenRouter Free or a $0.00 recurring BYOK key below before running a live Gateway test ping.',
         },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -398,8 +402,8 @@ export async function POST(request: Request) {
         gatewayService,
       });
 
-      // If caller's connected providers don't include wireseal/auto's routes (e.g. Pollinations-only,
-      // Groq-only, or Google-only), or upstream rejected the output token limit, transparently retry
+      // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only,
+      // Google-only, or Vaaya-only), or upstream rejected the output token limit, transparently retry
       // preferring a fast non-reasoning model connected to their vault and higher max_tokens when needed.
       if (!attempt.res.ok) {
         const errCode =

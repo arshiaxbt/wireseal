@@ -396,8 +396,10 @@ describe('wireseal-verify probe', () => {
   });
 
   it('passes (exit 0) for OmniRoute dynamic alias targets & explicit failover, and fails on silentSwapDetected', async () => {
-    // 1. wireseal/coding dynamically served openai/gpt-6.2-sol (OmniRoute Pollinations user)
-    const gwOmni = await createMockGatewayServer({ modelServedOverride: 'openai/gpt-6.2-sol' });
+    // 1. wireseal/coding dynamically served deepseek/deepseek-v4.1-flash-1214
+    const gwOmni = await createMockGatewayServer({
+      modelServedOverride: 'deepseek/deepseek-v4.1-flash-1214',
+    });
     const makeFetch = (gw: Awaited<ReturnType<typeof createMockGatewayServer>>): FetchLike => async (
       input,
       init,
@@ -440,7 +442,7 @@ describe('wireseal-verify probe', () => {
 
     // 3. Upstream silent swap always fails even on semantic alias
     const gwSwap = await createMockGatewayServer({
-      modelServedOverride: 'openai/gpt-6.2-astra',
+      modelServedOverride: 'google/gemini-helium',
       silentSwapDetected: true,
     });
     const swapCap = captureCli();
@@ -695,9 +697,34 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
     }
   });
 
-  it('supports all 9 canonical --provider options with verified endpoints, model ID mapping, and logprobs suppression', async () => {
+  it('supports all 16 V4.0 LLM --provider options with verified endpoints, model ID mapping, Cloudflare BYOK split, and logprobs suppression', async () => {
     const gw = await createMockGatewayServer();
-    const officialCalls: Array<{ url: string; model: string; hasLogprobs: boolean }> = [];
+    const cfAccountId = '0123456789abcdef0123456789abcdef';
+    const officialCalls: Array<{
+      url: string;
+      model: string;
+      hasLogprobs: boolean;
+      auth: string | null;
+      googKey: string | null;
+    }> = [];
+
+    const expectedEndpoints = new Set([
+      'https://openrouter.ai/api/v1/chat/completions',
+      'https://integrate.api.nvidia.com/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
+      `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions`,
+      'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+      'https://router.requesty.ai/v1/chat/completions',
+      'https://api.cohere.com/compatibility/v1/chat/completions',
+      'https://vaaya.ai/api/llm/v1/chat/completions',
+      'https://api.clod.io/v1/chat/completions',
+      'https://freeinference.org/v1/chat/completions',
+      'https://api.orcarouter.ai/v1/chat/completions',
+      'https://api.bazaarlink.ai/v1/chat/completions',
+      'https://inference-api.nousresearch.com/v1/chat/completions',
+      'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
+      'https://api-inference.modelscope.cn/v1/chat/completions',
+    ]);
 
     const mockFetch: FetchLike = async (input, init) => {
       const url = String(input);
@@ -717,14 +744,42 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         }
       }
 
-      if (
-        url === 'https://integrate.api.nvidia.com/v1/chat/completions' ||
-        url === 'https://gen.pollinations.ai/v1/chat/completions' ||
-        url === 'https://ai-gateway.kilo.ai/api/v1/chat/completions' ||
-        url === 'https://api.sambanova.ai/v1/chat/completions'
-      ) {
+      if (url.startsWith('https://generativelanguage.googleapis.com/')) {
+        officialCalls.push({
+          url,
+          model: 'gemini-helium',
+          hasLogprobs: false,
+          auth: headers['authorization'] ?? null,
+          googKey: headers['x-goog-api-key'] ?? null,
+        });
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: 'The next number is 42 because each step increases by consecutive even numbers.',
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (expectedEndpoints.has(url)) {
         const parsed = JSON.parse(body) as { model: string; logprobs?: unknown };
-        officialCalls.push({ url, model: parsed.model, hasLogprobs: parsed.logprobs !== undefined });
+        officialCalls.push({
+          url,
+          model: parsed.model,
+          hasLogprobs: parsed.logprobs !== undefined,
+          auth: headers['authorization'] ?? null,
+          googKey: headers['x-goog-api-key'] ?? null,
+        });
         return new Response(
           JSON.stringify({
             choices: [
@@ -744,11 +799,119 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       return new Response(`Unexpected URL: ${url}`, { status: 404 });
     };
 
-    const cases: Array<[string, string, string]> = [
-      ['moonshotai/kimi-k3.1-pro', 'nvidia-nim', 'nvapi-local-test-nim-key'],
-      ['openai/gpt-6.2-astra', 'pollinations-byop', 'sk_local_pollinations_key'],
-      ['subquadratic/subq-savant-1.4', 'kilo-gateway', 'kilo_pat_local_key'],
-      ['z-ai/glm-5.3:free', 'sambanova', 'samba-local-key'],
+    const cases: Array<[string, string, string, string, string]> = [
+      [
+        'z-ai/glm-5.3:free',
+        'openrouter',
+        'sk-or-v1-local-test',
+        'https://openrouter.ai/api/v1/chat/completions',
+        'z-ai/glm-5.3:free',
+      ],
+      [
+        'google/gemini-helium',
+        'google-ai-studio',
+        'AIzaLocalHeliumTestKey',
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent',
+        'gemini-helium',
+      ],
+      [
+        'moonshotai/kimi-k3.1-pro',
+        'nvidia-nim',
+        'nvapi-local-test-nim-key',
+        'https://integrate.api.nvidia.com/v1/chat/completions',
+        'moonshotai/kimi-k3.1-pro',
+      ],
+      [
+        'qwen/qwen3.8-27b',
+        'groq',
+        'gsk_local_test_key',
+        'https://api.groq.com/openai/v1/chat/completions',
+        'qwen/qwen3.8-27b',
+      ],
+      [
+        'qwen/qwen3.8-27b',
+        'cloudflare-workers-ai',
+        `${cfAccountId}:cf_secret_token_999`,
+        `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions`,
+        '@cf/qwen/qwen3.8-27b',
+      ],
+      [
+        'reflection/beam-contributor',
+        'kilo-gateway',
+        'kilo_pat_local_key',
+        'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+        'reflection/beam-contributor',
+      ],
+      [
+        'nvidia/nemotron-3-ultra-550b-a55b:free',
+        'requesty',
+        'rqsty-local-key',
+        'https://router.requesty.ai/v1/chat/completions',
+        'nvidia/nemotron-3-ultra-550b-a55b',
+      ],
+      [
+        'cohere/command-a-plus-05-2026',
+        'cohere',
+        'cohere-local-key',
+        'https://api.cohere.com/compatibility/v1/chat/completions',
+        'command-a-plus-05-2026',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1017',
+        'vaaya',
+        'vaaya_sk_local_key',
+        'https://vaaya.ai/api/llm/v1/chat/completions',
+        'deepseek/deepseek-v4.1-flash:free',
+      ],
+      [
+        'google/gemma-4-31b-it:free',
+        'clod',
+        'clod-local-key',
+        'https://api.clod.io/v1/chat/completions',
+        'clod/gemma-4-31b-it',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1017',
+        'freeinference',
+        'freeinference-local-key',
+        'https://freeinference.org/v1/chat/completions',
+        'deepseek-v4-flash',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'orcarouter',
+        'orcarouter-local-key',
+        'https://api.orcarouter.ai/v1/chat/completions',
+        'deepseek/deepseek-v4.1-flash-1214-free',
+      ],
+      [
+        'nvidia/nemotron-3.5-lightning:free',
+        'bazaarlink',
+        'sk-bl-local-key',
+        'https://api.bazaarlink.ai/v1/chat/completions',
+        'nvidia/nemotron-3.5-lightning-free:free',
+      ],
+      [
+        'upstage/solar-mini-4-5-free',
+        'nous-portal',
+        'nous-local-key',
+        'https://inference-api.nousresearch.com/v1/chat/completions',
+        'upstage/solar-mini-4-5:free',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'amd-token-factory',
+        'rc-amd-local-key',
+        'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
+        'DeepSeek-V4.1-Flash-1214',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'modelscope',
+        'ms-local-key',
+        'https://api-inference.modelscope.cn/v1/chat/completions',
+        'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+      ],
     ];
 
     for (const [model, provider, key] of cases) {
@@ -772,31 +935,32 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       expect(code).toBe(0);
     }
 
-    expect(officialCalls).toEqual([
-      {
-        url: 'https://integrate.api.nvidia.com/v1/chat/completions',
-        model: 'moonshotai/kimi-k3.1-pro',
-        hasLogprobs: false,
-      },
-      {
-        url: 'https://gen.pollinations.ai/v1/chat/completions',
-        model: 'openai/gpt-6.2-astra',
-        hasLogprobs: false,
-      },
-      {
-        url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-        model: 'subquadratic/subq-savant-1.4',
-        hasLogprobs: false,
-      },
-      {
-        url: 'https://api.sambanova.ai/v1/chat/completions',
-        model: 'GLM-5.3',
-        hasLogprobs: false,
-      },
-    ]);
+    expect(officialCalls).toHaveLength(16);
+    cases.forEach(([_model, provider, key, expectedUrl, expectedModel], idx) => {
+      const call = officialCalls[idx]!;
+      expect(call.url).toBe(expectedUrl);
+      expect(call.model).toBe(expectedModel);
+      expect(call.hasLogprobs).toBe(false);
+      if (provider === 'cloudflare-workers-ai') {
+        expect(call.auth).toBe('Bearer cf_secret_token_999');
+      } else if (provider === 'google-ai-studio') {
+        expect(call.googKey).toBe(key);
+        expect(call.url).not.toContain('?key=');
+      } else {
+        expect(call.auth).toBe(`Bearer ${key}`);
+      }
+    });
 
-    // Reject removed opencode-zen, cohere, and z-ai upstream providers cleanly
-    for (const removedProvider of ['opencode-zen', 'cohere', 'z-ai']) {
+    // Reject removed providers cleanly
+    for (const removedProvider of [
+      'opencode-zen',
+      'pollinations-byop',
+      'sambanova',
+      'z-ai',
+      'tripo3d',
+      'assemblyai',
+      'jina',
+    ]) {
       const badCap = captureCli();
       const badCode = await runCli(
         [

@@ -54,10 +54,10 @@ const QUICK_CHAIN_PRESETS: readonly {
     models: NEVER_STOP_CASCADE_IDS,
   },
   {
-    id: 'gpt-to-kimi',
-    label: 'GPT-6.2 Astra → 6.1 Sol → Kimi K3.1',
-    slug: 'astra-sol-kimi',
-    models: ['openai/gpt-6.2-astra', 'openai/gpt-6.1-sol', 'moonshotai/kimi-k3.1-pro'],
+    id: 'flagship-trio',
+    label: 'Gemini Helium → Inkling 2 → Kimi K3.1',
+    slug: 'helium-inkling-kimi',
+    models: ['google/gemini-helium', 'thinkingmachines/inkling-2-small', 'moonshotai/kimi-k3.1-pro'],
   },
   {
     id: 'gemini-ladder',
@@ -67,9 +67,9 @@ const QUICK_CHAIN_PRESETS: readonly {
   },
   {
     id: 'coding-endless',
-    label: 'GPT-6.2 Sol → GLM-5.3 → DeepSeek 1214',
+    label: 'GLM-5.3 → DeepSeek 1214 → Laguna 2.1',
     slug: 'endless-swe',
-    models: ['openai/gpt-6.2-sol', 'z-ai/glm-5.3:free', 'deepseek/deepseek-v4.1-flash-1214'],
+    models: ['z-ai/glm-5.3:free', 'deepseek/deepseek-v4.1-flash-1214', 'poolside/laguna-xs-2.1'],
   },
 ];
 

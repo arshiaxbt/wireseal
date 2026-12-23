@@ -2,7 +2,7 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
-import { UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { MAX_CREDENTIALS_PER_USER, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import {
   DEMO_SESSION_COOKIE_NAME,
   isLocalDemoAllowed,
@@ -13,7 +13,7 @@ import { KeysConsole } from '@/components/keys-console';
 export const dynamic = 'force-dynamic';
 
 const KEYS_TITLE = 'API Keys & Encrypted BYOK Vault';
-const KEYS_DESCRIPTION = `Issue a free wsl_live_ key via 1-click OAuth PKCE, manage 54 AES-256-GCM BYOK slots, and build failover combos across ${UPSTREAM_PROVIDER_IDS.length} zero-card providers.`;
+const KEYS_DESCRIPTION = `Issue a free wsl_live_ key via 1-click OpenRouter PKCE, manage ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots, and build failover combos across ${UPSTREAM_PROVIDER_IDS.length} truly $0.00 recurring zero-card providers.`;
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',

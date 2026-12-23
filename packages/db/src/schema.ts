@@ -151,7 +151,7 @@ export function serializeApiKeyMetadata(metadata: ApiKeyMetadata): string {
 /**
  * Optional AES-256-GCM envelope-encrypted user provider credentials (OpenRouter OAuth PKCE or BYOK).
  * Supports multi-key rotation per provider via `keyLabel` (default `'primary'`) and optional
- * `expiresAt` tracking (e.g. Pollinations 30-day token expiry).
+ * `expiresAt` tracking for time-limited provider credentials.
  * Stateless X-Provider-Key headers are NEVER persisted to this table.
  */
 export const userProviderCredentials = pgTable(

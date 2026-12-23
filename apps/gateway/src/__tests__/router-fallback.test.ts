@@ -393,37 +393,38 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     await seedApiKeyInKv(kv, rawKey);
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
+    const cfFailoverAcc = 'b1c2d3e4f5a60718293a4b5c6d7e8f90';
     const attempted: Array<{ url: string; model: string }> = [];
     const mockFetch: typeof globalThis.fetch = async (input, init) => {
       const url = String(input);
       const body = JSON.parse(String(init?.body)) as { model: string };
       attempted.push({ url, model: body.model });
 
-      // OpenRouter returns 429
+      // OpenRouter (priority 1) returns 429
       if (url.includes('openrouter.ai')) {
         return new Response(JSON.stringify({ error: { message: 'OR pool busy' } }), {
           status: 429,
           headers: { 'Content-Type': 'application/json', 'Retry-After': '45' },
         });
       }
-      // SambaNova (priority 2, free daily ZDR) returns 502
-      if (url.includes('sambanova.ai')) {
-        return new Response(JSON.stringify({ error: { message: 'SambaNova bad gateway' } }), {
+      // Vaaya (priority 2, free ZDR) returns 502
+      if (url.includes('vaaya.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'Vaaya bad gateway' } }), {
           status: 502,
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      // Pollinations BYOP (priority 3) serves exact same canonical model GLM-5.3!
+      // Cloudflare Workers AI (priority 3) serves exact same canonical model Gemma 4 26B A4B!
       return new Response(
         JSON.stringify({
-          id: 'chatcmpl_pollinations_glm53',
+          id: 'chatcmpl_cf_gemma26b',
           object: 'chat.completion',
           created: 1766275200,
-          model: 'z-ai/glm-5.3',
+          model: '@cf/google/gemma-4-26b-a4b-it',
           choices: [
             {
               index: 0,
-              message: { role: 'assistant', content: 'same canonical GLM-5.3 via Pollinations' },
+              message: { role: 'assistant', content: 'same canonical Gemma 4 26B via Cloudflare' },
               finish_reason: 'stop',
             },
           ],
@@ -439,11 +440,11 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
         if (provider === 'openrouter') {
           return { apiKey: 'sk-or-v1-user-or', quotaSource: 'oauth-openrouter' };
         }
-        if (provider === 'pollinations-byop') {
-          return { apiKey: 'sk_user_pollinations', quotaSource: 'oauth-pollinations' };
+        if (provider === 'vaaya') {
+          return { apiKey: 'vaaya_sk_user_key', quotaSource: 'byok' };
         }
-        if (provider === 'sambanova') {
-          return { apiKey: 'samba-user-key', quotaSource: 'byok' };
+        if (provider === 'cloudflare-workers-ai') {
+          return { apiKey: `${cfFailoverAcc}:cf_failover_tok`, quotaSource: 'byok' };
         }
         return null;
       },
@@ -464,7 +465,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'z-ai/glm-5.3:free',
+          model: 'google/gemma-4-26b-a4b-it:free',
           messages: [{ role: 'user', content: 'hello failover' }],
         }),
       },
@@ -472,20 +473,23 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     );
 
     expect(res.status).toBe(200);
-    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
-    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('oauth-pollinations');
+    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
+    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
     expect(res.headers.get('x-wireseal-failover-count')).toBe('2');
     expect(res.headers.get('x-wireseal-attempted-providers')).toBe(
-      'openrouter,sambanova,pollinations-byop',
+      'openrouter,vaaya,cloudflare-workers-ai',
     );
     expect(attempted).toEqual([
-      { url: 'https://openrouter.ai/api/v1/chat/completions', model: 'z-ai/glm-5.3:free' },
-      { url: 'https://api.sambanova.ai/v1/chat/completions', model: 'GLM-5.3' },
-      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
+      { url: 'https://openrouter.ai/api/v1/chat/completions', model: 'google/gemma-4-26b-a4b-it:free' },
+      { url: 'https://vaaya.ai/api/llm/v1/chat/completions', model: 'google/gemma-4-26b-a4b-it:free' },
+      {
+        url: `https://api.cloudflare.com/client/v4/accounts/${cfFailoverAcc}/ai/v1/chat/completions`,
+        model: '@cf/google/gemma-4-26b-a4b-it',
+      },
     ]);
 
-    // Subsequent call on Anthropic /v1/messages skips cooled-down OpenRouter & SambaNova upfront -> straight to Pollinations!
+    // Subsequent call on Anthropic /v1/messages skips cooled-down OpenRouter & Vaaya upfront -> straight to Cloudflare!
     attempted.length = 0;
     const msgRes = await app.request(
       'http://api.wireseal.dev/v1/messages',
@@ -496,7 +500,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'z-ai/glm-5.3:free',
+          model: 'google/gemma-4-26b-a4b-it:free',
           max_tokens: 128,
           messages: [{ role: 'user', content: 'hello messages failover' }],
         }),
@@ -504,11 +508,14 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       env,
     );
     expect(msgRes.status).toBe(200);
-    expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
-    expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
+    expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
     expect(msgRes.headers.get('x-wireseal-failover-count')).toBe('0');
     expect(attempted).toEqual([
-      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
+      {
+        url: `https://api.cloudflare.com/client/v4/accounts/${cfFailoverAcc}/ai/v1/chat/completions`,
+        model: '@cf/google/gemma-4-26b-a4b-it',
+      },
     ]);
   });
 
@@ -582,7 +589,7 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     // Strictly ZERO silent model swap — only Groq and Cloudflare routes for qwen/qwen3.8-27b were tried!
     expect(attemptedModels).toEqual([
       'https://api.groq.com/openai/v1/chat/completions::qwen/qwen3.8-27b',
-      `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions::@cf/qwen/qwen-3.8-27b`,
+      `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions::@cf/qwen/qwen3.8-27b`,
     ]);
   });
 });

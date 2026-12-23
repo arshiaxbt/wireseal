@@ -215,10 +215,8 @@ function buildModelFaqs(
     const maxOut = formatContextLength(model.maxOutputTokens);
     const accessSummary =
       model.accessMode === 'openrouter-free'
-        ? '1-click OpenRouter Free OAuth 2.1 PKCE (zero credit card, zero phone)'
-        : model.accessMode === 'pollinations-byop'
-          ? '1-click Pollinations BYOP OAuth 2.1 PKCE (zero credit card, uses starter & Quest Pollen)'
-          : `your own zero-card free BYOK API key (${providerNames}) encrypted in the Wireseal AES-256-GCM vault or passed statelessly via X-Provider-Key`;
+        ? '1-click OpenRouter Free OAuth 2.1 PKCE (zero credit card, zero phone, $0.00 recurring)'
+        : `your own zero-card free recurring BYOK API key (${providerNames}) encrypted in the Wireseal AES-256-GCM vault or passed statelessly via X-Provider-Key`;
 
     const limitsSummary = providerDetails
       .map((p) => `${p.name}: ${p.freeLimits}`)
@@ -249,10 +247,8 @@ function buildModelFaqs(
   const modLabel = MODALITY_DISPLAY[model.modality].label;
   const accessSummary =
     model.accessMode === 'openrouter-free'
-      ? '1-click OpenRouter Free OAuth 2.1 PKCE (zero credit card)'
-      : model.accessMode === 'pollinations-byop'
-        ? '1-click Pollinations BYOP OAuth 2.1 PKCE (zero credit card, starter & Quest Pollen)'
-        : `your own zero-card free BYOK API key on ${providerNames} stored with AES-256-GCM encryption in /keys or sent statelessly via X-Provider-Key`;
+      ? '1-click OpenRouter Free OAuth 2.1 PKCE (zero credit card, $0.00 recurring)'
+      : `your own zero-card free recurring BYOK API key on ${providerNames} stored with AES-256-GCM encryption in /keys or sent statelessly via X-Provider-Key`;
 
   const limitsSummary = providerDetails.map((p) => `${p.name}: ${p.freeLimits}`).join('; ');
   const matchingAlias = MEDIA_SEMANTIC_ALIASES.find(

@@ -165,17 +165,13 @@ export interface Messages {
     readonly poolResetHud: string;
     readonly utcReset: string;
     readonly pacificReset: string;
-    readonly pollinationsExpiry: string;
+    readonly monthlyReset: string;
     readonly activeCooldowns: string;
     readonly noCooldowns: string;
     readonly telemetryUnavailable: string;
-    readonly notConnectedPkce: string;
-    readonly expired: string;
-    readonly renewOneClick: string;
     readonly testAllKeys: string;
     readonly testingAllKeys: string;
     readonly quotaCalcTitle: string;
-    readonly continueWithPollinations: string;
     readonly continueWithOpenRouter: string;
     readonly orSignInEmailGithub: string;
     readonly emailMagicLink: string;
@@ -233,6 +229,16 @@ export interface Messages {
     readonly openrouterTip: string;
     readonly regionalOptInTitle: string;
     readonly refreshBalances: string;
+    readonly zeroDollarPledgeBadge: string;
+    readonly zeroDollarPledgeBody: string;
+    readonly zeroDollarNoticeBanner: string;
+    readonly dailyCloudPools: string;
+    readonly specialistCommunityPools: string;
+    readonly optInRegionalResearchPools: string;
+    readonly audioMediaPools: string;
+    readonly retiredLegacyTitle: string;
+    readonly retiredLegacyHint: string;
+    readonly retiredBadge: string;
   };
   readonly status: {
     readonly title: string;
@@ -380,7 +386,6 @@ export interface Messages {
     readonly back: string;
     readonly finish: string;
     readonly enforceZdrLabel: string;
-    readonly oneClickPollinations: string;
     readonly oneClickOpenRouter: string;
     readonly addByokInKeys: string;
     readonly liveHandshakeTitle: string;

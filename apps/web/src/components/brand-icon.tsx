@@ -30,19 +30,25 @@ export type BrandKey =
   | 'bfl'
   | 'elevenlabs'
   | 'cartesia'
-  | 'zyphra'
   | 'inworld'
-  | 'assemblyai'
-  | 'tripo3d'
-  | 'sandflow'
-  | 'jina'
-  | 'openmoss'
-  | 'pollinations'
   | 'cloudflare'
   | 'perplexity'
   | 'langchain'
   | 'respan'
-  | 'antdigital';
+  | 'antdigital'
+  | 'thinkingmachines'
+  | 'poolside'
+  | 'moondream'
+  | 'deepgram'
+  | 'canopylabs'
+  | 'baai'
+  | 'vaaya'
+  | 'clod'
+  | 'freeinference'
+  | 'orcarouter'
+  | 'bazaarlink'
+  | 'nous-portal'
+  | 'amd-token-factory';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -186,50 +192,15 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Cartesia',
     tagline: '45ms Sonic 3.6 Voice Agent TTS',
   },
-  zyphra: {
-    key: 'zyphra',
-    name: 'Zyphra',
-    tagline: 'Open Zero-Shot Voice Cloning',
-  },
   inworld: {
     key: 'inworld',
     name: 'Inworld AI',
-    tagline: 'Real-Time Character TTS',
-  },
-  assemblyai: {
-    key: 'assemblyai',
-    name: 'AssemblyAI',
-    tagline: 'Universal-3 Pro Speech-to-Text',
-  },
-  tripo3d: {
-    key: 'tripo3d',
-    name: 'Tripo3D',
-    tagline: 'PBR .glb 3D Mesh Generation',
-  },
-  sandflow: {
-    key: 'sandflow',
-    name: 'Sandflow',
-    tagline: '1-Click Instant 3D Models',
-  },
-  jina: {
-    key: 'jina',
-    name: 'Jina AI',
-    tagline: 'Omni Embeddings, Reranker & OCR',
-  },
-  openmoss: {
-    key: 'openmoss',
-    name: 'OpenMOSS',
-    tagline: 'Apache-2.0 Native-Res Image',
-  },
-  pollinations: {
-    key: 'pollinations',
-    name: 'Pollinations',
-    tagline: 'Symbolic MIDI & Open Media',
+    tagline: 'Real-Time Character TTS & STT',
   },
   cloudflare: {
     key: 'cloudflare',
     name: 'Cloudflare',
-    tagline: 'Clef System One Decision Models',
+    tagline: 'Workers AI ZDR & Clef Decisions',
   },
   perplexity: {
     key: 'perplexity',
@@ -250,6 +221,71 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     key: 'antdigital',
     name: 'Ant Digital',
     tagline: 'Fast Open-Weight SWE Judges',
+  },
+  thinkingmachines: {
+    key: 'thinkingmachines',
+    name: 'Thinking Machines',
+    tagline: 'Inkling 2 Frontier MoE Reasoning',
+  },
+  poolside: {
+    key: 'poolside',
+    name: 'Poolside',
+    tagline: 'Laguna 2.1 Autonomous Coding',
+  },
+  moondream: {
+    key: 'moondream',
+    name: 'Moondream',
+    tagline: 'Compact 9B Vision & Structured OCR',
+  },
+  deepgram: {
+    key: 'deepgram',
+    name: 'Deepgram',
+    tagline: 'Aura-2 TTS & Nova-3 Edge Speech',
+  },
+  canopylabs: {
+    key: 'canopylabs',
+    name: 'Canopy Labs',
+    tagline: 'Orpheus Expressive LPU TTS',
+  },
+  baai: {
+    key: 'baai',
+    name: 'BAAI',
+    tagline: 'BGE Open-Weight RAG Rerankers',
+  },
+  vaaya: {
+    key: 'vaaya',
+    name: 'Vaaya AI',
+    tagline: '30 RPM / 200K TPD ZDR Daily Pool',
+  },
+  clod: {
+    key: 'clod',
+    name: 'CLōD',
+    tagline: 'Self-Hosted ZDR Daily Inference',
+  },
+  freeinference: {
+    key: 'freeinference',
+    name: 'Harvard FreeInference',
+    tagline: 'SEAS MadSys Lab 1M-Ctx Research Pool',
+  },
+  orcarouter: {
+    key: 'orcarouter',
+    name: 'OrcaRouter',
+    tagline: 'Multi-Model Free Daily Router',
+  },
+  bazaarlink: {
+    key: 'bazaarlink',
+    name: 'BazaarLink',
+    tagline: 'Daily Weighted Frontier Pool',
+  },
+  'nous-portal': {
+    key: 'nous-portal',
+    name: 'Nous Research Portal',
+    tagline: '500K TPM ZDR Open-Weight Inference',
+  },
+  'amd-token-factory': {
+    key: 'amd-token-factory',
+    name: 'AMD Token Factory',
+    tagline: 'Official ROCm ZDR Daily Points',
   },
 };
 
@@ -341,33 +377,9 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   cartesia: {
     d: 'M2 12c2.2-5 4.4-5 6.6 0s4.4 5 6.6 0 4.4-5 6.8 0v2.4c-2.2-4.8-4.5-4.8-6.8 0s-4.4 4.8-6.6 0-4.4-4.8-6.6 0V12Z',
   },
-  zyphra: {
-    d: 'M4 5h16v3.2L9.4 15.8H20V19H4v-3.2l10.6-7.6H4V5Z',
-  },
   inworld: {
     fillRule: 'evenodd',
     d: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 3.2a6.8 6.8 0 1 1 0 13.6 6.8 6.8 0 0 1 0-13.6Zm0 3.3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z',
-  },
-  assemblyai: {
-    fillRule: 'evenodd',
-    d: 'M12 3L3 20h3.6l1.7-3.4h7.4L17.4 20H21L12 3Zm0 6.2l2.3 4.6H9.7L12 9.2Z',
-  },
-  tripo3d: {
-    fillRule: 'evenodd',
-    d: 'M12 2L21 7.2v9.6L12 22 3 16.8V7.2L12 2Zm0 2.6L5.5 8.4v7.2l6.5 3.8 6.5-3.8V8.4L12 4.6Zm0 2.4l4.2 2.4v4.8L12 16.6l-4.2-2.4V9.4L12 7Z',
-  },
-  sandflow: {
-    d: 'M5 4h14v2.6L14 12l5 5.4V20H5v-2.6l5-5.4-5-5.4V4Zm3.8 3.2L12 10.6l3.2-3.4H8.8Zm0 9.6h6.4L12 13.4l-3.2 3.4Z',
-  },
-  jina: {
-    d: 'M7 14.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM11.5 4h4v10.5a5.5 5.5 0 0 1-5.5 5.5H8.5v-3.5H10a2 2 0 0 0 1.5-2V4Zm7 0H22v10.5h-3.5V4Z',
-  },
-  openmoss: {
-    fillRule: 'evenodd',
-    d: 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 3.4a5.6 5.6 0 1 1-5.6 5.6A5.6 5.6 0 0 1 12 6.4Zm-2 3.1v5h1.5v-2.8l1.7 2.8H14v-5h-1.5v2.8l-1.7-2.8H10Z',
-  },
-  pollinations: {
-    d: 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z',
   },
   cloudflare: {
     d: 'M16.6 17.5H6.2a3.7 3.7 0 0 1-.4-7.38A5.2 5.2 0 0 1 15.8 8.7a4.3 4.3 0 0 1 5.7 4.05c0 2.62-2.18 4.75-4.9 4.75Zm2.2-7.15a2.1 2.1 0 0 0-2.05 1.65l-.35 1.4h4.2a1.75 1.75 0 0 0-1.8-3.05Z',
@@ -387,6 +399,54 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   antdigital: {
     fillRule: 'evenodd',
     d: 'M12 2.5L20.5 7.4v9.2L12 21.5 3.5 16.6V7.4L12 2.5Zm0 3.7L7.5 16h2.4l.9-2.2h2.4l.9 2.2h2.4L12 6.2Zm0 3.8l-.8 2h1.6l-.8-2Z',
+  },
+  thinkingmachines: {
+    fillRule: 'evenodd',
+    d: 'M4 4h7v7H4V4Zm9 0h7v7h-7V4ZM4 13h7v7H4v-7Zm9 3.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0ZM6.2 6.2v2.6h2.6V6.2H6.2Zm9 0v2.6h2.6V6.2h-2.6Zm-9 9v2.6h2.6v-2.6H6.2Z',
+  },
+  poolside: {
+    fillRule: 'evenodd',
+    d: 'M3 6.5C5.2 4.8 7.6 4.8 9.8 6.5c2.2 1.7 4.6 1.7 6.8 0 1.4-1.1 2.9-1.4 4.4-.9v2.8c-1.5-.6-2.9-.2-4.4.9-2.2 1.7-4.6 1.7-6.8 0-2.2-1.7-4.6-1.7-6.8 0V6.5Zm0 5.5c2.2-1.7 4.6-1.7 6.8 0 2.2 1.7 4.6 1.7 6.8 0 1.4-1.1 2.9-1.4 4.4-.9v2.8c-1.5-.6-2.9-.2-4.4.9-2.2 1.7-4.6 1.7-6.8 0-2.2-1.7-4.6-1.7-6.8 0V12Zm0 5.5c2.2-1.7 4.6-1.7 6.8 0 2.2 1.7 4.6 1.7 6.8 0 1.4-1.1 2.9-1.4 4.4-.9v2.8c-1.5-.6-2.9-.2-4.4.9-2.2 1.7-4.6 1.7-6.8 0-2.2-1.7-4.6-1.7-6.8 0v-2.8Z',
+  },
+  moondream: {
+    d: 'M14.2 3.2A8.8 8.8 0 1 0 20.8 15a6.6 6.6 0 0 1-8.9-8.9 8.7 8.7 0 0 1 2.3-2.9Zm3.3 1.3l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z',
+  },
+  deepgram: {
+    d: 'M3 10h2.4v4H3v-4Zm4-3.5h2.4v11H7v-11Zm4-3h2.4v17H11v-17Zm4 4h2.4v9H15v-9Zm4 2.5h2.4v4H19v-4Z',
+  },
+  canopylabs: {
+    fillRule: 'evenodd',
+    d: 'M12 3C6.9 3 3 6.9 3 12c0 3.7 2.2 6.8 5.4 8.2v-2.9A6.2 6.2 0 0 1 5.8 12a6.2 6.2 0 1 1 12.4 0 6.2 6.2 0 0 1-2.6 5.3v2.9c3.2-1.4 5.4-4.5 5.4-8.2 0-5.1-3.9-9-9-9Zm0 5.2a3.8 3.8 0 0 0-3.8 3.8c0 1.5.9 2.8 2.2 3.4V21h3.2v-5.6c1.3-.6 2.2-1.9 2.2-3.4A3.8 3.8 0 0 0 12 8.2Z',
+  },
+  baai: {
+    fillRule: 'evenodd',
+    d: 'M5 3.5h8.2a4.6 4.6 0 0 1 3.1 8 4.8 4.8 0 0 1-2.4 9H5v-17Zm3.2 3v3.8h4.5a1.9 1.9 0 0 0 0-3.8H8.2Zm0 6.6v4.4h5.2a2.2 2.2 0 0 0 0-4.4H8.2Z',
+  },
+  vaaya: {
+    d: 'M3 4.5h3.8L12 16.2 17.2 4.5H21L13.7 20h-3.4L3 4.5Zm5.6 0h2.6L12 6.8l.8-2.3h2.6L12 11.8 8.6 4.5Z',
+  },
+  clod: {
+    fillRule: 'evenodd',
+    d: 'M6.5 4h11v2.2h-11V4Zm10.1 15.5H7.4a4.4 4.4 0 0 1-.6-8.76 5.6 5.6 0 0 1 10.6-1.1 3.9 3.9 0 0 1-.8 9.86Zm-9.2-6a1.9 1.9 0 0 0 0 3.8h9.2a1.7 1.7 0 0 0 .2-3.38l-1.5-.18-.4-1.44a3.4 3.4 0 0 0-6.5.24l-.35 1.12-1.15.16c.18-.1.34-.32.5-.32Z',
+  },
+  freeinference: {
+    fillRule: 'evenodd',
+    d: 'M4 3h16v10.2c0 4.4-3.3 7.5-8 8.8-4.7-1.3-8-4.4-8-8.8V3Zm2.8 2.6v7.6c0 3 2.1 5.1 5.2 6.1 3.1-1 5.2-3.1 5.2-6.1V5.6H6.8Zm2 2.4h2v6.6h-2V8Zm4.4 0h2v6.6h-2V8Z',
+  },
+  orcarouter: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5C6.8 2.5 2.5 6.8 2.5 12S6.8 21.5 12 21.5s9.5-4.3 9.5-9.5S17.2 2.5 12 2.5Zm1.4 3.6c.4 3.2 2.4 5.2 4.9 6.1-2.8.8-4.7 2.8-5.9 5.5-2.9-.7-5.5-3.2-6.2-6.3 2.4-2.8 4.8-4.4 7.2-5.3Zm-3.8 5.1a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Z',
+  },
+  bazaarlink: {
+    fillRule: 'evenodd',
+    d: 'M8.5 3.5L14 9l-5.5 5.5L3 9l5.5-5.5Zm0 3.2L6.2 9l2.3 2.3L10.8 9 8.5 6.7Zm7 2.8L21 15l-5.5 5.5L10 15l5.5-5.5Zm0 3.2L13.2 15l2.3 2.3 2.3-2.3-2.3-2.3Z',
+  },
+  'nous-portal': {
+    fillRule: 'evenodd',
+    d: 'M12 2l2.6 6.8L21.5 11.5l-6.9 2.6L12 21l-2.6-6.9-6.9-2.6 6.9-2.7L12 2Zm0 6.7a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z',
+  },
+  'amd-token-factory': {
+    d: 'M4 4h16v16l-4.6-4.6V8.6H8.6L4 4Zm4.6 6.8L4 15.4V20h4.6l4.6-4.6h-4.6v-4.6Z',
   },
 };
 
@@ -428,10 +488,13 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
     case 'recursive':
       return 'recursive';
     case 'cohere':
+    case 'command-a':
+    case 'north-code':
       return 'cohere';
     case 'microsoft':
       return 'microsoft';
     case 'tencent':
+    case 'hy4':
       return 'tencent';
     case 'scaledown':
       return 'scaledown';
@@ -439,29 +502,42 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'particle-ai';
     case 'liquid':
       return 'liquid';
+    case 'thinkingmachines':
+    case 'inkling-2':
+      return 'thinkingmachines';
+    case 'poolside':
+    case 'laguna-2':
+      return 'poolside';
+    case 'moondream':
+      return 'moondream';
+    case 'deepgram':
+      return 'deepgram';
+    case 'canopylabs':
+      return 'canopylabs';
+    case 'baai':
+      return 'baai';
+    case 'vaaya':
+      return 'vaaya';
+    case 'clod':
+      return 'clod';
+    case 'freeinference':
+      return 'freeinference';
+    case 'orcarouter':
+      return 'orcarouter';
+    case 'bazaarlink':
+      return 'bazaarlink';
+    case 'nous-portal':
+      return 'nous-portal';
+    case 'amd-token-factory':
+      return 'amd-token-factory';
     case 'black-forest-labs':
       return 'bfl';
     case 'elevenlabs':
       return 'elevenlabs';
     case 'cartesia':
       return 'cartesia';
-    case 'zyphra':
-      return 'zyphra';
     case 'inworld':
       return 'inworld';
-    case 'assemblyai':
-      return 'assemblyai';
-    case 'tripo3d':
-      return 'tripo3d';
-    case 'sandflow':
-      return 'sandflow';
-    case 'jina':
-    case 'jina-ai':
-      return 'jina';
-    case 'openmoss':
-      return 'openmoss';
-    case 'pollinations':
-      return 'pollinations';
     case 'cloudflare':
       return 'cloudflare';
     case 'perplexity':

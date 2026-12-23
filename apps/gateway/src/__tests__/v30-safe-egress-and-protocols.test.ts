@@ -61,7 +61,8 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     expect(detectSilentModelSwap('z-ai/glm-5.3:free', 'GLM-5.3')).toBe(false);
     expect(detectSilentModelSwap('google/gemma-4-31b-it:free', 'gemma-4-31B-it')).toBe(false);
     expect(detectSilentModelSwap('gemini-4-hydrogen', 'models/gemini-4-hydrogen-001')).toBe(false);
-    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'gpt-6.2-astra-2026-11-01')).toBe(false);
+    expect(detectSilentModelSwap('moonshotai/kimi-k3.1-pro', 'kimi-k3.1-pro-2026-11-01')).toBe(false);
+    expect(detectSilentModelSwap('upstage/solar-mini-4-5-free', 'upstage/solar-mini-4-5')).toBe(false);
     // Benign upstream GPU/host cluster routing prefixes & architecture param tags -> NOT a swap
     expect(detectSilentModelSwap('z-ai/glm-5.3', 'B10-GLM-5.3', 'z-ai/glm-5.3:free')).toBe(false);
     expect(detectSilentModelSwap('z-ai/glm-5.3', 'B10-GLM-5.3-2026-12-01', 'z-ai/glm-5.3:free')).toBe(
@@ -83,16 +84,16 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
         'nvidia/nemotron-3.5-lightning:free',
       ),
     ).toBe(true);
-    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'meta-llama/llama-3-8b-instruct')).toBe(true);
+    expect(detectSilentModelSwap('moonshotai/kimi-k3.1-pro', 'meta-llama/llama-3-8b-instruct')).toBe(true);
     expect(detectSilentModelSwap('deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-chat-v3')).toBe(true);
-    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'openai/gpt-6.2-astra-mini')).toBe(true);
+    expect(detectSilentModelSwap('moonshotai/kimi-k3.1-pro', 'moonshotai/kimi-k3.1-pro-mini')).toBe(true);
     expect(detectSilentModelSwap('z-ai/glm-5.3:free', 'qwen/qwen2.5-7b-instruct')).toBe(true);
     expect(detectSilentModelSwap('z-ai/glm-5.3', 'glm-4.7-flash', 'z-ai/glm-5.3:free')).toBe(true);
     expect(detectSilentModelSwap('z-ai/glm-5.3', 'B10-GLM-4.7-flash', 'z-ai/glm-5.3:free')).toBe(
       true,
     );
-    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'gpt-6-luna')).toBe(true);
-    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'b10-gpt-6.2-astra-mini')).toBe(true);
+    expect(detectSilentModelSwap('moonshotai/kimi-k3.1-pro', 'kimi-k2-lite')).toBe(true);
+    expect(detectSilentModelSwap('moonshotai/kimi-k3.1-pro', 'b10-kimi-k3.1-pro-mini')).toBe(true);
   });
 
   it('hard-blocks forged undeclared tool calls (HTTP 502 + signed incident receipt in /v1/incidents) for BOTH sync and streaming, and flags malformed-json & silent swaps', async () => {
@@ -183,7 +184,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
         );
       }
 
-      // silent-swap: requested openai/gpt-6.2-astra, upstream secretly served llama-3-8b!
+      // silent-swap: requested moonshotai/kimi-k3.1-pro, upstream secretly served llama-3-8b!
       return new Response(
         JSON.stringify({
           id: 'chatcmpl_swap_1',
@@ -193,7 +194,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
           choices: [
             {
               index: 0,
-              message: { role: 'assistant', content: 'pretending to be astra' },
+              message: { role: 'assistant', content: 'pretending to be kimi' },
               finish_reason: 'stop',
             },
           ],
@@ -320,11 +321,11 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk_poll_swap_key',
-          'X-Wireseal-Provider-Auth': 'oauth-pollinations',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'nvapi-swap-test-key',
+          'X-Wireseal-Provider-Auth': 'byok',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra',
+          model: 'moonshotai/kimi-k3.1-pro',
           messages: [{ role: 'user', content: 'who are you' }],
         }),
       },
@@ -340,7 +341,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
       await app.request(`http://api.wireseal.dev/v1/receipts/${swapReceiptId}`, {}, env)
     ).json()) as WiresealReceipt;
     expect(swapRcpt.silentSwapDetected).toBe(true);
-    expect(swapRcpt.upstreamModelRequested).toBe('openai/gpt-6.2-astra');
+    expect(swapRcpt.upstreamModelRequested).toBe('moonshotai/kimi-k3.1-pro');
     expect(swapRcpt.upstreamModelReturned).toBe('meta-llama/llama-3-8b-instruct');
 
     // 5. GET /v1/incidents immediately exposes ALL 4 real incidents from D1!

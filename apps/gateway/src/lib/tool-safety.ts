@@ -70,7 +70,7 @@ function stripHarmlessRevisionSuffix(slug: string): string {
   let current = slug;
   for (let i = 0; i < 3; i++) {
     const next = current.replace(
-      /(?:[-_](?:20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9]|latest|instruct|it|fp8|bf16|fp16|preview))$/,
+      /(?:[-_](?:20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9]|latest|instruct|it|fp8|bf16|fp16|preview|free))$/,
       '',
     );
     if (next === current) break;
@@ -499,7 +499,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     }
 
     if (typeof fnNameDelta === 'string' && fnNameDelta.length > 0) {
-      // Prevent vLLM / Cloudflare / SambaNova chunks that repeat the full declared tool name
+      // Prevent vLLM / Cloudflare / Groq chunks that repeat the full declared tool name
       // alongside argument chunks from corrupting acc.name into "read_fileread_file" (false-positive block),
       // while STILL catching post-args name mutation attacks (e.g. "read" + "_ssh_keys").
       const isDuplicateDeclaredName =

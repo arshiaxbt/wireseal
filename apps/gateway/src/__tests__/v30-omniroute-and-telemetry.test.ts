@@ -96,7 +96,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     const t0 = Date.parse('2026-12-21T10:00:00.000Z');
     const bigByokLease = await alphaDo.acquire({
       userId: 'user_alpha',
-      modelId: 'subquadratic/subq-savant-1.4',
+      modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
       estimatedTokens: 400_000,
       quotaSource: 'byok',
       nowMs: t0,
@@ -108,9 +108,9 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     // Second 1,200,000 token OAuth prompt also succeeds without user_tpd_exceeded!
     const hugeOauthLease = await alphaDo.acquire({
       userId: 'user_alpha',
-      modelId: 'openai/gpt-6.2-astra',
+      modelId: 'z-ai/glm-5.3:free',
       estimatedTokens: 1_200_000,
-      quotaSource: 'oauth-pollinations',
+      quotaSource: 'oauth-openrouter',
       nowMs: t0 + 100,
     });
     expect(hugeOauthLease.allowed).toBe(true);
@@ -123,7 +123,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
           id: 'chatcmpl_400k_byok',
           object: 'chat.completion',
           created: 1766311200,
-          model: 'openai/gpt-6.2-astra',
+          model: 'z-ai/glm-5.3:free',
           choices: [{ index: 0, message: { role: 'assistant', content: 'Analyzed 400K context!' }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 400_000, completion_tokens: 2_000, total_tokens: 402_000 },
         }),
@@ -148,11 +148,11 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
         headers: {
           Authorization: `Bearer ${rawKeyA}`,
           'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk_user_pollinations_1m',
-          'X-Wireseal-Provider-Auth': 'oauth-pollinations',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-user-openrouter-1m',
+          'X-Wireseal-Provider-Auth': 'oauth-openrouter',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra',
+          model: 'z-ai/glm-5.3:free',
           messages: [{ role: 'user', content: hugePrompt }],
         }),
       },
@@ -175,7 +175,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     expect(ae.points[0]?.blobs).toContain('user_alpha');
 
     // GET /v1/account/telemetry via user's wsl_live_ key
-    const expectedUsd = estimateListPriceSavingsUsd('openai/gpt-6.2-astra', 400_000, 2_000);
+    const expectedUsd = estimateListPriceSavingsUsd('z-ai/glm-5.3:free', 400_000, 2_000);
     const userTelRes = await app.request(
       'http://api.wireseal.dev/v1/account/telemetry',
       { headers: { Authorization: `Bearer ${rawKeyA}` } },
@@ -190,7 +190,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     expect(userTel.promptTokensToday).toBe(400_000);
     expect(userTel.completionTokensToday).toBe(2_000);
     expect(userTel.estimatedUsdSavedToday).toBeCloseTo(expectedUsd, 5);
-    expect(userTel.byProvider).toEqual({ 'pollinations-byop': 1 });
+    expect(userTel.byProvider).toEqual({ openrouter: 1 });
 
     // GET /v1/account/telemetry via X-Wireseal-Internal-Secret + ?userId=user_alpha (for apps/web!)
     const internalTelRes = await app.request(
@@ -260,7 +260,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
         });
       }
 
-      // Key 2 on OpenRouter also hits 503 -> fails over cross-provider to SambaNova!
+      // Key 2 on OpenRouter also hits 503 -> fails over cross-provider to Vaaya (ZDR)!
       if (authHeader === 'Bearer sk-or-key-backup') {
         return new Response(JSON.stringify({ error: { message: 'OpenRouter key 2 503' } }), {
           status: 503,
@@ -268,13 +268,13 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
         });
       }
 
-      // SambaNova succeeds with exact same canonical model GLM-5.3!
+      // Vaaya succeeds with exact same canonical model Gemma 4 26B A4B!
       return new Response(
         JSON.stringify({
-          id: 'chatcmpl_samba_ok',
+          id: 'chatcmpl_vaaya_ok',
           object: 'chat.completion',
           created: 1766318400,
-          model: 'GLM-5.3',
+          model: 'google/gemma-4-26b-a4b-it:free',
           choices: [{ index: 0, message: { role: 'assistant', content: 'OmniRoute failover ok!' }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
         }),
@@ -288,12 +288,12 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
       resolveUserCredentials: async () => [
         { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-key-primary', quotaSource: 'oauth-openrouter' },
         { provider: 'openrouter', keyLabel: 'backup', apiKey: 'sk-or-key-backup', quotaSource: 'oauth-openrouter' },
-        { provider: 'sambanova', keyLabel: 'primary', apiKey: 'samba-zdr-key', quotaSource: 'byok' },
+        { provider: 'vaaya', keyLabel: 'primary', apiKey: 'vaaya_sk_zdr_key', quotaSource: 'byok' },
         { provider: 'google-ai-studio', keyLabel: 'primary', apiKey: 'AIza_google_key', quotaSource: 'byok' },
       ],
     });
 
-    // 1. Request wireseal/coding -> tries openrouter:primary (429) -> openrouter:backup (503) -> sambanova:primary (200)!
+    // 1. Request google/gemma-4-26b-a4b-it:free under ZDR -> tries openrouter:primary (429) -> openrouter:backup (503) -> vaaya:primary (200)!
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -306,7 +306,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'wireseal/coding',
+          model: 'google/gemma-4-26b-a4b-it:free',
           messages: [{ role: 'user', content: 'write quicksort' }],
         }),
       },
@@ -315,16 +315,16 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     );
 
     expect(res1.status).toBe(200);
-    expect(res1.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
-    expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
+    expect(res1.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('vaaya');
     expect(res1.headers.get('x-wireseal-failover-count')).toBe('2');
-    expect(res1.headers.get('x-wireseal-attempted-providers')).toBe('openrouter,sambanova');
+    expect(res1.headers.get('x-wireseal-attempted-providers')).toBe('openrouter,vaaya');
     expect(res1.headers.get('x-wireseal-zdr-enforced')).toBe('true');
     expect(res1.headers.get('x-wireseal-tool-safety')).toBe('no-tools');
     expect(seenAuths).toEqual([
       'https://openrouter.ai/api/v1/chat/completions::Bearer sk-or-key-primary',
       'https://openrouter.ai/api/v1/chat/completions::Bearer sk-or-key-backup',
-      'https://api.sambanova.ai/v1/chat/completions::Bearer samba-zdr-key',
+      'https://vaaya.ai/api/llm/v1/chat/completions::Bearer vaaya_sk_zdr_key',
     ]);
 
     await ctx1.flushWaitUntil();
@@ -334,12 +334,12 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     const rcptRes = await app.request(`http://api.wireseal.dev/v1/receipts/${receiptId}`, {}, env);
     const receipt = (await rcptRes.json()) as WiresealReceipt;
     expect(receipt.failoverCount).toBe(2);
-    expect(receipt.attemptedProviders).toEqual(['openrouter', 'sambanova']);
+    expect(receipt.attemptedProviders).toEqual(['openrouter', 'vaaya']);
     expect(receipt.zdrEnforced).toBe(true);
     expect(receipt.privacyPolicy).toBe('zdr');
-    expect(receipt.upstreamOrigin).toBe('https://api.sambanova.ai');
-    expect(receipt.upstreamModelRequested).toBe('GLM-5.3');
-    expect(receipt.upstreamModelReturned).toBe('GLM-5.3');
+    expect(receipt.upstreamOrigin).toBe('https://vaaya.ai');
+    expect(receipt.upstreamModelRequested).toBe('google/gemma-4-26b-a4b-it:free');
+    expect(receipt.upstreamModelReturned).toBe('google/gemma-4-26b-a4b-it:free');
     expect(receipt.silentSwapDetected).toBe(false);
 
     // Telemetry shows 2 failovers dodged + 2 active cooldowns (openrouter:primary 60s, openrouter:backup 30s)
@@ -356,7 +356,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
       'openrouter:primary',
     ]);
 
-    // 2. Request 10s later skips BOTH cooled-down OpenRouter keys upfront -> hits SambaNova directly!
+    // 2. Request 10s later skips BOTH cooled-down OpenRouter keys upfront -> hits Vaaya directly!
     clockMs += 10_000;
     seenAuths.length = 0;
     const res2 = await app.request(
@@ -368,15 +368,16 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'z-ai/glm-5.3:free',
+          model: 'google/gemma-4-26b-a4b-it:free',
           messages: [{ role: 'user', content: 'fast second call' }],
         }),
       },
       env,
+      ctx1.executionCtx,
     );
     expect(res2.status).toBe(200);
     expect(seenAuths).toEqual([
-      'https://api.sambanova.ai/v1/chat/completions::Bearer samba-zdr-key',
+      'https://vaaya.ai/api/llm/v1/chat/completions::Bearer vaaya_sk_zdr_key',
     ]);
 
     // 3. Fail-closed HTTP 422 zdr_route_unavailable via X-Wireseal-Privacy: zdr-only on Google-only model
@@ -424,10 +425,10 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     );
   });
 
-  it('auto-routes wireseal/auto seamlessly for Pollinations-only users (fixing V2 OpenRouter lock-in)', async () => {
+  it('auto-routes wireseal/auto seamlessly for Vaaya-only users (fixing V2 OpenRouter lock-in)', async () => {
     const kv = new MockKVNamespace();
-    const rawKey = 'wsl_live_pollinations_only_user';
-    await seedApiKeyInKv(kv, rawKey, { userId: 'user_poll' });
+    const rawKey = 'wsl_live_vaaya_only_user';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_vaaya' });
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
     let calledModel = '';
@@ -437,18 +438,18 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
         calledModel = body.model;
         return new Response(
           JSON.stringify({
-            id: 'chatcmpl_poll_auto',
+            id: 'chatcmpl_vaaya_auto',
             object: 'chat.completion',
             created: 1766318400,
             model: body.model,
-            choices: [{ index: 0, message: { role: 'assistant', content: 'Auto-routed via Pollinations!' }, finish_reason: 'stop' }],
+            choices: [{ index: 0, message: { role: 'assistant', content: 'Auto-routed via Vaaya!' }, finish_reason: 'stop' }],
             usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       },
       resolveUserCredentials: async () => [
-        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_poll_only_secret', quotaSource: 'oauth-pollinations' },
+        { provider: 'vaaya', keyLabel: 'primary', apiKey: 'vaaya_sk_only_secret', quotaSource: 'byok' },
       ],
     });
 
@@ -475,9 +476,13 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     );
 
     expect(res.status).toBe(200);
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
-    expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-6.2-astra');
-    expect(calledModel).toBe('openai/gpt-6.2-astra');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('vaaya');
+    expect(['deepseek/deepseek-v4.1-flash-1017', 'google/gemma-4-26b-a4b-it:free']).toContain(
+      res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED),
+    );
+    expect(['deepseek/deepseek-v4.1-flash:free', 'google/gemma-4-26b-a4b-it:free']).toContain(
+      calledModel,
+    );
   });
 
   it('enforces 120 RPM anti-abuse burst cap on BYOK while clamping cooldowns to 30s-90s and skipping offline models in semantic aliases', async () => {
@@ -518,7 +523,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     for (let i = 0; i < DEFAULT_BYOK_USER_RPM; i++) {
       const acq = await coordinator.acquire({
         userId: 'user_burst',
-        modelId: 'openai/gpt-6.2-astra',
+        modelId: 'google/gemini-helium',
         estimatedTokens: 300_000,
         quotaSource: 'byok',
         nowMs: t0 + i * 10,
@@ -527,7 +532,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     }
     const burstBlocked = await coordinator.acquire({
       userId: 'user_burst',
-      modelId: 'openai/gpt-6.2-astra',
+      modelId: 'google/gemini-helium',
       estimatedTokens: 1_000,
       quotaSource: 'byok',
       nowMs: t0 + 2_000,

@@ -77,11 +77,10 @@ function checkCredentialTestRateLimit(userId: string): {
 }
 
 /**
- * Auth-enforcing live key validation implementing Section 2.2 of the Wireseal V2.5 spec:
+ * Auth-enforcing live key validation across all 19 V4.0 zero-card recurring providers:
  * - Zero fake 200s on unauthenticated public `/models` endpoints.
- * - `HTTP 429` on `max_tokens: 16` probes is treated as `{ valid: true, warning: 'rate_limited' }`.
+ * - `HTTP 429` on probes is treated as `{ valid: true, warning: 'rate_limited' }`.
  * - Google AI Studio strictly uses `x-goog-api-key` header (NEVER `?key=` in URL).
- * - Pollinations BYOP rejects `pk_...` publishable keys and uses `Authorization: Bearer <sk_...>`.
  */
 async function probeProviderCredential(
   provider: UpstreamProviderId,
@@ -122,53 +121,6 @@ async function probeProviderCredential(
         return { valid: false, error: 'Invalid OpenRouter API key (HTTP 401).' };
       }
       return { valid: false, error: `OpenRouter check failed (HTTP ${res.status}).` };
-    }
-
-    case 'pollinations-byop': {
-      if (apiKey.startsWith('pk_') || !apiKey.startsWith('sk_')) {
-        return {
-          valid: false,
-          error:
-            'Pollinations BYOP requires a secret sk_... key (publishable pk_... keys are rejected).',
-        };
-      }
-      const res = await fetch('https://gen.pollinations.ai/account/key', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal,
-      });
-      if (res.status === 200) {
-        let balanceSuffix = '';
-        try {
-          const balRes = await fetch('https://gen.pollinations.ai/account/balance', {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${apiKey}` },
-            signal: AbortSignal.timeout(3_000),
-          });
-          if (balRes.ok) {
-            const bal = (await balRes.json()) as { balance?: number };
-            if (typeof bal.balance === 'number') {
-              balanceSuffix = ` · Balance ${bal.balance.toFixed(2)} Pollen`;
-            }
-          }
-        } catch {
-          // Optional balance lookup
-        }
-        return { valid: true, detail: `Pollinations BYOP key authenticated${balanceSuffix}.` };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Pollinations key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid or expired Pollinations sk_... key.' };
-      }
-      return { valid: false, error: `Pollinations check failed (HTTP ${res.status}).` };
     }
 
     case 'nvidia-nim': {
@@ -299,36 +251,6 @@ async function probeProviderCredential(
       };
     }
 
-    case 'sambanova': {
-      const res = await fetch('https://api.sambanova.ai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'GLM-5.3',
-          messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 16,
-        }),
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'SambaNova Cloud key authenticated live.' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'SambaNova key authenticated (free pool busy — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid SambaNova API key (HTTP 401).' };
-      }
-      return { valid: false, error: `SambaNova check failed (HTTP ${res.status}).` };
-    }
-
     case 'cloudflare-workers-ai': {
       const parsedCf = parseCloudflareByokCredential(apiKey);
       if (!parsedCf) {
@@ -403,59 +325,6 @@ async function probeProviderCredential(
       return { valid: false, error: `Requesty check failed (HTTP ${res.status}).` };
     }
 
-    case 'z-ai': {
-      const res = await fetch('https://api.z.ai/api/paas/v4/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'glm-4.7-flash',
-          messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 16,
-        }),
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Z.ai International key authenticated live ($0 GLM Flash).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Z.ai key authenticated (concurrency limit active — HTTP 429).',
-        };
-      }
-      let zaiCode: string | null = null;
-      try {
-        const errJson = (await res.json()) as {
-          error?: { code?: string | number };
-          code?: string | number;
-        };
-        const rawCode = errJson.error?.code ?? errJson.code;
-        if (rawCode !== undefined && rawCode !== null) {
-          zaiCode = String(rawCode);
-        }
-      } catch {
-        // Ignore non-JSON error body
-      }
-      if (zaiCode === '1302' || zaiCode === '1305') {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: `Z.ai key authenticated (concurrency rate-limited — code ${zaiCode}).`,
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Z.ai API key (HTTP 401/403).' };
-      }
-      return {
-        valid: false,
-        error: `Z.ai check failed (HTTP ${res.status}${zaiCode ? ` · code ${zaiCode}` : ''}).`,
-      };
-    }
-
     case 'cohere': {
       const res = await fetch('https://api.cohere.com/v1/models?page_size=1', {
         method: 'GET',
@@ -465,7 +334,10 @@ async function probeProviderCredential(
         signal,
       });
       if (res.status === 200) {
-        return { valid: true, detail: 'Cohere Trial API key verified (0 tokens used).' };
+        return {
+          valid: true,
+          detail: 'Cohere Trial API key verified (0 tokens used · Command A+ & North Code ready).',
+        };
       }
       if (res.status === 429) {
         return {
@@ -478,6 +350,189 @@ async function probeProviderCredential(
         return { valid: false, error: 'Invalid Cohere API key (HTTP 401/403).' };
       }
       return { valid: false, error: `Cohere check failed (HTTP ${res.status}).` };
+    }
+
+    case 'vaaya': {
+      const res = await fetch('https://vaaya.ai/api/llm/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'Vaaya AI Free key verified (30 RPM · 200K TPD ZDR).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Vaaya AI key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Vaaya AI API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Vaaya AI check failed (HTTP ${res.status}).` };
+    }
+
+    case 'clod': {
+      const res = await fetch('https://api.clod.io/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'CLōD Free API key verified (50 RPD · 200K TPD ZDR).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'CLōD key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid CLōD API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `CLōD check failed (HTTP ${res.status}).` };
+    }
+
+    case 'freeinference': {
+      const res = await fetch('https://freeinference.org/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return {
+          valid: true,
+          detail: 'Harvard FreeInference key verified (1M-ctx flagship daily quota).',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Harvard FreeInference key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Harvard FreeInference API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Harvard FreeInference check failed (HTTP ${res.status}).` };
+    }
+
+    case 'orcarouter': {
+      const res = await fetch('https://api.orcarouter.ai/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'OrcaRouter Free key verified (10 RPM · 50 RPD).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'OrcaRouter key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid OrcaRouter API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `OrcaRouter check failed (HTTP ${res.status}).` };
+    }
+
+    case 'bazaarlink': {
+      const res = await fetch('https://api.bazaarlink.ai/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return { valid: true, detail: 'BazaarLink Free key verified (10 RPM · 60 units/day).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'BazaarLink key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid BazaarLink API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `BazaarLink check failed (HTTP ${res.status}).` };
+    }
+
+    case 'nous-portal': {
+      const res = await fetch('https://inference-api.nousresearch.com/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+      });
+      if (res.status === 200) {
+        return {
+          valid: true,
+          detail: 'Nous Research Portal key verified (~50 RPM · 500K TPM ZDR).',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Nous Research Portal key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Nous Research Portal API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Nous Portal check failed (HTTP ${res.status}).` };
+    }
+
+    case 'amd-token-factory': {
+      const res = await fetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'Hy4-flash',
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 1,
+        }),
+        signal,
+      });
+      if (res.status === 200) {
+        return {
+          valid: true,
+          detail: 'AMD Token Factory (ROCm) key authenticated live (daily points ZDR).',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'AMD Token Factory key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid AMD Token Factory API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `AMD Token Factory check failed (HTTP ${res.status}).` };
     }
 
     case 'modelscope': {
@@ -565,67 +620,6 @@ async function probeProviderCredential(
         return { valid: false, error: 'Invalid Inworld Basic API key (HTTP 401/403).' };
       }
       return { valid: false, error: `Inworld check failed (HTTP ${res.status}).` };
-    }
-
-    case 'assemblyai': {
-      const res = await fetch('https://api.assemblyai.com/v2/transcript?limit=1', {
-        method: 'GET',
-        headers: { Authorization: apiKey },
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'AssemblyAI Universal-3 Pro key authenticated live ($50 free credit).' };
-      }
-      if (res.status === 429) {
-        return { valid: true, warning: 'rate_limited', detail: 'AssemblyAI key authenticated (rate limited — HTTP 429).' };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid AssemblyAI API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `AssemblyAI check failed (HTTP ${res.status}).` };
-    }
-
-    case 'jina': {
-      const res = await fetch('https://api.jina.ai/v1/embeddings', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'jina-embeddings-v5-text-small',
-          input: ['ok'],
-        }),
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Jina AI API key authenticated live (10M free tokens ZDR).' };
-      }
-      if (res.status === 429) {
-        return { valid: true, warning: 'rate_limited', detail: 'Jina AI key authenticated (rate limited — HTTP 429).' };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Jina AI API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `Jina AI check failed (HTTP ${res.status}).` };
-    }
-
-    case 'tripo3d': {
-      const res = await fetch('https://openapi.tripo3d.ai/v3/user/balance', {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        signal,
-      });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Tripo3D v3 API key authenticated live (200 credits/mo free tier).' };
-      }
-      if (res.status === 429) {
-        return { valid: true, warning: 'rate_limited', detail: 'Tripo3D key authenticated (rate limited — HTTP 429).' };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Tripo3D API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `Tripo3D check failed (HTTP ${res.status}).` };
     }
   }
 }
@@ -761,8 +755,7 @@ export async function POST(request: Request) {
         status:
           result.valid
             ? 200
-            : (provider === 'pollinations-byop' && apiKey.startsWith('pk_')) ||
-                (provider === 'cloudflare-workers-ai' && !parseCloudflareByokCredential(apiKey))
+            : provider === 'cloudflare-workers-ai' && !parseCloudflareByokCredential(apiKey)
               ? 400
               : 200,
         headers: { 'Cache-Control': 'no-store' },

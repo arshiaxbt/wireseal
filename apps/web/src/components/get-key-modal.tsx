@@ -163,34 +163,22 @@ function GetKeyModalDialog({
     const seen = new Set<string>();
     const zdrSuffix = modalZdrOnly ? '&zdr=1' : '';
     const list: Array<{
-      readonly provider: 'openrouter' | 'pollinations-byop';
+      readonly provider: 'openrouter';
       readonly shortName: string;
       readonly label: string;
       readonly startPath: string;
     }> = [];
     const sorted = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sorted) {
-      if (
-        (route.provider === 'openrouter' || route.provider === 'pollinations-byop') &&
-        !seen.has(route.provider)
-      ) {
+      if (route.provider === 'openrouter' && !seen.has(route.provider)) {
         seen.add(route.provider);
         const encoded = encodeURIComponent(model.id);
-        list.push(
-          route.provider === 'openrouter'
-            ? {
-                provider: 'openrouter',
-                shortName: 'OpenRouter',
-                label: 'Continue Free via OpenRouter (1-Click)',
-                startPath: `/api/oauth/openrouter/start?model=${encoded}${zdrSuffix}`,
-              }
-            : {
-                provider: 'pollinations-byop',
-                shortName: 'Pollinations',
-                label: 'Continue Free via Pollinations (1-Click)',
-                startPath: `/api/oauth/pollinations/start?model=${encoded}${zdrSuffix}`,
-              },
-        );
+        list.push({
+          provider: 'openrouter',
+          shortName: 'OpenRouter',
+          label: 'Continue Free via OpenRouter (1-Click)',
+          startPath: `/api/oauth/openrouter/start?model=${encoded}${zdrSuffix}`,
+        });
       }
     }
     return list;

@@ -4,9 +4,13 @@ import {
   base64ToBytes,
   bytesToHex,
   canonicalReceiptPayload,
+  generateReceiptId,
   hashLeaf,
   importPublicKeyFromJwk,
+  LLM_PROVIDER_IDS,
   ModelStatusRecordSchema,
+  sha256Hex,
+  signReceipt,
   verifyCheckpoint,
   verifyInclusionProof,
   verifyReceipt,
@@ -16,13 +20,22 @@ import { describe, expect, it } from 'vitest';
 import { VerifierEntrypoint } from '../index.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
 import { LiveProofError } from '../lib/live-proof.js';
-import { assertNoGoogleUrlQueryKey, createUpstreamInvoker } from '../lib/upstream-client.js';
+import {
+  assertNoGoogleUrlQueryKey,
+  createUpstreamInvoker,
+  resolveQuotaSourceForProvider,
+} from '../lib/upstream-client.js';
 import { DEFAULT_TLOG_ORIGIN, KV_MODELS_STATUS_KEY } from '../merkle-publisher.js';
 import {
   detectSilentModelFallback,
   LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT,
 } from '../probes/baselines.js';
-import { computeProbeTrustScore, runModelProbe } from '../probes/runner.js';
+import {
+  computeProbeTrustScore,
+  resolveAdaptiveProbeTrack,
+  runModelProbe,
+  selectProbeRoute,
+} from '../probes/runner.js';
 import type {
   LiveProofResponse,
   UpstreamCompletionRequest,
@@ -140,7 +153,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
     // Call 1: default calibrated 1-token Track A challenge (`max_tokens: 1`, D_JS fingerprint!)
     const res1 = await entrypoint.runLiveProof({
-      modelId: 'wireseal/flagship',
+      modelId: 'wireseal/auto',
       nonce: 'client-nonce-aaaa1111',
       providerApiKey: 'sk-or-v1-caller-ephemeral-key',
     });
@@ -148,7 +161,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     // Call 2: distinct nonce with custom secret prompt -> must produce distinct binding & NEVER persist plaintext!
     const secretPrompt = 'CONFIDENTIAL_PROMPT_NEVER_PERSIST_991827';
     const res2 = await entrypoint.runLiveProof({
-      modelId: 'wireseal/flagship',
+      modelId: 'wireseal/auto',
       prompt: secretPrompt,
       nonce: 'client-nonce-bbbb2222',
       providerApiKey: 'sk-or-v1-caller-ephemeral-key',
@@ -383,75 +396,230 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(res.receipt.privacyPolicy).toBe('upstream-trains');
   });
 
-  it('supports all 7 providers in upstream-client, rejects Pollinations pk_ keys, and strips logprobs on non-logprob providers', async () => {
-    const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
+  it('supports all 16 V4.0 LLM providers in upstream-client (including 7 new $0.00 endpoints), maps quotaSource cleanly, and forwards logprobs ONLY on logprob-capable providers', async () => {
+    const seen: Array<{
+      provider: string;
+      url: string;
+      auth: string | null;
+      googKey: string | null;
+      body: Record<string, unknown>;
+    }> = [];
     const mockFetch = async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       seen.push({
-        url: String(input),
-        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        provider: url,
+        url,
+        auth: headers.get('authorization'),
+        googKey: headers.get('x-goog-api-key'),
+        body,
       });
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+            modelVersion: 'gemini-helium',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       return new Response(
         JSON.stringify({
           id: 'cmpl_ok',
-          model: 'test-model',
+          model: String(body['model'] ?? 'test-model'),
           choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     };
 
-    const pkInvoker = createUpstreamInvoker({}, mockFetch, {
-      'pollinations-byop': 'pk_publishable_bad_key',
+    // Cloudflare BYOK invalid format must fail closed
+    const badCfInvoker = createUpstreamInvoker({}, mockFetch, {
+      'cloudflare-workers-ai': 'not-a-valid-cf-key',
     });
     await expect(
-      pkInvoker.invoke({
-        provider: 'pollinations-byop',
-        upstreamModelId: 'openai/gpt-6.2-astra',
+      badCfInvoker.invoke({
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/qwen/qwen3.8-27b',
         messages: [{ role: 'user', content: 'hi' }],
         maxTokens: 16,
       }),
-    ).rejects.toThrow(/publishable pk_ keys are rejected/i);
+    ).rejects.toThrow(/Invalid Cloudflare Workers AI BYOK credential/i);
 
+    const cfAccountId = '0123456789abcdef0123456789abcdef';
     const invoker = createUpstreamInvoker({}, mockFetch, {
       openrouter: 'sk-or-v1-test',
-      'pollinations-byop': 'sk_pollinations_test',
+      'google-ai-studio': 'AIzaTestHeliumKey',
       'nvidia-nim': 'nvapi-test',
       groq: 'gsk_test',
+      'cloudflare-workers-ai': `${cfAccountId}:cf_token_secret_123`,
       'kilo-gateway': 'kilo_pat_test',
-      sambanova: 'samba_test',
+      requesty: 'rqsty-test',
+      cohere: 'cohere-trial-test',
+      vaaya: 'vaaya_sk_test',
+      clod: 'clod-test-key',
+      freeinference: 'freeinference-test-key',
+      orcarouter: 'orcarouter-test-key',
+      bazaarlink: 'sk-bl-test-key',
+      'nous-portal': 'nous-test-key',
+      'amd-token-factory': 'rc-amd-test-key',
+      modelscope: 'ms-test-key',
     });
 
-    await invoker.invoke({
-      provider: 'pollinations-byop',
-      upstreamModelId: 'openai/gpt-6.2-astra',
-      messages: [{ role: 'user', content: 'hi' }],
-      maxTokens: 16,
-      logprobs: true,
-    });
-    await invoker.invoke({
-      provider: 'kilo-gateway',
-      upstreamModelId: 'subquadratic/subq-savant-1.4',
-      messages: [{ role: 'user', content: 'hi' }],
-      maxTokens: 16,
-      logprobs: true,
-    });
-    await invoker.invoke({
-      provider: 'sambanova',
-      upstreamModelId: 'GLM-5.3',
-      messages: [{ role: 'user', content: 'hi' }],
-      maxTokens: 16,
-      logprobs: true,
-    });
+    const providerCases: Array<{
+      readonly provider: (typeof LLM_PROVIDER_IDS)[number];
+      readonly model: string;
+      readonly expectedUrl: string;
+      readonly expectLogprobs: boolean;
+      readonly expectedQuotaSource: 'oauth-openrouter' | 'byok';
+    }> = [
+      {
+        provider: 'openrouter',
+        model: 'prime-intellect/intellect-4:free',
+        expectedUrl: 'https://openrouter.ai/api/v1/chat/completions',
+        expectLogprobs: true,
+        expectedQuotaSource: 'oauth-openrouter',
+      },
+      {
+        provider: 'google-ai-studio',
+        model: 'gemini-helium',
+        expectedUrl: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'nvidia-nim',
+        model: 'thinkingmachines/inkling-2-small',
+        expectedUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'groq',
+        model: 'qwen/qwen3.8-27b',
+        expectedUrl: 'https://api.groq.com/openai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'cloudflare-workers-ai',
+        model: '@cf/qwen/qwen3.8-27b',
+        expectedUrl: `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions`,
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'kilo-gateway',
+        model: 'reflection/beam-contributor',
+        expectedUrl: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'requesty',
+        model: 'nvidia/nemotron-3-ultra-550b-a55b',
+        expectedUrl: 'https://router.requesty.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'cohere',
+        model: 'command-a-plus-05-2026',
+        expectedUrl: 'https://api.cohere.com/compatibility/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'vaaya',
+        model: 'deepseek/deepseek-v4.1-flash:free',
+        expectedUrl: 'https://vaaya.ai/api/llm/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'clod',
+        model: 'clod/gemma-4-31b-it',
+        expectedUrl: 'https://api.clod.io/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'freeinference',
+        model: 'deepseek-v4-flash',
+        expectedUrl: 'https://freeinference.org/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'orcarouter',
+        model: 'deepseek/deepseek-v4.1-flash-1214-free',
+        expectedUrl: 'https://api.orcarouter.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'bazaarlink',
+        model: 'nvidia/nemotron-3.5-lightning-free:free',
+        expectedUrl: 'https://api.bazaarlink.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'nous-portal',
+        model: 'upstage/solar-mini-4-5:free',
+        expectedUrl: 'https://inference-api.nousresearch.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'amd-token-factory',
+        model: 'DeepSeek-V4.1-Flash-1214',
+        expectedUrl: 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'modelscope',
+        model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+        expectedUrl: 'https://api-inference.modelscope.cn/v1/chat/completions',
+        expectLogprobs: true,
+        expectedQuotaSource: 'byok',
+      },
+    ];
 
-    expect(seen.map((s) => s.url)).toEqual([
-      'https://gen.pollinations.ai/v1/chat/completions',
-      'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-      'https://api.sambanova.ai/v1/chat/completions',
-    ]);
-    for (const call of seen) {
-      expect(call.body['logprobs']).toBeUndefined();
-      expect(call.body['top_logprobs']).toBeUndefined();
+    expect(providerCases.map((c) => c.provider)).toEqual([...LLM_PROVIDER_IDS]);
+
+    for (const c of providerCases) {
+      expect(resolveQuotaSourceForProvider(c.provider)).toBe(c.expectedQuotaSource);
+      await invoker.invoke({
+        provider: c.provider,
+        upstreamModelId: c.model,
+        messages: [{ role: 'user', content: 'hi' }],
+        maxTokens: 16,
+        logprobs: true,
+        topLogprobs: 5,
+      });
     }
+
+    expect(seen.map((s) => s.url)).toEqual(providerCases.map((c) => c.expectedUrl));
+    providerCases.forEach((c, idx) => {
+      const call = seen[idx]!;
+      if (c.expectLogprobs) {
+        expect(call.body['logprobs']).toBe(true);
+        expect(call.body['top_logprobs']).toBe(5);
+      } else {
+        expect(call.body['logprobs']).toBeUndefined();
+        expect(call.body['top_logprobs']).toBeUndefined();
+      }
+      if (c.provider === 'cloudflare-workers-ai') {
+        expect(call.auth).toBe('Bearer cf_token_secret_123');
+      }
+      if (c.provider === 'google-ai-studio') {
+        expect(call.googKey).toBe('AIzaTestHeliumKey');
+        expect(call.url).not.toContain('key=');
+      }
+    });
   });
 
   it('serves fast GET /health & GET /.well-known/wireseal-jwks.json and protects POST /internal/live-proof with timing-safe secret & X-Provider-Key', async () => {
@@ -769,10 +937,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(detectSilentModelFallback('z-ai/glm-5.3', 'B10-GLM-5.3-20261219')).toBe(false);
     expect(detectSilentModelFallback('z-ai/glm-5.3', 'glm-4.7-flash')).toBe(true);
     expect(detectSilentModelFallback('z-ai/glm-5.3', 'B10-GLM-4.7-flash')).toBe(true);
-    expect(detectSilentModelFallback('openai/gpt-6.2-astra', 'gpt-6-luna')).toBe(true);
+    expect(detectSilentModelFallback('google/gemini-helium', 'gemini-3.5-flash-lite')).toBe(true);
+    expect(detectSilentModelFallback('thinkingmachines/inkling-2-small', 'thinkingmachines/inkling-2-mini')).toBe(true);
+    expect(detectSilentModelFallback('nvidia/nemotron-3.5-lightning-free:free', 'nvidia/nemotron-3.5-lightning:free')).toBe(false);
+    expect(detectSilentModelFallback('Gemma-4-31B', 'google/gemma-4-31b-it')).toBe(false);
+    expect(detectSilentModelFallback('cohere/command-a-plus-05-2026', 'command-a-plus-05-2026')).toBe(false);
   });
 
-  it('gives reasoning models >= 256 token headroom during live proof, falls back to reasoning_content when content is empty, and survives D1 poison-pill rows during compaction', async () => {
+  it('gives reasoning models >= 256 token headroom during live proof, falls back to reasoning_content when content is empty, and preserves historical oauth-pollinations receipts alongside D1 poison-pill protection', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const keyFixture = await createTestEd25519Fixture('wireseal-reasoning-headroom');
     const capturedRequests: UpstreamCompletionRequest[] = [];
@@ -782,7 +954,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         capturedRequests.push(req);
         return makeMockResponse({
           text: 'Verified reasoning reply after chain-of-thought.',
-          modelServed: 'gpt-6.2-astra',
+          modelServed: 'thinkingmachines/inkling-2-small',
           finishReason: 'stop',
           completionTokens: 142,
         });
@@ -801,20 +973,21 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     entrypoint.configureDependenciesForTest({ invoker, store });
 
     const res = await entrypoint.runLiveProof({
-      modelId: 'openai/gpt-6.2-astra',
-      nonce: 'astra-reasoning-nonce-01',
-      providerApiKey: 'sk_pollinations_reasoning_key',
+      modelId: 'thinkingmachines/inkling-2-small',
+      nonce: 'inkling-reasoning-nonce-01',
+      providerApiKey: 'nvapi-reasoning-key',
     });
 
     expect(res.passed).toBe(true);
+    expect(res.receipt.quotaSource).toBe('byok');
     expect(capturedRequests[0]?.maxTokens).toBeGreaterThanOrEqual(256);
     expect(capturedRequests[0]?.maxTokens).toBe(256);
 
     // Explicit maxTokens up to 512 is honored for Track-B reasoning models
     await entrypoint.runLiveProof({
-      modelId: 'openai/gpt-6.2-astra',
-      nonce: 'astra-reasoning-nonce-02',
-      providerApiKey: 'sk_pollinations_reasoning_key',
+      modelId: 'thinkingmachines/inkling-2-small',
+      nonce: 'inkling-reasoning-nonce-02',
+      providerApiKey: 'nvapi-reasoning-key',
       maxTokens: 384,
     });
     expect(capturedRequests[1]?.maxTokens).toBe(384);
@@ -827,7 +1000,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         new Response(
           JSON.stringify({
             id: 'cmpl_reason',
-            model: 'gpt-6.2-astra',
+            model: 'deepseek/deepseek-v4.1-flash:free',
             choices: [
               {
                 message:
@@ -848,12 +1021,12 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
-      { 'pollinations-byop': 'sk_pollinations_test' },
+      { vaaya: 'vaaya_sk_test' },
     );
 
     const reasoningOnlyRes = await reasoningClient.invoke({
-      provider: 'pollinations-byop',
-      upstreamModelId: 'openai/gpt-6.2-astra',
+      provider: 'vaaya',
+      upstreamModelId: 'deepseek/deepseek-v4.1-flash:free',
       messages: [{ role: 'user', content: 'hi' }],
       maxTokens: 256,
     });
@@ -861,8 +1034,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
     mode = 'content-present';
     const contentPresentRes = await reasoningClient.invoke({
-      provider: 'pollinations-byop',
-      upstreamModelId: 'openai/gpt-6.2-astra',
+      provider: 'vaaya',
+      upstreamModelId: 'deepseek/deepseek-v4.1-flash:free',
       messages: [{ role: 'user', content: 'hi' }],
       maxTokens: 256,
     });
@@ -887,11 +1060,113 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       )
       .run();
 
+    // Valid historical receipt with quotaSource='oauth-pollinations' MUST remain parseable & verifiable!
+    const historicalPollinationsReceipt = await signReceipt(
+      {
+        version: '1',
+        receiptId: generateReceiptId(),
+        issuedAt: '2026-12-22T00:01:00.000Z',
+        keyId: keyFixture.keyId,
+        modelRequested: 'openai/gpt-6.2-astra',
+        modelServed: 'openai/gpt-6.2-astra',
+        upstreamProvider: 'pollinations-byop',
+        upstreamRequestId: 'poll_hist_001',
+        proofTier: 'T1-Audited',
+        quotaSource: 'oauth-pollinations',
+        stream: false,
+        requestSha256: await sha256Hex('hist-req'),
+        responseSha256: await sha256Hex('hist-res'),
+        promptTokens: 10,
+        completionTokens: 5,
+        ttftMs: 40,
+        latencyMs: 120,
+      },
+      keyFixture.privateKey,
+    );
+    await store.putReceipt(historicalPollinationsReceipt);
+
     // Put a fresh valid unmerklized receipt after the poison pill
     await store.putReceipt({ ...res.receipt, receiptId: 'rcpt_ValidAfterPoison001', merkleIndex: null, merkleRoot: null });
 
     const unmerklized = await store.listUnmerklizedReceipts(10);
-    expect(unmerklized.map((r) => r.receiptId)).toEqual(['rcpt_ValidAfterPoison001']);
+    expect(unmerklized.map((r) => r.receiptId)).toEqual([
+      historicalPollinationsReceipt.receiptId,
+      'rcpt_ValidAfterPoison001',
+    ]);
+    expect(await verifyReceipt(unmerklized[0]!.receipt, keyFixture.publicKey)).toBe(true);
+  });
+
+  it('resolves valid routes and adaptive probe tracks across all 38 V4.0 LLMs and runs Track-B canaries for frontier models cleanly', async () => {
+    expect(ALL_MODELS).toHaveLength(38);
+    expect(LLM_PROVIDER_IDS).toHaveLength(16);
+
+    const allProviderKeys = Object.fromEntries(LLM_PROVIDER_IDS.map((p) => [p, `key_${p}`]));
+    for (const model of ALL_MODELS) {
+      const route = selectProbeRoute(model, {
+        providerKeys: allProviderKeys,
+        requireConfigured: true,
+      });
+      expect(route).not.toBeNull();
+      const track = resolveAdaptiveProbeTrack(model, route!);
+      expect(['track-a-logprob', 'track-b-behavioral']).toContain(track);
+    }
+
+    const keyFixture = await createTestEd25519Fixture('wireseal-v4-canary');
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    const frontierCanaries = [
+      'google/gemini-helium',
+      'z-ai/glm-5.3:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-31b-it:free',
+      'thinkingmachines/inkling-2-small',
+      'cohere/command-a-plus-05-2026',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+    ] as const;
+
+    const passTrackBInvoker: UpstreamInvoker = {
+      async invoke(req) {
+        const userText = req.messages.find((m) => m.role === 'user')?.content ?? '';
+        if (userText.includes('A)') && userText.includes('B)')) {
+          if (userText.includes('inclusion proof')) return makeMockResponse({ text: 'B', modelServed: req.upstreamModelId });
+          if (userText.includes('0x00')) return makeMockResponse({ text: 'C', modelServed: req.upstreamModelId });
+          if (userText.includes('ZDR')) return makeMockResponse({ text: 'A', modelServed: req.upstreamModelId });
+        }
+        if (/sum.*parity|parity.*sum/i.test(userText)) {
+          return makeMockResponse({ text: '{"sum": 43, "parity": "odd"}', modelServed: req.upstreamModelId });
+        }
+        if (/merkle/i.test(userText)) {
+          return makeMockResponse({ text: '- Merkle root\n- Ed25519 checkpoint\n- Inclusion proof', modelServed: req.upstreamModelId });
+        }
+        if (/\[\s*1\s*,\s*2\s*,\s*3\s*\]|1\*1/.test(userText)) {
+          return makeMockResponse({ text: '14', modelServed: req.upstreamModelId });
+        }
+        return makeMockResponse({
+          text: 'No, standard TLS 1.3 sends SNI in plaintext during ClientHello unless ECH is enabled.',
+          modelServed: req.upstreamModelId,
+        });
+      },
+    };
+
+    for (const modelId of frontierCanaries) {
+      const exec = await runModelProbe({
+        modelId,
+        env,
+        invoker: passTrackBInvoker,
+        includeToolProbe: false,
+        includeNeedleProbe: false,
+      });
+      expect(exec.probeTrack).toBe('track-b-behavioral');
+      expect(exec.probeResult.passed).toBe(true);
+      expect(exec.silentFallbackDetected).toBe(false);
+      expect(await verifyReceipt(exec.receipt, keyFixture.publicKey)).toBe(true);
+    }
   });
 
   it('accepts PEM-armored Ed25519 private keys and aligns default keyId & C2SP origin with apps/gateway', async () => {

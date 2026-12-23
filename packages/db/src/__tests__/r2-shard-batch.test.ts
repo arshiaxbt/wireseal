@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   generateEd25519KeyPair,
   signReceipt,
+  verifyReceipt,
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
@@ -242,5 +243,45 @@ describe('Wireseal V3.5 — R2 Batched NDJSON Receipt Shards & Pruned D1 Indexes
       'idx_receipts_issued_at',
       'idx_receipts_merkle_null',
     ]);
+  });
+
+  it('archives and verifies historical oauth-pollinations receipts inside R2 NDJSON shards losslessly', async () => {
+    const bucket = new InstrumentedMockR2Bucket();
+    const store = new R2ReceiptStore(bucket);
+    const kp = await generateEd25519KeyPair(true);
+
+    const historical = await signReceipt(
+      {
+        version: '1',
+        receiptId: 'rcpt_hist_pollinations_000001',
+        issuedAt: '2026-12-20T15:00:00.000Z',
+        keyId: 'wireseal-prod-v1',
+        modelRequested: 'openai/gpt-6.2-astra',
+        modelServed: 'openai/gpt-6.2-astra',
+        upstreamProvider: 'pollinations-byop',
+        upstreamRequestId: 'poll_req_01',
+        proofTier: 'T1-Audited',
+        quotaSource: 'oauth-pollinations',
+        stream: false,
+        requestSha256: 'c'.repeat(64),
+        responseSha256: 'd'.repeat(64),
+        promptTokens: 32,
+        completionTokens: 16,
+        ttftMs: 95,
+        latencyMs: 280,
+      },
+      kp.privateKey,
+    );
+
+    const writeRes = await store.putReceiptsShardBatch([historical], {
+      shardId: 'historical01',
+      nowIso: '2026-12-20T15:00:00.000Z',
+    });
+    expect(writeRes.receiptCount).toBe(1);
+
+    const loaded = await store.readReceiptShard(writeRes.shardKey);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]).toEqual(historical);
+    expect(await verifyReceipt(loaded[0]!, kp.publicKey)).toBe(true);
   });
 });

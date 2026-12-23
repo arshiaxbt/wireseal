@@ -11,9 +11,9 @@ import {
   utf8ToBytes,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
-import { getVaultMasterKey, readRuntimeEnvVar } from './credentials-store';
+import { getVaultMasterKey } from './credentials-store';
 
-export type OAuthPkceProvider = 'openrouter' | 'pollinations-byop';
+export type OAuthPkceProvider = 'openrouter';
 
 export interface PkceMaterial {
   readonly codeVerifier: string;
@@ -307,23 +307,6 @@ export async function verifyPkceStateCookie(input: {
 }
 
 /**
- * Pollinations BYOP OAuth 2.1 `client_id` rule (Section 4.3):
- * - If `POLLINATIONS_APP_KEY` is unset, return `undefined` and OMIT `client_id` completely!
- * - Only send `client_id` when a valid registered `pk_...` App Key is configured.
- */
-export async function resolvePollinationsAppKey(): Promise<string | undefined> {
-  const raw = await readRuntimeEnvVar('POLLINATIONS_APP_KEY');
-  if (!raw) return undefined;
-  if (!raw.startsWith('pk_')) {
-    console.warn(
-      '[wireseal-oauth] Ignoring POLLINATIONS_APP_KEY because it does not start with "pk_".',
-    );
-    return undefined;
-  }
-  return raw;
-}
-
-/**
  * Builds a canonical 303 redirect to `/keys` with query parameters, optional single-use
  * PKCE cookie expiration, and optional extra Set-Cookie headers (session + one-time key reveal).
  */
@@ -354,7 +337,7 @@ export function redirectToKeys(
 
 /**
  * Redirects back to a validated same-origin relative path (such as `/oauth/authorize?...`)
- * after 1-click Pollinations or OpenRouter OAuth sign-in, preserving session cookies.
+ * after 1-click OpenRouter OAuth sign-in, preserving session cookies.
  */
 export function redirectToValidatedPath(
   requestUrl: URL,

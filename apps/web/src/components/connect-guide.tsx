@@ -352,7 +352,7 @@ OpenAI API Key:            ${apiKey}
 Custom Model Name:         ${modelId}${
         zdrHeader
           ? `\n\n# ZDR-Only: Toggle "ZDR-Only" on your key in /keys so Cursor enforces no-training routes automatically.`
-          : `\n\n# Tip: Connect OpenRouter / Pollinations or save your free BYOK key\n# once in Wireseal /keys so Cursor requires zero extra headers.`
+          : `\n\n# Tip: Connect OpenRouter Free (1-click) or save your free recurring BYOK key\n# once in Wireseal /keys so Cursor requires zero extra headers.`
       }`;
 
     case 'claude':
@@ -475,7 +475,7 @@ export function ConnectGuide() {
       if (initialModelParam.startsWith(COMBO_MODEL_PREFIX)) return initialModelParam;
     }
     const neverStopAlias = directory.aliases.find((a) => a.id === 'wireseal/never-stop');
-    return neverStopAlias?.id ?? directory.models[0]?.model.id ?? 'openai/gpt-6.2-astra';
+    return neverStopAlias?.id ?? directory.models[0]?.model.id ?? 'google/gemini-helium';
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
@@ -618,7 +618,6 @@ export function ConnectGuide() {
     };
 
     const elite = directory.eliteModels.filter(matchEntry);
-    const pollinations = directory.pollinationsModels.filter(matchEntry);
     const byok = directory.optionalByokModels.filter(matchEntry);
     const aliases = directory.aliases.filter(
       (a) =>
@@ -636,17 +635,15 @@ export function ConnectGuide() {
     );
     return {
       elite,
-      pollinations,
       byok,
       aliases,
       combos,
-      total: elite.length + pollinations.length + byok.length + aliases.length + combos.length,
+      total: elite.length + byok.length + aliases.length + combos.length,
     };
   }, [
     directory.aliases,
     directory.eliteModels,
     directory.optionalByokModels,
-    directory.pollinationsModels,
     pickerQuery,
     userCombos,
   ]);
@@ -1337,17 +1334,7 @@ export function ConnectGuide() {
                         }}
                       />
                       <PickerGroup
-                        title={`1-Click Pollinations BYOP (${pickerFiltered.pollinations.length})`}
-                        entries={pickerFiltered.pollinations}
-                        selectedId={selectedModelId}
-                        onSelect={(id) => {
-                          setSelectedModelId(id);
-                          setPickerOpen(false);
-                          setPickerQuery('');
-                        }}
-                      />
-                      <PickerGroup
-                        title={`Zero-Card Free BYOK (${pickerFiltered.byok.length})`}
+                        title={`Zero-Card Free Recurring BYOK (${pickerFiltered.byok.length})`}
                         entries={pickerFiltered.byok}
                         selectedId={selectedModelId}
                         onSelect={(id) => {

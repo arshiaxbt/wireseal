@@ -40,7 +40,7 @@ import {
   truncateMiddle,
 } from '@/lib/utils';
 
-type AccessFilter = 'all' | 'openrouter-free' | 'pollinations-byop' | 'free-byok';
+type AccessFilter = 'all' | 'openrouter-free' | 'free-byok';
 
 interface RowCheckState {
   readonly status: 'checking' | 'verified' | 'error';
@@ -554,10 +554,6 @@ export function VerifyLedger({
                 [
                   { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
                   { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
-                  {
-                    id: 'pollinations-byop',
-                    label: `Pollinations (${directory.pollinationsModels.length})`,
-                  },
                   { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
                 ] as const
               ).map((tab) => {

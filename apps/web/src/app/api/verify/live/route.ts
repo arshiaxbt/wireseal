@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  detectProviderFromKeyPrefix,
   resolveModelOrAlias,
   UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
@@ -49,15 +50,10 @@ function inferProviderForKey(
   rawKey: string,
   allowedProviders: ReadonlySet<UpstreamProviderId>,
 ): UpstreamProviderId | undefined {
-  const k = rawKey.trim();
-  if (k.startsWith('sk-or-') && allowedProviders.has('openrouter')) return 'openrouter';
-  if (k.startsWith('nvapi-') && allowedProviders.has('nvidia-nim')) return 'nvidia-nim';
-  if (k.startsWith('AIza') && allowedProviders.has('google-ai-studio')) return 'google-ai-studio';
-  if (k.startsWith('gsk_') && allowedProviders.has('groq')) return 'groq';
-  if ((k.startsWith('kilo_pat_') || k.startsWith('kilo_bot_')) && allowedProviders.has('kilo-gateway')) {
-    return 'kilo-gateway';
+  const detected = detectProviderFromKeyPrefix(rawKey);
+  if (detected && allowedProviders.has(detected)) {
+    return detected;
   }
-  if (k.startsWith('sk_') && allowedProviders.has('pollinations-byop')) return 'pollinations-byop';
   return undefined;
 }
 

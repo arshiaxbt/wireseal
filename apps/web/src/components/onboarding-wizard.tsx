@@ -467,44 +467,28 @@ export function OnboardingWizard() {
 
                 <div className="space-y-2">
                   <a
-                    href={`/api/oauth/pollinations/start${zdrQuery}`}
+                    href={`/api/oauth/openrouter/start${zdrQuery}`}
                     className="cta-glint flex w-full items-center justify-between gap-3 rounded-xl bg-primary px-4 py-3 text-start text-primary-foreground hover:opacity-90 instrument-press"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-xs font-semibold">
                         <Zap className="size-3.5 shrink-0" />
-                        <span>{t.wizard.oneClickPollinations}</span>
+                        <span>{t.wizard.oneClickOpenRouter}</span>
                       </div>
                       <p dir="ltr" className="mt-0.5 truncate text-[11px] opacity-80">
-                        GPT-6.2, Grok 4.7, DeepSeek, Kimi · Zero Card · ZDR
+                        GLM-5.3, Nemotron 550B, INTELLECT-4, Gemma 4 · $0 Budget · Resets 00:00 UTC
                       </p>
                     </div>
                     <ArrowRight className="size-4 shrink-0" />
                   </a>
 
-                  <a
-                    href={`/api/oauth/openrouter/start${zdrQuery}`}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-border-strong bg-inset px-4 py-3 text-start text-foreground hover:bg-surface-hover instrument-press"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
-                        <Zap className="size-3.5 shrink-0 text-verified" />
-                        <span>{t.wizard.oneClickOpenRouter}</span>
-                      </div>
-                      <p dir="ltr" className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        GLM-5.3, Nemotron 550B, INTELLECT-4, Gemma 4 · Resets 00:00 UTC
-                      </p>
-                    </div>
-                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
-                  </a>
-
                   <Link
                     href="/keys"
                     onClick={closeWizard}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-2.5 text-start text-xs text-foreground hover:border-border-strong instrument-press"
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-border-strong bg-inset px-4 py-3 text-start text-xs text-foreground hover:bg-surface-hover instrument-press"
                   >
                     <span className="flex items-center gap-2 font-medium">
-                      <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
+                      <KeyRound className="size-3.5 shrink-0 text-verified" />
                       <span>{t.wizard.addByokInKeys}</span>
                     </span>
                     <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />

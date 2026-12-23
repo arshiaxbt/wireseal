@@ -8,7 +8,6 @@ import { detectSilentModelSwap } from '../tool-safety.js';
 import {
   extractUpstreamRequestId,
   parseRetryAfterSeconds,
-  SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
   type NormalizedContentPart,
@@ -34,12 +33,17 @@ const CACHE_CONTROL_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
 /** Providers known to accept OpenAI `stream_options: { include_usage: true }`. */
 const STREAM_OPTIONS_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'openrouter',
-  'pollinations-byop',
   'groq',
   'nvidia-nim',
   'kilo-gateway',
-  'sambanova',
   'requesty',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+  'amd-token-factory',
   'modelscope',
 ]);
 
@@ -50,129 +54,92 @@ const REASONING_EFFORT_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'requesty',
 ]);
 
-const POLLINATIONS_REASONING_EFFORT_MODEL_REGEX =
-  /(?:gpt-6|kimi-k3|grok-4|glm-5\.3|nemotron-3-ultra|deepseek-v4|mistral-large-4|muse-spark-open)/i;
-
 /** Strict providers that reject OpenAI structured-outputs `tools[].function.strict`. */
 const STRICT_TOOL_REJECTING_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'groq',
-  'sambanova',
   'cloudflare-workers-ai',
   'cohere',
-  'z-ai',
   'nvidia-nim',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+  'amd-token-factory',
   'modelscope',
 ]);
 
 /** Strict providers that reject `seed` and `user` request parameters. */
 const SEED_USER_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
-  'z-ai',
   'cohere',
   'cloudflare-workers-ai',
-  'sambanova',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+  'amd-token-factory',
   'modelscope',
 ]);
 
 /** Providers that reject `response_format: { type: 'json_schema', ... }` and require `json_object`. */
 const JSON_SCHEMA_DOWNGRADE_PROVIDERS = new Set<OpenAiCompatProviderId>([
-  'sambanova',
-  'z-ai',
   'cohere',
-  'modelscope',
   'cloudflare-workers-ai',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+  'amd-token-factory',
+  'modelscope',
 ]);
 
 /** Providers that reject `assistant.content: null` even when `tool_calls` is present. */
 const COERCE_NULL_ASSISTANT_CONTENT_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'cloudflare-workers-ai',
   'cohere',
-  'z-ai',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
+  'amd-token-factory',
   'modelscope',
 ]);
 
-const POLLINATIONS_TIGHT_BUDGET_RETRY_MAX_TOKENS = 1024;
 const CLOUDFLARE_DEFAULT_MAX_TOKENS = 4096;
-const POLLINATIONS_DEFAULT_MAX_TOKENS = 4096;
 
 export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 15_000;
 export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 25_000;
 
 const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-  'pollinations-byop': 'https://gen.pollinations.ai/v1/chat/completions',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
-  'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-  sambanova: 'https://api.sambanova.ai/v1/chat/completions',
   'cloudflare-workers-ai': 'https://api.cloudflare.com/client/v4',
+  'kilo-gateway': 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
   requesty: 'https://router.requesty.ai/v1/chat/completions',
-  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
   cohere: 'https://api.cohere.com/compatibility/v1/chat/completions',
+  vaaya: 'https://vaaya.ai/api/llm/v1/chat/completions',
+  clod: 'https://api.clod.io/v1/chat/completions',
+  freeinference: 'https://freeinference.org/v1/chat/completions',
+  orcarouter: 'https://api.orcarouter.ai/v1/chat/completions',
+  bazaarlink: 'https://api.bazaarlink.ai/v1/chat/completions',
+  'nous-portal': 'https://inference-api.nousresearch.com/v1/chat/completions',
+  'amd-token-factory': 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
   modelscope: 'https://api-inference.modelscope.cn/v1/chat/completions',
 };
 
-const ZAI_CONCURRENCY_ERROR_CODES = new Set(['1302', '1305']);
 const BALANCE_EXHAUSTED_TEXT_REGEX =
-  /more than your balance|needs about \$|insufficient.*(?:pollen|balance|credits?|funds)|(?:pollen|credit|account)\s+balance.*(?:exhausted|depleted|insufficient|too low|exceeded)|not enough.*(?:pollen|credits?|balance)/i;
-const POLLINATIONS_TIGHT_BUDGET_PREAUTH_REGEX =
-  /more than your balance|needs about \$|estimated.*\$|exceeds.*balance|reduce.*max_tokens|max_tokens.*too (?:high|large)|pre-?auth/i;
-const ZERO_BALANCE_REGEX = /balance\s*(?:of\s*|is\s*|:\s*)?\$?0(?:\.0+)?(?!(?:\.\d|\d))/i;
+  /more than your balance|needs about \$|insufficient.*(?:balance|credits?|funds)|(?:credit|account)\s+balance.*(?:exhausted|depleted|insufficient|too low|exceeded)|not enough.*(?:credits?|balance)/i;
 
 function isBalanceExhaustedErrorText(text: string): boolean {
   return BALANCE_EXHAUSTED_TEXT_REGEX.test(text);
-}
-
-function shouldRetryPollinationsTightBudget(
-  provider: OpenAiCompatProviderId,
-  status: number,
-  errorDetail: string,
-  attemptedMaxTokens: number | undefined,
-): boolean {
-  if (provider !== 'pollinations-byop') return false;
-  if (
-    typeof attemptedMaxTokens !== 'number' ||
-    !Number.isFinite(attemptedMaxTokens) ||
-    attemptedMaxTokens <= POLLINATIONS_TIGHT_BUDGET_RETRY_MAX_TOKENS
-  ) {
-    return false;
-  }
-  const isBudgetError =
-    status === 402 || (status === 400 && isBalanceExhaustedErrorText(errorDetail));
-  if (!isBudgetError) return false;
-  if (ZERO_BALANCE_REGEX.test(errorDetail)) return false;
-  return POLLINATIONS_TIGHT_BUDGET_PREAUTH_REGEX.test(errorDetail);
-}
-
-function extractZaiConcurrencyError(parsed: unknown): { readonly code: string; readonly message: string } | null {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null;
-  }
-  const obj = parsed as {
-    code?: unknown;
-    msg?: unknown;
-    message?: unknown;
-    error?: { code?: unknown; message?: unknown; msg?: unknown } | string;
-  };
-  const nestedError =
-    obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)
-      ? obj.error
-      : null;
-
-  const candidateCodes = [nestedError?.code, obj.code];
-  for (const rawCode of candidateCodes) {
-    if (rawCode === undefined || rawCode === null) continue;
-    const normalized = String(rawCode).trim();
-    if (ZAI_CONCURRENCY_ERROR_CODES.has(normalized)) {
-      const msg =
-        (typeof nestedError?.message === 'string' && nestedError.message.trim()) ||
-        (typeof nestedError?.msg === 'string' && nestedError.msg.trim()) ||
-        (typeof obj.message === 'string' && obj.message.trim()) ||
-        (typeof obj.msg === 'string' && obj.msg.trim()) ||
-        `Z.ai concurrency limit reached (code ${normalized})`;
-      return { code: normalized, message: msg };
-    }
-  }
-  return null;
 }
 
 function extractUpstreamErrorDetail(parsed: unknown, fallback: string): string {
@@ -344,8 +311,6 @@ export interface InvokeOpenAiCompatOptions {
   readonly supportsLogprobs?: boolean;
   /** Canonical model maximum output tokens ceiling used for safe `max_tokens` clamping. */
   readonly maxOutputTokens?: number;
-  /** Reference paid output price ($ per 1M output tokens) for Pollinations Pollen pre-auth safety caps. */
-  readonly outputPricePer1M?: number;
   readonly baseUrlOverride?: string;
   readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
@@ -452,36 +417,11 @@ function createMistralToolCallIdNormalizer(): (rawId: string) => string {
   };
 }
 
-/**
- * Computes a Pollen-safe `max_tokens` ceiling for Pollinations BYOP models so a starter `$0.25`
- * Quest Pollen balance never fails on Request #1 due to uncapped 64K-128K output pre-authorization.
- */
-export function resolvePollinationsSafeMaxTokensCap(
-  upstreamModelId: string,
-  outputPricePer1M?: number,
-): number {
-  const slug = upstreamModelId.trim().toLowerCase();
-  if (/gpt-6(?:\.[23])?-astra\b/.test(slug) || (outputPricePer1M !== undefined && outputPricePer1M >= 20)) {
-    return 4096;
-  }
-  if (/kimi-k3\.1-pro\b/.test(slug)) {
-    return 12288;
-  }
-  if (/kimi-k3\b/.test(slug) || (outputPricePer1M !== undefined && outputPricePer1M >= 10)) {
-    return 8192;
-  }
-  if (outputPricePer1M !== undefined && outputPricePer1M >= 8) {
-    return 12288;
-  }
-  return 16384;
-}
-
 function resolveEffectiveMaxTokens(options: {
   readonly provider: OpenAiCompatProviderId;
   readonly upstreamModelId: string;
   readonly requestedMaxTokens?: number;
   readonly maxOutputTokens?: number;
-  readonly outputPricePer1M?: number;
 }): number | undefined {
   const caps: number[] = [];
   if (
@@ -509,17 +449,6 @@ function resolveEffectiveMaxTokens(options: {
       ? Math.floor(options.requestedMaxTokens)
       : undefined;
 
-  if (options.provider === 'pollinations-byop') {
-    let pollCap = resolvePollinationsSafeMaxTokensCap(
-      options.upstreamModelId,
-      options.outputPricePer1M,
-    );
-    if (effectiveModelCap !== undefined) {
-      pollCap = Math.min(pollCap, effectiveModelCap);
-    }
-    return Math.max(1, Math.min(requested ?? POLLINATIONS_DEFAULT_MAX_TOKENS, pollCap));
-  }
-
   if (options.provider === 'cloudflare-workers-ai') {
     if (requested !== undefined) {
       return Math.max(1, effectiveModelCap !== undefined ? Math.min(requested, effectiveModelCap) : requested);
@@ -541,8 +470,7 @@ function sanitizeMessagesForProvider(
   preservesCacheControl: boolean,
 ): readonly Record<string, unknown>[] {
   const isNativeOpenAiModel = /^openai\//i.test(upstreamModelId);
-  const allowsDeveloperRole =
-    (provider === 'openrouter' || provider === 'pollinations-byop') && isNativeOpenAiModel;
+  const allowsDeveloperRole = provider === 'openrouter' && isNativeOpenAiModel;
   const isMistralModel = /mistral/i.test(upstreamModelId);
   const coerceNullAssistantContent =
     COERCE_NULL_ASSISTANT_CONTENT_PROVIDERS.has(provider) || isMistralModel;
@@ -575,11 +503,11 @@ function sanitizeMessagesForProvider(
       content,
     };
 
-    if (msg.name !== undefined) {
+    if (msg.name !== undefined && msg.name !== null) {
       sanitized.name = msg.name;
     }
 
-    if (msg.tool_call_id !== undefined) {
+    if (msg.tool_call_id !== undefined && msg.tool_call_id !== null) {
       sanitized.tool_call_id = normalizeMistralId
         ? normalizeMistralId(msg.tool_call_id)
         : msg.tool_call_id;
@@ -607,13 +535,14 @@ function sanitizeToolsForProvider(
   preservesCacheControl: boolean,
 ): readonly Record<string, unknown>[] {
   const stripStrict =
-    STRICT_TOOL_REJECTING_PROVIDERS.has(provider) ||
-    (provider === 'pollinations-byop' && !/^openai\//i.test(upstreamModelId));
+    STRICT_TOOL_REJECTING_PROVIDERS.has(provider) || /mistral/i.test(upstreamModelId);
 
   return tools.map((tool) => {
     const fn: Record<string, unknown> = {
       name: tool.function.name,
-      ...(tool.function.description !== undefined ? { description: tool.function.description } : {}),
+      ...(tool.function.description !== undefined && tool.function.description !== null
+        ? { description: tool.function.description }
+        : {}),
       parameters: tool.function.parameters ?? { type: 'object', properties: {} },
       ...(!stripStrict && tool.function.strict !== undefined ? { strict: tool.function.strict } : {}),
     };
@@ -631,12 +560,8 @@ function sanitizeToolsForProvider(
 function sanitizeResponseFormatForProvider(
   responseFormat: unknown,
   provider: OpenAiCompatProviderId,
-  upstreamModelId: string,
 ): unknown {
-  if (responseFormat === undefined) return undefined;
-  if (provider === 'pollinations-byop' && /muse-spark-open\b/i.test(upstreamModelId)) {
-    return undefined;
-  }
+  if (responseFormat === undefined || responseFormat === null) return undefined;
   if (
     JSON_SCHEMA_DOWNGRADE_PROVIDERS.has(provider) &&
     responseFormat &&
@@ -649,39 +574,14 @@ function sanitizeResponseFormatForProvider(
   return responseFormat;
 }
 
-function getPollinationsUnsupportedParams(upstreamModelId: string): ReadonlySet<string> {
-  const slug = upstreamModelId.trim().toLowerCase();
-  if (/gpt-6/i.test(slug) || /grok-4\.20\b/i.test(slug)) {
-    return new Set(['temperature', 'top_p', 'stop', 'seed']);
-  }
-  if (/kimi-k3\.1-pro\b/i.test(slug)) {
-    return new Set(['temperature', 'top_p', 'seed']);
-  }
-  if (/kimi-k3\b/i.test(slug)) {
-    return new Set(['top_p', 'seed']);
-  }
-  if (/grok-4\.7\b/i.test(slug)) {
-    return new Set(['stop']);
-  }
-  if (/muse-spark-open\b/i.test(slug)) {
-    return new Set(['seed', 'response_format']);
-  }
-  return new Set();
-}
-
 function buildPayload(
   request: NormalizedChatRequest,
   upstreamModelId: string,
   supportsLogprobs: boolean,
   provider: OpenAiCompatProviderId,
   maxOutputTokens?: number,
-  outputPricePer1M?: number,
 ): Record<string, unknown> {
   const preservesCacheControl = CACHE_CONTROL_CAPABLE_PROVIDERS.has(provider);
-  const pollBlockedParams =
-    provider === 'pollinations-byop'
-      ? getPollinationsUnsupportedParams(upstreamModelId)
-      : new Set<string>();
 
   const payload: Record<string, unknown> = {
     model: upstreamModelId,
@@ -698,10 +598,10 @@ function buildPayload(
     payload.stream_options = { include_usage: true };
   }
 
-  if (request.temperature !== undefined && !pollBlockedParams.has('temperature')) {
+  if (request.temperature !== undefined) {
     payload.temperature = request.temperature;
   }
-  if (request.top_p !== undefined && !pollBlockedParams.has('top_p')) {
+  if (request.top_p !== undefined) {
     payload.top_p = request.top_p;
   }
 
@@ -710,13 +610,12 @@ function buildPayload(
     upstreamModelId,
     requestedMaxTokens: request.max_tokens,
     maxOutputTokens,
-    outputPricePer1M,
   });
   if (effectiveMaxTokens !== undefined) {
     payload.max_tokens = effectiveMaxTokens;
   }
 
-  if (request.stop !== undefined && !pollBlockedParams.has('stop')) {
+  if (request.stop !== undefined) {
     payload.stop = request.stop;
   }
 
@@ -734,17 +633,16 @@ function buildPayload(
     payload.tool_choice = request.tool_choice;
   }
 
-  const allowsReasoningEffort =
-    REASONING_EFFORT_CAPABLE_PROVIDERS.has(provider) ||
-    (provider === 'pollinations-byop' &&
-      POLLINATIONS_REASONING_EFFORT_MODEL_REGEX.test(upstreamModelId));
-  if (request.reasoning_effort !== undefined && allowsReasoningEffort) {
+  if (
+    request.reasoning_effort !== undefined &&
+    REASONING_EFFORT_CAPABLE_PROVIDERS.has(provider)
+  ) {
     payload.reasoning_effort = request.reasoning_effort;
   }
 
   // CRITICAL Parameter Guardrail:
   // ONLY forward `logprobs` / `top_logprobs` when `route.supportsLogprobs === true`.
-  // Forwarding logprobs to Groq, SambaNova, Pollinations, etc. causes upstream HTTP 400.
+  // Forwarding logprobs to Groq, Cloudflare, Vaaya, CLōD, etc. causes upstream HTTP 400.
   const routeAllowsLogprobs = supportsLogprobs === true;
   if (request.logprobs !== undefined && routeAllowsLogprobs) {
     payload.logprobs = request.logprobs;
@@ -753,20 +651,15 @@ function buildPayload(
     payload.top_logprobs = request.top_logprobs;
   }
 
-  if (
-    request.seed !== undefined &&
-    !SEED_USER_UNSUPPORTED_PROVIDERS.has(provider) &&
-    !pollBlockedParams.has('seed')
-  ) {
+  if (request.seed !== undefined && !SEED_USER_UNSUPPORTED_PROVIDERS.has(provider)) {
     payload.seed = request.seed;
   }
 
   const sanitizedResponseFormat = sanitizeResponseFormatForProvider(
     request.response_format,
     provider,
-    upstreamModelId,
   );
-  if (sanitizedResponseFormat !== undefined && !pollBlockedParams.has('response_format')) {
+  if (sanitizedResponseFormat !== undefined) {
     payload.response_format = sanitizedResponseFormat;
   }
 
@@ -819,24 +712,6 @@ export async function invokeOpenAiCompat(
     }
     return sanitized;
   };
-
-  if (options.provider === 'pollinations-byop') {
-    if (trimmedKey.startsWith('pk_')) {
-      throw new UpstreamHttpError({
-        status: 401,
-        message:
-          'Pollinations BYOP requires a secret user token (sk_...) sent via Authorization: Bearer; publishable pk_ keys are rejected.',
-        provider: 'pollinations-byop',
-        code: 'invalid_pollinations_key_type',
-      });
-    }
-    if (/[?&]key=/i.test(endpoint)) {
-      throw new SecurityPolicyError(
-        'Pollinations BYOP keys must never be passed via URL query parameters; use Authorization: Bearer sk_... exclusively',
-        'POLLINATIONS_KEY_IN_URL_FORBIDDEN',
-      );
-    }
-  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -903,23 +778,20 @@ export async function invokeOpenAiCompat(
     options.supportsLogprobs === true,
     options.provider,
     options.maxOutputTokens,
-    options.outputPricePer1M,
   );
 
-  let response = await executeUpstreamPost(payload);
+  const response = await executeUpstreamPost(payload);
 
   const readErrorPayload = async (
     failedResponse: Response,
-  ): Promise<{ readonly errorDetail: string; readonly parsedErrorBody: unknown }> => {
+  ): Promise<{ readonly errorDetail: string }> => {
     let errorDetail = `Upstream ${options.provider} returned HTTP ${failedResponse.status}`;
-    let parsedErrorBody: unknown = null;
     try {
       const text = await failedResponse.text();
       if (text) {
         const scrubbedText = scrubSecrets(text);
         try {
           const parsed = JSON.parse(scrubbedText) as unknown;
-          parsedErrorBody = parsed;
           errorDetail = extractUpstreamErrorDetail(parsed, scrubbedText.slice(0, 300));
         } catch {
           errorDetail = scrubbedText.slice(0, 300);
@@ -928,78 +800,41 @@ export async function invokeOpenAiCompat(
     } catch {
       // ignore body read error on failed upstream response
     }
-    return { errorDetail: scrubSecrets(errorDetail), parsedErrorBody };
+    return { errorDetail: scrubSecrets(errorDetail) };
   };
 
   if (!response.ok) {
-    let { errorDetail, parsedErrorBody } = await readErrorPayload(response);
+    const { errorDetail } = await readErrorPayload(response);
+    const failedRateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
+    const retryAfter =
+      failedRateLimitHints.retryAfterSeconds ??
+      failedRateLimitHints.resetRequestsSeconds ??
+      failedRateLimitHints.resetTokensSeconds ??
+      parseRetryAfterSeconds(response.headers.get('retry-after'));
 
-    // In-flight Pollinations 402 tight-budget retry: if pre-auth exceeded a remaining non-zero Pollen balance
-    // and attempted max_tokens > 1024, retry ONCE immediately at max_tokens: 1024 (~$0.03 reserve on Astra!).
-    const attemptedMaxTokens =
-      typeof payload.max_tokens === 'number' ? payload.max_tokens : undefined;
-    if (
-      shouldRetryPollinationsTightBudget(
-        options.provider,
-        response.status,
-        errorDetail,
-        attemptedMaxTokens,
-      )
-    ) {
-      response = await executeUpstreamPost({
-        ...payload,
-        max_tokens: POLLINATIONS_TIGHT_BUDGET_RETRY_MAX_TOKENS,
-      });
-      if (!response.ok) {
-        ({ errorDetail, parsedErrorBody } = await readErrorPayload(response));
-      }
-    }
+    const mappedTo402 =
+      response.status === 402 ||
+      (response.status === 400 && isBalanceExhaustedErrorText(errorDetail));
 
-    if (!response.ok) {
-      const failedRateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
-      const retryAfter =
-        failedRateLimitHints.retryAfterSeconds ??
-        failedRateLimitHints.resetRequestsSeconds ??
-        failedRateLimitHints.resetTokensSeconds ??
-        parseRetryAfterSeconds(response.headers.get('retry-after'));
+    const normalizedStatus = mappedTo402
+      ? 402
+      : response.status === 429
+        ? 429
+        : response.status === 502
+          ? 502
+          : response.status >= 500
+            ? 503
+            : response.status;
 
-      if (options.provider === 'z-ai') {
-        const zaiConcurrency = extractZaiConcurrencyError(parsedErrorBody);
-        if (zaiConcurrency) {
-          throw new UpstreamHttpError({
-            status: 429,
-            message: scrubSecrets(zaiConcurrency.message),
-            provider: 'z-ai',
-            retryAfterSeconds: retryAfter ?? 30,
-            code: `zai_concurrency_${zaiConcurrency.code}`,
-          });
-        }
-      }
-
-      const mappedTo402 =
-        response.status === 402 ||
-        (response.status === 400 && isBalanceExhaustedErrorText(errorDetail));
-
-      const normalizedStatus = mappedTo402
-        ? 402
-        : response.status === 429
-          ? 429
-          : response.status === 502
-            ? 502
-            : response.status >= 500
-              ? 503
-              : response.status;
-
-      throw new UpstreamHttpError({
-        status: normalizedStatus,
-        message: errorDetail,
-        provider: options.provider,
-        retryAfterSeconds: mappedTo402
-          ? (retryAfter ?? 900)
-          : (retryAfter ?? (normalizedStatus === 429 ? 30 : 15)),
-        ...(mappedTo402 ? { code: 'upstream_402_balance_exhausted' } : {}),
-      });
-    }
+    throw new UpstreamHttpError({
+      status: normalizedStatus,
+      message: errorDetail,
+      provider: options.provider,
+      retryAfterSeconds: mappedTo402
+        ? (retryAfter ?? 900)
+        : (retryAfter ?? (normalizedStatus === 429 ? 30 : 15)),
+      ...(mappedTo402 ? { code: 'upstream_402_balance_exhausted' } : {}),
+    });
   }
 
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
@@ -1015,18 +850,6 @@ export async function invokeOpenAiCompat(
         parsed = JSON.parse(scrubbed);
       } catch {
         // non-JSON body
-      }
-      if (options.provider === 'z-ai') {
-        const zaiConcurrency = extractZaiConcurrencyError(parsed);
-        if (zaiConcurrency) {
-          throw new UpstreamHttpError({
-            status: 429,
-            message: scrubSecrets(zaiConcurrency.message),
-            provider: 'z-ai',
-            retryAfterSeconds: 30,
-            code: `zai_concurrency_${zaiConcurrency.code}`,
-          });
-        }
       }
       const http200Err = extractHttp200ErrorEnvelope(parsed, options.provider, scrubSecrets);
       if (http200Err) {
@@ -1067,19 +890,6 @@ export async function invokeOpenAiCompat(
       retryAfterSeconds: 15,
       code: 'invalid_upstream_json',
     });
-  }
-
-  if (options.provider === 'z-ai') {
-    const zaiConcurrency = extractZaiConcurrencyError(rawJson);
-    if (zaiConcurrency) {
-      throw new UpstreamHttpError({
-        status: 429,
-        message: scrubSecrets(zaiConcurrency.message),
-        provider: 'z-ai',
-        retryAfterSeconds: 30,
-        code: `zai_concurrency_${zaiConcurrency.code}`,
-      });
-    }
   }
 
   const http200Err = extractHttp200ErrorEnvelope(rawJson, options.provider, scrubSecrets);

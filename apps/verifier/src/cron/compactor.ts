@@ -32,11 +32,16 @@ export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
 
 const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
-const POLLINATIONS_MODELS_API_URL = 'https://gen.pollinations.ai/v1/models';
 const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
 const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
 const REQUESTY_MODELS_API_URL = 'https://router.requesty.ai/v1/models';
 const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1/models';
+const VAAYA_MODELS_API_URL = 'https://vaaya.ai/api/llm/v1/models';
+const CLOD_MODELS_API_URL = 'https://api.clod.io/v1/models';
+const FREEINFERENCE_MODELS_API_URL = 'https://freeinference.org/v1/models';
+const ORCAROUTER_MODELS_API_URL = 'https://api.orcarouter.ai/v1/models';
+const BAZAARLINK_MODELS_API_URL = 'https://api.bazaarlink.ai/v1/models';
+const NOUS_PORTAL_MODELS_API_URL = 'https://inference-api.nousresearch.com/v1/models';
 const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 4000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,11 +49,16 @@ const STALENESS_CAP_MINUTES = 60;
 
 const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
   'openrouter',
-  'pollinations-byop',
   'nvidia-nim',
   'kilo-gateway',
   'requesty',
   'modelscope',
+  'vaaya',
+  'clod',
+  'freeinference',
+  'orcarouter',
+  'bazaarlink',
+  'nous-portal',
 ]);
 
 export interface RunBatchCompactionOptions {
@@ -215,6 +225,7 @@ function extractFreePricingModelIds(payload: unknown): string[] {
     if (!item || typeof item !== 'object') continue;
     const record = item as {
       id?: unknown;
+      isFree?: unknown;
       pricing?: { prompt?: unknown; completion?: unknown; request?: unknown };
       architecture?: { output_modalities?: unknown };
     };
@@ -222,7 +233,9 @@ function extractFreePricingModelIds(payload: unknown): string[] {
     const id = record.id.trim();
     if (!id || id.toLowerCase().includes('lyria')) continue;
     if (hasPositiveNonZeroPrice(record.pricing?.request)) continue;
-    if (!isZeroPrice(record.pricing?.prompt) || !isZeroPrice(record.pricing?.completion)) continue;
+    const zeroPriced =
+      isZeroPrice(record.pricing?.prompt) && isZeroPrice(record.pricing?.completion);
+    if (!zeroPriced && record.isFree !== true) continue;
     const outMods = record.architecture?.output_modalities;
     if (Array.isArray(outMods) && outMods.length > 0) {
       const hasTextOut = outMods.some(
@@ -231,45 +244,6 @@ function extractFreePricingModelIds(payload: unknown): string[] {
       if (!hasTextOut) continue;
     }
     ids.push(id);
-  }
-  return ids;
-}
-
-function extractPollinationsModelIds(payload: unknown): string[] {
-  const items = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
-      ? (payload as { data: unknown[] }).data
-      : null;
-  if (!items) return [];
-  const ids: string[] = [];
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue;
-    const record = item as {
-      id?: unknown;
-      name?: unknown;
-      community?: unknown;
-      paid_only?: unknown;
-      category?: unknown;
-      output_modalities?: unknown;
-    };
-    if (record.community !== false || record.paid_only !== false) continue;
-    if (typeof record.category === 'string' && record.category.trim().toLowerCase() !== 'text') {
-      continue;
-    }
-    if (Array.isArray(record.output_modalities) && record.output_modalities.length > 0) {
-      const hasTextOut = record.output_modalities.some(
-        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
-      );
-      if (!hasTextOut) continue;
-    }
-    const rawId =
-      typeof record.id === 'string' && record.id.trim().length > 0
-        ? record.id.trim()
-        : typeof record.name === 'string' && record.name.trim().length > 0
-          ? record.name.trim()
-          : null;
-    if (rawId) ids.push(rawId);
   }
   return ids;
 }
@@ -317,17 +291,31 @@ function extractRequestyFreeModelIds(payload: unknown): string[] {
   return ids;
 }
 
-function extractNvidiaNimModelIds(payload: unknown): string[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
+function extractOpenAiModelIds(payload: unknown): string[] {
+  const data = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
+      ? (payload as { data: unknown[] }).data
+      : null;
+  if (!data) return [];
   const ids: string[] = [];
   for (const item of data) {
     if (!item || typeof item !== 'object') continue;
-    const id = (item as { id?: unknown }).id;
-    if (typeof id === 'string' && id.trim().length > 0) {
-      ids.push(id.trim());
+    const record = item as {
+      id?: unknown;
+      pricing?: { prompt?: unknown; completion?: unknown; request?: unknown };
+    };
+    if (typeof record.id !== 'string' || record.id.trim().length === 0) continue;
+    if (
+      record.pricing &&
+      typeof record.pricing === 'object' &&
+      (hasPositiveNonZeroPrice(record.pricing.prompt) ||
+        hasPositiveNonZeroPrice(record.pricing.completion) ||
+        hasPositiveNonZeroPrice(record.pricing.request))
+    ) {
+      continue;
     }
+    ids.push(record.id.trim());
   }
   return ids;
 }
@@ -356,14 +344,9 @@ async function fetchLightweightLiveCatalogFallback(
       extract: extractFreePricingModelIds,
     },
     {
-      provider: 'pollinations-byop',
-      url: env.POLLINATIONS_MODELS_URL?.trim() || POLLINATIONS_MODELS_API_URL,
-      extract: extractPollinationsModelIds,
-    },
-    {
       provider: 'nvidia-nim',
       url: env.NVIDIA_NIM_MODELS_URL?.trim() || NVIDIA_NIM_MODELS_API_URL,
-      extract: extractNvidiaNimModelIds,
+      extract: extractOpenAiModelIds,
     },
     {
       provider: 'kilo-gateway',
@@ -378,7 +361,37 @@ async function fetchLightweightLiveCatalogFallback(
     {
       provider: 'modelscope',
       url: env.MODELSCOPE_MODELS_URL?.trim() || MODELSCOPE_MODELS_API_URL,
-      extract: extractNvidiaNimModelIds,
+      extract: extractOpenAiModelIds,
+    },
+    {
+      provider: 'vaaya',
+      url: env.VAAYA_MODELS_URL?.trim() || VAAYA_MODELS_API_URL,
+      extract: extractOpenAiModelIds,
+    },
+    {
+      provider: 'clod',
+      url: env.CLOD_MODELS_URL?.trim() || CLOD_MODELS_API_URL,
+      extract: extractOpenAiModelIds,
+    },
+    {
+      provider: 'freeinference',
+      url: env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
+      extract: extractOpenAiModelIds,
+    },
+    {
+      provider: 'orcarouter',
+      url: env.ORCAROUTER_MODELS_URL?.trim() || ORCAROUTER_MODELS_API_URL,
+      extract: extractOpenAiModelIds,
+    },
+    {
+      provider: 'bazaarlink',
+      url: env.BAZAARLINK_MODELS_URL?.trim() || BAZAARLINK_MODELS_API_URL,
+      extract: extractOpenAiModelIds,
+    },
+    {
+      provider: 'nous-portal',
+      url: env.NOUS_PORTAL_MODELS_URL?.trim() || NOUS_PORTAL_MODELS_API_URL,
+      extract: extractOpenAiModelIds,
     },
   ];
 
@@ -600,7 +613,7 @@ function applyHonestStalenessToChallengeScore(
  * 3. Prunes receipts older than 7 days (`pruneExpiredReceipts`) to stay well under D1 Free 5GB.
  * 4. Aggregates real 24h passive telemetry (`getPassiveMetrics24h`) + real incidents (`listIncidents(50)`).
  * 5. Reads Gateway's consolidated `catalog:live:v2` from `GATEWAY_KV` and constructs an honest
- *    `Record<string, ModelStatusRecord>` across all 33 curated models (`trustScore: null` when
+ *    `Record<string, ModelStatusRecord>` across all 38 curated models (`trustScore: null` when
  *    `'catalog-live'`, `'traffic-observed'`, or `'offline'` — NEVER fabricates `85/100`!).
  * 6. Writes ONE consolidated KV key `models:status:latest` (`96` writes/day << KV Free 1,000/day).
  */
@@ -719,7 +732,7 @@ export async function runBatchCompaction(
     }
   }
 
-  // 5. Build honest Record<string, ModelStatusRecord> across all 33 curated models.
+  // 5. Build honest Record<string, ModelStatusRecord> across all 38 curated models.
   //    If `catalog:live:v2` is absent on compaction, perform a lightweight 0-token GET /models fetch
   //    instead of blindly marking offline models online!
   let catalog = parseCatalogLiveV2(rawCatalogJson);

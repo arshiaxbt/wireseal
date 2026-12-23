@@ -1096,7 +1096,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
       { provider: 'openrouter' as const, keyLabel: 'p', apiKey: 'sk-or-live-route', quotaSource: 'byok' as const },
       { provider: 'groq' as const, keyLabel: 'p', apiKey: 'gsk_live_route', quotaSource: 'byok' as const },
       { provider: 'nvidia-nim' as const, keyLabel: 'p', apiKey: 'nvapi-live-route', quotaSource: 'byok' as const },
-      { provider: 'sambanova' as const, keyLabel: 'p', apiKey: 'sn-live-route', quotaSource: 'byok' as const },
+      { provider: 'vaaya' as const, keyLabel: 'p', apiKey: 'vaaya_sk_live_route', quotaSource: 'byok' as const },
     ];
 
     // Baseline static top model for wireseal/fast (with no KV telemetry)

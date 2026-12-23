@@ -722,6 +722,33 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
       },
     });
   });
+
+  it('preserves historical oauth-pollinations and retired-provider receipts losslessly for eternal cryptographic verification', async () => {
+    const store = create();
+    const { receipt, publicKey } = await makeSignedReceipt({
+      modelRequested: 'openai/gpt-6.2-astra',
+      modelServed: 'openai/gpt-6.2-astra',
+      upstreamProvider: 'pollinations-byop',
+      upstreamOrigin: 'https://gen.pollinations.ai',
+      quotaSource: 'oauth-pollinations',
+    });
+
+    await store.putReceipt(receipt, 3600);
+    const loaded = await store.getReceipt(receipt.receiptId);
+    expect(loaded).toEqual(receipt);
+    expect(loaded?.quotaSource).toBe('oauth-pollinations');
+    expect(loaded?.upstreamProvider).toBe('pollinations-byop');
+    expect(await verifyReceipt(loaded!, publicKey)).toBe(true);
+
+    const rootHash = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+    await store.markReceiptsMerklized([
+      { receiptId: receipt.receiptId, merkleIndex: 0, merkleRoot: rootHash },
+    ]);
+    const merklized = await store.getReceipt(receipt.receiptId);
+    expect(merklized?.merkleIndex).toBe(0);
+    expect(merklized?.merkleRoot).toBe(rootHash);
+    expect(await verifyReceipt(merklized!, publicKey)).toBe(true);
+  });
 });
 
 describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', () => {

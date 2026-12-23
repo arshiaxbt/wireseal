@@ -7,7 +7,6 @@ import {
   ALL_MODELS,
   ELITE_MODELS,
   OPTIONAL_BYOK_MODELS,
-  POLLINATIONS_BYOP_MODELS,
   PROVIDER_LIST,
   SEMANTIC_ALIASES,
   type UpstreamProviderId,
@@ -29,7 +28,6 @@ import { I18nProvider } from '@/lib/i18n/context';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
 const ELITE_MODEL_ID_SET = new Set(ELITE_MODELS.map((m) => m.id));
-const POLLINATIONS_MODEL_ID_SET = new Set(POLLINATIONS_BYOP_MODELS.map((m) => m.id));
 const OPTIONAL_BYOK_MODEL_ID_SET = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
 const ALIASES_BY_MODEL_ID = new Map<string, readonly string[]>();
 for (const alias of SEMANTIC_ALIASES) {
@@ -45,16 +43,13 @@ function deriveClientQuotaInfo(
   activeProviderOverride?: UpstreamProviderId,
 ): {
   readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOP' | 'BYOK';
-  readonly quotaSource: 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
+  readonly quotaBadge: 'PKCE' | 'BYOK';
+  readonly quotaSource: 'oauth-openrouter' | 'byok';
 } {
   const activeProvider: UpstreamProviderId =
     activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
   if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
-  }
-  if (model.accessMode === 'pollinations-byop' || activeProvider === 'pollinations-byop') {
-    return { activeProvider, quotaBadge: 'BYOP', quotaSource: 'oauth-pollinations' };
   }
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }
@@ -108,7 +103,6 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
     checkpoint: slim.checkpoint,
     models,
     eliteModels: models.filter((e) => ELITE_MODEL_ID_SET.has(e.model.id)),
-    pollinationsModels: models.filter((e) => POLLINATIONS_MODEL_ID_SET.has(e.model.id)),
     optionalByokModels: models.filter((e) => OPTIONAL_BYOK_MODEL_ID_SET.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
@@ -277,7 +271,6 @@ export function AppProviders({
       ...initialDirectory,
       models,
       eliteModels: mapSubset(initialDirectory.eliteModels),
-      pollinationsModels: mapSubset(initialDirectory.pollinationsModels),
       optionalByokModels: mapSubset(initialDirectory.optionalByokModels),
       recentReceipts: [...newlyMinted, ...initialDirectory.recentReceipts],
     };

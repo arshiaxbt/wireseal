@@ -320,10 +320,7 @@ export async function verifyNewKeyRevealCookie(input: {
     return {
       key: parsed.key,
       model: sanitizeReturnModel(typeof parsed.model === 'string' ? parsed.model : null),
-      provider:
-        parsed.provider === 'openrouter' || parsed.provider === 'pollinations-byop'
-          ? parsed.provider
-          : null,
+      provider: parsed.provider === 'openrouter' ? parsed.provider : null,
     };
   } catch {
     return null;
@@ -387,99 +384,6 @@ export async function resolveOpenRouterIdentity(
   };
 }
 
-/**
- * Resolves a stable external identity from Pollinations OAuth 2.1 PKCE:
- * 1. `GET https://enter.pollinations.ai/api/oauth/userinfo` -> `{ sub, preferred_username, name, email, picture }`
- * 2. Fallback: `GET https://gen.pollinations.ai/account/key`
- * 3. Deterministic fallback: `sha256Hex(accessToken).slice(0, 24)`
- */
-export async function resolvePollinationsIdentity(
-  accessToken: string,
-): Promise<ExternalOAuthIdentity> {
-  const tokenHashFallback = (await sha256Hex(accessToken)).slice(0, 24);
-  let externalId: string | null = null;
-  let name: string | null = null;
-  let verifiedEmail: string | null = null;
-  let image: string | null = null;
-
-  try {
-    const userinfoRes = await fetch('https://enter.pollinations.ai/api/oauth/userinfo', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (userinfoRes.ok) {
-      const info = (await userinfoRes.json()) as {
-        sub?: unknown;
-        preferred_username?: unknown;
-        name?: unknown;
-        email?: unknown;
-        email_verified?: unknown;
-        picture?: unknown;
-      };
-      if (typeof info.sub === 'string' && info.sub.trim().length > 0) {
-        externalId = info.sub.trim();
-      }
-      name = normalizeDisplayName(info.name) ?? normalizeDisplayName(info.preferred_username);
-      // Security critical: NEVER trust an unverified email claim for account matching
-      if (info.email_verified === true) {
-        verifiedEmail = normalizeEmail(info.email);
-      }
-      image = normalizeAvatarUrl(info.picture);
-    }
-  } catch {
-    // Fall through to account/key fallback
-  }
-
-  if (!externalId) {
-    try {
-      const accountKeyRes = await fetch('https://gen.pollinations.ai/account/key', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (accountKeyRes.ok) {
-        const keyMeta = (await accountKeyRes.json()) as {
-          sub?: unknown;
-          userId?: unknown;
-          user_id?: unknown;
-          id?: unknown;
-          name?: unknown;
-        };
-        const candidate = [keyMeta.sub, keyMeta.userId, keyMeta.user_id, keyMeta.id].find(
-          (val): val is string => typeof val === 'string' && val.trim().length > 0,
-        );
-        if (candidate) {
-          externalId = candidate.trim();
-        }
-        if (!name) {
-          name = normalizeDisplayName(keyMeta.name);
-        }
-      }
-    } catch {
-      // Fall back deterministically below
-    }
-  }
-
-  const stableId = (externalId ?? tokenHashFallback).slice(0, 128);
-  const emailLocal = sanitizeSyntheticLocalPart(stableId, tokenHashFallback);
-  const emailVerified = verifiedEmail !== null;
-
-  return {
-    providerId: 'pollinations-byop',
-    accountId: stableId,
-    name: name ?? 'Pollinations User',
-    email: verifiedEmail ?? `pol_${emailLocal}@oauth.wireseal.dev`,
-    image,
-    emailVerified,
-    scope: 'profile usage',
-  };
-}
-
 function extractClientIp(headers: Headers): string {
   const cfIp = headers.get('cf-connecting-ip')?.trim();
   if (cfIp) return cfIp;
@@ -490,7 +394,7 @@ function extractClientIp(headers: Headers): string {
 async function synthesizeScopedCollisionEmail(
   identity: ExternalOAuthIdentity,
 ): Promise<string> {
-  const prefix = identity.providerId === 'openrouter' ? 'or' : 'pol';
+  const prefix = 'or';
   const hash = (
     await sha256Hex(`${identity.providerId}:${identity.accountId}:${randomId('', 8)}`)
   ).slice(0, 24);

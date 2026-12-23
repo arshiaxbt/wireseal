@@ -63,11 +63,16 @@ export interface VerifierEnv {
   readonly GITHUB_AUDIT_PATH?: string;
 
   readonly OPENROUTER_MODELS_URL?: string;
-  readonly POLLINATIONS_MODELS_URL?: string;
   readonly NVIDIA_NIM_MODELS_URL?: string;
   readonly KILO_GATEWAY_MODELS_URL?: string;
   readonly REQUESTY_MODELS_URL?: string;
   readonly MODELSCOPE_MODELS_URL?: string;
+  readonly VAAYA_MODELS_URL?: string;
+  readonly CLOD_MODELS_URL?: string;
+  readonly FREEINFERENCE_MODELS_URL?: string;
+  readonly ORCAROUTER_MODELS_URL?: string;
+  readonly BAZAARLINK_MODELS_URL?: string;
+  readonly NOUS_PORTAL_MODELS_URL?: string;
 }
 
 export type CallerProviderKeys = Partial<Record<UpstreamProviderId, string>>;

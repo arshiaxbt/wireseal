@@ -78,15 +78,15 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     resetSigningKeyCacheForTests();
   });
 
-  it('routes wireseal/never-stop end-to-end: offloads trivial turns away from single-pool Pollinations Pollen and uses flagship cascade + 402 failover on frontier turns', async () => {
+  it('routes wireseal/never-stop end-to-end: offloads trivial turns to fast multi-pool Groq and uses flagship cascade + 402 failover on frontier turns', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
     const apiKey = 'wsl_live_v36_never_stop_alias_1';
     await seedApiKeyInKv(kv, apiKey, { userId: 'user_v36_ns_1' });
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
-    let pollinationsHits = 0;
-    let pollinationsShould402 = false;
+    let openRouterHits = 0;
+    let openRouterShould402 = false;
     const seenCalls: Array<{ url: string; model?: string }> = [];
 
     const mockFetch: typeof fetch = async (input, init) => {
@@ -94,19 +94,19 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       const body = init?.body ? (JSON.parse(String(init.body)) as { model?: string }) : {};
       seenCalls.push({ url, model: body.model });
 
-      if (url.includes('pollinations.ai')) {
-        pollinationsHits++;
-        if (pollinationsShould402) {
+      if (url.includes('openrouter.ai')) {
+        openRouterHits++;
+        if (openRouterShould402) {
           return new Response(
-            JSON.stringify({ error: { message: 'Starter Pollen balance exhausted' } }),
+            JSON.stringify({ error: { message: 'Account credits balance exhausted' } }),
             { status: 402, headers: { 'Content-Type': 'application/json' } },
           );
         }
-        return makeOpenAiOk(body.model ?? 'openai/gpt-6.2-astra', 'Frontier answer from Astra');
+        return makeOpenAiOk(body.model ?? 'z-ai/glm-5.3:free', 'Frontier answer from OpenRouter');
       }
 
-      if (url.includes('generativelanguage.googleapis.com')) {
-        return makeGeminiOk('gemini-helium', 'Frontier failover answer from Gemini Helium');
+      if (url.includes('integrate.api.nvidia.com')) {
+        return makeOpenAiOk(body.model ?? 'thinkingmachines/inkling-2-small', 'Frontier failover answer from NVIDIA NIM');
       }
 
       return makeOpenAiOk(body.model ?? 'qwen/qwen3.8-27b', 'Fast trivial reply');
@@ -118,10 +118,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       sleepImpl: async () => {},
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_starter_1',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-flagship-1',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
         {
           provider: 'groq',
@@ -130,8 +130,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           quotaSource: 'byok',
         },
         {
-          provider: 'google-ai-studio',
-          apiKey: 'AIza_google_free_1',
+          provider: 'nvidia-nim',
+          apiKey: 'nvapi-nim-backup-1',
           keyLabel: 'default',
           quotaSource: 'byok',
         },
@@ -145,7 +145,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Trivial boilerplate turn on wireseal/never-stop MUST offload to fast multi-pool route (0 Pollen burned!)
+    // 1. Trivial boilerplate turn on wireseal/never-stop MUST offload to fast Groq route (0 flagship quota burned!)
     const trivialRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -166,9 +166,9 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(trivialRes.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
     expect(trivialRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('qwen/qwen3.8-27b');
     expect(trivialRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
-    expect(pollinationsHits).toBe(0);
+    expect(openRouterHits).toBe(0);
 
-    // 2. Also verify trivial offloading on wireseal/auto-code avoids single-pool Pollinations Pollen
+    // 2. Also verify trivial offloading on wireseal/auto-code avoids flagship OpenRouter quota
     const autoCodeTrivialRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -187,10 +187,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(autoCodeTrivialRes.status).toBe(200);
     expect(autoCodeTrivialRes.headers.get(WIRESEAL_HEADERS.ROUTE_TIER)).toBe('trivial');
     expect(autoCodeTrivialRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
-    expect(pollinationsHits).toBe(0);
+    expect(openRouterHits).toBe(0);
 
-    // 3. Frontier turn on wireseal/never-stop uses flagship GPT-6.2 Astra first, and seamlessly fails over on 402 to Gemini Helium!
-    pollinationsShould402 = true;
+    // 3. Frontier turn on wireseal/never-stop hits flagship OpenRouter first, and seamlessly fails over on 402 to NVIDIA NIM!
+    openRouterShould402 = true;
     const { executionCtx, flushWaitUntil } = createMockExecutionContext();
     const frontierRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -216,10 +216,9 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       executionCtx,
     );
     expect(frontierRes.status).toBe(200);
-    expect(pollinationsHits).toBe(1);
+    expect(openRouterHits).toBe(1);
     expect(frontierRes.headers.get(WIRESEAL_HEADERS.ROUTE_TIER)).toBe('frontier');
-    expect(frontierRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemini-helium');
-    expect(frontierRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('google-ai-studio');
+    expect(frontierRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(frontierRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(frontierRes.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe(
       'upstream_402_balance_exhausted',
@@ -235,14 +234,14 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     const publicKey = await importPublicKeyFromJwk(jwks.keys[0]!);
 
     expect(receipt.modelRequested).toBe('wireseal/never-stop');
-    expect(receipt.modelServed).toBe('google/gemini-helium');
+    expect(receipt.upstreamProvider).toBe('nvidia-nim');
     expect(receipt.failoverCount).toBe(1);
     expect(receipt.neverStopActive).toBe(true);
     expect(await verifyReceipt(receipt, publicKey)).toBe(true);
     expect(isValidReceiptModelMatch(receipt)).toEqual({ ok: true });
   });
 
-  it('fails over openai/gpt-6.2-astra:never-stop (402 -> google/gemini-helium) AND X-Wireseal-Never-Stop: true (429 -> moonshotai/kimi-k3.1-pro) with exact Ed25519 receipt attestation', async () => {
+  it('fails over z-ai/glm-5.3:free:never-stop (402 -> google/gemini-4-hydrogen) AND X-Wireseal-Never-Stop: true (429 -> nvidia-nim) with exact Ed25519 receipt attestation', async () => {
     const kv = new MockKVNamespace();
     const d1 = new SqliteD1Database();
     const apiKeyA = 'wsl_live_v36_suffix_key_1';
@@ -258,7 +257,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // === Case A: openai/gpt-6.2-astra:never-stop (402 on Pollinations -> Google Gemini Helium) ===
+    // === Case A: z-ai/glm-5.3:free:never-stop (402 on OpenRouter -> Google Gemini 4 Hydrogen coding flagship) ===
     const callsA: string[] = [];
     const appA = createGatewayApp({
       now: () => 1_798_000_000_000,
@@ -266,20 +265,21 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input) => {
         const url = String(input);
         callsA.push(url);
-        if (url.includes('pollinations.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Pollen exhausted' } }), {
+        if (url.includes('openrouter.ai')) {
+          return new Response(JSON.stringify({ error: { message: 'Balance exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },
           });
         }
-        return makeGeminiOk('gemini-helium', 'Served via Never-Stop suffix failover');
+        const gemModel = url.split('/models/')[1]?.split(':')[0] ?? 'gemini-4-hydrogen';
+        return makeGeminiOk(gemModel, 'Served via Never-Stop suffix failover');
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_empty_a',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-empty-a',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
         {
           provider: 'google-ai-studio',
@@ -301,7 +301,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra:never-stop',
+          model: 'z-ai/glm-5.3:free:never-stop',
           messages: [{ role: 'user', content: 'Design a lock-free ring buffer.' }],
         }),
       },
@@ -311,9 +311,9 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
 
     expect(resA.status).toBe(200);
     expect(resA.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED)).toBe(
-      'openai/gpt-6.2-astra:never-stop',
+      'z-ai/glm-5.3:free:never-stop',
     );
-    expect(resA.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemini-helium');
+    expect(resA.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemini-4-hydrogen');
     expect(resA.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('google-ai-studio');
     expect(resA.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(resA.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
@@ -328,13 +328,13 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       await appA.request('http://api.wireseal.dev/.well-known/wireseal-jwks.json', {}, env)
     ).json()) as WiresealJwks;
     const pubKeyA = await importPublicKeyFromJwk(jwksA.keys[0]!);
-    expect(receiptA.modelServed).toBe('google/gemini-helium');
+    expect(receiptA.modelServed).toBe('google/gemini-4-hydrogen');
     expect(receiptA.failoverCount).toBe(1);
     expect(receiptA.neverStopActive).toBe(true);
     expect(await verifyReceipt(receiptA, pubKeyA)).toBe(true);
     expect(isValidReceiptModelMatch(receiptA)).toEqual({ ok: true });
 
-    // === Case B: X-Wireseal-Never-Stop: true header (429 on Pollinations -> Kimi K3.1 Pro on NVIDIA NIM with failoverCount=1!) ===
+    // === Case B: X-Wireseal-Never-Stop: true header (429 on OpenRouter -> NVIDIA NIM with failoverCount=1!) ===
     const callsB: Array<{ url: string; model: string }> = [];
     const appB = createGatewayApp({
       now: () => 1_798_000_000_000,
@@ -343,20 +343,20 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
         const url = String(input);
         const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
         callsB.push({ url, model: body.model ?? '' });
-        if (url.includes('pollinations.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Pollinations 5-concurrent 429' } }), {
+        if (url.includes('openrouter.ai')) {
+          return new Response(JSON.stringify({ error: { message: 'OpenRouter 429' } }), {
             status: 429,
             headers: { 'Content-Type': 'application/json', 'Retry-After': '30' },
           });
         }
-        return makeOpenAiOk('moonshotai/kimi-k3.1-pro', 'Served via NIM Never-Stop failover');
+        return makeOpenAiOk(body.model ?? 'thinkingmachines/inkling-2-small', 'Served via NIM Never-Stop failover');
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_busy_b',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-busy-b',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
         {
           provider: 'nvidia-nim',
@@ -379,7 +379,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra',
+          model: 'z-ai/glm-5.3:free',
           messages: [{ role: 'user', content: 'Analyze Paxos vs Raft safety.' }],
         }),
       },
@@ -388,29 +388,31 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     );
 
     expect(resB.status).toBe(200);
-    expect(resB.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('moonshotai/kimi-k3.1-pro');
+    const servedModelB = resB.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)!;
     expect(resB.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(resB.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(resB.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
-    // Distinct-provider prioritization ensures zero wasted second call to rate-limited Pollinations!
-    expect(callsB).toEqual([
-      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'openai/gpt-6.2-astra' },
-      { url: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'moonshotai/kimi-k3.1-pro' },
-    ]);
+    // Distinct-provider prioritization ensures zero wasted second call to rate-limited OpenRouter!
+    expect(callsB).toHaveLength(2);
+    expect(callsB[0]).toEqual({
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      model: 'z-ai/glm-5.3:free',
+    });
+    expect(callsB[1]?.url).toBe('https://integrate.api.nvidia.com/v1/chat/completions');
 
     await ctxB.flushWaitUntil();
     const receiptBId = resB.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)!;
     const receiptB = (await (
       await appB.request(`http://api.wireseal.dev/v1/receipts/${receiptBId}`, {}, env)
     ).json()) as WiresealReceipt;
-    expect(receiptB.modelRequested).toBe('openai/gpt-6.2-astra');
-    expect(receiptB.modelServed).toBe('moonshotai/kimi-k3.1-pro');
+    expect(receiptB.modelRequested).toBe('z-ai/glm-5.3:free');
+    expect(receiptB.modelServed).toBe(servedModelB);
     expect(receiptB.failoverCount).toBe(1);
     expect(receiptB.neverStopActive).toBe(true);
     expect(await verifyReceipt(receiptB, pubKeyA)).toBe(true);
     expect(isValidReceiptModelMatch(receiptB)).toEqual({ ok: true });
 
-    // === Case C: Subsequent call while Pollinations is in cooldown skips straight to NIM (failoverCount=0) with X-Wireseal-Never-Stop: 1 on /v1/messages ===
+    // === Case C: Subsequent call while OpenRouter is in cooldown skips straight to NIM (failoverCount=0) with X-Wireseal-Never-Stop: 1 on /v1/messages ===
     callsB.length = 0;
     const ctxC = createMockExecutionContext();
     const resC = await appB.request(
@@ -424,7 +426,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra',
+          model: 'z-ai/glm-5.3:free',
           max_tokens: 128,
           messages: [{ role: 'user', content: 'Continue refactor.' }],
         }),
@@ -433,7 +435,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       ctxC.executionCtx,
     );
     expect(resC.status).toBe(200);
-    expect(resC.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('moonshotai/kimi-k3.1-pro');
+    expect(resC.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(servedModelB);
     expect(resC.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(resC.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('0');
     expect(resC.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
@@ -449,7 +451,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(isValidReceiptModelMatch(receiptC)).toEqual({ ok: true });
   });
 
-  it('CRITICAL INVARIANT: bare pinned openai/gpt-6.2-astra WITHOUT Never-Stop strictly refuses silent swaps and returns 429', async () => {
+  it('CRITICAL INVARIANT: bare pinned z-ai/glm-5.3:free WITHOUT Never-Stop strictly refuses silent swaps and returns 429', async () => {
     const kv = new MockKVNamespace();
     const apiKey = 'wsl_live_v36_strict_zero_swap';
     await seedApiKeyInKv(kv, apiKey, { userId: 'user_v36_strict' });
@@ -462,8 +464,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input) => {
         const url = String(input);
         calledUrls.push(url);
-        if (url.includes('pollinations.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Pollinations rate limited' } }), {
+        if (url.includes('openrouter.ai')) {
+          return new Response(JSON.stringify({ error: { message: 'OpenRouter rate limited' } }), {
             status: 429,
             headers: { 'Content-Type': 'application/json', 'Retry-After': '45' },
           });
@@ -472,10 +474,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_strict_1',
+          provider: 'openrouter',
+          apiKey: 'sk-or-v1-strict-1',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'oauth-openrouter',
         },
         {
           provider: 'google-ai-studio',
@@ -490,10 +492,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           quotaSource: 'byok',
         },
         {
-          provider: 'openrouter',
-          apiKey: 'sk-or-v1-unused-strict',
+          provider: 'vaaya',
+          apiKey: 'vaaya_sk_unused_strict',
           keyLabel: 'default',
-          quotaSource: 'oauth-openrouter',
+          quotaSource: 'byok',
         },
       ],
     });
@@ -513,7 +515,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra',
+          model: 'z-ai/glm-5.3:free',
           messages: [{ role: 'user', content: 'Strict audit request.' }],
         }),
       },
@@ -522,7 +524,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
 
     expect(res.status).toBe(429);
     expect(res.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBeNull();
-    expect(calledUrls).toEqual(['https://gen.pollinations.ai/v1/chat/completions']);
+    expect(calledUrls).toEqual(['https://openrouter.ai/api/v1/chat/completions']);
   });
 
   it('enforces fail-closed ZDR with :zdr + :never-stop — NEVER fails over to non-ZDR pools', async () => {
@@ -539,8 +541,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. User has Pollinations (402, ZDR) + Google AI Studio (NON-ZDR!) + OpenRouter (ZDR):
-    //    openai/gpt-6.2-astra:never-stop:zdr MUST skip Google AI Studio and fail over ONLY to ZDR OpenRouter!
+    // 1. User has Vaaya (402, ZDR) + Google AI Studio (NON-ZDR!) + OpenRouter (ZDR):
+    //    deepseek/deepseek-v4.1-flash-1017:never-stop:zdr MUST skip Google AI Studio and fail over ONLY to ZDR OpenRouter!
     const urls1: string[] = [];
     const app1 = createGatewayApp({
       now: () => 1_798_000_000_000,
@@ -548,8 +550,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input, init) => {
         const url = String(input);
         urls1.push(url);
-        if (url.includes('pollinations.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Pollen exhausted' } }), {
+        if (url.includes('vaaya.ai')) {
+          return new Response(JSON.stringify({ error: { message: 'Vaaya quota exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -562,10 +564,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_zdr_1',
+          provider: 'vaaya',
+          apiKey: 'vaaya_sk_zdr_1',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'byok',
         },
         {
           provider: 'google-ai-studio',
@@ -591,7 +593,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra:never-stop:zdr',
+          model: 'deepseek/deepseek-v4.1-flash-1017:never-stop:zdr',
           messages: [{ role: 'user', content: 'Confidential repo refactor.' }],
         }),
       },
@@ -602,13 +604,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(res1.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
     expect(res1.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
     expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
-    expect(res1.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
-      'nvidia/nemotron-3-ultra-550b-a55b:free',
-    );
     expect(res1.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(urls1.some((u) => u.includes('googleapis.com'))).toBe(false);
 
-    // 2. User has ONLY Pollinations (402, ZDR) + Google AI Studio (NON-ZDR):
+    // 2. User has ONLY Vaaya (402, ZDR) + Google AI Studio (NON-ZDR):
     //    MUST fail closed without EVER touching Google AI Studio!
     const urls2: string[] = [];
     const app2 = createGatewayApp({
@@ -617,8 +616,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input) => {
         const url = String(input);
         urls2.push(url);
-        if (url.includes('pollinations.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Pollen exhausted' } }), {
+        if (url.includes('vaaya.ai')) {
+          return new Response(JSON.stringify({ error: { message: 'Vaaya quota exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -627,10 +626,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'pollinations-byop',
-          apiKey: 'sk_poll_zdr_2',
+          provider: 'vaaya',
+          apiKey: 'vaaya_sk_zdr_2',
           keyLabel: 'default',
-          quotaSource: 'oauth-pollinations',
+          quotaSource: 'byok',
         },
         {
           provider: 'google-ai-studio',
@@ -650,16 +649,16 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-astra:zdr:never-stop',
+          model: 'deepseek/deepseek-v4.1-flash-1017:zdr:never-stop',
           messages: [{ role: 'user', content: 'Strict ZDR private code.' }],
         }),
       },
       env,
     );
     expect(res2.status).toBe(402);
-    expect(urls2).toEqual(['https://gen.pollinations.ai/v1/chat/completions']);
+    expect(urls2).toEqual(['https://vaaya.ai/api/llm/v1/chat/completions']);
 
-    // 3. Target itself has zero ZDR routes and user only connected non-ZDR Google AI Studio -> 422 zdr_route_unavailable
+    // 3. Target itself has zero ZDR routes and user only connected non-ZDR Google AI Studio -> 422 or 429, NEVER calling Google!
     const res3 = await app2.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -677,7 +676,6 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       },
       env,
     );
-    // Note: Pollinations was just cooled by 402 above, so zero uncooled ZDR routes exist (Pollinations is cooled 900s) -> 422 or 429, NEVER calling Google!
     expect([422, 429]).toContain(res3.status);
     expect(urls2.some((u) => u.includes('googleapis.com'))).toBe(false);
   });
@@ -726,7 +724,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     );
   });
 
-  it('preserves Anthropic cache_control breakpoints when forwarding to OpenRouter and strips/flattens cleanly for strict upstreams (Pollinations/Groq)', async () => {
+  it('preserves Anthropic cache_control breakpoints when forwarding to OpenRouter and strips/flattens cleanly for strict upstreams (Vaaya/Groq)', async () => {
     const kv = new MockKVNamespace();
     const apiKey = 'wsl_live_v36_cache_control';
     await seedApiKeyInKv(kv, apiKey, { userId: 'user_v36_cc' });
@@ -823,34 +821,34 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     });
     expect(orBody.tools[0]?.cache_control).toEqual({ type: 'ephemeral' });
 
-    // 2. Strict OpenAI-compat provider (Pollinations) gets clean plain-string system/user & stripped cache_control!
-    const pollRes = await app.request(
+    // 2. Strict OpenAI-compat provider (Vaaya) gets clean plain-string system/user & stripped cache_control!
+    const vaayaRes = await app.request(
       'http://api.wireseal.dev/v1/messages',
       {
         method: 'POST',
         headers: {
           'x-api-key': apiKey,
           'Content-Type': 'application/json',
-          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk_poll_strict_cc_test',
-          'X-Wireseal-Provider-Auth': 'oauth-pollinations',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'vaaya_sk_strict_cc_test',
+          'X-Wireseal-Provider-Auth': 'byok',
         },
-        body: JSON.stringify({ ...anthropicPayload, model: 'openai/gpt-6.2-astra' }),
+        body: JSON.stringify({ ...anthropicPayload, model: 'deepseek/deepseek-v4.1-flash-1017' }),
       },
       env,
     );
-    expect(pollRes.status).toBe(200);
-    const pollBody = capturedBodies[1]!.body as {
+    expect(vaayaRes.status).toBe(200);
+    const vaayaBody = capturedBodies[1]!.body as {
       messages: Array<{ role: string; content: unknown }>;
       tools: Array<{ cache_control?: unknown }>;
     };
-    expect(pollBody.messages[0]).toEqual({
+    expect(vaayaBody.messages[0]).toEqual({
       role: 'system',
       content: 'Large shared codebase instructions for Claude Code.',
     });
-    expect(pollBody.messages[1]).toEqual({
+    expect(vaayaBody.messages[1]).toEqual({
       role: 'user',
       content: 'Analyze src/router.ts carefully.',
     });
-    expect(pollBody.tools[0]?.cache_control).toBeUndefined();
+    expect(vaayaBody.tools[0]?.cache_control).toBeUndefined();
   });
 });

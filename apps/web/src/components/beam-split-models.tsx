@@ -81,11 +81,10 @@ function isMediaTab(cat: CategoryFilter): cat is MediaTabGroup {
  * Secondary models tucked behind a per-brand "+N more" toggle ONLY for genuinely
  * lightweight/open-weight subagent models inside large brands:
  * Google Gemma 4 (+2), NVIDIA (+3), and Qwen (+2).
- * All flagship tiers (all OpenAI flagships, all 3 Gemini models, all 3 DeepSeek models)
+ * All flagship tiers (all Gemini models, all DeepSeek models, GLM-5.3, Inkling-2)
  * stay immediately visible — and no brand ever shows an awkward "+1 more".
  */
 const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
-  'openai/gpt-6-luna',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
@@ -125,7 +124,7 @@ const MAX_PINNED = 8;
 const MAX_COMPARE_COLUMNS = 3;
 
 const REDUNDANT_BRAND_PREFIX_RE =
-  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid|Black Forest Labs|ElevenLabs|Cartesia|Zyphra|Inworld|AssemblyAI|Tripo3D|Sandflow|Jina|OpenMOSS|Cloudflare|Perplexity|LangChain|Respan|Ant Digital)\s+/i;
+  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid|Thinking Machines|Poolside|Moondream|Deepgram|Canopy Labs|BAAI|StepFun|Black Forest Labs|ElevenLabs|Cartesia|Inworld|Cloudflare|Perplexity|LangChain|Respan|Ant Digital)\s+/i;
 
 function splitBrandPrefix(name: string): { readonly prefix: string | null; readonly rest: string } {
   const match = REDUNDANT_BRAND_PREFIX_RE.exec(name);
@@ -133,7 +132,7 @@ function splitBrandPrefix(name: string): { readonly prefix: string | null; reado
     return { prefix: null, rest: name };
   }
   const rest = name.slice(match[0].length);
-  // Keep full name when stripping leaves a bare version or single generic word (e.g. "ElevenLabs v3", "Tripo3D v3.5", "OpenMOSS Image")
+  // Keep full name when stripping leaves a bare version or single generic word (e.g. "ElevenLabs v3")
   if (rest.length <= 5 || /^v\d/i.test(rest)) {
     return { prefix: null, rest: name };
   }
@@ -543,7 +542,7 @@ export function BeamSplitModels() {
     }).sort((a, b) => a.popularityRank - b.popularityRank);
   }, [category, searchQuery, zdrOnly]);
 
-  // Inline cross-tab search across ALL 50 Decision & Multimodal models when searching on LLM/All tabs
+  // Inline cross-tab search across ALL 45 Decision & Multimodal models when searching on LLM/All tabs
   const inlineMediaMatches = React.useMemo(() => {
     if (isMediaTab(category)) return [];
     const q = searchQuery.trim().toLowerCase();
@@ -2465,7 +2464,7 @@ export function BeamSplitModels() {
               );
             })}
 
-            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 42 LLM models) */}
+            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 38 LLM models) */}
             {isDefaultUnfilteredView && extraModels.length > 0 && (
               <div className="flex justify-center pt-2">
                 <button

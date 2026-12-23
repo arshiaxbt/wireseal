@@ -7,7 +7,6 @@ import {
   getModelById,
   MEDIA_MODELS,
   MEDIA_SEMANTIC_ALIASES,
-  POLLINATIONS_BYOP_MODELS,
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
   UPSTREAM_PROVIDER_IDS,
@@ -260,13 +259,11 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const sourceModels =
     accessMode === 'free-byok'
       ? ALL_MODELS.filter((m) => m.accessMode === 'free-byok')
-      : accessMode === 'pollinations-byop'
-        ? POLLINATIONS_BYOP_MODELS
-        : accessMode === 'openrouter-free'
-          ? ELITE_MODELS
-          : includeByok || flagshipOnly || featuredOnly || subagentOnly || providerFilter || connectedOnly
-            ? ALL_MODELS
-            : ELITE_MODELS;
+      : accessMode === 'openrouter-free'
+        ? ELITE_MODELS
+        : includeByok || flagshipOnly || featuredOnly || subagentOnly || providerFilter || connectedOnly
+          ? ALL_MODELS
+          : ELITE_MODELS;
 
   const modelEntries = sourceModels
     .filter((model) => {

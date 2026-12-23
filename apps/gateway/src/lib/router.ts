@@ -52,6 +52,8 @@ import {
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
   getActiveProviderCooldowns,
+  PARTIAL_BALANCE_COOLDOWN_REASON,
+  PARTIAL_BALANCE_COOLDOWN_SECONDS,
   releaseQuotaLease,
   setProviderCooldown,
   type AcquireQuotaInput,
@@ -69,8 +71,75 @@ import {
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 export const MODEL_STATUS_ISOLATE_TTL_MS = 15_000;
-export const FAILOVER_UPSTREAM_STATUSES = new Set([402, 429, 502, 503]);
+export const FAILOVER_UPSTREAM_STATUSES = new Set([402, 408, 429, 502, 503]);
 const RETRYABLE_UPSTREAM_STATUSES = FAILOVER_UPSTREAM_STATUSES;
+/**
+ * Provider-specific 4xx rejections that fail over cleanly to the next candidate route/model
+ * when another candidate exists, WITHOUT writing a global key-wide DO cooldown.
+ */
+export const ROUTE_FAILOVER_4XX_STATUSES = new Set([400, 401, 403, 404, 413, 422]);
+
+const NON_ZERO_BALANCE_402_REGEX =
+  /balance\s*(?:of\s*|is\s*|:\s*)?\$?0?\.[0-9]*[1-9]|more than your balance|needs about \$/i;
+const EXPLICIT_ZERO_BALANCE_402_REGEX =
+  /balance\s*(?:of\s*|is\s*|:\s*)?\$?0(?:\.0+)?(?!(?:\.\d|\d))/i;
+
+function isPollinationsHighCostPartialBalance402(
+  candidate: RouteCandidate,
+  err: UpstreamHttpError,
+): boolean {
+  if (candidate.route.provider !== 'pollinations-byop' || err.status !== 402) {
+    return false;
+  }
+  const outputPrice = candidate.model.estimatedListPricePer1M?.output ?? 0;
+  if (outputPrice < 5) {
+    return false;
+  }
+  if (EXPLICIT_ZERO_BALANCE_402_REGEX.test(err.message)) {
+    return false;
+  }
+  return NON_ZERO_BALANCE_402_REGEX.test(err.message);
+}
+
+function isBalanceCooldownReason(reason: string): boolean {
+  return (
+    reason === BALANCE_EXHAUSTED_COOLDOWN_REASON ||
+    reason === PARTIAL_BALANCE_COOLDOWN_REASON
+  );
+}
+
+function buildCooldownExhaustedError(
+  subject: string,
+  minCooldownSeconds: number | null,
+  reasons: ReadonlySet<string>,
+): RouteResolutionError {
+  const retryAfter = minCooldownSeconds ?? 30;
+  const hasBalance = [...reasons].some(isBalanceCooldownReason);
+  const hasNonBalance = [...reasons].some((r) => !isBalanceCooldownReason(r));
+
+  if (hasBalance && !hasNonBalance) {
+    return new RouteResolutionError({
+      status: 402,
+      code: 'all_provider_routes_balance_exhausted',
+      message: `All connected routes for ${subject} are in 402 balance-exhausted cooldown. Retry after ${retryAfter}s or top up / clear cooldown.`,
+      retryAfterSeconds: retryAfter,
+    });
+  }
+  if (hasBalance && hasNonBalance) {
+    return new RouteResolutionError({
+      status: 429,
+      code: 'all_provider_routes_rate_limited',
+      message: `All connected routes for ${subject} are in 429/402 cooldown. Retry after ${retryAfter}s.`,
+      retryAfterSeconds: retryAfter,
+    });
+  }
+  return new RouteResolutionError({
+    status: 429,
+    code: 'all_provider_routes_rate_limited',
+    message: `All connected routes for ${subject} are in 429 cooldown. Retry after ${retryAfter}s.`,
+    retryAfterSeconds: retryAfter,
+  });
+}
 
 /**
  * Parses `X-Wireseal-Never-Stop` header (`true` or `1`, case-insensitive).
@@ -85,8 +154,29 @@ function classifyFailoverReason(err: UpstreamHttpError): string {
   if (err.status === 402) {
     return BALANCE_EXHAUSTED_COOLDOWN_REASON;
   }
+  if (err.status === 408) {
+    return 'upstream_408_timeout';
+  }
   if (err.status === 429) {
     return 'upstream_429_rate_limited';
+  }
+  if (err.status === 400) {
+    return 'upstream_400_provider_rejected';
+  }
+  if (err.status === 401) {
+    return 'upstream_401_key_invalid';
+  }
+  if (err.status === 403) {
+    return 'upstream_403_forbidden';
+  }
+  if (err.status === 404) {
+    return 'upstream_404_route_unavailable';
+  }
+  if (err.status === 413) {
+    return 'upstream_413_payload_too_large';
+  }
+  if (err.status === 422) {
+    return 'upstream_422_provider_rejected';
   }
   if (err.code === 'upstream_ttfb_timeout') {
     return 'upstream_timeout';
@@ -98,12 +188,12 @@ function classifyFailoverReason(err: UpstreamHttpError): string {
 }
 
 export class RouteResolutionError extends Error {
-  readonly status: 401 | 403 | 404 | 422 | 429 | 503;
+  readonly status: 401 | 402 | 403 | 404 | 422 | 429 | 503;
   readonly code: string;
   readonly retryAfterSeconds: number | null;
 
   constructor(options: {
-    status: 401 | 403 | 404 | 422 | 429 | 503;
+    status: 401 | 402 | 403 | 404 | 422 | 429 | 503;
     code: string;
     message: string;
     retryAfterSeconds?: number | null;
@@ -348,10 +438,6 @@ const NEVER_STOP_TRIVIAL_OFFLOAD_MODELS: readonly string[] = [
   'google/gemini-3.8-flash',
 ];
 
-function isSinglePoolPollinationsModel(model: WiresealModel): boolean {
-  return model.routes.length === 1 && model.routes[0]?.provider === 'pollinations-byop';
-}
-
 function deprioritizeProviders(
   candidates: readonly RouteCandidate[],
   deprioritizedProviders: ReadonlySet<UpstreamProviderId>,
@@ -371,7 +457,20 @@ function deprioritizeProviders(
   return [...preferred, ...deferred];
 }
 
-const POLLINATIONS_PROVIDER_SET: ReadonlySet<UpstreamProviderId> = new Set(['pollinations-byop']);
+const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = {
+  groq: 1,
+  sambanova: 2,
+  'cloudflare-workers-ai': 3,
+  'google-ai-studio': 4,
+  openrouter: 5,
+  requesty: 6,
+  'z-ai': 7,
+  'nvidia-nim': 8,
+  'kilo-gateway': 9,
+  cohere: 10,
+  modelscope: 11,
+  'pollinations-byop': 12,
+};
 
 const TRIVIAL_BOOST_MODELS = new Set<string>([
   'qwen/qwen3.8-27b',
@@ -421,21 +520,6 @@ const AUTO_CODE_FRONTIER_MODELS = new Set<string>([
   'z-ai/glm-5.3:free',
   'google/gemini-helium',
 ]);
-
-const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = {
-  groq: 1,
-  sambanova: 2,
-  'cloudflare-workers-ai': 3,
-  'google-ai-studio': 4,
-  openrouter: 5,
-  'pollinations-byop': 6,
-  requesty: 7,
-  'z-ai': 8,
-  cohere: 9,
-  'nvidia-nim': 10,
-  'kilo-gateway': 11,
-  modelscope: 12,
-};
 
 const MAX_MICRO_QUEUE_MS = 4_000;
 const MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS = 4;
@@ -666,12 +750,14 @@ function expandCandidatesForModel(options: {
   readonly zdrOnly: boolean;
   readonly isFallbackModel: boolean;
   readonly ignoreCooldowns?: boolean;
+  readonly skipBalanceExhaustedCooldowns?: boolean;
 }): {
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
   readonly skippedZdr: boolean;
   readonly skippedOffline: boolean;
   readonly skippedCooldown: boolean;
+  readonly skippedCooldownReasons: readonly string[];
   readonly minCooldownSeconds: number | null;
   readonly missingCredential: boolean;
 } {
@@ -686,6 +772,7 @@ function expandCandidatesForModel(options: {
     zdrOnly,
     isFallbackModel,
     ignoreCooldowns,
+    skipBalanceExhaustedCooldowns,
   } = options;
 
   const candidates: RouteCandidate[] = [];
@@ -693,6 +780,7 @@ function expandCandidatesForModel(options: {
   let skippedZdr = false;
   let skippedOffline = false;
   let skippedCooldown = false;
+  const skippedCooldownReasons: string[] = [];
   let minCooldownSeconds: number | null = null;
   let missingCredential = false;
 
@@ -703,6 +791,7 @@ function expandCandidatesForModel(options: {
       skippedZdr: false,
       skippedOffline: true,
       skippedCooldown: false,
+      skippedCooldownReasons,
       minCooldownSeconds: null,
       missingCredential: false,
     };
@@ -721,6 +810,7 @@ function expandCandidatesForModel(options: {
   });
 
   const proofTier: ProofTier = status?.proofTier ?? 'T1-Audited';
+  const isHighCostModel = (model.estimatedListPricePer1M?.output ?? 0) >= 5;
 
   for (const route of sortedRoutes) {
     if (zdrOnly && route.privacyPolicy !== 'zdr') {
@@ -746,8 +836,18 @@ function expandCandidatesForModel(options: {
 
     for (const cred of creds) {
       const cd = cooldownMap.get(cooldownKey(route.provider, cred.keyLabel));
-      if (cd && !ignoreCooldowns) {
+      // Scoped Pollinations partial-balance cooldown: only blocks high-cost flagships ($5+/M out),
+      // keeping cheap Pollinations models usable when non-zero Pollen remains!
+      const cooldownApplies =
+        cd !== undefined &&
+        (cd.reason !== PARTIAL_BALANCE_COOLDOWN_REASON || isHighCostModel);
+      const blockedByCooldown =
+        cooldownApplies &&
+        (!ignoreCooldowns ||
+          (skipBalanceExhaustedCooldowns === true && isBalanceCooldownReason(cd.reason)));
+      if (blockedByCooldown) {
         skippedCooldown = true;
+        skippedCooldownReasons.push(cd.reason);
         minCooldownSeconds =
           minCooldownSeconds === null
             ? cd.remainingSeconds
@@ -773,6 +873,7 @@ function expandCandidatesForModel(options: {
     skippedZdr,
     skippedOffline,
     skippedCooldown,
+    skippedCooldownReasons,
     minCooldownSeconds,
     missingCredential,
   };
@@ -993,6 +1094,7 @@ export async function planRouteExecution(options: {
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
+    const skippedCooldownReasons = new Set<string>();
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
 
@@ -1019,6 +1121,7 @@ export async function planRouteExecution(options: {
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
+            for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
             if (res.minCooldownSeconds !== null) {
               minCooldownSeconds =
                 minCooldownSeconds === null
@@ -1060,12 +1163,11 @@ export async function planRouteExecution(options: {
         });
       }
       if (anySkippedCooldown) {
-        throw new RouteResolutionError({
-          status: 429,
-          code: 'all_provider_routes_rate_limited',
-          message: `All connected models in chain "${inlineChain.raw}" are in 429/402 cooldown. Retry after ${minCooldownSeconds ?? 30}s.`,
-          retryAfterSeconds: minCooldownSeconds ?? 30,
-        });
+        throw buildCooldownExhaustedError(
+          `chain "${inlineChain.raw}"`,
+          minCooldownSeconds,
+          skippedCooldownReasons,
+        );
       }
       if (anySkippedQuarantined && anyConnectedRouteFound) {
         throw new RouteResolutionError({
@@ -1111,6 +1213,7 @@ export async function planRouteExecution(options: {
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
+    const skippedCooldownReasons = new Set<string>();
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
 
@@ -1142,6 +1245,7 @@ export async function planRouteExecution(options: {
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
+            for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
             if (res.minCooldownSeconds !== null) {
               minCooldownSeconds =
                 minCooldownSeconds === null
@@ -1184,12 +1288,11 @@ export async function planRouteExecution(options: {
         });
       }
       if (anySkippedCooldown) {
-        throw new RouteResolutionError({
-          status: 429,
-          code: 'all_provider_routes_rate_limited',
-          message: `All connected routes in combo "${preset.slug}" are in 429 cooldown. Retry after ${minCooldownSeconds ?? 30}s.`,
-          retryAfterSeconds: minCooldownSeconds ?? 30,
-        });
+        throw buildCooldownExhaustedError(
+          `combo "${preset.slug}"`,
+          minCooldownSeconds,
+          skippedCooldownReasons,
+        );
       }
       if (anySkippedQuarantined && anyConnectedRouteFound) {
         throw new RouteResolutionError({
@@ -1247,6 +1350,7 @@ export async function planRouteExecution(options: {
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
+    const skippedCooldownReasons = new Set<string>();
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
 
@@ -1272,6 +1376,7 @@ export async function planRouteExecution(options: {
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
+            for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
             if (res.minCooldownSeconds !== null) {
               minCooldownSeconds =
                 minCooldownSeconds === null
@@ -1289,7 +1394,7 @@ export async function planRouteExecution(options: {
 
       // Single-pool Pollen preservation on `trivial` turns for `wireseal/never-stop`, `wireseal/auto-code`,
       // and `wireseal/auto`: prefer connected non-Pollinations multi-pool fast routes FIRST so starter Pollen
-      // on single-pool frontier models is reserved for `standard` / `frontier` turns.
+      // on single-pool frontier models is reserved for harder turns.
       if (isPromptAwareAlias && complexity?.tier === 'trivial' && list.length > 1) {
         const offloadBuckets: RouteCandidate[][] = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.map(() => []);
         const otherNonPoll: RouteCandidate[] = [];
@@ -1314,6 +1419,44 @@ export async function planRouteExecution(options: {
         const prioritizedOffload = offloadBuckets.flat();
         if (prioritizedOffload.length > 0 || otherNonPoll.length > 0) {
           return [...prioritizedOffload, ...otherNonPoll, ...pollCandidates];
+        }
+      }
+
+      // Free-daily-reset flagship preservation on `wireseal/auto`, `wireseal/auto-code`, and
+      // routine `standard` turns of `wireseal/never-stop`: when the user has free-daily-reset
+      // flagship routes connected alongside finite `$0.25` Pollinations starter Pollen, prefer
+      // those free-daily-reset flagship routes FIRST (without ever downgrading frontier turns
+      // to non-flagship fast models or breaking Pollinations-only accounts!).
+      const shouldPreferDailyResetFlagships =
+        !options.principal.preferredProvider &&
+        list.length > 1 &&
+        (alias.id === 'wireseal/auto' ||
+          alias.id === 'wireseal/auto-code' ||
+          (alias.id === 'wireseal/never-stop' && complexity?.tier === 'standard'));
+
+      if (shouldPreferDailyResetFlagships) {
+        const requiresVision = Boolean(complexity?.requiresVision);
+        const dailyResetFlagships: RouteCandidate[] = [];
+        const remaining: RouteCandidate[] = [];
+        for (const candidate of list) {
+          const isDailyResetPool = candidate.route.provider !== 'pollinations-byop';
+          const isQualifiedFlagship =
+            candidate.model.isFlagship === true ||
+            (complexity?.tier === 'frontier' &&
+              (FRONTIER_BOOST_MODELS.has(candidate.model.id) ||
+                AUTO_CODE_FRONTIER_MODELS.has(candidate.model.id))) ||
+            (complexity?.tier === 'standard' &&
+              (STANDARD_BOOST_MODELS.has(candidate.model.id) ||
+                AUTO_CODE_STANDARD_MODELS.has(candidate.model.id)));
+          const meetsVision = !requiresVision || candidate.model.supportsVision;
+          if (isDailyResetPool && isQualifiedFlagship && meetsVision) {
+            dailyResetFlagships.push(candidate);
+          } else {
+            remaining.push(candidate);
+          }
+        }
+        if (dailyResetFlagships.length > 0) {
+          return [...dailyResetFlagships, ...remaining];
         }
       }
 
@@ -1345,12 +1488,11 @@ export async function planRouteExecution(options: {
         });
       }
       if (anySkippedCooldown) {
-        throw new RouteResolutionError({
-          status: 429,
-          code: 'all_provider_routes_rate_limited',
-          message: `All connected provider routes for "${alias.id}" are in 429 cooldown. Retry after ${minCooldownSeconds ?? 30}s.`,
-          retryAfterSeconds: minCooldownSeconds ?? 30,
-        });
+        throw buildCooldownExhaustedError(
+          `"${alias.id}"`,
+          minCooldownSeconds,
+          skippedCooldownReasons,
+        );
       }
       if (anySkippedQuarantined && anyConnectedRouteFound) {
         throw new RouteResolutionError({
@@ -1411,7 +1553,10 @@ export async function planRouteExecution(options: {
   }
 
   let fallbackModelIds: string[] = [];
-  const expandFallbackCandidates = (ignoreCooldowns: boolean): RouteCandidate[] => {
+  const expandFallbackCandidates = (
+    ignoreCooldowns: boolean,
+    skipBalanceExhaustedCooldowns = false,
+  ): RouteCandidate[] => {
     const list: RouteCandidate[] = [];
     for (const fallbackId of fallbackModelIds) {
       const fallbackModel = getModelById(fallbackId);
@@ -1427,6 +1572,7 @@ export async function planRouteExecution(options: {
         zdrOnly: effectiveZdrOnly,
         isFallbackModel: true,
         ignoreCooldowns,
+        skipBalanceExhaustedCooldowns,
       });
       let stepCandidates = preferFast
         ? sortProviderRoutesByFastest(fb.candidates)
@@ -1498,9 +1644,14 @@ export async function planRouteExecution(options: {
   let allCandidates: RouteCandidate[] = [...primaryCandidates, ...fallbackCandidates];
   let preQueueWaitMs: number | undefined;
 
+  const primaryCooldownReasons = new Set(primary.skippedCooldownReasons);
+  const allPrimaryCooldownsBalanceExhausted =
+    primaryCooldownReasons.size > 0 && [...primaryCooldownReasons].every(isBalanceCooldownReason);
+
   if (
     allCandidates.length === 0 &&
     primary.skippedCooldown &&
+    !allPrimaryCooldownsBalanceExhausted &&
     primary.minCooldownSeconds !== null &&
     primary.minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
   ) {
@@ -1514,18 +1665,24 @@ export async function planRouteExecution(options: {
       zdrOnly: effectiveZdrOnly,
       isFallbackModel: false,
       ignoreCooldowns: true,
+      skipBalanceExhaustedCooldowns: true,
     });
     if (cooledPrimary.candidates.length > 0) {
       const sortedPrimary = preferFast
         ? sortProviderRoutesByFastest(cooledPrimary.candidates)
         : cooledPrimary.candidates;
-      const cooledFallbacks = allowModelFailover ? expandFallbackCandidates(true) : [];
+      const cooledFallbacks = allowModelFailover ? expandFallbackCandidates(true, true) : [];
       allCandidates = [...sortedPrimary, ...cooledFallbacks];
       preQueueWaitMs = computeMicroQueueWaitMs(primary.minCooldownSeconds);
     }
-  } else if (allCandidates.length === 0 && allowModelFailover && primary.skippedCooldown) {
-    // Only fall back to cooled sibling routes if zero uncooled routes exist and primary cooldown exceeds micro-queue window
-    allCandidates = expandFallbackCandidates(true);
+  } else if (
+    allCandidates.length === 0 &&
+    allowModelFailover &&
+    primary.skippedCooldown &&
+    !allPrimaryCooldownsBalanceExhausted
+  ) {
+    // Only fall back to 429-cooled sibling models on the same aggregator (never fire back into 402 balance-exhausted keys!)
+    allCandidates = expandFallbackCandidates(true, true);
   }
 
   if (allCandidates.length === 0) {
@@ -1537,12 +1694,11 @@ export async function planRouteExecution(options: {
       });
     }
     if (primary.skippedCooldown) {
-      throw new RouteResolutionError({
-        status: 429,
-        code: 'all_provider_routes_rate_limited',
-        message: `All connected routes for "${targetModel.id}" are in 429 cooldown. Retry after ${primary.minCooldownSeconds ?? 30}s.`,
-        retryAfterSeconds: primary.minCooldownSeconds ?? 30,
-      });
+      throw buildCooldownExhaustedError(
+        `"${targetModel.id}"`,
+        primary.minCooldownSeconds,
+        primaryCooldownReasons,
+      );
     }
     if (primary.skippedQuarantined && !primary.missingCredential) {
       throw new RouteResolutionError({
@@ -1673,6 +1829,10 @@ export async function executeRoutedInference(options: {
       const upstream = await dispatchToUpstream({
         route: candidate.route,
         servedModelId: candidate.model.id,
+        maxOutputTokens: candidate.model.maxOutputTokens,
+        ...(candidate.model.estimatedListPricePer1M?.output !== undefined
+          ? { outputPricePer1M: candidate.model.estimatedListPricePer1M.output }
+          : {}),
         request: {
           ...request,
           model: candidate.route.upstreamModelId,
@@ -1724,11 +1884,18 @@ export async function executeRoutedInference(options: {
       lastError = err;
 
       // Determine whether another eligible (non-failed) candidate exists to fail over to immediately.
-      // HTTP 402 is account/key-wide balance exhaustion -> skip ALL candidates sharing (provider, keyLabel).
-      // HTTP 429/5xx may be model-specific on aggregators (e.g. OpenRouter combos) -> allow different models up to MAX_FAILOVER_ATTEMPTS.
-      const willExhaustProviderKey = err.status === 402;
+      // HTTP 401/402/403 are account/key-wide -> skip ALL remaining candidates sharing (provider, keyLabel).
+      // HTTP 400/404/413/422/408/429/5xx may be model- or provider-specific -> skip only this failing candidate
+      // so other compatible models/providers can still succeed cleanly up to MAX_FAILOVER_ATTEMPTS!
+      const isGlobalFailoverStatus = RETRYABLE_UPSTREAM_STATUSES.has(err.status);
+      const isRouteLevel4xxFailover = ROUTE_FAILOVER_4XX_STATUSES.has(err.status);
+      const willExhaustProviderKey =
+        err.status === 402 || err.status === 401 || err.status === 403;
       let hasEligibleNext = false;
-      if (RETRYABLE_UPSTREAM_STATUSES.has(err.status) && upstreamAttempts < MAX_FAILOVER_ATTEMPTS) {
+      if (
+        (isGlobalFailoverStatus || isRouteLevel4xxFailover) &&
+        upstreamAttempts < MAX_FAILOVER_ATTEMPTS
+      ) {
         for (let j = i + 1; j < plan.candidates.length; j++) {
           const next = plan.candidates[j]!;
           const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
@@ -1781,16 +1948,24 @@ export async function executeRoutedInference(options: {
 
       const failoverReason = classifyFailoverReason(err);
 
-      // Record DO cooldown non-blockingly via waitUntil so failover is instant!
-      // HTTP 402 uses a long 15-min (900s) balance-exhausted cooldown; 429/5xx use 30s–90s.
-      if (RETRYABLE_UPSTREAM_STATUSES.has(err.status) && userId) {
+      // Record DO cooldown ONLY on global availability/rate-limit/balance errors (402/408/429/5xx) —
+      // NEVER write a global key-wide DO cooldown on model/request-specific 400/401/403/404/413/422!
+      if (isGlobalFailoverStatus && userId) {
+        const isPartialPollinationsBudget402 = isPollinationsHighCostPartialBalance402(
+          candidate,
+          err,
+        );
         const cooldownDurationSeconds =
           err.status === 402
-            ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
+            ? isPartialPollinationsBudget402
+              ? PARTIAL_BALANCE_COOLDOWN_SECONDS
+              : BALANCE_EXHAUSTED_COOLDOWN_SECONDS
             : (err.retryAfterSeconds ?? undefined);
         const cooldownReason =
           err.status === 402
-            ? BALANCE_EXHAUSTED_COOLDOWN_REASON
+            ? isPartialPollinationsBudget402
+              ? PARTIAL_BALANCE_COOLDOWN_REASON
+              : BALANCE_EXHAUSTED_COOLDOWN_REASON
             : err.code === 'upstream_ttfb_timeout'
               ? 'upstream_timeout'
               : `upstream_${err.status}`;
@@ -1811,12 +1986,11 @@ export async function executeRoutedInference(options: {
         }
       }
 
-      // On 4xx client errors (other than 402 and 429), do not mask caller/key errors with failover/fallback
-      if (err.status >= 400 && err.status < 500 && err.status !== 402 && err.status !== 429) {
-        throw err;
-      }
-
       if (!canFailoverToNext) {
+        // When only a single candidate failed with a 4xx client/provider error, surface it verbatim.
+        if (attemptedErrors.length === 1 && isRouteLevel4xxFailover) {
+          throw err;
+        }
         break;
       }
 
@@ -1826,6 +2000,7 @@ export async function executeRoutedInference(options: {
   }
 
   if (attemptedErrors.length > 1) {
+    const allBalanceExhausted = attemptedErrors.every((entry) => entry.status === 402);
     const anyRateLimited = attemptedErrors.some((entry) => entry.status === 429);
     const retryAfterCandidates = attemptedErrors
       .map((entry) => entry.retryAfterSeconds)
@@ -1835,6 +2010,16 @@ export async function executeRoutedInference(options: {
     const providersSummary = attemptedErrors
       .map((entry) => `${entry.provider} (${entry.status})`)
       .join(', ');
+
+    if (allBalanceExhausted) {
+      throw new UpstreamHttpError({
+        status: 402,
+        code: 'all_provider_routes_balance_exhausted',
+        provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
+        retryAfterSeconds,
+        message: `All connected provider routes for "${plan.targetModel.id}" returned balance exhaustion (${providersSummary}). Retry after ${retryAfterSeconds}s or top up balance.`,
+      });
+    }
 
     throw new UpstreamHttpError({
       status: anyRateLimited ? 429 : (lastError?.status ?? 503),

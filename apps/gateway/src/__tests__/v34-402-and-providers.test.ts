@@ -176,6 +176,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'pollinations-byop',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
@@ -243,6 +244,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'pollinations-byop',
         },
         body: JSON.stringify({
           model: 'moonshotai/kimi-k3.1-pro',
@@ -336,6 +338,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'pollinations-byop',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
@@ -404,6 +407,7 @@ describe('Wireseal V3.4 — HTTP 402 Failover, 15m Cooldowns, 5 New Zero-Card Ad
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'pollinations-byop',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({

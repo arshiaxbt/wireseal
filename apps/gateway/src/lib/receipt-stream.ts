@@ -172,37 +172,51 @@ export function createReceiptHashingStream(options: {
       try {
         const parsed = JSON.parse(payload) as Record<string, unknown>;
 
-        // OpenAI SSE / Responses SSE usage object
+        // OpenAI SSE / Responses SSE / Anthropic message_delta usage object
+        // Only record strictly positive (> 0) counts so zero placeholders in message_start /
+        // message_delta / intermediate chunks never suppress byte-estimate fallback when upstream omits usage.
         if (parsed.usage && typeof parsed.usage === 'object') {
           const u = parsed.usage as Record<string, unknown>;
-          if (typeof u.prompt_tokens === 'number') promptTokens = u.prompt_tokens;
-          if (typeof u.completion_tokens === 'number') completionTokens = u.completion_tokens;
-          if (typeof u.input_tokens === 'number') promptTokens = u.input_tokens;
-          if (typeof u.output_tokens === 'number') completionTokens = u.output_tokens;
+          if (typeof u.prompt_tokens === 'number' && u.prompt_tokens > 0) {
+            promptTokens = u.prompt_tokens;
+          }
+          if (typeof u.completion_tokens === 'number' && u.completion_tokens > 0) {
+            completionTokens = u.completion_tokens;
+          }
+          if (typeof u.input_tokens === 'number' && u.input_tokens > 0) {
+            promptTokens = u.input_tokens;
+          }
+          if (typeof u.output_tokens === 'number' && u.output_tokens > 0) {
+            completionTokens = u.output_tokens;
+          }
         }
 
-        // OpenAI Responses API `response.completed` nested usage
+        // OpenAI Responses API `response.completed` / `response.incomplete` nested usage
         if (
-          parsed.type === 'response.completed' &&
+          (parsed.type === 'response.completed' || parsed.type === 'response.incomplete') &&
           parsed.response &&
           typeof parsed.response === 'object'
         ) {
           const resp = parsed.response as {
             usage?: { input_tokens?: number; output_tokens?: number };
           };
-          if (typeof resp.usage?.input_tokens === 'number') promptTokens = resp.usage.input_tokens;
-          if (typeof resp.usage?.output_tokens === 'number') {
+          if (typeof resp.usage?.input_tokens === 'number' && resp.usage.input_tokens > 0) {
+            promptTokens = resp.usage.input_tokens;
+          }
+          if (typeof resp.usage?.output_tokens === 'number' && resp.usage.output_tokens > 0) {
             completionTokens = resp.usage.output_tokens;
           }
         }
 
-        // Anthropic message_start usage
+        // Anthropic message_start usage (only overwrite when > 0 so 0 placeholder doesn't suppress byte fallback)
         if (parsed.type === 'message_start' && parsed.message && typeof parsed.message === 'object') {
           const msg = parsed.message as {
             usage?: { input_tokens?: number; output_tokens?: number };
           };
-          if (typeof msg.usage?.input_tokens === 'number') promptTokens = msg.usage.input_tokens;
-          if (typeof msg.usage?.output_tokens === 'number') {
+          if (typeof msg.usage?.input_tokens === 'number' && msg.usage.input_tokens > 0) {
+            promptTokens = msg.usage.input_tokens;
+          }
+          if (typeof msg.usage?.output_tokens === 'number' && msg.usage.output_tokens > 0) {
             completionTokens = msg.usage.output_tokens;
           }
         }

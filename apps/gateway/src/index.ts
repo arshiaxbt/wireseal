@@ -128,10 +128,23 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', mediaRoute);
 
   app.notFound((c) => {
+    const message = `Route ${c.req.method} ${c.req.path} not found.`;
+    if (c.req.path.startsWith('/v1/messages')) {
+      return c.json(
+        {
+          type: 'error',
+          error: {
+            type: 'not_found_error',
+            message,
+          },
+        },
+        404,
+      );
+    }
     return c.json(
       {
         error: {
-          message: `Route ${c.req.method} ${c.req.path} not found.`,
+          message,
           type: 'not_found_error',
           code: 'route_not_found',
         },
@@ -167,6 +180,18 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
           fetchImpl ?? runtimeDeps.fetchImpl,
         ).catch(() => false),
+      );
+    }
+    if (c.req.path.startsWith('/v1/messages')) {
+      return c.json(
+        {
+          type: 'error',
+          error: {
+            type: 'api_error',
+            message: 'Internal gateway error.',
+          },
+        },
+        500,
       );
     }
     return c.json(

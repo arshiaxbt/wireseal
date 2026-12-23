@@ -363,10 +363,24 @@ export function extractPollinationsWatchlist(
   return result;
 }
 
+function isFreeRequestyPricingObject(obj: Record<string, unknown>): boolean {
+  if (hasPositiveNonZeroPrice(obj.request)) return false;
+  const promptVal = obj.prompt ?? obj.input ?? obj.input_price ?? obj.input_token_price;
+  const completionVal = obj.completion ?? obj.output ?? obj.output_price ?? obj.output_token_price;
+  if (promptVal !== undefined || completionVal !== undefined) {
+    return isZeroPrice(promptVal) && isZeroPrice(completionVal);
+  }
+  const singleVal = obj.price ?? obj.cost ?? obj.amount ?? obj.rate;
+  if (singleVal !== undefined) {
+    return isZeroPrice(singleVal);
+  }
+  return false;
+}
+
 /**
  * Extracts live `$0/$0` text-capable Requesty model IDs from `GET /v1/models`.
- * Supports both OpenAI/OpenRouter `{ pricing: { prompt, completion } }` and Requesty's
- * `{ input_price, output_price }` fields while fail-closing on any paid or unpriced entry.
+ * Supports Requesty's live JSON Array `pricing` field, OpenRouter-style `{ pricing: { prompt, completion } }`,
+ * and top-level `{ input_price, output_price }` fields while fail-closing on any paid or unpriced entry.
  */
 export function extractLiveRequestyFreeIds(payload: unknown): string[] {
   if (!payload || typeof payload !== 'object') {
@@ -384,13 +398,7 @@ export function extractLiveRequestyFreeIds(payload: unknown): string[] {
       id?: unknown;
       input_price?: unknown;
       output_price?: unknown;
-      pricing?: {
-        prompt?: unknown;
-        completion?: unknown;
-        input?: unknown;
-        output?: unknown;
-        request?: unknown;
-      };
+      pricing?: unknown;
       architecture?: {
         output_modalities?: unknown;
       };
@@ -401,15 +409,22 @@ export function extractLiveRequestyFreeIds(payload: unknown): string[] {
     if (!id || id.toLowerCase().includes('lyria')) continue;
 
     let isStrictlyFree = false;
-    if (record.pricing && typeof record.pricing === 'object') {
-      if (hasPositiveNonZeroPrice(record.pricing.request)) continue;
-      const promptFree =
-        isZeroPrice(record.pricing.prompt) ||
-        (record.pricing.prompt === undefined && isZeroPrice(record.pricing.input));
-      const completionFree =
-        isZeroPrice(record.pricing.completion) ||
-        (record.pricing.completion === undefined && isZeroPrice(record.pricing.output));
-      isStrictlyFree = promptFree && completionFree;
+    if (Array.isArray(record.pricing)) {
+      if (record.pricing.length > 0) {
+        isStrictlyFree = record.pricing.every((entry) => {
+          if (typeof entry === 'number' || typeof entry === 'string') {
+            return isZeroPrice(entry);
+          }
+          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            return isFreeRequestyPricingObject(entry as Record<string, unknown>);
+          }
+          return false;
+        });
+      } else if ('input_price' in record || 'output_price' in record) {
+        isStrictlyFree = isZeroPrice(record.input_price) && isZeroPrice(record.output_price);
+      }
+    } else if (record.pricing && typeof record.pricing === 'object') {
+      isStrictlyFree = isFreeRequestyPricingObject(record.pricing as Record<string, unknown>);
     } else if ('input_price' in record || 'output_price' in record) {
       isStrictlyFree = isZeroPrice(record.input_price) && isZeroPrice(record.output_price);
     }
@@ -823,22 +838,33 @@ async function fetchOpenRouterEndpointsQuantization(options: {
     const batch = targets.slice(i, i + ENDPOINTS_CONCURRENCY);
     await Promise.all(
       batch.map(async (target) => {
-        const endpointSlug = target.upstreamModelId.replace(/:free$/i, '');
-        const url = `${baseModelsUrl}/${endpointSlug}/endpoints`;
-        try {
-          const res = await options.fetchImpl(url, {
-            method: 'GET',
-            headers: { Accept: 'application/json' },
-            signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
-          });
-          if (!res.ok) return;
-          const json = (await res.json()) as unknown;
-          const summary = extractOpenRouterQuantizationSummary(json, options.syncedAtIso);
-          if (summary) {
-            results[target.modelId] = summary;
+        const strippedSlug = target.upstreamModelId.replace(/:free$/i, '');
+        const candidateSlugs =
+          strippedSlug !== target.upstreamModelId
+            ? [target.upstreamModelId, strippedSlug]
+            : [target.upstreamModelId];
+        for (const slug of candidateSlugs) {
+          const url = `${baseModelsUrl}/${slug}/endpoints`;
+          try {
+            const res = await options.fetchImpl(url, {
+              method: 'GET',
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
+            });
+            if (!res.ok) {
+              if (res.status === 404) continue;
+              return;
+            }
+            const json = (await res.json()) as unknown;
+            const summary = extractOpenRouterQuantizationSummary(json, options.syncedAtIso);
+            if (summary) {
+              results[target.modelId] = summary;
+            }
+            return;
+          } catch {
+            // Graceful timeout / network fallback — never blocks catalog sync
+            return;
           }
-        } catch {
-          // Graceful timeout / network fallback — never blocks catalog sync
         }
       }),
     );

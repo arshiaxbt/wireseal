@@ -129,7 +129,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       'recursive/flint-v1.1:free',
       'scaledown/toolcall:free',
       'upstage/solar-mini-4-5-free',
-      'scaledown/toolcall-fast:free',
+      'particle-ai/particle-1:free',
       'liquid/lfm-3-1.7b:free',
     ];
 
@@ -178,7 +178,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       'prime-intellect/intellect-4:free',
       'recursive/flint-v1.1:free',
       'scaledown/toolcall:free',
-      'scaledown/toolcall-fast:free',
+      'particle-ai/particle-1:free',
       'liquid/lfm-3-1.7b:free',
     ]);
 
@@ -376,6 +376,8 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       'deepseek/deepseek-v4.1-flash-1214',
       'prime-intellect/intellect-4:free',
       'recursive/flint-v1.1:free',
+      'particle-ai/particle-1:free',
+      'liquid/lfm-3-1.7b:free',
     ]);
 
     for (const model of ALL_MODELS) {
@@ -410,7 +412,14 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
     expect(getModelById('minimax/minimax-m3')?.releasedAt).toBe('2026-06-01');
     expect(getModelById('qwen/qwen3.5-397b-a17b')?.releasedAt).toBe('2026-02-16');
     expect(getModelById('scaledown/toolcall:free')?.isSubagent).toBe(true);
-    expect(getModelById('scaledown/toolcall-fast:free')?.isSubagent).toBe(true);
+    expect(getModelById('particle-ai/particle-1:free')?.isSubagent).toBe(true);
+    expect(getModelById('particle-ai/particle-1:free')?.supportsVision).toBe(true);
+    expect(getModelById('particle-ai/particle-1:free')?.supportsLogprobs).toBe(true);
+    expect(getModelById('scaledown/toolcall-fast:free')).toBeUndefined();
+    expect(
+      getModelById('nvidia/nemotron-3.5-lightning:free')?.routes.find((r) => r.provider === 'requesty')
+        ?.upstreamModelId,
+    ).toBe('nvidia/nemotron-3.5-lightning-30b-a3b');
     expect(getMediaModelById('openai/gpt-6-luna-decisions')?.isSubagent).toBe(true);
     expect(getMediaModelById('nvidia/nemotron-3.5-decision-8b')?.isSubagent).toBe(true);
     expect(getModelById('nvidia/nemotron-3.5-bolt-e4b')?.isSubagent).toBe(true);
@@ -536,7 +545,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       'tencent/hy4-flash',
       'scaledown/toolcall:free',
       'upstage/solar-mini-4-5-free',
-      'scaledown/toolcall-fast:free',
+      'particle-ai/particle-1:free',
       'liquid/lfm-3-1.7b:free',
     ]);
   });
@@ -575,7 +584,7 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       expect(model.estimatedListPricePer1M!.input).toBeGreaterThan(0);
       expect(model.estimatedListPricePer1M!.output).toBeGreaterThan(0);
     }
-    expect(estimateListPriceSavingsUsd('openai/gpt-6.2-astra', 1_000_000, 1_000_000)).toBe(20);
+    expect(estimateListPriceSavingsUsd('openai/gpt-6.2-astra', 1_000_000, 1_000_000)).toBe(36);
     expect(estimateListPriceSavingsUsd('wireseal/coding', 500_000, 500_000)).toBe(1.6);
     expect(estimateListPriceSavingsUsd('nonexistent/model', 1000, 1000)).toBe(0);
 
@@ -1135,7 +1144,8 @@ describe('V3.5 Strictly-2026 Live-Verified 42-Model Ranked LLM Catalog, 50-Model
       'nvidia/nemotron-3-ultra-550b-a55b:free',
     ]);
     expect(getNeverStopChainForModel('google/gemini-helium')[0]).toBe('google/gemini-helium');
-    expect(getNeverStopChainForModel('google/gemini-helium')[1]).toBe('openai/gpt-6.2-astra');
+    // Non-Pollinations primary prefers a free-daily-reset flagship peer BEFORE Pollinations-only gpt-6.2-astra!
+    expect(getNeverStopChainForModel('google/gemini-helium')[1]).toBe('moonshotai/kimi-k3.1-pro');
 
     // ZDR-only Never-Stop chain excludes non-ZDR peers (e.g. google/gemini-helium)
     const zdrChain = getNeverStopChainForModel('openai/gpt-6.2-astra', { zdrOnly: true });

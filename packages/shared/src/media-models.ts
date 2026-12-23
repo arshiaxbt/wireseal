@@ -316,20 +316,20 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     complianceGate: 'pollinations-quest-balance',
     routes: [
       {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: '@cf/black-forest-labs/flux-2-klein-4b',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 1,
+      },
+      {
         provider: 'pollinations-byop',
         upstreamModelId: 'black-forest-labs/flux.2-klein-4b',
         zeroKyc: true,
         requiresUserCredential: true,
         privacyPolicy: 'zdr',
         complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-      {
-        provider: 'cloudflare-workers-ai',
-        upstreamModelId: '@cf/black-forest-labs/flux-2-klein-4b',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        privacyPolicy: 'zdr',
         priority: 2,
       },
     ],

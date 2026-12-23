@@ -19,6 +19,10 @@ export const DEFAULT_COOLDOWN_SECONDS = 45;
 export const BALANCE_EXHAUSTED_COOLDOWN_SECONDS = 900;
 export const MAX_BALANCE_EXHAUSTED_COOLDOWN_SECONDS = 1800;
 export const BALANCE_EXHAUSTED_COOLDOWN_REASON = 'upstream_402_balance_exhausted';
+export const PARTIAL_BALANCE_COOLDOWN_SECONDS = 120;
+export const MIN_PARTIAL_BALANCE_COOLDOWN_SECONDS = 60;
+export const MAX_PARTIAL_BALANCE_COOLDOWN_SECONDS = 300;
+export const PARTIAL_BALANCE_COOLDOWN_REASON = 'upstream_402_high_cost_budget';
 
 export interface QuotaLimitsOverride {
   readonly rpm?: number;
@@ -241,6 +245,15 @@ export function clampCooldownSeconds(durationSeconds?: number, reason?: string):
     return Math.max(
       BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
       Math.min(MAX_BALANCE_EXHAUSTED_COOLDOWN_SECONDS, Math.round(durationSeconds)),
+    );
+  }
+  if (reason === PARTIAL_BALANCE_COOLDOWN_REASON) {
+    if (durationSeconds === undefined || !Number.isFinite(durationSeconds)) {
+      return PARTIAL_BALANCE_COOLDOWN_SECONDS;
+    }
+    return Math.max(
+      MIN_PARTIAL_BALANCE_COOLDOWN_SECONDS,
+      Math.min(MAX_PARTIAL_BALANCE_COOLDOWN_SECONDS, Math.round(durationSeconds)),
     );
   }
   const minSeconds =

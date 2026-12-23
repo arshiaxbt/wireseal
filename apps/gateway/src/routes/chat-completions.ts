@@ -38,7 +38,9 @@ import {
 import {
   SecurityPolicyError,
   UpstreamHttpError,
+  type NormalizedCacheControl,
   type NormalizedChatRequest,
+  type NormalizedContentPart,
   type NormalizedMessage,
   type NormalizedToolDefinition,
   type ReasoningEffort,
@@ -47,96 +49,292 @@ import {
 const OpenAiCacheControlSchema = z
   .object({
     type: z.string().min(1),
-    ttl: z.string().min(1).optional(),
+    ttl: z.string().min(1).nullable().optional(),
   })
   .passthrough();
 
 const OpenAiContentPartSchema = z.union([
-  z.object({
-    type: z.literal('text'),
-    text: z.string(),
-    cache_control: OpenAiCacheControlSchema.optional(),
-  }),
-  z.object({
-    type: z.literal('image_url'),
-    image_url: z.object({
-      url: z.string().min(1),
-      detail: z.enum(['auto', 'low', 'high']).optional(),
-    }),
-    cache_control: OpenAiCacheControlSchema.optional(),
-  }),
-  z.object({
-    type: z.literal('input_audio'),
-    input_audio: z.object({
-      data: z.string().min(1),
-      format: z.string().min(1),
-    }),
-  }),
-  z.object({
-    type: z.literal('video_url'),
-    video_url: z.object({
-      url: z.string().min(1),
-    }),
-  }),
+  z
+    .object({
+      type: z.literal('text'),
+      text: z.string(),
+      cache_control: OpenAiCacheControlSchema.nullable().optional(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('refusal'),
+      refusal: z.string().nullable().optional(),
+      text: z.string().nullable().optional(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('image_url'),
+      image_url: z
+        .object({
+          url: z.string().min(1),
+          detail: z.enum(['auto', 'low', 'high']).nullable().optional(),
+        })
+        .passthrough(),
+      cache_control: OpenAiCacheControlSchema.nullable().optional(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('input_audio'),
+      input_audio: z
+        .object({
+          data: z.string().min(1),
+          format: z.string().min(1),
+        })
+        .passthrough(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('video_url'),
+      video_url: z
+        .object({
+          url: z.string().min(1),
+        })
+        .passthrough(),
+    })
+    .passthrough(),
 ]);
 
-const OpenAiToolCallSchema = z.object({
-  id: z.string().min(1),
-  type: z.literal('function'),
-  function: z.object({
-    name: z.string().min(1),
-    arguments: z.string(),
-  }),
-});
+const OpenAiToolCallSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal('function'),
+    function: z.object({
+      name: z.string().min(1),
+      arguments: z.string(),
+    }),
+  })
+  .passthrough();
 
-const OpenAiMessageSchema = z.object({
-  role: z.enum(['system', 'developer', 'user', 'assistant', 'tool']),
-  content: z.union([z.string(), z.array(OpenAiContentPartSchema), z.null()]).optional().default(null),
-  name: z.string().optional(),
-  tool_call_id: z.string().optional(),
-  tool_calls: z.array(OpenAiToolCallSchema).optional(),
-  reasoning_content: z.string().optional(),
-});
+const OpenAiMessageSchema = z
+  .object({
+    role: z.enum(['system', 'developer', 'user', 'assistant', 'tool', 'function']),
+    content: z.union([z.string(), z.array(OpenAiContentPartSchema), z.null()]).optional().default(null),
+    name: z.string().nullable().optional(),
+    tool_call_id: z.string().nullable().optional(),
+    tool_calls: z.array(OpenAiToolCallSchema).nullable().optional(),
+    reasoning_content: z.string().nullable().optional(),
+  })
+  .passthrough();
 
-const OpenAiToolSchema = z.object({
-  type: z.literal('function'),
-  function: z.object({
-    name: z.string().min(1),
-    description: z.string().optional(),
-    parameters: z.record(z.string(), z.unknown()).optional(),
-    strict: z.boolean().optional(),
-  }),
-  cache_control: OpenAiCacheControlSchema.optional(),
-});
+const OpenAiNonFunctionToolSchema = z
+  .object({
+    type: z.string().min(1),
+  })
+  .passthrough()
+  .refine((t) => t.type !== 'function', {
+    message: 'Function tool must specify function.name',
+  });
+
+const OpenAiToolSchema = z.union([
+  z
+    .object({
+      type: z.literal('function'),
+      function: z
+        .object({
+          name: z.string().min(1),
+          description: z.string().nullable().optional(),
+          parameters: z.record(z.string(), z.unknown()).nullable().optional(),
+          strict: z.boolean().nullable().optional(),
+        })
+        .passthrough(),
+      cache_control: OpenAiCacheControlSchema.nullable().optional(),
+    })
+    .passthrough(),
+  OpenAiNonFunctionToolSchema,
+]);
+
+const OpenAiReasoningObjectSchema = z
+  .object({
+    effort: z.string().nullable().optional(),
+    max_tokens: z.number().int().nonnegative().nullable().optional(),
+    exclude: z.boolean().nullable().optional(),
+    enabled: z.boolean().nullable().optional(),
+  })
+  .passthrough();
 
 const OpenAiChatCompletionsRequestSchema = z
   .object({
     model: z.string().min(1),
     messages: z.array(OpenAiMessageSchema).min(1),
-    stream: z.boolean().optional().default(false),
-    temperature: z.number().min(0).max(2).optional(),
-    top_p: z.number().min(0).max(1).optional(),
-    max_tokens: z.number().int().positive().optional(),
-    max_completion_tokens: z.number().int().positive().optional(),
-    stop: z.union([z.string(), z.array(z.string())]).optional(),
-    tools: z.array(OpenAiToolSchema).optional(),
+    stream: z.boolean().nullable().optional().default(false),
+    temperature: z.number().min(0).max(2).nullable().optional(),
+    top_p: z.number().min(0).max(1).nullable().optional(),
+    max_tokens: z.number().int().positive().nullable().optional(),
+    max_completion_tokens: z.number().int().positive().nullable().optional(),
+    stop: z.union([z.string(), z.array(z.string())]).nullable().optional(),
+    tools: z.array(OpenAiToolSchema).nullable().optional(),
     tool_choice: z.unknown().optional(),
-    reasoning_effort: z.string().optional(),
-    logprobs: z.boolean().optional(),
-    top_logprobs: z.number().int().min(0).max(20).optional(),
-    seed: z.number().int().optional(),
+    reasoning_effort: z.string().nullable().optional(),
+    reasoning: OpenAiReasoningObjectSchema.nullable().optional(),
+    logprobs: z.boolean().nullable().optional(),
+    top_logprobs: z.number().int().min(0).max(20).nullable().optional(),
+    seed: z.number().int().nullable().optional(),
     response_format: z.unknown().optional(),
-    user: z.string().optional(),
+    user: z.string().nullable().optional(),
   })
   .passthrough();
 
-function normalizeReasoningEffort(raw: string | undefined): ReasoningEffort | undefined {
+function normalizeReasoningEffort(raw: string | null | undefined): ReasoningEffort | undefined {
   if (!raw) return undefined;
   const val = raw.trim().toLowerCase();
   if (val === 'minimal' || val === 'low') return 'low';
   if (val === 'medium' || val === 'med' || val === 'default') return 'medium';
   if (val === 'high' || val === 'max' || val === 'xhigh') return 'high';
   return undefined;
+}
+
+function resolveChatReasoningEffort(
+  reasoningEffort: string | null | undefined,
+  reasoningObj: z.infer<typeof OpenAiReasoningObjectSchema> | null | undefined,
+): ReasoningEffort | undefined {
+  const direct = normalizeReasoningEffort(reasoningEffort);
+  if (direct) return direct;
+  if (!reasoningObj) return undefined;
+  if (reasoningObj.enabled === false) return undefined;
+  const fromEffort = normalizeReasoningEffort(reasoningObj.effort);
+  if (fromEffort) return fromEffort;
+  if (typeof reasoningObj.max_tokens === 'number' && reasoningObj.max_tokens > 0) {
+    if (reasoningObj.max_tokens >= 8192) return 'high';
+    if (reasoningObj.max_tokens >= 2048) return 'medium';
+    return 'low';
+  }
+  if (reasoningObj.enabled === true) return 'medium';
+  return undefined;
+}
+
+function normalizeCacheControl(
+  cc: z.infer<typeof OpenAiCacheControlSchema> | null | undefined,
+): NormalizedCacheControl | undefined {
+  if (!cc) return undefined;
+  const { ttl, ...rest } = cc;
+  return {
+    ...rest,
+    type: cc.type,
+    ...(typeof ttl === 'string' && ttl.length > 0 ? { ttl } : {}),
+  };
+}
+
+function normalizeChatMessages(
+  rawMessages: readonly z.infer<typeof OpenAiMessageSchema>[],
+): NormalizedMessage[] {
+  return rawMessages.map((msg) => {
+    const role: NormalizedMessage['role'] = msg.role === 'function' ? 'tool' : msg.role;
+    let content: NormalizedMessage['content'] = null;
+    if (typeof msg.content === 'string') {
+      content = msg.content;
+    } else if (Array.isArray(msg.content)) {
+      const parts: NormalizedContentPart[] = [];
+      for (const part of msg.content) {
+        if (part.type === 'text') {
+          const cc = normalizeCacheControl(part.cache_control);
+          parts.push({
+            type: 'text',
+            text: part.text,
+            ...(cc ? { cache_control: cc } : {}),
+          });
+        } else if (part.type === 'refusal') {
+          const refusalText =
+            typeof part.refusal === 'string' && part.refusal.length > 0
+              ? part.refusal
+              : typeof part.text === 'string' && part.text.length > 0
+                ? part.text
+                : '';
+          if (refusalText.length > 0) {
+            parts.push({ type: 'text', text: refusalText });
+          }
+        } else if (part.type === 'image_url') {
+          const cc = normalizeCacheControl(part.cache_control);
+          parts.push({
+            type: 'image_url',
+            image_url: {
+              url: part.image_url.url,
+              ...(part.image_url.detail ? { detail: part.image_url.detail } : {}),
+            },
+            ...(cc ? { cache_control: cc } : {}),
+          });
+        } else if (part.type === 'input_audio') {
+          parts.push({
+            type: 'input_audio',
+            input_audio: {
+              data: part.input_audio.data,
+              format: part.input_audio.format,
+            },
+          });
+        } else if (part.type === 'video_url') {
+          parts.push({
+            type: 'video_url',
+            video_url: { url: part.video_url.url },
+          });
+        }
+      }
+      content = parts.length > 0 ? parts : '';
+    }
+
+    const nonEmptyToolCalls =
+      Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0
+        ? msg.tool_calls.map((tc) => ({
+            id: tc.id,
+            type: 'function' as const,
+            function: {
+              name: tc.function.name,
+              arguments: tc.function.arguments,
+            },
+          }))
+        : undefined;
+
+    const toolCallId =
+      msg.tool_call_id ?? (msg.role === 'function' ? msg.name ?? 'legacy_function_call' : undefined);
+
+    return {
+      role,
+      content,
+      ...(msg.name ? { name: msg.name } : {}),
+      ...(toolCallId ? { tool_call_id: toolCallId } : {}),
+      ...(nonEmptyToolCalls ? { tool_calls: nonEmptyToolCalls } : {}),
+      ...(typeof msg.reasoning_content === 'string' && msg.reasoning_content.length > 0
+        ? { reasoning_content: msg.reasoning_content }
+        : {}),
+    };
+  });
+}
+
+function normalizeChatTools(
+  rawTools: readonly z.infer<typeof OpenAiToolSchema>[] | null | undefined,
+): NormalizedToolDefinition[] | undefined {
+  if (!rawTools || rawTools.length === 0) return undefined;
+  const tools: NormalizedToolDefinition[] = [];
+  for (const t of rawTools) {
+    if (t.type !== 'function' || !('function' in t) || !t.function) continue;
+    const fn = t.function as {
+      name: string;
+      description?: string | null;
+      parameters?: Record<string, unknown> | null;
+      strict?: boolean | null;
+    };
+    const cc = normalizeCacheControl(
+      (t as { cache_control?: z.infer<typeof OpenAiCacheControlSchema> | null }).cache_control,
+    );
+    tools.push({
+      type: 'function',
+      function: {
+        name: fn.name,
+        ...(fn.description ? { description: fn.description } : {}),
+        ...(fn.parameters ? { parameters: fn.parameters } : {}),
+        ...(typeof fn.strict === 'boolean' ? { strict: fn.strict } : {}),
+      },
+      ...(cc ? { cache_control: cc } : {}),
+    });
+  }
+  return tools.length > 0 ? tools : undefined;
 }
 
 function estimateTokens(rawBody: string, maxTokens?: number): number {
@@ -226,31 +424,36 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   }
 
   const reqData = validated.data;
-  const maxTokens = reqData.max_completion_tokens ?? reqData.max_tokens;
-  const normalizedReasoning = normalizeReasoningEffort(reqData.reasoning_effort);
+  const maxTokens = reqData.max_completion_tokens ?? reqData.max_tokens ?? undefined;
+  const normalizedReasoning = resolveChatReasoningEffort(
+    reqData.reasoning_effort,
+    reqData.reasoning,
+  );
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
   const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
-  const declaredTools = extractDeclaredToolNamesFromOpenAi(reqData.tools);
+  const normalizedMessages = normalizeChatMessages(reqData.messages);
+  const normalizedTools = normalizeChatTools(reqData.tools);
+  const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedTools);
 
   const normalizedRequest: NormalizedChatRequest = {
     model: reqData.model,
-    messages: reqData.messages as readonly NormalizedMessage[],
-    stream: reqData.stream,
-    ...(reqData.temperature !== undefined ? { temperature: reqData.temperature } : {}),
-    ...(reqData.top_p !== undefined ? { top_p: reqData.top_p } : {}),
+    messages: normalizedMessages,
+    stream: reqData.stream ?? false,
+    ...(reqData.temperature != null ? { temperature: reqData.temperature } : {}),
+    ...(reqData.top_p != null ? { top_p: reqData.top_p } : {}),
     ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
-    ...(reqData.stop !== undefined ? { stop: reqData.stop } : {}),
-    ...(reqData.tools !== undefined
-      ? { tools: reqData.tools as readonly NormalizedToolDefinition[] }
+    ...(reqData.stop != null && (typeof reqData.stop === 'string' || reqData.stop.length > 0)
+      ? { stop: reqData.stop }
       : {}),
-    ...(reqData.tool_choice !== undefined ? { tool_choice: reqData.tool_choice } : {}),
+    ...(normalizedTools ? { tools: normalizedTools } : {}),
+    ...(reqData.tool_choice != null ? { tool_choice: reqData.tool_choice } : {}),
     ...(normalizedReasoning !== undefined ? { reasoning_effort: normalizedReasoning } : {}),
-    ...(reqData.logprobs !== undefined ? { logprobs: reqData.logprobs } : {}),
-    ...(reqData.top_logprobs !== undefined ? { top_logprobs: reqData.top_logprobs } : {}),
-    ...(reqData.seed !== undefined ? { seed: reqData.seed } : {}),
-    ...(reqData.response_format !== undefined ? { response_format: reqData.response_format } : {}),
-    ...(reqData.user !== undefined ? { user: reqData.user } : {}),
+    ...(reqData.logprobs != null ? { logprobs: reqData.logprobs } : {}),
+    ...(reqData.top_logprobs != null ? { top_logprobs: reqData.top_logprobs } : {}),
+    ...(reqData.seed != null ? { seed: reqData.seed } : {}),
+    ...(reqData.response_format != null ? { response_format: reqData.response_format } : {}),
+    ...(reqData.user != null ? { user: reqData.user } : {}),
   };
 
   const estimatedTokens = estimateTokens(rawBodyText, maxTokens);

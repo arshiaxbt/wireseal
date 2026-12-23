@@ -121,6 +121,8 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'Tencent';
     case 'scaledown':
       return 'ScaleDown';
+    case 'particle-ai':
+      return 'Particle AI';
     case 'liquid':
       return 'Liquid AI';
     case 'black-forest-labs':

@@ -20,6 +20,10 @@ export interface DispatchUpstreamOptions {
   readonly env: GatewayBindings;
   /** Strictly user-owned OAuth PKCE or BYOK credential (NEVER an operator env secret). */
   readonly apiKey?: string;
+  /** Canonical model maximum output token ceiling used for safe upstream `max_tokens` clamping. */
+  readonly maxOutputTokens?: number;
+  /** Reference paid output price ($ per 1M output tokens) for Pollinations Pollen pre-auth safety caps. */
+  readonly outputPricePer1M?: number;
   readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
@@ -28,7 +32,18 @@ export interface DispatchUpstreamOptions {
 export async function dispatchToUpstream(
   options: DispatchUpstreamOptions,
 ): Promise<UpstreamInvocationResult> {
-  const { route, servedModelId, request, env, apiKey, ttfbTimeoutMs, fetchImpl, nowMs } = options;
+  const {
+    route,
+    servedModelId,
+    request,
+    env,
+    apiKey,
+    maxOutputTokens,
+    outputPricePer1M,
+    ttfbTimeoutMs,
+    fetchImpl,
+    nowMs,
+  } = options;
 
   const userKey = apiKey?.trim();
   if (!userKey) {
@@ -40,6 +55,11 @@ export async function dispatchToUpstream(
     });
   }
 
+  const sharedCompatLimits = {
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+    ...(outputPricePer1M !== undefined ? { outputPricePer1M } : {}),
+  };
+
   switch (route.provider) {
     case 'google-ai-studio': {
       return invokeGoogleGemini({
@@ -48,6 +68,7 @@ export async function dispatchToUpstream(
         request,
         apiKey: userKey,
         baseUrlOverride: env.GOOGLE_GEMINI_BASE_URL,
+        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -63,6 +84,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.OPENROUTER_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -78,6 +100,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.POLLINATIONS_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -93,6 +116,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.NVIDIA_NIM_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -108,6 +132,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.GROQ_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -123,6 +148,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.KILO_GATEWAY_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -138,6 +164,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.SAMBANOVA_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -153,6 +180,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.CLOUDFLARE_AI_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -168,6 +196,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.REQUESTY_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -183,6 +212,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.Z_AI_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -198,6 +228,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.COHERE_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,
@@ -213,6 +244,7 @@ export async function dispatchToUpstream(
         apiKey: userKey,
         supportsLogprobs: route.supportsLogprobs,
         baseUrlOverride: env.MODELSCOPE_BASE_URL,
+        ...sharedCompatLimits,
         ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
         fetchImpl,
         nowMs,

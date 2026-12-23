@@ -80,6 +80,33 @@ function anthropicErrorResponse(
   );
 }
 
+export function mapStatusToAnthropicErrorType(status: number): string {
+  switch (status) {
+    case 400:
+    case 413:
+    case 422:
+      return 'invalid_request_error';
+    case 401:
+      return 'authentication_error';
+    case 402:
+    case 429:
+      return 'rate_limit_error';
+    case 403:
+      return 'permission_error';
+    case 404:
+      return 'not_found_error';
+    case 500:
+    case 502:
+    case 504:
+      return 'api_error';
+    case 503:
+    case 529:
+      return 'overloaded_error';
+    default:
+      return status >= 500 ? 'api_error' : 'invalid_request_error';
+  }
+}
+
 function estimateTokens(rawBody: string, maxTokens: number): number {
   const promptEst = Math.ceil(rawBody.length / 4);
   const completionEst = Math.min(maxTokens, 8192);
@@ -175,7 +202,7 @@ export const messagesRoute = new Hono<AppEnv>()
       ...anthropicReq,
       model: effectiveModel,
     });
-    const declaredTools = extractDeclaredToolNamesFromAnthropic(anthropicReq.tools);
+    const declaredTools = extractDeclaredToolNamesFromAnthropic(anthropicReq.tools ?? undefined);
     const allowFallback =
       c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
     const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
@@ -226,21 +253,9 @@ export const messagesRoute = new Hono<AppEnv>()
       });
     } catch (err) {
       if (err instanceof RouteResolutionError) {
-        const errType =
-          err.status === 404
-            ? 'not_found_error'
-            : err.status === 422
-              ? 'invalid_request_error'
-              : err.status === 401
-                ? 'authentication_error'
-                : err.status === 403
-                  ? 'permission_error'
-                  : err.status === 429
-                    ? 'rate_limit_error'
-                    : 'overloaded_error';
         return anthropicErrorResponse(
           err.status,
-          errType,
+          mapStatusToAnthropicErrorType(err.status),
           err.message,
           err.retryAfterSeconds,
           err.code,
@@ -287,10 +302,9 @@ export const messagesRoute = new Hono<AppEnv>()
         return anthropicErrorResponse(403, 'permission_error', err.message, null, err.code);
       }
       if (err instanceof UpstreamHttpError) {
-        const errType = err.status === 429 ? 'rate_limit_error' : 'overloaded_error';
         return anthropicErrorResponse(
           err.status,
-          errType,
+          mapStatusToAnthropicErrorType(err.status),
           err.message,
           err.retryAfterSeconds,
           err.code,
@@ -299,7 +313,7 @@ export const messagesRoute = new Hono<AppEnv>()
       if (err instanceof RouteResolutionError) {
         return anthropicErrorResponse(
           err.status,
-          'overloaded_error',
+          mapStatusToAnthropicErrorType(err.status),
           err.message,
           err.retryAfterSeconds,
           err.code,

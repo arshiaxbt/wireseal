@@ -930,17 +930,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         priority: 2,
       },
       {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'nvidia/nemotron-3-ultra',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 3,
-      },
-      {
         provider: 'nvidia-nim',
         upstreamModelId: 'nvidia/nemotron-3-ultra-550b-a55b',
         zeroKyc: false,
@@ -949,7 +938,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
-        priority: 4,
+        priority: 3,
       },
       {
         provider: 'kilo-gateway',
@@ -959,6 +948,17 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
+        priority: 4,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'nvidia/nemotron-3-ultra',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 5,
       },
     ],
@@ -1002,6 +1002,16 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         priority: 1,
       },
       {
+        provider: 'sambanova',
+        upstreamModelId: 'GLM-5.3',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        priority: 2,
+      },
+      {
         provider: 'pollinations-byop',
         upstreamModelId: 'z-ai/glm-5.3',
         zeroKyc: true,
@@ -1010,16 +1020,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'zdr',
         complianceGate: 'pollinations-quest-balance',
-        priority: 2,
-      },
-      {
-        provider: 'sambanova',
-        upstreamModelId: 'GLM-5.3',
-        zeroKyc: false,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
         priority: 3,
       },
     ],
@@ -1194,24 +1194,13 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       },
       {
         provider: 'requesty',
-        upstreamModelId: 'nvidia/nemotron-3.5-lightning',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         zeroKyc: false,
         requiresUserCredential: true,
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         priority: 2,
-      },
-      {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'nvidia/nemotron-3.5-lightning',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 3,
       },
       {
         provider: 'nvidia-nim',
@@ -1222,7 +1211,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
-        priority: 4,
+        priority: 3,
       },
       {
         provider: 'kilo-gateway',
@@ -1232,6 +1221,17 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         supportsLogprobs: false,
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
+        priority: 4,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 5,
       },
     ],
@@ -1459,46 +1459,46 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     ],
   },
   {
-    id: 'scaledown/toolcall-fast:free',
-    name: 'ScaleDown Toolcall Fast',
-    family: 'scaledown',
-    bestFor: 'Rapid Tool Calls',
+    id: 'particle-ai/particle-1:free',
+    name: 'Particle-1 (Agentic Code)',
+    family: 'particle-1',
+    bestFor: '1M Agentic Code',
     category: 'fast',
-    scores: { reasoning: 80, coding: 85, speed: 98 },
-    typicalTokPerSec: 320,
+    scores: { reasoning: 83, coding: 88, speed: 95 },
+    typicalTokPerSec: 250,
     accessMode: 'openrouter-free',
     resetSchedule: '00:00 UTC',
-    estimatedListPricePer1M: { input: 0.08, output: 0.25 },
-    contextLength: 100_000,
-    maxOutputTokens: 65_536,
+    estimatedListPricePer1M: { input: 0.15, output: 0.6 },
+    contextLength: 1_048_576,
+    maxOutputTokens: 943_718,
     license: 'Proprietary',
-    releasedAt: '2026-12-15',
+    releasedAt: '2026-12-16',
     popularityRank: 41,
     isFeaturedTop: false,
     isElite: true,
     isSubagent: true,
-    supportsLogprobs: false,
+    supportsLogprobs: true,
     supportsTools: true,
-    supportsVision: false,
-    inputModalities: ['text'],
+    supportsVision: true,
+    inputModalities: ['text', 'image'],
     privacyPolicy: 'zdr',
-    probeTrack: 'track-b-behavioral',
+    probeTrack: 'track-a-logprob',
     description:
-      'Ultra-low-latency Dec 15, 2026 tool-calling subagent worker built for high-frequency function loops across OpenRouter (ZDR) and Kilo Gateway.',
+      'Live Dec 2026 1M-context multimodal agentic coding model (943K max output, vision, native Track-A logprobs) with dual $0 failover across OpenRouter (ZDR) and Kilo Gateway.',
     routes: [
       {
         provider: 'openrouter',
-        upstreamModelId: 'scaledown/toolcall-fast:free',
+        upstreamModelId: 'particle-ai/particle-1:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
+        supportsLogprobs: true,
+        probeTrack: 'track-a-logprob',
         privacyPolicy: 'zdr',
         priority: 1,
       },
       {
         provider: 'kilo-gateway',
-        upstreamModelId: 'scaledown/toolcall-fast:free',
+        upstreamModelId: 'particle-ai/particle-1:free',
         zeroKyc: false,
         requiresUserCredential: true,
         supportsLogprobs: false,
@@ -1527,22 +1527,22 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
     isFeaturedTop: false,
     isElite: true,
     isSubagent: true,
-    supportsLogprobs: false,
+    supportsLogprobs: true,
     supportsTools: true,
     supportsVision: false,
     inputModalities: ['text'],
     privacyPolicy: 'zdr',
-    probeTrack: 'track-b-behavioral',
+    probeTrack: 'track-a-logprob',
     description:
-      'Ultra-compact Nov 2026 Liquid Foundation Model (1.7B, 256K context) built for massive parallel extraction, summarization, and micro-subagents.',
+      'Ultra-compact Nov 2026 Liquid Foundation Model (1.7B, 256K context, native Track-A logprobs) built for massive parallel extraction, summarization, and micro-subagents.',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'liquid/lfm-3-1.7b:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
+        supportsLogprobs: true,
+        probeTrack: 'track-a-logprob',
         privacyPolicy: 'zdr',
         priority: 1,
       },
@@ -1577,7 +1577,7 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
       typicalTokPerSec: 45,
       accessMode: 'pollinations-byop',
       resetSchedule: 'Quest / Starter Pollen',
-      estimatedListPricePer1M: { input: 5.0, output: 15.0 },
+      estimatedListPricePer1M: { input: 6.0, output: 30.0 },
       contextLength: 1_048_576,
       maxOutputTokens: 131_072,
       license: 'Proprietary',
@@ -2017,17 +2017,6 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
       'MIT-licensed DeepSeek V4.1 Flash (1017) combining 1M context, vision, and 249 tok/s software engineering throughput across Pollinations BYOP and ModelScope.',
     routes: [
       {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'deepseek/deepseek-v4.1-flash-1017',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-      {
         provider: 'modelscope',
         upstreamModelId: 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
         zeroKyc: false,
@@ -2036,6 +2025,17 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'modelscope-cn-kyc',
+        priority: 1,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'deepseek/deepseek-v4.1-flash-1017',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 2,
       },
     ],
@@ -2112,17 +2112,6 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
       'MiniMax M3 flagship multimodal coding powerhouse with 512K context and failover across Pollinations BYOP (ZDR) and ModelScope.',
     routes: [
       {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'minimax/minimax-m3',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-      {
         provider: 'modelscope',
         upstreamModelId: 'MiniMax/MiniMax-M3',
         zeroKyc: false,
@@ -2131,6 +2120,17 @@ export const POLLINATIONS_BYOP_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'modelscope-cn-kyc',
+        priority: 1,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'minimax/minimax-m3',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 2,
       },
     ],
@@ -2217,17 +2217,6 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       '#1 open-weights model globally (2.8T MoE, 1M context, vision + tools) via Pollinations BYOP (ZDR), NVIDIA NIM, or ModelScope Free BYOK.',
     routes: [
       {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'moonshotai/kimi-k3.1-pro',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-      {
         provider: 'nvidia-nim',
         upstreamModelId: 'moonshotai/kimi-k3.1-pro',
         zeroKyc: false,
@@ -2236,7 +2225,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
-        priority: 2,
+        priority: 1,
       },
       {
         provider: 'modelscope',
@@ -2247,6 +2236,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'modelscope-cn-kyc',
+        priority: 2,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'moonshotai/kimi-k3.1-pro',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 3,
       },
     ],
@@ -2563,17 +2563,6 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       'High-speed 1M-context multimodal GLM-5.3 Flash variant via Pollinations BYOP (ZDR) or NVIDIA NIM Free BYOK.',
     routes: [
       {
-        provider: 'pollinations-byop',
-        upstreamModelId: 'z-ai/glm-5.3-flash',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        supportsLogprobs: false,
-        probeTrack: 'track-b-behavioral',
-        privacyPolicy: 'zdr',
-        complianceGate: 'pollinations-quest-balance',
-        priority: 1,
-      },
-      {
         provider: 'nvidia-nim',
         upstreamModelId: 'z-ai/glm-5.3-flash',
         zeroKyc: false,
@@ -2582,6 +2571,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         probeTrack: 'track-b-behavioral',
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
+        priority: 1,
+      },
+      {
+        provider: 'pollinations-byop',
+        upstreamModelId: 'z-ai/glm-5.3-flash',
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+        privacyPolicy: 'zdr',
+        complianceGate: 'pollinations-quest-balance',
         priority: 2,
       },
     ],
@@ -3131,6 +3131,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
     fallbackModelIds: [
       'nvidia/nemotron-3.5-lightning:free',
       'qwen/qwen4-35b-a3b',
+      'particle-ai/particle-1:free',
       'google/gemma-4-26b-a4b-it:free',
     ],
     category: 'fast',
@@ -3258,8 +3259,12 @@ export function getNeverStopChainForModel(
       const distinctGlobalFromTarget = distinctFromTarget.filter((p) => p !== 'modelscope');
 
       let score = 0;
+      const isHighHeadroomPrimary =
+        !coveredProviders.has(primaryProvider) &&
+        primaryProvider !== 'modelscope' &&
+        primaryProvider !== 'nvidia-nim';
       if (newGlobalProviders.length > 0) {
-        score += 200 + (!coveredProviders.has(primaryProvider) && primaryProvider !== 'modelscope' ? 6 : 0);
+        score += 200 + (isHighHeadroomPrimary ? 6 : 0);
       } else if (newProviders.length > 0) {
         score += 90;
       } else if (distinctGlobalFromTarget.length > 0) {
@@ -3297,6 +3302,16 @@ export function getNeverStopChainForModel(
       }
       if (candidate.isFeaturedTop) {
         score += 12;
+      }
+      // Prefer free-daily-reset non-Pollinations global providers ahead of finite starter Pollen
+      // when selecting fallback peers so non-Pollinations primaries fail over to free-daily pools first.
+      const hasFreeDailyGlobalRoute = providers.some(
+        (p) => p !== 'pollinations-byop' && p !== 'modelscope',
+      );
+      if (hasFreeDailyGlobalRoute) {
+        score += 18;
+      } else if (providers.every((p) => p === 'pollinations-byop')) {
+        score -= 18;
       }
       score += (45 - candidate.popularityRank) * 0.6;
 

@@ -406,24 +406,24 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
           headers: { 'Content-Type': 'application/json', 'Retry-After': '45' },
         });
       }
-      // Pollinations BYOP returns 502
-      if (url.includes('gen.pollinations.ai')) {
-        return new Response(JSON.stringify({ error: { message: 'Pollinations bad gateway' } }), {
+      // SambaNova (priority 2, free daily ZDR) returns 502
+      if (url.includes('sambanova.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'SambaNova bad gateway' } }), {
           status: 502,
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      // SambaNova serves exact same canonical model GLM-5.3!
+      // Pollinations BYOP (priority 3) serves exact same canonical model GLM-5.3!
       return new Response(
         JSON.stringify({
-          id: 'chatcmpl_sambanova_glm53',
+          id: 'chatcmpl_pollinations_glm53',
           object: 'chat.completion',
           created: 1766275200,
-          model: 'GLM-5.3',
+          model: 'z-ai/glm-5.3',
           choices: [
             {
               index: 0,
-              message: { role: 'assistant', content: 'same canonical GLM-5.3 via SambaNova' },
+              message: { role: 'assistant', content: 'same canonical GLM-5.3 via Pollinations' },
               finish_reason: 'stop',
             },
           ],
@@ -473,19 +473,19 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
 
     expect(res.status).toBe(200);
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
-    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
-    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
+    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('oauth-pollinations');
     expect(res.headers.get('x-wireseal-failover-count')).toBe('2');
     expect(res.headers.get('x-wireseal-attempted-providers')).toBe(
-      'openrouter,pollinations-byop,sambanova',
+      'openrouter,sambanova,pollinations-byop',
     );
     expect(attempted).toEqual([
       { url: 'https://openrouter.ai/api/v1/chat/completions', model: 'z-ai/glm-5.3:free' },
-      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
       { url: 'https://api.sambanova.ai/v1/chat/completions', model: 'GLM-5.3' },
+      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
     ]);
 
-    // Subsequent call on Anthropic /v1/messages skips cooled-down OpenRouter & Pollinations upfront -> straight to SambaNova!
+    // Subsequent call on Anthropic /v1/messages skips cooled-down OpenRouter & SambaNova upfront -> straight to Pollinations!
     attempted.length = 0;
     const msgRes = await app.request(
       'http://api.wireseal.dev/v1/messages',
@@ -505,10 +505,10 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     );
     expect(msgRes.status).toBe(200);
     expect(msgRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
-    expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('sambanova');
+    expect(msgRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('pollinations-byop');
     expect(msgRes.headers.get('x-wireseal-failover-count')).toBe('0');
     expect(attempted).toEqual([
-      { url: 'https://api.sambanova.ai/v1/chat/completions', model: 'GLM-5.3' },
+      { url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'z-ai/glm-5.3' },
     ]);
   });
 

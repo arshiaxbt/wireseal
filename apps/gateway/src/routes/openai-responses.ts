@@ -49,24 +49,64 @@ import {
 const ResponsesContentPartSchema = z
   .object({
     type: z.string().min(1),
-    text: z.string().optional(),
-    image_url: z.union([z.string(), z.object({ url: z.string(), detail: z.enum(['auto', 'low', 'high']).optional() })]).optional(),
-    input_audio: z.object({ data: z.string().min(1), format: z.string().min(1) }).optional(),
-    video_url: z.union([z.string(), z.object({ url: z.string().min(1) })]).optional(),
+    text: z.string().nullable().optional(),
+    image_url: z
+      .union([
+        z.string(),
+        z
+          .object({
+            url: z.string(),
+            detail: z.enum(['auto', 'low', 'high']).nullable().optional(),
+          })
+          .passthrough(),
+      ])
+      .nullable()
+      .optional(),
+    input_audio: z
+      .object({ data: z.string().min(1), format: z.string().min(1) })
+      .passthrough()
+      .nullable()
+      .optional(),
+    video_url: z
+      .union([z.string(), z.object({ url: z.string().min(1) }).passthrough()])
+      .nullable()
+      .optional(),
   })
   .passthrough();
 
 const ResponsesInputItemSchema = z
   .object({
-    type: z.string().optional(),
-    role: z.enum(['system', 'developer', 'user', 'assistant', 'tool']).optional(),
+    type: z.string().nullable().optional(),
+    role: z.enum(['system', 'developer', 'user', 'assistant', 'tool']).nullable().optional(),
     content: z.union([z.string(), z.array(ResponsesContentPartSchema), z.null()]).optional(),
-    call_id: z.string().optional(),
-    name: z.string().optional(),
-    arguments: z.string().optional(),
-    output: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+    call_id: z.string().nullable().optional(),
+    name: z.string().nullable().optional(),
+    arguments: z.string().nullable().optional(),
+    output: z
+      .union([
+        z.string(),
+        z.array(
+          z.union([
+            z.string(),
+            ResponsesContentPartSchema,
+            z.record(z.string(), z.unknown()),
+          ]),
+        ),
+        z.record(z.string(), z.unknown()),
+        z.null(),
+      ])
+      .optional(),
   })
   .passthrough();
+
+const ResponsesNonFunctionToolSchema = z
+  .object({
+    type: z.string().min(1),
+  })
+  .passthrough()
+  .refine((t) => t.type !== 'function', {
+    message: 'Function tool must specify name or function.name',
+  });
 
 const ResponsesToolSchema = z.union([
   // Responses API flat function tool format
@@ -74,51 +114,235 @@ const ResponsesToolSchema = z.union([
     .object({
       type: z.literal('function'),
       name: z.string().min(1),
-      description: z.string().optional(),
-      parameters: z.record(z.string(), z.unknown()).optional(),
-      strict: z.boolean().optional(),
+      description: z.string().nullable().optional(),
+      parameters: z.record(z.string(), z.unknown()).nullable().optional(),
+      strict: z.boolean().nullable().optional(),
     })
     .passthrough(),
   // Chat Completions nested function tool format (accepted seamlessly)
   z
     .object({
       type: z.literal('function'),
-      function: z.object({
-        name: z.string().min(1),
-        description: z.string().optional(),
-        parameters: z.record(z.string(), z.unknown()).optional(),
-        strict: z.boolean().optional(),
-      }),
+      function: z
+        .object({
+          name: z.string().min(1),
+          description: z.string().nullable().optional(),
+          parameters: z.record(z.string(), z.unknown()).nullable().optional(),
+          strict: z.boolean().nullable().optional(),
+        })
+        .passthrough(),
     })
     .passthrough(),
+  // Built-in / server non-function Responses API tools (`web_search`, `mcp`, `local_shell`, `apply_patch`, `custom`, etc.)
+  ResponsesNonFunctionToolSchema,
 ]);
 
 const OpenAiResponsesRequestSchema = z
   .object({
     model: z.string().min(1),
     input: z.union([z.string(), z.array(ResponsesInputItemSchema).min(1)]),
-    instructions: z.string().optional(),
-    tools: z.array(ResponsesToolSchema).optional(),
+    instructions: z.string().nullable().optional(),
+    previous_response_id: z.string().nullable().optional(),
+    tools: z.array(ResponsesToolSchema).nullable().optional(),
     tool_choice: z.unknown().optional(),
-    max_output_tokens: z.number().int().positive().optional(),
-    max_tokens: z.number().int().positive().optional(),
-    temperature: z.number().min(0).max(2).optional(),
-    top_p: z.number().min(0).max(1).optional(),
-    reasoning: z.object({ effort: z.string().optional() }).optional(),
-    stream: z.boolean().optional().default(false),
-    user: z.string().optional(),
+    max_output_tokens: z.number().int().positive().nullable().optional(),
+    max_tokens: z.number().int().positive().nullable().optional(),
+    temperature: z.number().min(0).max(2).nullable().optional(),
+    top_p: z.number().min(0).max(1).nullable().optional(),
+    reasoning: z
+      .object({
+        effort: z.string().nullable().optional(),
+        summary: z.string().nullable().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
+    text: z
+      .object({
+        format: z.record(z.string(), z.unknown()).nullable().optional(),
+        verbosity: z.string().nullable().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
+    stream: z.boolean().nullable().optional().default(false),
+    user: z.string().nullable().optional(),
+    metadata: z.record(z.string(), z.unknown()).nullable().optional(),
+    parallel_tool_calls: z.boolean().nullable().optional(),
+    store: z.boolean().nullable().optional(),
+    truncation: z.string().nullable().optional(),
+    include: z.array(z.string()).nullable().optional(),
   })
   .passthrough();
 
 type OpenAiResponsesRequest = z.infer<typeof OpenAiResponsesRequestSchema>;
 
-function normalizeReasoningEffort(raw: string | undefined): ReasoningEffort | undefined {
+function normalizeReasoningEffort(raw: string | null | undefined): ReasoningEffort | undefined {
   if (!raw) return undefined;
   const val = raw.trim().toLowerCase();
   if (val === 'minimal' || val === 'low') return 'low';
   if (val === 'medium' || val === 'med' || val === 'default') return 'medium';
   if (val === 'high' || val === 'max' || val === 'xhigh') return 'high';
   return undefined;
+}
+
+function extractReasoningDetails(details: unknown): string {
+  if (!Array.isArray(details) || details.length === 0) return '';
+  const parts: string[] = [];
+  for (const item of details) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (obj.type === 'reasoning.encrypted') continue;
+    if (typeof obj.text === 'string' && obj.text.length > 0) {
+      parts.push(obj.text);
+    } else if (typeof obj.summary === 'string' && obj.summary.length > 0) {
+      parts.push(obj.summary);
+    } else if (typeof obj.content === 'string' && obj.content.length > 0) {
+      parts.push(obj.content);
+    }
+  }
+  return parts.join('');
+}
+
+function mapResponsesToolChoice(raw: unknown, hasTools: boolean): unknown {
+  if (raw === undefined || raw === null) return undefined;
+  if (!hasTools) return undefined;
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase();
+    if (lower === 'auto' || lower === 'none' || lower === 'required') {
+      return lower;
+    }
+    return undefined;
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (obj.type === 'function') {
+      if (typeof obj.name === 'string' && obj.name.trim().length > 0) {
+        return {
+          type: 'function',
+          function: { name: obj.name.trim() },
+        };
+      }
+      if (
+        obj.function &&
+        typeof obj.function === 'object' &&
+        !Array.isArray(obj.function) &&
+        typeof (obj.function as { name?: unknown }).name === 'string'
+      ) {
+        const fnName = (obj.function as { name: string }).name.trim();
+        if (fnName.length > 0) {
+          return {
+            type: 'function',
+            function: { name: fnName },
+          };
+        }
+      }
+    }
+    // Non-function Responses API tool_choice (e.g. web_search, mcp, allowed_tools) -> skip cleanly
+    return undefined;
+  }
+  return undefined;
+}
+
+function mapResponsesTextFormatToResponseFormat(
+  text: OpenAiResponsesRequest['text'],
+): Record<string, unknown> | undefined {
+  const fmt = text?.format;
+  if (!fmt || typeof fmt !== 'object' || Array.isArray(fmt)) return undefined;
+  const type = typeof fmt.type === 'string' ? fmt.type.trim().toLowerCase() : '';
+  if (type === 'json_object') {
+    return { type: 'json_object' };
+  }
+  if (type === 'json_schema') {
+    if (
+      fmt.json_schema &&
+      typeof fmt.json_schema === 'object' &&
+      !Array.isArray(fmt.json_schema)
+    ) {
+      return {
+        type: 'json_schema',
+        json_schema: fmt.json_schema,
+      };
+    }
+    const schema =
+      fmt.schema && typeof fmt.schema === 'object' && !Array.isArray(fmt.schema)
+        ? fmt.schema
+        : undefined;
+    if (!schema) return undefined;
+    const name =
+      typeof fmt.name === 'string' && fmt.name.trim().length > 0
+        ? fmt.name.trim()
+        : 'response_schema';
+    return {
+      type: 'json_schema',
+      json_schema: {
+        name,
+        schema,
+        ...(typeof fmt.description === 'string' && fmt.description.length > 0
+          ? { description: fmt.description }
+          : {}),
+        ...(typeof fmt.strict === 'boolean' ? { strict: fmt.strict } : {}),
+      },
+    };
+  }
+  return undefined;
+}
+
+function serializeFunctionCallOutput(
+  output: z.infer<typeof ResponsesInputItemSchema>['output'],
+): { readonly text: string; readonly trailingImages: readonly NormalizedContentPart[] } {
+  if (output === undefined || output === null) {
+    return { text: '', trailingImages: [] };
+  }
+  if (typeof output === 'string') {
+    return { text: output, trailingImages: [] };
+  }
+  if (Array.isArray(output)) {
+    const textParts: string[] = [];
+    const trailingImages: NormalizedContentPart[] = [];
+    for (const part of output) {
+      if (typeof part === 'string') {
+        textParts.push(part);
+      } else if (part && typeof part === 'object') {
+        const obj = part as Record<string, unknown>;
+        if (
+          (obj.type === 'input_text' || obj.type === 'text' || obj.type === 'output_text') &&
+          typeof obj.text === 'string'
+        ) {
+          textParts.push(obj.text);
+        } else if ((obj.type === 'input_image' || obj.type === 'image_url') && obj.image_url) {
+          if (typeof obj.image_url === 'string') {
+            trailingImages.push({ type: 'image_url', image_url: { url: obj.image_url } });
+          } else if (
+            typeof obj.image_url === 'object' &&
+            obj.image_url !== null &&
+            typeof (obj.image_url as { url?: unknown }).url === 'string'
+          ) {
+            const img = obj.image_url as { url: string; detail?: 'auto' | 'low' | 'high' | null };
+            trailingImages.push({
+              type: 'image_url',
+              image_url: {
+                url: img.url,
+                ...(img.detail ? { detail: img.detail } : {}),
+              },
+            });
+          }
+        } else if (typeof obj.text === 'string') {
+          textParts.push(obj.text);
+        } else {
+          textParts.push(JSON.stringify(obj));
+        }
+      }
+    }
+    const text =
+      textParts.length > 0
+        ? textParts.join('\n')
+        : trailingImages.length > 0
+          ? '[Image attached in follow-up user message]'
+          : '';
+    return { text, trailingImages };
+  }
+  return { text: JSON.stringify(output), trailingImages: [] };
 }
 
 function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): NormalizedChatRequest {
@@ -131,42 +355,51 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
   if (typeof req.input === 'string') {
     messages.push({ role: 'user', content: req.input });
   } else {
+    const pendingToolImages: NormalizedContentPart[] = [];
+    const flushPendingToolImages = (): void => {
+      if (pendingToolImages.length === 0) return;
+      messages.push({ role: 'user', content: [...pendingToolImages] });
+      pendingToolImages.length = 0;
+    };
+
     for (const item of req.input) {
-      if (item.type === 'function_call_output') {
-        const outputText =
-          typeof item.output === 'string'
-            ? item.output
-            : item.output
-              ? JSON.stringify(item.output)
-              : '';
-        messages.push({
-          role: 'tool',
-          ...(item.call_id ? { tool_call_id: item.call_id } : {}),
-          content: outputText,
-        });
+      if (item.type === 'reasoning' || item.type === 'item_reference') {
         continue;
       }
 
+      if (item.type === 'function_call_output') {
+        const serialized = serializeFunctionCallOutput(item.output);
+        messages.push({
+          role: 'tool',
+          ...(item.call_id ? { tool_call_id: item.call_id } : {}),
+          content: serialized.text,
+        });
+        if (serialized.trailingImages.length > 0) {
+          pendingToolImages.push(...serialized.trailingImages);
+        }
+        continue;
+      }
+
+      flushPendingToolImages();
+
       if (item.type === 'function_call' && item.name) {
         const prev = messages[messages.length - 1];
-        const canCoalesce =
-          prev &&
-          prev.role === 'assistant' &&
-          prev.content === null &&
-          Array.isArray(prev.tool_calls) &&
-          prev.tool_calls.length > 0;
+        // Coalesce function_call onto ANY immediately preceding assistant message (whether text+tool_calls or consecutive function_calls)
+        const canCoalesce = Boolean(prev && prev.role === 'assistant');
+        const existingCalls =
+          canCoalesce && prev && Array.isArray(prev.tool_calls) ? prev.tool_calls : [];
         const toolCall = {
-          id: item.call_id || `call_${messages.length}_${canCoalesce ? prev.tool_calls!.length : 0}`,
+          id: item.call_id || `call_${messages.length}_${existingCalls.length}`,
           type: 'function' as const,
           function: {
             name: item.name,
             arguments: item.arguments ?? '{}',
           },
         };
-        if (canCoalesce) {
+        if (canCoalesce && prev) {
           messages[messages.length - 1] = {
             ...prev,
-            tool_calls: [...prev.tool_calls!, toolCall],
+            tool_calls: [...existingCalls, toolCall],
           };
         } else {
           messages.push({
@@ -215,62 +448,85 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
         }
       }
     }
+    flushPendingToolImages();
   }
 
   if (messages.length === 0) {
     messages.push({ role: 'user', content: '' });
   }
 
-  const tools: NormalizedToolDefinition[] | undefined = req.tools?.map((t) => {
+  const tools: NormalizedToolDefinition[] = [];
+  for (const t of req.tools ?? []) {
+    if (t.type !== 'function') {
+      // Safely skip built-in/server Responses tools (web_search, mcp, local_shell, apply_patch, custom, etc.)
+      continue;
+    }
     if ('function' in t && t.function && typeof t.function === 'object') {
       const fn = t.function as {
         name: string;
-        description?: string;
-        parameters?: Record<string, unknown>;
-        strict?: boolean;
+        description?: string | null;
+        parameters?: Record<string, unknown> | null;
+        strict?: boolean | null;
       };
-      return {
+      tools.push({
         type: 'function',
         function: {
           name: fn.name,
           ...(fn.description ? { description: fn.description } : {}),
           ...(fn.parameters ? { parameters: fn.parameters } : {}),
-          ...(fn.strict !== undefined ? { strict: fn.strict } : {}),
+          ...(typeof fn.strict === 'boolean' ? { strict: fn.strict } : {}),
         },
+      });
+    } else if ('name' in t && typeof t.name === 'string' && t.name.length > 0) {
+      const flat = t as {
+        name: string;
+        description?: string | null;
+        parameters?: Record<string, unknown> | null;
+        strict?: boolean | null;
       };
+      tools.push({
+        type: 'function',
+        function: {
+          name: flat.name,
+          ...(flat.description ? { description: flat.description } : {}),
+          ...(flat.parameters ? { parameters: flat.parameters } : {}),
+          ...(typeof flat.strict === 'boolean' ? { strict: flat.strict } : {}),
+        },
+      });
     }
-    const flat = t as {
-      name: string;
-      description?: string;
-      parameters?: Record<string, unknown>;
-      strict?: boolean;
-    };
-    return {
-      type: 'function',
-      function: {
-        name: flat.name,
-        ...(flat.description ? { description: flat.description } : {}),
-        ...(flat.parameters ? { parameters: flat.parameters } : {}),
-        ...(flat.strict !== undefined ? { strict: flat.strict } : {}),
-      },
-    };
-  });
+  }
 
-  const maxTokens = req.max_output_tokens ?? req.max_tokens;
+  const maxTokens = req.max_output_tokens ?? req.max_tokens ?? undefined;
   const reasoningEffort = normalizeReasoningEffort(req.reasoning?.effort);
+  const mappedToolChoice = mapResponsesToolChoice(req.tool_choice, tools.length > 0);
+  const responseFormat = mapResponsesTextFormatToResponseFormat(req.text);
 
   return {
     model: req.model,
     messages,
     stream: req.stream ?? false,
-    ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.top_p !== undefined ? { top_p: req.top_p } : {}),
+    ...(req.temperature != null ? { temperature: req.temperature } : {}),
+    ...(req.top_p != null ? { top_p: req.top_p } : {}),
     ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
-    ...(tools && tools.length > 0 ? { tools } : {}),
-    ...(req.tool_choice !== undefined ? { tool_choice: req.tool_choice } : {}),
+    ...(tools.length > 0 ? { tools } : {}),
+    ...(mappedToolChoice !== undefined ? { tool_choice: mappedToolChoice } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(responseFormat ? { response_format: responseFormat } : {}),
     ...(req.user ? { user: req.user } : {}),
   };
+}
+
+function mapFinishReasonToResponseStatus(finishReason: string | null | undefined): {
+  readonly status: 'completed' | 'incomplete';
+  readonly incomplete_details: { readonly reason: 'max_output_tokens' | 'content_filter' } | null;
+} {
+  if (finishReason === 'length') {
+    return { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } };
+  }
+  if (finishReason === 'content_filter') {
+    return { status: 'incomplete', incomplete_details: { reason: 'content_filter' } };
+  }
+  return { status: 'completed', incomplete_details: null };
 }
 
 function openAiCompletionToResponsesPayload(
@@ -282,11 +538,18 @@ function openAiCompletionToResponsesPayload(
   const message = choice?.message;
   const output: Array<Record<string, unknown>> = [];
 
-  const reasoningText = message?.reasoning_content ?? message?.reasoning;
+  const msgWithDetails = message as
+    | (typeof message & { readonly reasoning_details?: unknown })
+    | undefined;
+  const reasoningText =
+    message?.reasoning_content ||
+    message?.reasoning ||
+    extractReasoningDetails(msgWithDetails?.reasoning_details);
   if (typeof reasoningText === 'string' && reasoningText.length > 0) {
     output.push({
       id: `rs_${responseId.slice(5)}`,
       type: 'reasoning',
+      status: 'completed',
       summary: [{ type: 'summary_text', text: reasoningText }],
     });
   }
@@ -321,12 +584,14 @@ function openAiCompletionToResponsesPayload(
 
   const inputTokens = completion.usage?.prompt_tokens ?? 0;
   const outputTokens = completion.usage?.completion_tokens ?? 0;
+  const { status, incomplete_details } = mapFinishReasonToResponseStatus(choice?.finish_reason);
 
   return {
     id: responseId,
     object: 'response',
     created_at: completion.created,
-    status: 'completed',
+    status,
+    incomplete_details,
     model: servedModelId,
     output,
     output_text: outputText,
@@ -352,6 +617,7 @@ interface OpenAiDeltaChunk {
       readonly content?: string | null;
       readonly reasoning_content?: string | null;
       readonly reasoning?: string | null;
+      readonly reasoning_details?: unknown;
       readonly tool_calls?: ReadonlyArray<{
         readonly index?: number;
         readonly id?: string;
@@ -372,9 +638,10 @@ interface OpenAiDeltaChunk {
 
 /**
  * Translates an OpenAI Chat Completions SSE stream into OpenAI Responses API SSE events:
- * `response.created`, `response.output_item.added`, `response.output_text.delta`,
- * `response.function_call_arguments.delta`, `response.output_text.done`, `response.completed`,
- * followed by `data: [DONE]`.
+ * `response.created`, `response.in_progress`, reasoning events (`response.reasoning_summary_*`),
+ * `response.output_item.added`, `response.content_part.added`, `response.output_text.delta`,
+ * `response.function_call_arguments.delta`, `.done` lifecycle events, and `response.completed` /
+ * `response.incomplete`, followed by `data: [DONE]`.
  */
 function createOpenAiToResponsesSseStream(
   source: ReadableStream<Uint8Array>,
@@ -387,11 +654,16 @@ function createOpenAiToResponsesSseStream(
 
   let buffer = '';
   let createdEmitted = false;
+  let reasoningItemAdded = false;
+  let reasoningItemClosed = false;
   let messageItemAdded = false;
   let finished = false;
+  let fullReasoning = '';
   let fullText = '';
   let inputTokens = 0;
   let outputTokens = 0;
+  let lastFinishReason: string | null = null;
+  const reasoningItemId = `rs_${responseId.slice(5)}`;
   const msgItemId = `msg_${responseId.slice(5)}`;
   const toolCalls = new Map<
     number,
@@ -405,7 +677,9 @@ function createOpenAiToResponsesSseStream(
     }
   >();
   let nextOutputIndex = 0;
+  let reasoningOutputIndex = 0;
   let messageOutputIndex = 0;
+  let completedReasoningItemRef: Record<string, unknown> | null = null;
 
   function emitSse(
     controller: TransformStreamDefaultController<Uint8Array>,
@@ -418,21 +692,88 @@ function createOpenAiToResponsesSseStream(
   function ensureCreated(controller: TransformStreamDefaultController<Uint8Array>): void {
     if (createdEmitted) return;
     createdEmitted = true;
+    const baseResponse = {
+      id: responseId,
+      object: 'response',
+      created_at: createdAtSec,
+      status: 'in_progress',
+      model: servedModelId,
+      output: [],
+    };
     emitSse(controller, 'response.created', {
       type: 'response.created',
-      response: {
-        id: responseId,
-        object: 'response',
-        created_at: createdAtSec,
+      response: baseResponse,
+    });
+    emitSse(controller, 'response.in_progress', {
+      type: 'response.in_progress',
+      response: baseResponse,
+    });
+  }
+
+  function ensureReasoningItem(controller: TransformStreamDefaultController<Uint8Array>): void {
+    ensureCreated(controller);
+    if (reasoningItemAdded) return;
+    reasoningItemAdded = true;
+    reasoningOutputIndex = nextOutputIndex++;
+    emitSse(controller, 'response.output_item.added', {
+      type: 'response.output_item.added',
+      output_index: reasoningOutputIndex,
+      item: {
+        id: reasoningItemId,
+        type: 'reasoning',
         status: 'in_progress',
-        model: servedModelId,
-        output: [],
+        summary: [],
+      },
+    });
+    emitSse(controller, 'response.reasoning_summary_part.added', {
+      type: 'response.reasoning_summary_part.added',
+      item_id: reasoningItemId,
+      output_index: reasoningOutputIndex,
+      summary_index: 0,
+      part: {
+        type: 'summary_text',
+        text: '',
       },
     });
   }
 
+  function closeReasoningItemIfOpen(
+    controller: TransformStreamDefaultController<Uint8Array>,
+  ): void {
+    if (!reasoningItemAdded || reasoningItemClosed) return;
+    reasoningItemClosed = true;
+    const summaryPart = { type: 'summary_text', text: fullReasoning };
+    const completedReasoningItem = {
+      id: reasoningItemId,
+      type: 'reasoning',
+      status: 'completed',
+      summary: [summaryPart],
+    };
+    emitSse(controller, 'response.reasoning_summary_text.done', {
+      type: 'response.reasoning_summary_text.done',
+      item_id: reasoningItemId,
+      output_index: reasoningOutputIndex,
+      summary_index: 0,
+      text: fullReasoning,
+    });
+    emitSse(controller, 'response.reasoning_summary_part.done', {
+      type: 'response.reasoning_summary_part.done',
+      item_id: reasoningItemId,
+      output_index: reasoningOutputIndex,
+      summary_index: 0,
+      part: summaryPart,
+    });
+    emitSse(controller, 'response.output_item.done', {
+      type: 'response.output_item.done',
+      output_index: reasoningOutputIndex,
+      item: completedReasoningItem,
+    });
+    completedReasoningItemRef = completedReasoningItem;
+  }
+
   function ensureMessageItem(controller: TransformStreamDefaultController<Uint8Array>): void {
     ensureCreated(controller);
+    closeReasoningItemIfOpen(controller);
     if (messageItemAdded) return;
     messageItemAdded = true;
     messageOutputIndex = nextOutputIndex++;
@@ -444,8 +785,15 @@ function createOpenAiToResponsesSseStream(
         type: 'message',
         status: 'in_progress',
         role: 'assistant',
-        content: [{ type: 'output_text', text: '', annotations: [] }],
+        content: [],
       },
+    });
+    emitSse(controller, 'response.content_part.added', {
+      type: 'response.content_part.added',
+      item_id: msgItemId,
+      output_index: messageOutputIndex,
+      content_index: 0,
+      part: { type: 'output_text', text: '', annotations: [] },
     });
   }
 
@@ -453,8 +801,16 @@ function createOpenAiToResponsesSseStream(
     if (finished) return;
     finished = true;
     ensureCreated(controller);
+    closeReasoningItemIfOpen(controller);
 
-    const outputItems: Array<Record<string, unknown>> = [];
+    const indexedOutputItems: Array<{ readonly outputIndex: number; readonly item: Record<string, unknown> }> = [];
+    if (completedReasoningItemRef) {
+      indexedOutputItems.push({
+        outputIndex: reasoningOutputIndex,
+        item: completedReasoningItemRef,
+      });
+    }
+
     if (messageItemAdded) {
       const completedPart = { type: 'output_text', text: fullText, annotations: [] };
       const completedMessageItem = {
@@ -483,7 +839,10 @@ function createOpenAiToResponsesSseStream(
         output_index: messageOutputIndex,
         item: completedMessageItem,
       });
-      outputItems.push(completedMessageItem);
+      indexedOutputItems.push({
+        outputIndex: messageOutputIndex,
+        item: completedMessageItem,
+      });
     }
 
     const orderedTools = Array.from(toolCalls.values()).sort(
@@ -526,16 +885,27 @@ function createOpenAiToResponsesSseStream(
         output_index: tc.outputIndex,
         item: completedToolItem,
       });
-      outputItems.push(completedToolItem);
+      indexedOutputItems.push({
+        outputIndex: tc.outputIndex,
+        item: completedToolItem,
+      });
     }
 
-    emitSse(controller, 'response.completed', {
-      type: 'response.completed',
+    const outputItems = indexedOutputItems
+      .sort((a, b) => a.outputIndex - b.outputIndex)
+      .map((entry) => entry.item);
+
+    const { status, incomplete_details } = mapFinishReasonToResponseStatus(lastFinishReason);
+    const terminalEvent = status === 'incomplete' ? 'response.incomplete' : 'response.completed';
+
+    emitSse(controller, terminalEvent, {
+      type: terminalEvent,
       response: {
         id: responseId,
         object: 'response',
         created_at: createdAtSec,
-        status: 'completed',
+        status,
+        incomplete_details,
         model: servedModelId,
         output: outputItems,
         output_text: fullText,
@@ -588,8 +958,28 @@ function createOpenAiToResponsesSseStream(
     }
 
     ensureCreated(controller);
-    const delta = chunk.choices?.[0]?.delta;
+    const choice = chunk.choices?.[0];
+    if (choice?.finish_reason) {
+      lastFinishReason = choice.finish_reason;
+    }
+    const delta = choice?.delta;
     if (!delta) return;
+
+    const reasoningDelta =
+      delta.reasoning_content ||
+      delta.reasoning ||
+      extractReasoningDetails(delta.reasoning_details);
+    if (typeof reasoningDelta === 'string' && reasoningDelta.length > 0 && !reasoningItemClosed) {
+      ensureReasoningItem(controller);
+      fullReasoning += reasoningDelta;
+      emitSse(controller, 'response.reasoning_summary_text.delta', {
+        type: 'response.reasoning_summary_text.delta',
+        item_id: reasoningItemId,
+        output_index: reasoningOutputIndex,
+        summary_index: 0,
+        delta: reasoningDelta,
+      });
+    }
 
     if (typeof delta.content === 'string' && delta.content.length > 0) {
       ensureMessageItem(controller);
@@ -604,6 +994,7 @@ function createOpenAiToResponsesSseStream(
     }
 
     if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
+      closeReasoningItemIfOpen(controller);
       for (const tc of delta.tool_calls) {
         const idx = tc.index ?? 0;
         let existing = toolCalls.get(idx);
@@ -626,8 +1017,14 @@ function createOpenAiToResponsesSseStream(
             existing.id = `fc_${tc.id}`;
           }
           if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
-            // Concatenate chunked tool names cleanly (e.g. "get_" + "weather")
-            existing.name += tc.function.name;
+            // Concatenate chunked tool names cleanly while guarding against repeated full names
+            if (
+              !existing.addedEmitted &&
+              existing.arguments.length === 0 &&
+              tc.function.name !== existing.name
+            ) {
+              existing.name += tc.function.name;
+            }
           }
         }
 
@@ -765,6 +1162,17 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   }
 
   const reqData = validated.data;
+  if (
+    typeof reqData.previous_response_id === 'string' &&
+    reqData.previous_response_id.trim().length > 0
+  ) {
+    return responsesError(
+      400,
+      'invalid_request_error',
+      'previous_response_id_unsupported',
+      'Wireseal Gateway is stateless and does not persist prior response state for previous_response_id. Pass the full conversation history in the `input` array instead.',
+    );
+  }
   const normalizedRequest = responsesToNormalizedChatRequest(reqData);
   const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedRequest.tools);
   const allowFallback =

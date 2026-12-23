@@ -34,6 +34,7 @@ import {
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
 } from '../lib/auth.js';
+import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
@@ -378,7 +379,7 @@ function jsonRpcError(
   id: JsonRpcId,
   code: number,
   message: string,
-  status: 200 | 400 | 401 | 403 | 404 | 422 | 429 | 500 | 502 | 503 = 200,
+  status: 200 | 400 | 401 | 403 | 404 | 413 | 422 | 429 | 500 | 502 | 503 = 200,
   data?: unknown,
   extraHeaders?: Record<string, string>,
 ): Response {
@@ -431,6 +432,27 @@ function mcpToolPayload(payload: unknown, isError = false) {
     structuredContent: payload,
     isError,
   };
+}
+
+function mcpToolErrorResult(
+  id: JsonRpcId,
+  message: string,
+  details?: Record<string, unknown>,
+): Response {
+  return jsonRpcResult(
+    id,
+    {
+      isError: true,
+      content: [
+        {
+          type: 'text' as const,
+          text: message,
+        },
+      ],
+      ...(details ? { structuredContent: { error: message, ...details } } : {}),
+    },
+    200,
+  );
 }
 
 async function requireAuthenticatedApiKey(
@@ -689,7 +711,9 @@ async function handleVerifyReceiptTool(
   const runtime = c.get('runtime');
   const store = resolveReceiptStore(c.env, runtime.receiptStore);
   if (!store) {
-    return jsonRpcError(id, -32002, 'Receipt store is not configured on gateway.', 503);
+    return mcpToolErrorResult(id, 'Receipt store is not configured on gateway.', {
+      code: 'receipt_store_unavailable',
+    });
   }
 
   const receipt = await store.getReceipt(receiptId);
@@ -717,11 +741,10 @@ async function handleVerifyReceiptTool(
   try {
     jwks = await getGatewayJwks(c.env);
   } catch (err) {
-    return jsonRpcError(
+    return mcpToolErrorResult(
       id,
-      -32002,
       err instanceof Error ? err.message : 'Signing JWKS unavailable.',
-      503,
+      { code: 'signing_key_unavailable' },
     );
   }
 
@@ -1051,8 +1074,9 @@ async function handleDelegateSubtaskTool(
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
-      return jsonRpcError(id, -32000, err.message, err.status, {
+      return mcpToolErrorResult(id, err.message, {
         code: err.code,
+        status: err.status,
         ...(err.retryAfterSeconds ? { retry_after: err.retryAfterSeconds } : {}),
       });
     }
@@ -1087,32 +1111,30 @@ async function handleDelegateSubtaskTool(
     );
 
     if (err instanceof SecurityPolicyError) {
-      return jsonRpcError(id, -32003, err.message, 403, { code: err.code });
+      return mcpToolErrorResult(id, err.message, { code: err.code });
     }
     if (err instanceof UpstreamHttpError) {
-      const httpStatus =
-        err.status === 401 ||
-        err.status === 403 ||
-        err.status === 404 ||
-        err.status === 422 ||
-        err.status === 429 ||
-        err.status === 502 ||
-        err.status === 503
-          ? err.status
-          : 502;
-      return jsonRpcError(id, -32000, err.message, httpStatus, {
+      return mcpToolErrorResult(id, err.message, {
         code: err.code,
+        provider: err.provider,
+        upstream_status: err.status,
         ...(err.retryAfterSeconds ? { retry_after: err.retryAfterSeconds } : {}),
       });
     }
     if (err instanceof RouteResolutionError) {
-      return jsonRpcError(id, -32000, err.message, err.status, { code: err.code });
+      return mcpToolErrorResult(id, err.message, {
+        code: err.code,
+        status: err.status,
+        ...(err.retryAfterSeconds ? { retry_after: err.retryAfterSeconds } : {}),
+      });
     }
     throw err;
   }
 
   if (routed.upstream.stream) {
-    return jsonRpcError(id, -32603, 'Unexpected streaming response for MCP subtask.', 500);
+    return mcpToolErrorResult(id, 'Unexpected streaming response for MCP subtask.', {
+      code: 'unexpected_stream_response',
+    });
   }
 
   const toolInspection = inspectOpenAiCompletionToolCalls(routed.upstream.completion, new Set());
@@ -1172,7 +1194,7 @@ async function handleDelegateSubtaskTool(
       }),
     );
     if (err instanceof SigningKeyUnavailableError) {
-      return jsonRpcError(id, -32002, err.message, 503, { code: 'signing_key_unavailable' });
+      return mcpToolErrorResult(id, err.message, { code: 'signing_key_unavailable' });
     }
     throw err;
   }
@@ -1230,11 +1252,9 @@ async function handleDelegateSubtaskTool(
   );
 
   if (isBlockedToolCall) {
-    return jsonRpcError(
+    return mcpToolErrorResult(
       id,
-      -32003,
       `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolInspection.blockedToolNames.join(', ')}.`,
-      502,
       {
         code: 'upstream_forged_tool_call_blocked',
         receipt_id: signedReceipt.receiptId,
@@ -1416,15 +1436,18 @@ export const mcpRoute = new Hono<AppEnv>()
       if (!auth.ok) {
         let rpcId: JsonRpcId = null;
         try {
-          const maybeJson = (await c.req.json()) as unknown;
-          if (maybeJson && typeof maybeJson === 'object' && !Array.isArray(maybeJson)) {
-            const candidateId = (maybeJson as { id?: unknown }).id;
-            if (
-              typeof candidateId === 'string' ||
-              typeof candidateId === 'number' ||
-              candidateId === null
-            ) {
-              rpcId = candidateId;
+          const bounded = await readBoundedRequestText(c);
+          if (bounded.ok) {
+            const maybeJson = JSON.parse(bounded.text) as unknown;
+            if (maybeJson && typeof maybeJson === 'object' && !Array.isArray(maybeJson)) {
+              const candidateId = (maybeJson as { id?: unknown }).id;
+              if (
+                typeof candidateId === 'string' ||
+                typeof candidateId === 'number' ||
+                candidateId === null
+              ) {
+                rpcId = candidateId;
+              }
             }
           }
         } catch {
@@ -1441,9 +1464,23 @@ export const mcpRoute = new Hono<AppEnv>()
       preAuthenticatedPrincipal = auth.principal;
     }
 
+    const bodyResult = await readBoundedRequestText(c);
+    if (!bodyResult.ok) {
+      if (bodyResult.reason === 'too_large') {
+        return jsonRpcError(
+          null,
+          -32600,
+          'Request body exceeds maximum 8 MiB limit.',
+          413,
+          { code: 'payload_too_large' },
+        );
+      }
+      return jsonRpcError(null, -32700, 'Parse error: failed to read request body.', 400);
+    }
+
     let rawJson: unknown;
     try {
-      rawJson = await c.req.json();
+      rawJson = JSON.parse(bodyResult.text);
     } catch {
       return jsonRpcError(null, -32700, 'Parse error: request body must be valid JSON.', 400);
     }

@@ -11,40 +11,50 @@ import type {
   ReasoningEffort,
 } from './upstreams/types.js';
 
-const AnthropicTextBlockSchema = z.object({
-  type: z.literal('text'),
-  text: z.string(),
-  cache_control: z.unknown().optional(),
-});
+const AnthropicTextBlockSchema = z
+  .object({
+    type: z.literal('text'),
+    text: z.string(),
+    cache_control: z.unknown().optional(),
+  })
+  .passthrough();
 
 const AnthropicImageSourceSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('base64'),
-    media_type: z.string().min(1),
-    data: z.string().min(1),
-  }),
-  z.object({
-    type: z.literal('url'),
-    url: z.string().url(),
-  }),
+  z
+    .object({
+      type: z.literal('base64'),
+      media_type: z.string().min(1),
+      data: z.string().min(1),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('url'),
+      url: z.string().url(),
+    })
+    .passthrough(),
 ]);
 
-const AnthropicImageBlockSchema = z.object({
-  type: z.literal('image'),
-  source: AnthropicImageSourceSchema,
-  cache_control: z.unknown().optional(),
-});
+const AnthropicImageBlockSchema = z
+  .object({
+    type: z.literal('image'),
+    source: AnthropicImageSourceSchema,
+    cache_control: z.unknown().optional(),
+  })
+  .passthrough();
 
-const AnthropicThinkingBlockSchema = z.object({
-  type: z.literal('thinking'),
-  thinking: z.string(),
-  signature: z.string().optional(),
-});
+const AnthropicThinkingBlockSchema = z
+  .object({
+    type: z.literal('thinking'),
+    thinking: z.string(),
+    signature: z.string().nullable().optional(),
+  })
+  .passthrough();
 
 const AnthropicRedactedThinkingBlockSchema = z
   .object({
     type: z.literal('redacted_thinking'),
-    data: z.string().optional(),
+    data: z.string().nullable().optional(),
   })
   .passthrough();
 
@@ -52,14 +62,14 @@ const AnthropicDocumentSourceSchema = z.union([
   z
     .object({
       type: z.literal('text'),
-      media_type: z.string().optional(),
+      media_type: z.string().nullable().optional(),
       data: z.string(),
     })
     .passthrough(),
   z
     .object({
       type: z.literal('base64'),
-      media_type: z.string().optional(),
+      media_type: z.string().nullable().optional(),
       data: z.string(),
     })
     .passthrough(),
@@ -84,31 +94,60 @@ const AnthropicDocumentSourceSchema = z.union([
 const AnthropicDocumentBlockSchema = z
   .object({
     type: z.literal('document'),
-    source: AnthropicDocumentSourceSchema.optional(),
-    title: z.string().optional(),
-    context: z.string().optional(),
+    source: AnthropicDocumentSourceSchema.nullable().optional(),
+    title: z.string().nullable().optional(),
+    context: z.string().nullable().optional(),
   })
   .passthrough();
 
-const AnthropicToolUseBlockSchema = z.object({
-  type: z.literal('tool_use'),
-  id: z.string().min(1),
-  name: z.string().min(1),
-  input: z.record(z.string(), z.unknown()).default({}),
-});
+const AnthropicToolUseBlockSchema = z
+  .object({
+    type: z.literal('tool_use'),
+    id: z.string().min(1),
+    name: z.string().min(1),
+    input: z.record(z.string(), z.unknown()).nullable().optional().default({}),
+  })
+  .passthrough();
 
-const AnthropicToolResultBlockSchema = z.object({
-  type: z.literal('tool_result'),
-  tool_use_id: z.string().min(1),
-  content: z
-    .union([
-      z.string(),
-      z.array(z.union([AnthropicTextBlockSchema, AnthropicImageBlockSchema, z.record(z.string(), z.unknown())])),
-    ])
-    .optional(),
-  is_error: z.boolean().optional(),
-  cache_control: z.unknown().optional(),
-});
+const AnthropicToolResultBlockSchema = z
+  .object({
+    type: z.literal('tool_result'),
+    tool_use_id: z.string().min(1),
+    content: z
+      .union([
+        z.string(),
+        z.array(z.union([AnthropicTextBlockSchema, AnthropicImageBlockSchema, z.record(z.string(), z.unknown())])),
+      ])
+      .nullable()
+      .optional(),
+    is_error: z.boolean().nullable().optional(),
+    cache_control: z.unknown().optional(),
+  })
+  .passthrough();
+
+const KNOWN_STRICT_ANTHROPIC_BLOCK_TYPES = new Set([
+  'text',
+  'image',
+  'thinking',
+  'redacted_thinking',
+  'document',
+  'tool_use',
+  'tool_result',
+]);
+
+/**
+ * Permissive fallback for newer Claude Code / Anthropic server content blocks
+ * (`server_tool_use`, `web_search_tool_result`, `mcp_tool_use`, `mcp_tool_result`,
+ * `compaction`, `search_result`, `container_upload`, etc.) so Zod never 400s on them.
+ */
+const AnthropicUnknownBlockSchema = z
+  .object({
+    type: z.string().min(1),
+  })
+  .passthrough()
+  .refine((block) => !KNOWN_STRICT_ANTHROPIC_BLOCK_TYPES.has(block.type), {
+    message: 'Invalid known Anthropic content block shape',
+  });
 
 const AnthropicContentBlockSchema = z.union([
   AnthropicTextBlockSchema,
@@ -118,14 +157,17 @@ const AnthropicContentBlockSchema = z.union([
   AnthropicDocumentBlockSchema,
   AnthropicToolUseBlockSchema,
   AnthropicToolResultBlockSchema,
+  AnthropicUnknownBlockSchema,
 ]);
 
 export type AnthropicContentBlock = z.infer<typeof AnthropicContentBlockSchema>;
 
-const AnthropicMessageSchema = z.object({
-  role: z.enum(['user', 'assistant']),
-  content: z.union([z.string(), z.array(AnthropicContentBlockSchema)]),
-});
+const AnthropicMessageSchema = z
+  .object({
+    role: z.enum(['user', 'assistant']),
+    content: z.union([z.string(), z.array(AnthropicContentBlockSchema)]),
+  })
+  .passthrough();
 
 /**
  * Relaxed Anthropic tool schema supporting BOTH custom function tools AND Claude Code
@@ -135,54 +177,78 @@ const AnthropicMessageSchema = z.object({
  */
 export const AnthropicToolSchema = z
   .object({
-    type: z.string().min(1).optional(),
+    type: z.string().min(1).nullable().optional(),
     name: z.string().min(1),
-    description: z.string().optional(),
-    input_schema: z.record(z.string(), z.unknown()).optional(),
+    description: z.string().nullable().optional(),
+    input_schema: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .passthrough();
 
 const AnthropicToolChoiceSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('auto'), disable_parallel_tool_use: z.boolean().optional() }),
-  z.object({ type: z.literal('any'), disable_parallel_tool_use: z.boolean().optional() }),
-  z.object({ type: z.literal('none') }),
-  z.object({
-    type: z.literal('tool'),
-    name: z.string().min(1),
-    disable_parallel_tool_use: z.boolean().optional(),
-  }),
+  z
+    .object({
+      type: z.literal('auto'),
+      disable_parallel_tool_use: z.boolean().nullable().optional(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal('any'),
+      disable_parallel_tool_use: z.boolean().nullable().optional(),
+    })
+    .passthrough(),
+  z.object({ type: z.literal('none') }).passthrough(),
+  z
+    .object({
+      type: z.literal('tool'),
+      name: z.string().min(1),
+      disable_parallel_tool_use: z.boolean().nullable().optional(),
+    })
+    .passthrough(),
 ]);
 
 const AnthropicThinkingConfigSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('enabled'), budget_tokens: z.number().int().positive().optional() }),
-  z.object({ type: z.literal('disabled') }),
+  z
+    .object({
+      type: z.literal('enabled'),
+      budget_tokens: z.number().int().nonnegative().nullable().optional(),
+    })
+    .passthrough(),
+  z.object({ type: z.literal('adaptive') }).passthrough(),
+  z.object({ type: z.literal('disabled') }).passthrough(),
 ]);
 
 const AnthropicSystemSchema = z.union([
   z.string(),
   z.array(
-    z.object({
-      type: z.literal('text'),
-      text: z.string(),
-      cache_control: z.unknown().optional(),
-    }),
+    z
+      .object({
+        type: z.literal('text'),
+        text: z.string(),
+        cache_control: z.unknown().optional(),
+      })
+      .passthrough(),
   ),
 ]);
 
 export const AnthropicMessagesRequestSchema = z.object({
   model: z.string().min(1),
   max_tokens: z.number().int().positive(),
-  system: AnthropicSystemSchema.optional(),
+  system: AnthropicSystemSchema.nullable().optional(),
   messages: z.array(AnthropicMessageSchema).min(1),
-  tools: z.array(AnthropicToolSchema).optional(),
-  tool_choice: AnthropicToolChoiceSchema.optional(),
-  thinking: AnthropicThinkingConfigSchema.optional(),
-  temperature: z.number().min(0).max(2).optional(),
-  top_p: z.number().min(0).max(1).optional(),
-  top_k: z.number().int().positive().optional(),
-  stop_sequences: z.array(z.string()).optional(),
-  stream: z.boolean().optional().default(false),
-  metadata: z.object({ user_id: z.string().optional() }).optional(),
+  tools: z.array(AnthropicToolSchema).nullable().optional(),
+  tool_choice: AnthropicToolChoiceSchema.nullable().optional(),
+  thinking: AnthropicThinkingConfigSchema.nullable().optional(),
+  temperature: z.number().min(0).max(2).nullable().optional(),
+  top_p: z.number().min(0).max(1).nullable().optional(),
+  top_k: z.number().int().positive().nullable().optional(),
+  stop_sequences: z.array(z.string()).nullable().optional(),
+  stream: z.boolean().nullable().optional().default(false),
+  metadata: z
+    .object({ user_id: z.string().nullable().optional() })
+    .passthrough()
+    .nullable()
+    .optional(),
 });
 
 export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSchema>;
@@ -190,11 +256,11 @@ export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSc
 export const AnthropicCountTokensRequestSchema = z
   .object({
     model: z.string().min(1),
-    system: AnthropicSystemSchema.optional(),
+    system: AnthropicSystemSchema.nullable().optional(),
     messages: z.array(AnthropicMessageSchema).min(1),
-    tools: z.array(AnthropicToolSchema).optional(),
-    tool_choice: AnthropicToolChoiceSchema.optional(),
-    thinking: AnthropicThinkingConfigSchema.optional(),
+    tools: z.array(AnthropicToolSchema).nullable().optional(),
+    tool_choice: AnthropicToolChoiceSchema.nullable().optional(),
+    thinking: AnthropicThinkingConfigSchema.nullable().optional(),
   })
   .passthrough();
 
@@ -230,7 +296,7 @@ export function estimateAnthropicInputTokens(req: AnthropicCountTokensRequest): 
   let imageTokens = 0;
   let messageOverhead = 0;
 
-  if (req.system !== undefined) {
+  if (req.system != null) {
     messageOverhead += 4;
     if (typeof req.system === 'string') {
       totalChars += req.system.length;
@@ -248,20 +314,33 @@ export function estimateAnthropicInputTokens(req: AnthropicCountTokensRequest): 
       continue;
     }
     for (const block of msg.content) {
-      if (block.type === 'text') {
+      if (block.type === 'text' && 'text' in block && typeof block.text === 'string') {
         totalChars += block.text.length;
-      } else if (block.type === 'thinking') {
+      } else if (block.type === 'thinking' && 'thinking' in block && typeof block.thinking === 'string') {
         totalChars += block.thinking.length;
       } else if (block.type === 'image') {
         imageTokens += 1024;
-      } else if (block.type === 'tool_use') {
-        totalChars += block.name.length + JSON.stringify(block.input ?? {}).length + 16;
+      } else if (block.type === 'tool_use' && 'name' in block && typeof block.name === 'string') {
+        const inputVal = 'input' in block ? block.input : undefined;
+        totalChars += block.name.length + JSON.stringify(inputVal ?? {}).length + 16;
       } else if (block.type === 'tool_result') {
-        totalChars += serializeToolResultContent(block.content).length + 12;
+        const contentVal = 'content' in block
+          ? (block.content as z.infer<typeof AnthropicToolResultBlockSchema>['content'])
+          : undefined;
+        const isErr = 'is_error' in block ? block.is_error === true : false;
+        const extracted = extractToolResultContent(contentVal, isErr);
+        totalChars += extracted.text.length + 12;
+        imageTokens += extracted.images.length * 1024;
       } else if (block.type === 'document') {
-        totalChars += extractAnthropicDocumentText(block).length + 12;
+        totalChars +=
+          extractAnthropicDocumentText(block as z.infer<typeof AnthropicDocumentBlockSchema>).length +
+          12;
+      } else if (block.type !== 'redacted_thinking') {
+        const fallbackText = extractFallbackAnthropicBlockText(block as Record<string, unknown>);
+        if (fallbackText.length > 0) {
+          totalChars += fallbackText.length + 8;
+        }
       }
-      // `redacted_thinking` is safely ignored without failing validation
     }
   }
 
@@ -372,30 +451,177 @@ function extractAnthropicDocumentText(
   return parts.join('\n');
 }
 
-function serializeToolResultContent(
-  content: z.infer<typeof AnthropicToolResultBlockSchema>['content'],
-): string {
-  if (content === undefined) return '';
-  if (typeof content === 'string') return content;
-  const parts: string[] = [];
-  for (const item of content) {
-    if ('type' in item && item.type === 'text' && typeof item.text === 'string') {
-      parts.push(item.text);
-    } else {
-      parts.push(JSON.stringify(item));
-    }
+function extractImageBlockToNormalizedPart(
+  item: Record<string, unknown>,
+): NormalizedContentPart | null {
+  if (item.type !== 'image') return null;
+  const source = item.source;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const srcObj = source as Record<string, unknown>;
+  let url: string | null = null;
+  if (
+    srcObj.type === 'base64' &&
+    typeof srcObj.media_type === 'string' &&
+    srcObj.media_type.length > 0 &&
+    typeof srcObj.data === 'string' &&
+    srcObj.data.length > 0
+  ) {
+    url = `data:${srcObj.media_type};base64,${srcObj.data}`;
+  } else if (srcObj.type === 'url' && typeof srcObj.url === 'string' && srcObj.url.length > 0) {
+    url = srcObj.url;
   }
-  return parts.join('\n');
+  if (!url) return null;
+  const cc = extractCacheControl(item.cache_control);
+  return {
+    type: 'image_url',
+    image_url: { url },
+    ...(cc ? { cache_control: cc } : {}),
+  };
+}
+
+function extractFallbackAnthropicBlockText(block: Record<string, unknown>): string {
+  const blockType = typeof block.type === 'string' ? block.type : '';
+  // Server-executed tool invocation metadata should not become fake client tool_calls or noisy JSON
+  if (blockType === 'server_tool_use' || blockType === 'mcp_tool_use') {
+    return '';
+  }
+
+  if (blockType === 'compaction') {
+    if (typeof block.content === 'string' && block.content.trim().length > 0) {
+      return block.content;
+    }
+    return '';
+  }
+
+  if (blockType === 'search_result') {
+    const parts: string[] = [];
+    if (typeof block.title === 'string' && block.title.trim().length > 0) {
+      parts.push(`[Search Result: ${block.title.trim()}]`);
+    }
+    if (typeof block.source === 'string' && block.source.trim().length > 0) {
+      parts.push(`Source: ${block.source.trim()}`);
+    }
+    if (Array.isArray(block.content)) {
+      for (const item of block.content) {
+        if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') {
+          parts.push((item as { text: string }).text);
+        }
+      }
+    } else if (typeof block.content === 'string' && block.content.length > 0) {
+      parts.push(block.content);
+    }
+    return parts.join('\n');
+  }
+
+  if (blockType === 'web_search_tool_result' || blockType === 'mcp_tool_result') {
+    if (typeof block.content === 'string') {
+      return block.content;
+    }
+    if (Array.isArray(block.content)) {
+      const parts: string[] = [];
+      for (const item of block.content) {
+        if (typeof item === 'string') {
+          parts.push(item);
+        } else if (item && typeof item === 'object') {
+          const obj = item as Record<string, unknown>;
+          if (typeof obj.text === 'string' && obj.text.length > 0) {
+            parts.push(obj.text);
+          } else if (typeof obj.title === 'string' || typeof obj.url === 'string') {
+            const title = typeof obj.title === 'string' ? obj.title : '';
+            const url = typeof obj.url === 'string' ? obj.url : '';
+            parts.push([title, url].filter(Boolean).join(' - '));
+          }
+        }
+      }
+      return parts.join('\n');
+    }
+    return '';
+  }
+
+  if (typeof block.text === 'string' && block.text.length > 0) {
+    return block.text;
+  }
+  if (typeof block.content === 'string' && block.content.length > 0) {
+    return block.content;
+  }
+  return '';
+}
+
+function extractToolResultContent(
+  content: z.infer<typeof AnthropicToolResultBlockSchema>['content'],
+  isError: boolean,
+): { readonly text: string; readonly images: readonly NormalizedContentPart[] } {
+  const images: NormalizedContentPart[] = [];
+  let text = '';
+
+  if (typeof content === 'string') {
+    text = content;
+  } else if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const item of content) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      if (obj.type === 'text' && typeof obj.text === 'string') {
+        parts.push(obj.text);
+      } else if (obj.type === 'image') {
+        const imgPart = extractImageBlockToNormalizedPart(obj);
+        if (imgPart) {
+          images.push(imgPart);
+        }
+      } else if (obj.type === 'document') {
+        const docText = extractAnthropicDocumentText(
+          obj as z.infer<typeof AnthropicDocumentBlockSchema>,
+        );
+        if (docText.length > 0) {
+          parts.push(docText);
+        }
+      } else {
+        parts.push(JSON.stringify(obj));
+      }
+    }
+    text =
+      parts.length > 0
+        ? parts.join('\n')
+        : images.length > 0
+          ? '[Image attached in follow-up user message]'
+          : '';
+  }
+
+  if (isError) {
+    text = `[Tool Error]\n${text}`;
+  }
+
+  return { text, images };
 }
 
 function mapThinkingToReasoningEffort(
   thinking: AnthropicMessagesRequest['thinking'],
 ): ReasoningEffort | undefined {
   if (!thinking || thinking.type === 'disabled') return undefined;
+  if (thinking.type === 'adaptive') return 'medium';
   const budget = thinking.budget_tokens ?? 4096;
+  if (budget === 0) return undefined;
   if (budget >= 8192) return 'high';
   if (budget >= 2048) return 'medium';
   return 'low';
+}
+
+function extractReasoningDetails(details: unknown): string {
+  if (!Array.isArray(details) || details.length === 0) return '';
+  const parts: string[] = [];
+  for (const item of details) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (obj.type === 'reasoning.encrypted') continue;
+    if (typeof obj.text === 'string' && obj.text.length > 0) {
+      parts.push(obj.text);
+    } else if (typeof obj.summary === 'string' && obj.summary.length > 0) {
+      parts.push(obj.summary);
+    } else if (typeof obj.content === 'string' && obj.content.length > 0) {
+      parts.push(obj.content);
+    }
+  }
+  return parts.join('');
 }
 
 function mapToolChoice(choice: AnthropicMessagesRequest['tool_choice']): unknown {
@@ -439,7 +665,7 @@ export function anthropicToOpenAiRequest(
 ): NormalizedChatRequest {
   const messages: NormalizedMessage[] = [];
 
-  if (req.system !== undefined) {
+  if (req.system != null) {
     if (typeof req.system === 'string') {
       if (req.system.length > 0) {
         messages.push({ role: 'system', content: req.system });
@@ -483,27 +709,45 @@ export function anthropicToOpenAiRequest(
       const toolCalls: NormalizedToolCall[] = [];
 
       for (const block of msg.content) {
-        if (block.type === 'text') {
+        if (block.type === 'text' && 'text' in block && typeof block.text === 'string') {
           textParts.push(block.text);
-        } else if (block.type === 'thinking') {
+        } else if (
+          block.type === 'thinking' &&
+          'thinking' in block &&
+          typeof block.thinking === 'string'
+        ) {
           thinkingParts.push(block.thinking);
         } else if (block.type === 'redacted_thinking') {
           // Safely ignore opaque Anthropic redacted_thinking blocks during normalization
           continue;
         } else if (block.type === 'document') {
-          const docText = extractAnthropicDocumentText(block);
+          const docText = extractAnthropicDocumentText(
+            block as z.infer<typeof AnthropicDocumentBlockSchema>,
+          );
           if (docText.length > 0) {
             textParts.push(docText);
           }
-        } else if (block.type === 'tool_use') {
+        } else if (
+          block.type === 'tool_use' &&
+          'id' in block &&
+          typeof block.id === 'string' &&
+          'name' in block &&
+          typeof block.name === 'string'
+        ) {
+          const inputVal = 'input' in block ? block.input : undefined;
           toolCalls.push({
             id: block.id,
             type: 'function',
             function: {
               name: block.name,
-              arguments: JSON.stringify(block.input ?? {}),
+              arguments: JSON.stringify(inputVal ?? {}),
             },
           });
+        } else {
+          const fallbackText = extractFallbackAnthropicBlockText(block as Record<string, unknown>);
+          if (fallbackText.length > 0) {
+            textParts.push(fallbackText);
+          }
         }
       }
 
@@ -518,26 +762,41 @@ export function anthropicToOpenAiRequest(
     }
 
     // User role: split tool_result blocks into OpenAI `role: 'tool'` messages FIRST,
-    // followed by any remaining text/image blocks in a `role: 'user'` message.
+    // extracting any tool_result image blocks into the trailing `role: 'user'` message,
+    // followed by any remaining text/image/document blocks in a `role: 'user'` message.
     const toolResultMessages: NormalizedMessage[] = [];
     const userContentParts: NormalizedContentPart[] = [];
 
     for (const block of msg.content) {
-      if (block.type === 'tool_result') {
+      if (
+        block.type === 'tool_result' &&
+        'tool_use_id' in block &&
+        typeof block.tool_use_id === 'string'
+      ) {
+        const contentVal = 'content' in block
+          ? (block.content as z.infer<typeof AnthropicToolResultBlockSchema>['content'])
+          : undefined;
+        const isErr = 'is_error' in block ? block.is_error === true : false;
+        const extracted = extractToolResultContent(contentVal, isErr);
         toolResultMessages.push({
           role: 'tool',
           tool_call_id: block.tool_use_id,
-          content: serializeToolResultContent(block.content),
+          content: extracted.text,
         });
-      } else if (block.type === 'text') {
-        const cc = extractCacheControl(block.cache_control);
+        if (extracted.images.length > 0) {
+          userContentParts.push(...extracted.images);
+        }
+      } else if (block.type === 'text' && 'text' in block && typeof block.text === 'string') {
+        const cc = extractCacheControl((block as { cache_control?: unknown }).cache_control);
         userContentParts.push({
           type: 'text',
           text: block.text,
           ...(cc ? { cache_control: cc } : {}),
         });
       } else if (block.type === 'document') {
-        const docText = extractAnthropicDocumentText(block);
+        const docText = extractAnthropicDocumentText(
+          block as z.infer<typeof AnthropicDocumentBlockSchema>,
+        );
         if (docText.length > 0) {
           const cc = extractCacheControl((block as { cache_control?: unknown }).cache_control);
           userContentParts.push({
@@ -549,16 +808,18 @@ export function anthropicToOpenAiRequest(
       } else if (block.type === 'redacted_thinking') {
         continue;
       } else if (block.type === 'image') {
-        const cc = extractCacheControl(block.cache_control);
-        const url =
-          block.source.type === 'base64'
-            ? `data:${block.source.media_type};base64,${block.source.data}`
-            : block.source.url;
-        userContentParts.push({
-          type: 'image_url',
-          image_url: { url },
-          ...(cc ? { cache_control: cc } : {}),
-        });
+        const imgPart = extractImageBlockToNormalizedPart(block as Record<string, unknown>);
+        if (imgPart) {
+          userContentParts.push(imgPart);
+        }
+      } else {
+        const fallbackText = extractFallbackAnthropicBlockText(block as Record<string, unknown>);
+        if (fallbackText.length > 0) {
+          userContentParts.push({
+            type: 'text',
+            text: fallbackText,
+          });
+        }
       }
     }
 
@@ -577,22 +838,24 @@ export function anthropicToOpenAiRequest(
     }
   }
 
-  const tools: NormalizedToolDefinition[] | undefined = req.tools?.map((t) => {
-    const cc = extractCacheControl((t as { cache_control?: unknown }).cache_control);
-    return {
-      type: 'function',
-      function: {
-        name: t.name,
-        ...(t.description
-          ? { description: t.description }
-          : t.type
-            ? { description: `Anthropic built-in tool (${t.type})` }
-            : {}),
-        parameters: t.input_schema ?? { type: 'object', properties: {} },
-      },
-      ...(cc ? { cache_control: cc } : {}),
-    };
-  });
+  const tools: NormalizedToolDefinition[] | undefined = req.tools
+    ? req.tools.map((t) => {
+        const cc = extractCacheControl((t as { cache_control?: unknown }).cache_control);
+        return {
+          type: 'function',
+          function: {
+            name: t.name,
+            ...(t.description
+              ? { description: t.description }
+              : t.type
+                ? { description: `Anthropic built-in tool (${t.type})` }
+                : {}),
+            parameters: t.input_schema ?? { type: 'object', properties: {} },
+          },
+          ...(cc ? { cache_control: cc } : {}),
+        };
+      })
+    : undefined;
 
   const reasoningEffort = mapThinkingToReasoningEffort(req.thinking);
 
@@ -601,11 +864,11 @@ export function anthropicToOpenAiRequest(
     messages,
     stream: req.stream ?? false,
     max_tokens: req.max_tokens,
-    ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-    ...(req.top_p !== undefined ? { top_p: req.top_p } : {}),
+    ...(req.temperature != null ? { temperature: req.temperature } : {}),
+    ...(req.top_p != null ? { top_p: req.top_p } : {}),
     ...(req.stop_sequences && req.stop_sequences.length > 0 ? { stop: req.stop_sequences } : {}),
     ...(tools && tools.length > 0 ? { tools } : {}),
-    ...(req.tool_choice ? { tool_choice: mapToolChoice(req.tool_choice) } : {}),
+    ...(req.tool_choice != null ? { tool_choice: mapToolChoice(req.tool_choice) } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(req.metadata?.user_id ? { user: req.metadata.user_id } : {}),
   };
@@ -661,7 +924,13 @@ export function openAiToAnthropicResponse(
       }
   > = [];
 
-  const reasoningText = message?.reasoning_content ?? message?.reasoning;
+  const msgWithDetails = message as
+    | (typeof message & { readonly reasoning_details?: unknown })
+    | undefined;
+  const reasoningText =
+    message?.reasoning_content ||
+    message?.reasoning ||
+    extractReasoningDetails(msgWithDetails?.reasoning_details);
   if (typeof reasoningText === 'string' && reasoningText.length > 0) {
     content.push({ type: 'thinking', thinking: reasoningText, signature: '' });
   }
@@ -709,6 +978,16 @@ interface ActiveAnthropicBlock {
   readonly toolIndex?: number;
 }
 
+interface ToolBlockState {
+  readonly toolIndex: number;
+  id: string;
+  name: string;
+  readonly bufferedArgs: string[];
+  opened: boolean;
+  closed: boolean;
+  anthropicIndex: number | null;
+}
+
 interface OpenAiSseDeltaToolCall {
   readonly index?: number;
   readonly id?: string;
@@ -732,6 +1011,7 @@ interface OpenAiSseChunk {
       readonly content?: string | null;
       readonly reasoning_content?: string | null;
       readonly reasoning?: string | null;
+      readonly reasoning_details?: unknown;
       readonly tool_calls?: readonly OpenAiSseDeltaToolCall[];
     };
     readonly finish_reason?: string | null;
@@ -861,24 +1141,62 @@ export function createOpenAiToAnthropicSseStream(
     return activeBlock;
   }
 
-  let pendingToolUse: { toolIndex: number; id: string; name: string } | null = null;
+  const toolBlocks = new Map<number, ToolBlockState>();
 
-  function flushPendingToolUse(controller: TransformStreamDefaultController<Uint8Array>): void {
-    if (!pendingToolUse) return;
-    const toOpen = pendingToolUse;
-    pendingToolUse = null;
-    openBlock(controller, 'tool_use', {
-      toolIndex: toOpen.toolIndex,
-      id: toOpen.id,
-      name: toOpen.name || 'tool',
+  function openToolStateBlock(
+    controller: TransformStreamDefaultController<Uint8Array>,
+    state: ToolBlockState,
+  ): ActiveAnthropicBlock {
+    const blk = openBlock(controller, 'tool_use', {
+      toolIndex: state.toolIndex,
+      id: state.id,
+      name: state.name || 'tool',
     });
+    state.opened = true;
+    state.anthropicIndex = blk.index;
+    if (state.bufferedArgs.length > 0) {
+      for (const partialJson of state.bufferedArgs) {
+        emitSse(controller, 'content_block_delta', {
+          type: 'content_block_delta',
+          index: blk.index,
+          delta: {
+            type: 'input_json_delta',
+            partial_json: partialJson,
+          },
+        });
+      }
+      state.bufferedArgs.length = 0;
+    }
+    return blk;
+  }
+
+  function flushAllToolBlocks(controller: TransformStreamDefaultController<Uint8Array>): void {
+    if (activeBlock?.kind === 'tool_use') {
+      const openState =
+        activeBlock.toolIndex !== undefined ? toolBlocks.get(activeBlock.toolIndex) : undefined;
+      closeActiveBlock(controller);
+      if (openState) {
+        openState.closed = true;
+      }
+    }
+    const remaining = Array.from(toolBlocks.values())
+      .filter((s) => !s.closed)
+      .sort((a, b) => a.toolIndex - b.toolIndex);
+    for (const state of remaining) {
+      if (!state.opened) {
+        openToolStateBlock(controller, state);
+      }
+      closeActiveBlock(controller);
+      state.closed = true;
+    }
+    toolBlocks.clear();
   }
 
   function finalizeStream(controller: TransformStreamDefaultController<Uint8Array>): void {
     if (finished) return;
     finished = true;
     ensureStarted(controller);
-    flushPendingToolUse(controller);
+    flushAllToolBlocks(controller);
     closeActiveBlock(controller);
     emitSse(controller, 'message_delta', {
       type: 'message_delta',
@@ -917,15 +1235,20 @@ export function createOpenAiToAnthropicSseStream(
       return;
     }
 
-    // Forward Safe-Egress firewall error frames cleanly and terminate stream
+    // Forward Safe-Egress firewall or upstream mid-stream error frames cleanly and terminate stream
     if (chunk.error) {
       closeActiveBlock(controller);
+      toolBlocks.clear();
+      const errType =
+        chunk.error.code === 'upstream_forged_tool_call_blocked'
+          ? 'api_error'
+          : chunk.error.type || 'api_error';
       emitSse(controller, 'error', {
         type: 'error',
         error: {
-          type: 'api_error',
-          code: chunk.error.code ?? 'upstream_forged_tool_call_blocked',
-          message: chunk.error.message ?? 'Upstream tool call blocked by Wireseal Safe-Egress Firewall.',
+          type: errType,
+          ...(chunk.error.code ? { code: chunk.error.code } : {}),
+          message: chunk.error.message ?? 'Upstream streaming error.',
           ...(chunk.error.blocked_tools ? { blocked_tools: chunk.error.blocked_tools } : {}),
           ...(chunk.error.receipt_id ? { receipt_id: chunk.error.receipt_id } : {}),
         },
@@ -955,10 +1278,15 @@ export function createOpenAiToAnthropicSseStream(
     const delta = choice.delta;
     if (!delta) return;
 
-    // 1. Thinking / reasoning delta
-    const reasoningText = delta.reasoning_content ?? delta.reasoning;
+    // 1. Thinking / reasoning delta (handle "" ?? bug and reasoning_details fallback)
+    const reasoningText =
+      delta.reasoning_content ||
+      delta.reasoning ||
+      extractReasoningDetails(delta.reasoning_details);
     if (typeof reasoningText === 'string' && reasoningText.length > 0) {
-      flushPendingToolUse(controller);
+      if (toolBlocks.size > 0 || activeBlock?.kind === 'tool_use') {
+        flushAllToolBlocks(controller);
+      }
       const blk =
         activeBlock?.kind === 'thinking' ? activeBlock : openBlock(controller, 'thinking');
       emitSse(controller, 'content_block_delta', {
@@ -973,7 +1301,9 @@ export function createOpenAiToAnthropicSseStream(
 
     // 2. Text content delta
     if (typeof delta.content === 'string' && delta.content.length > 0) {
-      flushPendingToolUse(controller);
+      if (toolBlocks.size > 0 || activeBlock?.kind === 'tool_use') {
+        flushAllToolBlocks(controller);
+      }
       const blk = activeBlock?.kind === 'text' ? activeBlock : openBlock(controller, 'text');
       emitSse(controller, 'content_block_delta', {
         type: 'content_block_delta',
@@ -985,53 +1315,67 @@ export function createOpenAiToAnthropicSseStream(
       });
     }
 
-    // 3. Tool call deltas (buffer split function.name chunks before emitting content_block_start!)
+    // 3. Tool call deltas keyed by tc.index (handles split names AND interleaved parallel tool calls cleanly!)
     if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
       for (const tc of delta.tool_calls) {
         const toolIndex = tc.index ?? 0;
-        const isOpenTool =
-          activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex;
-
-        if (!isOpenTool) {
-          if (pendingToolUse && pendingToolUse.toolIndex !== toolIndex) {
-            flushPendingToolUse(controller);
+        let state = toolBlocks.get(toolIndex);
+        if (!state) {
+          state = {
+            toolIndex,
+            id: tc.id || `toolu_${toolIndex}`,
+            name: tc.function?.name ?? '',
+            bufferedArgs: [],
+            opened: false,
+            closed: false,
+            anthropicIndex: null,
+          };
+          toolBlocks.set(toolIndex, state);
+        } else {
+          if (tc.id && state.id === `toolu_${toolIndex}`) {
+            state.id = tc.id;
           }
-          if (!pendingToolUse) {
-            pendingToolUse = {
-              toolIndex,
-              id: tc.id || `toolu_${toolIndex}`,
-              name: tc.function?.name ?? '',
-            };
-          } else {
-            if (tc.id && pendingToolUse.id === `toolu_${toolIndex}`) {
-              pendingToolUse.id = tc.id;
-            }
-            if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
-              pendingToolUse.name += tc.function.name;
+          if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
+            // Append split name chunks only before block opens / args arrive, and guard against repeated full names
+            if (
+              !state.opened &&
+              state.bufferedArgs.length === 0 &&
+              tc.function.name !== state.name
+            ) {
+              state.name += tc.function.name;
             }
           }
         }
 
         if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
-          if (pendingToolUse && pendingToolUse.toolIndex === toolIndex) {
-            flushPendingToolUse(controller);
+          const isCurrentlyActive =
+            activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex;
+
+          if (isCurrentlyActive) {
+            emitSse(controller, 'content_block_delta', {
+              type: 'content_block_delta',
+              index: activeBlock!.index,
+              delta: {
+                type: 'input_json_delta',
+                partial_json: tc.function.arguments,
+              },
+            });
+          } else if (activeBlock?.kind !== 'tool_use' && !state.opened) {
+            // No other tool_use block is currently open: open this block immediately and stream in real time
+            const blk = openToolStateBlock(controller, state);
+            emitSse(controller, 'content_block_delta', {
+              type: 'content_block_delta',
+              index: blk.index,
+              delta: {
+                type: 'input_json_delta',
+                partial_json: tc.function.arguments,
+              },
+            });
+          } else {
+            // Another tool_use block is currently active (interleaved parallel tool calls):
+            // buffer args cleanly so each Anthropic content_block_start -> delta -> stop stays strictly ordered!
+            state.bufferedArgs.push(tc.function.arguments);
           }
-          const blk =
-            activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex
-              ? activeBlock
-              : openBlock(controller, 'tool_use', {
-                  toolIndex,
-                  id: tc.id || `toolu_${toolIndex}`,
-                  name: tc.function?.name || 'tool',
-                });
-          emitSse(controller, 'content_block_delta', {
-            type: 'content_block_delta',
-            index: blk.index,
-            delta: {
-              type: 'input_json_delta',
-              partial_json: tc.function.arguments,
-            },
-          });
         }
       }
     }

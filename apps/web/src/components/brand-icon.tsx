@@ -25,6 +25,7 @@ export type BrandKey =
   | 'microsoft'
   | 'tencent'
   | 'scaledown'
+  | 'particle-ai'
   | 'liquid'
   | 'bfl'
   | 'elevenlabs'
@@ -159,6 +160,11 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     key: 'scaledown',
     name: 'ScaleDown',
     tagline: 'Dedicated Tool-Calling Agents',
+  },
+  'particle-ai': {
+    key: 'particle-ai',
+    name: 'Particle AI',
+    tagline: '1M-Context Agentic Coding Models',
   },
   liquid: {
     key: 'liquid',
@@ -317,6 +323,10 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   scaledown: {
     d: 'M3 4.5h18l-2.4 3.5H5.4L3 4.5Zm3 5.75h12l-2.4 3.5H8.4L6 10.25Zm3 5.75h6l-3 4.5-3-4.5Z',
   },
+  'particle-ai': {
+    fillRule: 'evenodd',
+    d: 'M12 2.5a9.5 9.5 0 1 0 9.5 9.5A9.5 9.5 0 0 0 12 2.5Zm0 3a6.5 6.5 0 1 1-6.5 6.5A6.5 6.5 0 0 1 12 5.5Zm0 3.25a3.25 3.25 0 1 0 3.25 3.25A3.25 3.25 0 0 0 12 8.75Z',
+  },
   liquid: {
     fillRule: 'evenodd',
     d: 'M12 2.5C8.5 7.2 5 10.6 5 14.5a7 7 0 1 0 14 0c0-3.9-3.5-7.3-7-12Zm0 15.8a3.8 3.8 0 0 1-3.8-3.8c0-1.6 1.2-3.5 3.8-6.9 2.6 3.4 3.8 5.3 3.8 6.9a3.8 3.8 0 0 1-3.8 3.8Z',
@@ -425,6 +435,8 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'tencent';
     case 'scaledown':
       return 'scaledown';
+    case 'particle-ai':
+      return 'particle-ai';
     case 'liquid':
       return 'liquid';
     case 'black-forest-labs':

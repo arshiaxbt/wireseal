@@ -145,8 +145,8 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Pollinations 402 -> seamless failover to Cloudflare Workers AI on flux.2-klein-4b!
-    const failoverRes = await app.request(
+    // 1a. Free-daily-reset Cloudflare Workers AI now has priority 1 on flux.2-klein-4b (before finite Pollen)!
+    const cfFirstRes = await app.request(
       'http://api.wireseal.dev/v1/images/generations',
       {
         method: 'POST',
@@ -159,12 +159,33 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
       },
       env,
     );
+    expect(cfFirstRes.status).toBe(200);
+    expect(cfFirstRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
+    expect(cfFirstRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('0');
+    expect(cfFirstRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
+    const cfFirstJson = (await cfFirstRes.json()) as { data: Array<{ b64_json: string }> };
+    expect(cfFirstJson.data[0]?.b64_json).toBe('iVBORw0KGgoCF==');
+
+    // 1b. wireseal/image alias: Pollinations HTTP 402 -> seamless failover to NVIDIA FLUX.3 Klein!
+    const failoverRes = await app.request(
+      'http://api.wireseal.dev/v1/images/generations',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'wireseal/image',
+          prompt: 'minimal obsidian watch',
+          size: '1024x1024',
+        }),
+      },
+      env,
+    );
     expect(failoverRes.status).toBe(200);
-    expect(failoverRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
+    expect(failoverRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(failoverRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(failoverRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
     const failoverJson = (await failoverRes.json()) as { data: Array<{ b64_json: string }> };
-    expect(failoverJson.data[0]?.b64_json).toBe('iVBORw0KGgoCF==');
+    expect(failoverJson.data[0]?.b64_json).toBe('iVBORw0KGgoNIM==');
 
     // 2. NVIDIA FLUX.3 Image Klein normalized to OpenAI { data: [{ b64_json }] }!
     const flux3Res = await app.request(
@@ -208,6 +229,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
         const h = new Headers(init?.headers);
         if (url === 'https://api.cartesia.ai/tts/bytes') {
           capturedHeaders.cartesiaVersion = h.get('Cartesia-Version');
+          capturedHeaders.cartesiaAuth = h.get('Authorization');
           return new Response(new Uint8Array([82, 73, 70, 70]), {
             status: 200,
             headers: { 'Content-Type': 'audio/wav' },
@@ -275,6 +297,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     );
     expect(carRes.status).toBe(200);
     expect(capturedHeaders.cartesiaVersion).toBe('2026-08-14');
+    expect(capturedHeaders.cartesiaAuth).toBe('Bearer sk_car_test_12345');
     expect(carRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
 
     // ElevenLabs v3
@@ -858,5 +881,703 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     expect(authedEmptyRes.status).toBe(400);
     const authedEmptyJson = (await authedEmptyRes.json()) as { error: { code: string } };
     expect(authedEmptyJson.error.code).toBe('missing_decision_state');
+  });
+
+  it('prevents /v1/decisions model overwrite (Google & Cloudflare) and filters passthroughExtras strictly per provider across failover', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_decisions_isolation_key';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_dec_iso' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const cfAcc = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const seenPayloads: Array<{ url: string; body: Record<string, unknown>; headers: Headers }> = [];
+
+    const app = createGatewayApp({
+      resolveUserCredentials: async () => [
+        { provider: 'google-ai-studio', keyLabel: 'primary', apiKey: 'AIzaDecIsoKey123', quotaSource: 'byok' },
+        { provider: 'cloudflare-workers-ai', keyLabel: 'primary', apiKey: `${cfAcc}:cf_dec_iso_tok`, quotaSource: 'byok' },
+        { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-v1-dec-iso', quotaSource: 'oauth-openrouter' },
+        { provider: 'nvidia-nim', keyLabel: 'primary', apiKey: 'nvapi-dec-iso-123', quotaSource: 'byok' },
+        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_poll_dec_iso', quotaSource: 'oauth-pollinations' },
+      ],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        seenPayloads.push({ url, body, headers });
+
+        if (url === 'https://generativelanguage.googleapis.com/v1beta/decisions') {
+          return new Response(
+            JSON.stringify({
+              model: 'models/gemini-decision-2-internal-001',
+              provider: 'google-raw-upstream',
+              answers: { ok: { type: 'noul', noul: 0.92, confidence: 0.92 } },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        if (url === `https://api.cloudflare.com/client/v4/accounts/${cfAcc}/ai/run/@cf/cloudflare/clef-2`) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              result: {
+                model: 'clef-2',
+                provider: 'cf-internal-worker',
+                answers: { ok: { type: 'noul', noul: 0.88, confidence: 0.88 } },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        if (url === 'https://openrouter.ai/api/v1/decisions') {
+          return new Response(JSON.stringify({ error: { message: 'OpenRouter temporary 500' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+
+        if (url === 'https://integrate.api.nvidia.com/v1/decisions') {
+          return new Response(
+            JSON.stringify({
+              model: 'perplexity-ai/pplx-decider-v1.3',
+              answers: { ok: { type: 'noul', noul: 0.95, confidence: 0.95 } },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        if (url === 'https://gen.pollinations.ai/alpha/decisions') {
+          return new Response(
+            JSON.stringify({
+              model: 'openai/gpt-6-luna-decisions',
+              answers: { ok: { type: 'noul', noul: 0.96, confidence: 0.96 } },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        return new Response('Not found', { status: 404 });
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    const mixedExtras = {
+      // OpenRouter-only
+      provider: { sort: 'throughput' },
+      transforms: ['middle-out'],
+      // Google-only
+      safety_settings: [{ category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' }],
+      system_instruction: 'Be strict.',
+      // Pollinations-only
+      private: true,
+      // NVIDIA-only
+      truncate: 'END',
+      // Shared standard extra
+      seed: 42,
+      // Arbitrary unsupported field
+      evil_unknown_param: 'should-never-forward',
+    };
+
+    // 1. Google: preserves canonical model & provider even when upstream returns conflicting values, and strips non-Google extras
+    const gRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'google/gemini-decision-2',
+          state: 'Test text',
+          questions: { ok: { type: 'noul', instructions: 'OK?' } },
+          ...mixedExtras,
+        }),
+      },
+      env,
+    );
+    expect(gRes.status).toBe(200);
+    const gJson = (await gRes.json()) as { model: string; provider: string };
+    expect(gJson.model).toBe('google/gemini-decision-2');
+    expect(gJson.provider).toBe('google-ai-studio');
+    const gSent = seenPayloads[0]!.body;
+    expect(gSent.safety_settings).toEqual(mixedExtras.safety_settings);
+    expect(gSent.system_instruction).toBe('Be strict.');
+    expect(gSent.provider).toBeUndefined();
+    expect(gSent.transforms).toBeUndefined();
+    expect(gSent.private).toBeUndefined();
+    expect(gSent.truncate).toBeUndefined();
+    expect(gSent.seed).toBeUndefined();
+    expect(gSent.evil_unknown_param).toBeUndefined();
+
+    // 2. Cloudflare: preserves canonical model & provider even when unwrapped result has internal values, and strips non-Cloudflare extras
+    const cfRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'cloudflare/clef-2',
+          state: 'Test text',
+          questions: { ok: { type: 'noul', instructions: 'OK?' } },
+          ...mixedExtras,
+        }),
+      },
+      env,
+    );
+    expect(cfRes.status).toBe(200);
+    const cfJson = (await cfRes.json()) as { model: string; provider: string };
+    expect(cfJson.model).toBe('cloudflare/clef-2');
+    expect(cfJson.provider).toBe('cloudflare-workers-ai');
+    const cfSent = seenPayloads[1]!.body;
+    expect(cfSent.seed).toBe(42);
+    expect(cfSent.provider).toBeUndefined();
+    expect(cfSent.transforms).toBeUndefined();
+    expect(cfSent.safety_settings).toBeUndefined();
+    expect(cfSent.system_instruction).toBeUndefined();
+    expect(cfSent.private).toBeUndefined();
+    expect(cfSent.truncate).toBeUndefined();
+    expect(cfSent.evil_unknown_param).toBeUndefined();
+
+    // 3. OpenRouter (HTTP 500) -> NVIDIA NIM failover: OpenRouter gets provider/transforms, NVIDIA NIM gets truncate/seed and ZERO OpenRouter/Google/Pollinations fields!
+    const failoverRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'perplexity/pplx-decider-v1.3:free',
+          state: 'Failover extra isolation',
+          questions: { ok: { type: 'noul', instructions: 'OK?' } },
+          ...mixedExtras,
+        }),
+      },
+      env,
+    );
+    expect(failoverRes.status).toBe(200);
+    expect(failoverRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    expect(failoverRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
+    const orSent = seenPayloads[2]!.body;
+    expect(orSent.provider).toEqual({ sort: 'throughput' });
+    expect(orSent.transforms).toEqual(['middle-out']);
+    expect(orSent.safety_settings).toBeUndefined();
+    expect(orSent.truncate).toBeUndefined();
+    expect(orSent.private).toBeUndefined();
+    expect(orSent.evil_unknown_param).toBeUndefined();
+
+    const nimSent = seenPayloads[3]!.body;
+    expect(nimSent.truncate).toBe('END');
+    expect(nimSent.seed).toBe(42);
+    expect(nimSent.provider).toBeUndefined();
+    expect(nimSent.transforms).toBeUndefined();
+    expect(nimSent.safety_settings).toBeUndefined();
+    expect(nimSent.private).toBeUndefined();
+    expect(nimSent.evil_unknown_param).toBeUndefined();
+
+    // 4. Pollinations BYOP receives private/seed only and strips OpenRouter/Google/NVIDIA fields
+    const pollRes = await app.request(
+      'http://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-6-luna-decisions',
+          state: 'Pollinations isolation',
+          questions: { ok: { type: 'noul', instructions: 'OK?' } },
+          ...mixedExtras,
+        }),
+      },
+      env,
+    );
+    expect(pollRes.status).toBe(200);
+    const pollSent = seenPayloads[4]!.body;
+    expect(pollSent.private).toBe(true);
+    expect(pollSent.seed).toBe(42);
+    expect(pollSent.provider).toBeUndefined();
+    expect(pollSent.transforms).toBeUndefined();
+    expect(pollSent.safety_settings).toBeUndefined();
+    expect(pollSent.truncate).toBeUndefined();
+    expect(pollSent.evil_unknown_param).toBeUndefined();
+  });
+
+  it('scopes sk_... key prefix inference to ElevenLabs routes and rejects Pollinations publishable pk_ keys upfront with HTTP 401', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_prefix_pk_key';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_prefix_pk' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const seenCalls: Array<{ url: string; xiApiKey: string | null; auth: string | null }> = [];
+    const app = createGatewayApp({
+      resolveUserCredentials: async () => [
+        { provider: 'pollinations-byop', keyLabel: 'bad-pk', apiKey: 'pk_vault_publishable_key', quotaSource: 'byok' },
+      ],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        seenCalls.push({ url, xiApiKey: h.get('xi-api-key'), auth: h.get('authorization') });
+        if (url.startsWith('https://api.elevenlabs.io/v1/text-to-speech/')) {
+          return new Response(new Uint8Array([73, 68, 51]), {
+            status: 200,
+            headers: { 'Content-Type': 'audio/mpeg' },
+          });
+        }
+        return new Response('Unexpected call', { status: 500 });
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. Stateless X-Provider-Key: sk_... targeting elevenlabs/eleven-v3 MUST route to elevenlabs (even with allow-fallback!)
+    const elRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk_elevenlabs_secret_999',
+          [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
+        },
+        body: JSON.stringify({ model: 'elevenlabs/eleven-v3', input: 'ElevenLabs prefix test' }),
+      },
+      env,
+    );
+    expect(elRes.status).toBe(200);
+    expect(elRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('elevenlabs');
+    expect(seenCalls).toHaveLength(1);
+    expect(seenCalls[0]?.url).toContain('https://api.elevenlabs.io/v1/text-to-speech/');
+    expect(seenCalls[0]?.xiApiKey).toBe('sk_elevenlabs_secret_999');
+
+    // 2. Stateless X-Provider-Key: pk_... targeting Pollinations MUST fail upfront with HTTP 401 and ZERO upstream fetches
+    const pkHeaderRes = await app.request(
+      'http://api.wireseal.dev/v1/images/generations',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'pk_publishable_client_token',
+        },
+        body: JSON.stringify({ model: 'microsoft/mai-image-2.7', prompt: 'sunset' }),
+      },
+      env,
+    );
+    expect(pkHeaderRes.status).toBe(401);
+    const pkHeaderJson = (await pkHeaderRes.json()) as { error: { code: string } };
+    expect(pkHeaderJson.error.code).toBe('invalid_pollinations_key_type');
+    expect(seenCalls).toHaveLength(1);
+
+    // 3. Vault-stored pk_... credential on pollinations-byop MUST ALSO fail upfront with HTTP 401 and ZERO upstream fetches
+    const pkVaultRes = await app.request(
+      'http://api.wireseal.dev/v1/images/generations',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ model: 'microsoft/mai-image-2.7', prompt: 'sunset' }),
+      },
+      env,
+    );
+    expect(pkVaultRes.status).toBe(401);
+    const pkVaultJson = (await pkVaultRes.json()) as { error: { code: string } };
+    expect(pkVaultJson.error.code).toBe('invalid_pollinations_key_type');
+    expect(seenCalls).toHaveLength(1);
+  });
+
+  it('fixes /v1/embeddings for NVIDIA NIM default input_type, OpenRouter Referer/X-Title headers, and Cloudflare batch string[] normalization', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_embed_fixes_key';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_embed_fixes' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const cfAcc = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const captured: Array<{ url: string; headers: Record<string, string | null>; body: Record<string, unknown> }> = [];
+    let failOpenRouter = false;
+
+    const app = createGatewayApp({
+      resolveUserCredentials: async () => [
+        { provider: 'openrouter', keyLabel: 'primary', apiKey: 'sk-or-v1-emb-test', quotaSource: 'oauth-openrouter' },
+        { provider: 'nvidia-nim', keyLabel: 'primary', apiKey: 'nvapi-emb-test', quotaSource: 'byok' },
+        { provider: 'cloudflare-workers-ai', keyLabel: 'primary', apiKey: `${cfAcc}:cf_emb_tok`, quotaSource: 'byok' },
+      ],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        captured.push({
+          url,
+          headers: {
+            referer: h.get('http-referer'),
+            xTitle: h.get('x-title'),
+          },
+          body,
+        });
+
+        if (url === 'https://openrouter.ai/api/v1/embeddings') {
+          if (failOpenRouter) {
+            return new Response(JSON.stringify({ error: { message: 'Request timeout' } }), {
+              status: 408,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response(
+            JSON.stringify({ object: 'list', data: [{ object: 'embedding', index: 0, embedding: [0.5] }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        if (url === 'https://integrate.api.nvidia.com/v1/embeddings') {
+          return new Response(
+            JSON.stringify({ object: 'list', data: [{ object: 'embedding', index: 0, embedding: [0.9] }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        if (url === `https://api.cloudflare.com/client/v4/accounts/${cfAcc}/ai/run/@cf/google/embeddinggemma-2`) {
+          const texts = body.text as string[];
+          return new Response(
+            JSON.stringify({ result: { data: texts.map((_, idx) => [idx + 0.1, idx + 0.2]) } }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+
+        return new Response('Not found', { status: 404 });
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. OpenRouter attaches HTTP-Referer and X-Title
+    const orRes = await app.request(
+      'http://api.wireseal.dev/v1/embeddings',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'nvidia/nemotron-3.5-embed-8b:free', input: 'hello openrouter' }),
+      },
+      env,
+    );
+    expect(orRes.status).toBe(200);
+    expect(captured[0]?.headers.referer).toBe('https://wireseal.dev');
+    expect(captured[0]?.headers.xTitle).toBe('Wireseal Gateway');
+
+    // 2. OpenRouter 408 failover -> NVIDIA NIM defaults input_type: 'query' when omitted
+    failOpenRouter = true;
+    const nimDefaultRes = await app.request(
+      'http://api.wireseal.dev/v1/embeddings',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'nvidia/nemotron-3.5-embed-8b:free', input: 'default query type' }),
+      },
+      env,
+    );
+    expect(nimDefaultRes.status).toBe(200);
+    expect(nimDefaultRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    expect(nimDefaultRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
+    expect(captured[2]?.url).toBe('https://integrate.api.nvidia.com/v1/embeddings');
+    expect(captured[2]?.body.input_type).toBe('query');
+
+    // 3. Explicit input_type: 'passage' is preserved on NVIDIA NIM
+    const nimPassageRes = await app.request(
+      'http://api.wireseal.dev/v1/embeddings',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'nvidia-nim',
+        },
+        body: JSON.stringify({
+          model: 'nvidia/nemotron-3.5-embed-8b:free',
+          input: 'document text',
+          input_type: 'passage',
+        }),
+      },
+      env,
+    );
+    expect(nimPassageRes.status).toBe(200);
+    expect(captured[3]?.body.input_type).toBe('passage');
+
+    // 4. Cloudflare normalizes batch string[] accurately (never String(array)) and rejects unsupported token-int arrays
+    const cfBatchRes = await app.request(
+      'http://api.wireseal.dev/v1/embeddings',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'google/embeddinggemma-2',
+          input: ['first sentence', 'second sentence'],
+        }),
+      },
+      env,
+    );
+    expect(cfBatchRes.status).toBe(200);
+    expect(captured[4]?.body.text).toEqual(['first sentence', 'second sentence']);
+    const cfBatchJson = (await cfBatchRes.json()) as { data: Array<{ index: number; embedding: number[] }> };
+    expect(cfBatchJson.data).toHaveLength(2);
+
+    const cfBadRes = await app.request(
+      'http://api.wireseal.dev/v1/embeddings',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'google/embeddinggemma-2',
+          input: [101, 202, 303],
+        }),
+      },
+      env,
+    );
+    expect(cfBadRes.status).toBe(400);
+    const cfBadJson = (await cfBadRes.json()) as { error: { code: string } };
+    expect(cfBadJson.error.code).toBe('invalid_embeddings_input');
+  });
+
+  it('maps generic OpenAI TTS voices to model defaultVoice on non-OpenAI providers, polls AssemblyAI async jobs, and preserves 429 Retry-After & 503 SigningKeyUnavailableError', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_tts_stt_resilience_key';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_tts_stt_res' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const capturedVoices: Record<string, string> = {};
+    const sleepIntervals: number[] = [];
+    let assemblyPollCount = 0;
+
+    const app = createGatewayApp({
+      sleepImpl: async (ms) => {
+        sleepIntervals.push(ms);
+      },
+      resolveUserCredentials: async () => [
+        { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_poll_tts_402', quotaSource: 'oauth-pollinations' },
+        { provider: 'cartesia', keyLabel: 'primary', apiKey: 'sk_car_voice_key', quotaSource: 'byok' },
+        { provider: 'elevenlabs', keyLabel: 'primary', apiKey: 'sk_el_voice_key', quotaSource: 'byok' },
+        { provider: 'google-ai-studio', keyLabel: 'primary', apiKey: 'AIzaVoiceKey123', quotaSource: 'byok' },
+        { provider: 'inworld', keyLabel: 'primary', apiKey: 'aW53b3JsZF92b2ljZQ==', quotaSource: 'byok' },
+        { provider: 'assemblyai', keyLabel: 'primary', apiKey: 'aai_async_key', quotaSource: 'byok' },
+        { provider: 'jina', keyLabel: 'primary', apiKey: 'jina_rate_limit_key', quotaSource: 'byok' },
+      ],
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+
+        if (url === 'https://gen.pollinations.ai/v1/audio/speech') {
+          const body = JSON.parse(String(init?.body)) as { voice?: string };
+          capturedVoices.pollinations = body.voice ?? '';
+          return new Response(JSON.stringify({ error: { message: 'Pollen exhausted' } }), {
+            status: 402,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === 'https://api.cartesia.ai/tts/bytes') {
+          const body = JSON.parse(String(init?.body)) as { voice?: { id?: string } };
+          capturedVoices.cartesia = body.voice?.id ?? '';
+          return new Response(new Uint8Array([82, 73, 70, 70]), {
+            status: 200,
+            headers: { 'Content-Type': 'audio/wav' },
+          });
+        }
+        if (url.startsWith('https://api.elevenlabs.io/v1/text-to-speech/')) {
+          capturedVoices.elevenlabs = decodeURIComponent(url.split('/').pop() ?? '');
+          return new Response(new Uint8Array([73, 68, 51]), {
+            status: 200,
+            headers: { 'Content-Type': 'audio/mpeg' },
+          });
+        }
+        if (url.includes('gemini-3.8-flash-tts:generateContent')) {
+          const body = JSON.parse(String(init?.body)) as {
+            generationConfig?: { speechConfig?: { voiceConfig?: { prebuiltVoiceConfig?: { voiceName?: string } } } };
+          };
+          capturedVoices.google =
+            body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName ?? '';
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/wav', data: btoa('WAV') } }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === 'https://api.inworld.ai/tts/v1/voice') {
+          const body = JSON.parse(String(init?.body)) as { voiceId?: string };
+          capturedVoices.inworld = body.voiceId ?? '';
+          return new Response(JSON.stringify({ audioContent: btoa('MP3') }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === 'https://api.assemblyai.com/v2/upload') {
+          return new Response(JSON.stringify({ upload_url: 'https://cdn.assemblyai.com/upload/async1' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === 'https://api.assemblyai.com/v2/transcript' && method === 'POST') {
+          return new Response(JSON.stringify({ id: 'tr_async_99', status: 'queued', text: null }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === 'https://api.assemblyai.com/v2/transcript/tr_async_99' && method === 'GET') {
+          assemblyPollCount++;
+          if (assemblyPollCount === 1) {
+            return new Response(JSON.stringify({ id: 'tr_async_99', status: 'processing', text: '' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              id: 'tr_async_99',
+              status: 'completed',
+              text: 'Async polling returned real transcript!',
+              language_code: 'en',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === 'https://api.jina.ai/v1/embeddings') {
+          return new Response(JSON.stringify({ error: { message: 'Rate limited' } }), {
+            status: 429,
+            headers: { 'Content-Type': 'application/json', 'Retry-After': '47' },
+          });
+        }
+        return new Response('Not found', { status: 404 });
+      },
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. wireseal/tts with voice: 'alloy' -> Pollinations keeps 'alloy', fails 402 -> Cartesia maps 'alloy' to defaultVoice UUID!
+    const ttsFailoverRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'wireseal/tts', input: 'Failover voice check', voice: 'alloy' }),
+      },
+      env,
+    );
+    expect(ttsFailoverRes.status).toBe(200);
+    expect(ttsFailoverRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cartesia');
+    expect(capturedVoices.pollinations).toBe('alloy');
+    expect(capturedVoices.cartesia).toBe('db6b0ed5-d5d3-463d-ae85-518a07d3c2b4');
+
+    // 2. Generic OpenAI voices map to defaultVoice across ElevenLabs, Google AI Studio, and Inworld; custom voices pass through!
+    const elVoiceRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'elevenlabs/eleven-v3', input: 'hi', voice: 'nova' }),
+      },
+      env,
+    );
+    expect(elVoiceRes.status).toBe(200);
+    expect(capturedVoices.elevenlabs).toBe('21m00Tcm4TlvDq8ikWAM');
+
+    const gemGenericRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'google/gemini-3.8-flash-tts', input: 'hi', voice: 'shimmer' }),
+      },
+      env,
+    );
+    expect(gemGenericRes.status).toBe(200);
+    expect(capturedVoices.google).toBe('Kore');
+
+    const gemCustomRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'google/gemini-3.8-flash-tts', input: 'hi', voice: 'Puck' }),
+      },
+      env,
+    );
+    expect(gemCustomRes.status).toBe(200);
+    expect(capturedVoices.google).toBe('Puck');
+
+    const inwVoiceRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'inworld/tts-2', input: 'hi', voice: 'onyx' }),
+      },
+      env,
+    );
+    expect(inwVoiceRes.status).toBe(200);
+    expect(capturedVoices.inworld).toBe('Sarah');
+
+    // 3. AssemblyAI async queued -> processing -> completed polling returns real text
+    const fd = new FormData();
+    fd.append('file', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }), 'async.mp3');
+    fd.append('model', 'assemblyai/universal-3-pro');
+    const sttRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/transcriptions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}` },
+        body: fd,
+      },
+      env,
+    );
+    expect(sttRes.status).toBe(200);
+    expect(assemblyPollCount).toBe(2);
+    expect(sleepIntervals).toHaveLength(2);
+    const sttJson = (await sttRes.json()) as { text: string; status: string; id: string };
+    expect(sttJson.text).toBe('Async polling returned real transcript!');
+    expect(sttJson.status).toBe('completed');
+    expect(sttJson.id).toBe('tr_async_99');
+
+    // 4. Upstream 429 preserves Retry-After header cleanly
+    const rlRes = await app.request(
+      'http://api.wireseal.dev/v1/embeddings',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'jina-ai/jina-embeddings-v5.1-omni-small', input: 'rate limit test' }),
+      },
+      env,
+    );
+    expect(rlRes.status).toBe(429);
+    expect(rlRes.headers.get('retry-after')).toBe('47');
+
+    // 5. Missing Ed25519 signing key in production returns HTTP 503 JSON instead of unhandled 500
+    const prodNoKeyEnv = createBaseTestEnv({
+      ENVIRONMENT: 'production',
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: undefined,
+      WIRESEAL_ED25519_KEY_ID: undefined,
+    });
+    const noSignRes = await app.request(
+      'http://api.wireseal.dev/v1/audio/speech',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'inworld/tts-2', input: 'sign check' }),
+      },
+      prodNoKeyEnv,
+    );
+    expect(noSignRes.status).toBe(503);
+    const noSignJson = (await noSignRes.json()) as { error: { type: string; code: string } };
+    expect(noSignJson.error.type).toBe('server_error');
+    expect(noSignJson.error.code).toBe('signing_key_unavailable');
   });
 });

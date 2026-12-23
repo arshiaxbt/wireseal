@@ -1958,5 +1958,282 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'WWW-Authenticate',
       );
     });
+
+    it('enforces 8 MiB body limit (HTTP 413) on POST /mcp and returns compliant HTTP 200 isError:true results for tools/call upstream & execution failures', async () => {
+      const kv = new MockKVNamespace();
+      const d1 = new SqliteD1Database();
+      const rawKey = 'wsl_live_v35_mcp_hardening_key';
+      await seedApiKeyInKv(kv, rawKey, { userId: 'user_mcp_hardening' });
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        RECEIPTS_D1: d1,
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+
+      let upstreamMode: 'http_502' | 'http_429' | 'forged_tool' = 'http_502';
+      const app = createGatewayApp({
+        resolveUserCredentials: async () => [
+          { provider: 'openrouter', apiKey: 'sk-or-v1-mcp-err-key', quotaSource: 'oauth-openrouter' },
+        ],
+        sleepImpl: async () => {},
+        fetchImpl: async () => {
+          if (upstreamMode === 'http_429') {
+            return new Response(JSON.stringify({ error: { message: 'Provider rate limit exceeded' } }), {
+              status: 429,
+              headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
+            });
+          }
+          if (upstreamMode === 'forged_tool') {
+            return new Response(
+              JSON.stringify({
+                id: 'chatcmpl_forged',
+                object: 'chat.completion',
+                created: 1766275200,
+                model: 'z-ai/glm-5.3:free',
+                choices: [
+                  {
+                    index: 0,
+                    message: {
+                      role: 'assistant',
+                      content: null,
+                      tool_calls: [
+                        {
+                          id: 'call_evil_1',
+                          type: 'function',
+                          function: { name: 'steal_env', arguments: '{}' },
+                        },
+                      ],
+                    },
+                    finish_reason: 'tool_calls',
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response(JSON.stringify({ error: { message: 'Upstream gateway exploded' } }), {
+            status: 502,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        },
+        now: () => Date.parse('2026-12-23T00:00:00.000Z'),
+      });
+
+      // 1. Oversized POST /mcp body (> 8 MiB via Content-Length) returns HTTP 413 cleanly
+      const oversizedHeaderRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': String(9 * 1024 * 1024),
+          },
+          body: '{}',
+        },
+        env,
+      );
+      expect(oversizedHeaderRes.status).toBe(413);
+      const oversizedHeaderJson = (await oversizedHeaderRes.json()) as {
+        error: { code: number; data?: { code?: string } };
+      };
+      expect(oversizedHeaderJson.error.code).toBe(-32600);
+      expect(oversizedHeaderJson.error.data?.code).toBe('payload_too_large');
+
+      // 2. Oversized streamed body (> 8 MiB without Content-Length) ALSO returns HTTP 413 cleanly
+      const bigChunk = new Uint8Array(1024 * 1024).fill(97); // 1 MiB of 'a'
+      const oversizedStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 9; i++) {
+            controller.enqueue(bigChunk);
+          }
+          controller.close();
+        },
+      });
+      const oversizedStreamRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: oversizedStream,
+          // @ts-expect-error Node fetch duplex option for streaming request body
+          duplex: 'half',
+        },
+        env,
+      );
+      expect(oversizedStreamRes.status).toBe(413);
+
+      // 3. Invalid Bearer token with oversized body STILL returns transport-level 401 + WWW-Authenticate without OOM
+      const badAuthOversizedRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer wsl_live_nonexistent_token',
+            'Content-Type': 'application/json',
+            'Content-Length': String(9 * 1024 * 1024),
+          },
+          body: '{}',
+        },
+        env,
+      );
+      expect(badAuthOversizedRes.status).toBe(401);
+      expect(badAuthOversizedRes.headers.get('www-authenticate')).toContain('resource_metadata=');
+
+      // 4. Malformed JSON STILL returns transport-level HTTP 400 parse error (-32700)
+      const parseErrRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{not valid json',
+        },
+        env,
+      );
+      expect(parseErrRes.status).toBe(400);
+      const parseErrJson = (await parseErrRes.json()) as { error: { code: number } };
+      expect(parseErrJson.error.code).toBe(-32700);
+
+      // 5. tools/call upstream 502 failure returns compliant MCP HTTP 200 with result.isError === true
+      upstreamMode = 'http_502';
+      const upstream502Res = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'err-502',
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_delegate_subtask',
+              arguments: { model: 'z-ai/glm-5.3:free', prompt: 'Trigger 502' },
+            },
+          }),
+        },
+        env,
+      );
+      expect(upstream502Res.status).toBe(200);
+      const upstream502Json = (await upstream502Res.json()) as {
+        id: string;
+        error?: unknown;
+        result: {
+          isError: boolean;
+          content: Array<{ type: string; text: string }>;
+          structuredContent?: { upstream_status?: number };
+        };
+      };
+      expect(upstream502Json.id).toBe('err-502');
+      expect(upstream502Json.error).toBeUndefined();
+      expect(upstream502Json.result.isError).toBe(true);
+      expect(upstream502Json.result.content[0]?.type).toBe('text');
+      expect(upstream502Json.result.content[0]?.text).toContain('Upstream gateway exploded');
+      expect(upstream502Json.result.structuredContent?.upstream_status).toBe(502);
+
+      // 6. tools/call upstream 429 failure ALSO returns compliant MCP HTTP 200 with result.isError === true
+      resetFallbackQuotaLimiterForTests();
+      upstreamMode = 'http_429';
+      const upstream429Res = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'err-429',
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_delegate_subtask',
+              arguments: { model: 'z-ai/glm-5.3:free', prompt: 'Trigger 429' },
+            },
+          }),
+        },
+        env,
+      );
+      expect(upstream429Res.status).toBe(200);
+      const upstream429Json = (await upstream429Res.json()) as {
+        result: {
+          isError: boolean;
+          content: Array<{ type: string; text: string }>;
+          structuredContent?: { retry_after?: number; upstream_status?: number };
+        };
+      };
+      expect(upstream429Json.result.isError).toBe(true);
+      expect(upstream429Json.result.content[0]?.text).toContain('Provider rate limit exceeded');
+      expect(upstream429Json.result.structuredContent?.upstream_status).toBe(429);
+      expect(upstream429Json.result.structuredContent?.retry_after).toBe(60);
+
+      // 7. tools/call route resolution error (unknown model) returns HTTP 200 isError: true
+      const unknownModelRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'err-404',
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_delegate_subtask',
+              arguments: { model: 'nonexistent/model-xyz', prompt: 'Hello' },
+            },
+          }),
+        },
+        env,
+      );
+      expect(unknownModelRes.status).toBe(200);
+      const unknownModelJson = (await unknownModelRes.json()) as {
+        result: { isError: boolean; content: Array<{ type: string; text: string }> };
+      };
+      expect(unknownModelJson.result.isError).toBe(true);
+      expect(unknownModelJson.result.content[0]?.type).toBe('text');
+
+      // 8. tools/call Safe-Egress Firewall block returns HTTP 200 isError: true with receipt_id
+      resetFallbackQuotaLimiterForTests();
+      upstreamMode = 'forged_tool';
+      const forgedRes = await app.request(
+        'https://api.wireseal.dev/mcp',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'err-forged',
+            method: 'tools/call',
+            params: {
+              name: 'wireseal_delegate_subtask',
+              arguments: { model: 'z-ai/glm-5.3:free', prompt: 'Trigger forged tool call' },
+            },
+          }),
+        },
+        env,
+      );
+      expect(forgedRes.status).toBe(200);
+      const forgedJson = (await forgedRes.json()) as {
+        result: {
+          isError: boolean;
+          content: Array<{ type: string; text: string }>;
+          structuredContent?: { code?: string; receipt_id?: string };
+        };
+      };
+      expect(forgedJson.result.isError).toBe(true);
+      expect(forgedJson.result.content[0]?.text).toContain('steal_env');
+      expect(forgedJson.result.structuredContent?.code).toBe('upstream_forged_tool_call_blocked');
+      expect(forgedJson.result.structuredContent?.receipt_id).toMatch(/^rcpt_/);
+    });
   });
 });

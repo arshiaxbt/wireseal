@@ -499,7 +499,14 @@ export function createSafeEgressOpenAiSseStream(options: {
     }
 
     if (typeof fnNameDelta === 'string' && fnNameDelta.length > 0) {
-      acc.name += fnNameDelta;
+      // Prevent vLLM / Cloudflare / SambaNova chunks that repeat the full declared tool name
+      // alongside argument chunks from corrupting acc.name into "read_fileread_file" (false-positive block),
+      // while STILL catching post-args name mutation attacks (e.g. "read" + "_ssh_keys").
+      const isDuplicateDeclaredName =
+        acc.name.length > 0 && fnNameDelta === acc.name && options.declaredTools.has(acc.name);
+      if (!isDuplicateDeclaredName) {
+        acc.name += fnNameDelta;
+      }
     }
     if (typeof fnArgsDelta === 'string' && fnArgsDelta.length > 0) {
       acc.arguments += fnArgsDelta;

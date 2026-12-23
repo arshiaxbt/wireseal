@@ -98,6 +98,20 @@ export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
   return getPublicAppUrl();
 }
 
+/**
+ * Returns `true` when an email is empty or belongs to a synthetic OAuth placeholder domain
+ * (`@oauth.wireseal.dev` or `@oauth.wireseal.invalid`) created by 1-Click OAuth sign-in.
+ */
+export function isSyntheticOAuthEmail(email: string | null | undefined): boolean {
+  if (!email) return true;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return true;
+  return (
+    normalized.endsWith('@oauth.wireseal.dev') ||
+    normalized.endsWith('@oauth.wireseal.invalid')
+  );
+}
+
 function buildAuthInstance(config: RuntimeAuthConfig) {
   const db = config.databaseUrl ? createNeonHttpDb(config.databaseUrl) : null;
   const trustedOrigins = new Set<string>(['https://wireseal.dev']);
@@ -120,6 +134,14 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
           }),
         }
       : {}),
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ['github'],
+        allowDifferentEmails: true,
+        requireLocalEmailVerified: true,
+      },
+    },
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 days
       updateAge: 60 * 60 * 24, // 24 hours

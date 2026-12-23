@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { NextResponse } from 'next/server';
+import { headers } from 'next/headers';
+import { z } from 'zod';
+import { Resend } from 'resend';
+import { createNeonHttpDb, user, verification } from '@wireseal/db';
+import { bytesToBase64Url, sha256Hex } from '@wireseal/shared';
+import { eq } from 'drizzle-orm';
+import { resolveBaseUrl } from '@/lib/auth';
+import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' } as const;
+const VERIFICATION_TTL_MS = 15 * 60 * 1000;
+
+const BLOCKED_LINK_EMAIL_DOMAINS = [
+  'oauth.wireseal.dev',
+  'oauth.wireseal.invalid',
+  'wireseal.local',
+] as const;
+
+function isDisallowedLinkEmail(email: string): boolean {
+  const atIndex = email.lastIndexOf('@');
+  if (atIndex < 0) return true;
+  const domain = email.slice(atIndex + 1).toLowerCase();
+  return BLOCKED_LINK_EMAIL_DOMAINS.some(
+    (blocked) => domain === blocked || domain.endsWith(`.${blocked}`),
+  );
+}
+
+const LinkEmailSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(5, 'Enter a valid email address.')
+    .max(254, 'Email address is too long.')
+    .email('Enter a valid email address.')
+    .refine((value) => !isDisallowedLinkEmail(value), {
+      message: 'Synthetic or local placeholder email domains cannot be linked.',
+    }),
+});
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function generateRandomBase64Url(byteLength: number): string {
+  const bytes = new Uint8Array(new ArrayBuffer(byteLength));
+  globalThis.crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+export async function POST(request: Request) {
+  const requestUrl = new URL(request.url);
+  const reqHeaders = await headers();
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+
+  if (!actor) {
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'invalid_json', message: 'Malformed JSON body.' },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const parsed = LinkEmailSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        error: 'invalid_email',
+        message: parsed.error.issues[0]?.message ?? 'Enter a valid email address.',
+      },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const normalizedEmail = parsed.data.email;
+
+  if (actor.isDemo) {
+    return NextResponse.json(
+      { ok: true, demo: true, email: normalizedEmail },
+      { status: 200, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+  if (!databaseUrl) {
+    return NextResponse.json(
+      { error: 'database_unavailable', message: 'Database unavailable.' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const db = createNeonHttpDb(databaseUrl);
+  const existingUsers = await db
+    .select({
+      id: user.id,
+      email: user.email,
+      emailVerified: user.emailVerified,
+    })
+    .from(user)
+    .where(eq(user.email, normalizedEmail))
+    .limit(1);
+
+  const matchedUser = existingUsers[0] ?? null;
+  if (matchedUser) {
+    if (matchedUser.id !== actor.userId) {
+      return NextResponse.json(
+        {
+          error: 'email_already_in_use',
+          message: 'This email is already linked to another Wireseal account.',
+        },
+        { status: 409, headers: NO_STORE_HEADERS },
+      );
+    }
+    if (matchedUser.emailVerified === true) {
+      return NextResponse.json(
+        { ok: true, alreadyLinked: true, email: normalizedEmail },
+        { status: 200, headers: NO_STORE_HEADERS },
+      );
+    }
+  }
+
+  const rawToken = generateRandomBase64Url(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const verificationId = `vrf_${generateRandomBase64Url(12)}`;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
+
+  await db.insert(verification).values({
+    id: verificationId,
+    identifier: `link-email:${tokenHash}`,
+    value: JSON.stringify({ userId: actor.userId, email: normalizedEmail }),
+    expiresAt,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  const [baseUrl, resendApiKey, resendFromEmail, runtimeEnv, vercelEnv] = await Promise.all([
+    resolveBaseUrl(requestUrl),
+    readRuntimeEnvVar('RESEND_API_KEY'),
+    readRuntimeEnvVar('RESEND_FROM_EMAIL'),
+    readRuntimeEnvVar('ENVIRONMENT'),
+    readRuntimeEnvVar('VERCEL_ENV'),
+  ]);
+
+  const previewUrl = `${baseUrl}/api/account/link-email/verify?token=${encodeURIComponent(rawToken)}`;
+
+  const normalizedRuntimeEnv = runtimeEnv?.toLowerCase();
+  const normalizedVercelEnv = vercelEnv?.toLowerCase();
+  const isProdOrStaging =
+    normalizedRuntimeEnv === 'production' ||
+    normalizedRuntimeEnv === 'staging' ||
+    normalizedVercelEnv === 'production' ||
+    normalizedVercelEnv === 'preview' ||
+    process.env.NODE_ENV === 'production';
+  const isNonProd = !isProdOrStaging;
+
+  if (!resendApiKey) {
+    console.info(`[Wireseal Link Email — Dev Preview] ${normalizedEmail} -> ${previewUrl}`);
+    return NextResponse.json(
+      {
+        ok: true,
+        sent: true,
+        email: normalizedEmail,
+        ...(isNonProd ? { previewUrl } : {}),
+      },
+      { status: 200, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const fromEmail = resendFromEmail || 'Wireseal Auth <auth@wireseal.dev>';
+  const safeUrl = escapeHtml(previewUrl);
+  const safeEmail = escapeHtml(normalizedEmail);
+
+  try {
+    const resend = new Resend(resendApiKey);
+    const sendResult = await resend.emails.send({
+      from: fromEmail,
+      to: normalizedEmail,
+      subject: 'Link this email to your Wireseal account',
+      html: `
+        <div style="font-family: ui-sans-serif, system-ui, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111;">
+          <h2 style="font-size: 18px; font-weight: 600; margin-bottom: 12px;">Link this email to your Wireseal account</h2>
+          <p style="font-size: 14px; line-height: 1.5; color: #444; margin-bottom: 20px;">
+            Confirm <strong>${safeEmail}</strong> as a verified sign-in &amp; recovery email for your existing Wireseal account so your API keys, connected providers, and combos stay accessible across sessions.
+          </p>
+          <a href="${safeUrl}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; font-weight: 500;">
+            Confirm &amp; Link Email
+          </a>
+          <p style="font-size: 12px; color: #777; margin-top: 20px;">
+            This single-use verification link expires in 15 minutes. If you didn&rsquo;t request this, you can safely ignore this email.
+          </p>
+        </div>
+      `,
+    });
+
+    if (sendResult && typeof sendResult === 'object' && 'error' in sendResult && sendResult.error) {
+      await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
+      return NextResponse.json(
+        {
+          error: 'email_send_failed',
+          message: 'Could not send verification email. Please try again.',
+        },
+        { status: 502, headers: NO_STORE_HEADERS },
+      );
+    }
+  } catch {
+    await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
+    return NextResponse.json(
+      {
+        error: 'email_send_failed',
+        message: 'Could not send verification email. Please try again.',
+      },
+      { status: 502, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  return NextResponse.json(
+    { ok: true, sent: true, email: normalizedEmail },
+    { status: 200, headers: NO_STORE_HEADERS },
+  );
+}

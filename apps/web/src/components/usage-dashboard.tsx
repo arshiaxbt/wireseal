@@ -42,6 +42,19 @@ export interface DailyTelemetryPoint {
   readonly estimatedUsdSaved: number;
 }
 
+export interface HourlyTelemetryPoint {
+  readonly hour: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
 export interface ApiKeyTelemetryRow {
   readonly apiKeyId: string;
   readonly requests: number;
@@ -104,6 +117,7 @@ export interface UsageTelemetryPayload {
   readonly estimatedUsdSavedToday: number;
   readonly byProvider: Record<string, number>;
   readonly dailySeries?: readonly DailyTelemetryPoint[];
+  readonly hourlySeries?: readonly HourlyTelemetryPoint[];
   readonly byApiKey?: readonly ApiKeyTelemetryRow[];
   readonly byModel?: readonly ModelTelemetryRow[];
   readonly recentLogs?: readonly RecentActivityLogEntry[];
@@ -131,8 +145,23 @@ export interface UsageDashboardProps {
   readonly onOpenSources: () => void;
 }
 
-type WindowDays = 7 | 30;
+type WindowDays = 1 | 7 | 30;
 type ChartMetric = 'requests' | 'tokens' | 'failovers_cache';
+
+interface ChartBucketPoint {
+  readonly key: string;
+  readonly axisLabel: string;
+  readonly tooltipLabel: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
 
 const MODEL_NAME_MAP: ReadonlyMap<string, string> = (() => {
   const map = new Map<string, string>();
@@ -201,12 +230,62 @@ function formatShortIsoDay(isoDay: string): string {
   return `${monthLabel} ${dayNum}`;
 }
 
+function formatHourTick(isoHour: string): string {
+  const match = /T(\d{2})$/.exec(isoHour.slice(0, 13));
+  if (!match) return isoHour;
+  return `${match[1]}:00`;
+}
+
+function formatHourTooltip(isoHour: string): string {
+  return `${formatHourTick(isoHour)} UTC`;
+}
+
 function formatUtcTooltipTime(timestampMs: number): string {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
   return `${new Date(timestampMs).toISOString().replace('T', ' ').slice(0, 19)} UTC`;
 }
 
-function deriveTotals(payload: UsageTelemetryPayload | null): WindowTelemetryTotals {
+function sumChartBuckets(series: readonly ChartBucketPoint[]): WindowTelemetryTotals {
+  let requests = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let cachedTokens = 0;
+  let cacheHits = 0;
+  let errors = 0;
+  let failovers = 0;
+  let weightedLatency = 0;
+  let estimatedUsdSaved = 0;
+
+  for (const pt of series) {
+    requests += pt.requests;
+    promptTokens += pt.promptTokens;
+    completionTokens += pt.completionTokens;
+    cachedTokens += pt.cachedTokens;
+    cacheHits += pt.cacheHits;
+    errors += pt.errors;
+    failovers += pt.failovers;
+    weightedLatency += pt.avgLatencyMs * pt.requests;
+    estimatedUsdSaved += pt.estimatedUsdSaved;
+  }
+
+  return {
+    requests,
+    promptTokens,
+    completionTokens,
+    cachedTokens,
+    cacheHits,
+    errors,
+    failovers,
+    avgLatencyMs: requests > 0 ? Math.round(weightedLatency / requests) : 0,
+    estimatedUsdSaved,
+  };
+}
+
+function deriveTotals(
+  payload: UsageTelemetryPayload | null,
+  series: readonly ChartBucketPoint[],
+  days: WindowDays,
+): WindowTelemetryTotals {
   if (!payload) {
     return {
       requests: 0,
@@ -221,44 +300,18 @@ function deriveTotals(payload: UsageTelemetryPayload | null): WindowTelemetryTot
     };
   }
 
-  if (payload.totalsInWindow) {
+  const windowMatches = payload.daysRequested === undefined || payload.daysRequested === days;
+  if (windowMatches && payload.totalsInWindow && payload.totalsInWindow.requests > 0) {
     return payload.totalsInWindow;
   }
 
-  if (payload.dailySeries && payload.dailySeries.length > 0) {
-    let requests = 0;
-    let promptTokens = 0;
-    let completionTokens = 0;
-    let cachedTokens = 0;
-    let cacheHits = 0;
-    let errors = 0;
-    let failovers = 0;
-    let weightedLatency = 0;
-    let estimatedUsdSaved = 0;
+  const seriesTotals = sumChartBuckets(series);
+  if (seriesTotals.requests > 0) {
+    return seriesTotals;
+  }
 
-    for (const day of payload.dailySeries) {
-      requests += day.requests;
-      promptTokens += day.promptTokens;
-      completionTokens += day.completionTokens;
-      cachedTokens += day.cachedTokens;
-      cacheHits += day.cacheHits;
-      errors += day.errors;
-      failovers += day.failovers;
-      weightedLatency += day.avgLatencyMs * day.requests;
-      estimatedUsdSaved += day.estimatedUsdSaved;
-    }
-
-    return {
-      requests,
-      promptTokens,
-      completionTokens,
-      cachedTokens,
-      cacheHits,
-      errors,
-      failovers,
-      avgLatencyMs: requests > 0 ? Math.round(weightedLatency / requests) : 0,
-      estimatedUsdSaved,
-    };
+  if (windowMatches && payload.totalsInWindow) {
+    return payload.totalsInWindow;
   }
 
   return {
@@ -274,10 +327,146 @@ function deriveTotals(payload: UsageTelemetryPayload | null): WindowTelemetryTot
   };
 }
 
+function normalizeHourlySeries(
+  payload: UsageTelemetryPayload | null,
+): readonly ChartBucketPoint[] {
+  const byHour = new Map<string, Omit<ChartBucketPoint, 'key' | 'axisLabel' | 'tooltipLabel'>>();
+  const rawSeries = payload?.hourlySeries ?? [];
+  let hourlyRequestsSum = 0;
+
+  for (const pt of rawSeries) {
+    const key = pt.hour.slice(0, 13);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}$/.test(key)) continue;
+    const reqs = Math.max(0, pt.requests || 0);
+    hourlyRequestsSum += reqs;
+    byHour.set(key, {
+      requests: reqs,
+      promptTokens: Math.max(0, pt.promptTokens || 0),
+      completionTokens: Math.max(0, pt.completionTokens || 0),
+      cachedTokens: Math.max(0, pt.cachedTokens || 0),
+      cacheHits: Math.max(0, pt.cacheHits || 0),
+      errors: Math.max(0, pt.errors || 0),
+      failovers: Math.max(0, pt.failovers || 0),
+      avgLatencyMs: Math.max(0, pt.avgLatencyMs || 0),
+      estimatedUsdSaved: Math.max(0, pt.estimatedUsdSaved || 0),
+    });
+  }
+
+  const nowHourMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  let anchorMs = nowHourMs;
+  for (const key of byHour.keys()) {
+    const parsed = Date.parse(`${key}:00:00Z`);
+    if (Number.isFinite(parsed) && parsed > anchorMs) {
+      anchorMs = parsed;
+    }
+  }
+
+  // Fallback: synthesize 24 hourly buckets from recentLogs within the last 24h when hourlySeries is absent/empty
+  if (hourlyRequestsSum === 0 && payload?.recentLogs && payload.recentLogs.length > 0) {
+    const windowStartMs = anchorMs - 23 * 3_600_000;
+    const windowEndMs = anchorMs + 3_599_999;
+    const synth = new Map<
+      string,
+      {
+        requests: number;
+        promptTokens: number;
+        completionTokens: number;
+        cachedTokens: number;
+        cacheHits: number;
+        errors: number;
+        failovers: number;
+        latencySumMs: number;
+      }
+    >();
+
+    for (const log of payload.recentLogs) {
+      if (
+        !Number.isFinite(log.timestampMs) ||
+        log.timestampMs < windowStartMs ||
+        log.timestampMs > windowEndMs
+      ) {
+        continue;
+      }
+      const key = new Date(log.timestampMs).toISOString().slice(0, 13);
+      const cur = synth.get(key) ?? {
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        cacheHits: 0,
+        errors: 0,
+        failovers: 0,
+        latencySumMs: 0,
+      };
+      cur.requests += 1;
+      cur.promptTokens += Math.max(0, log.promptTokens || 0);
+      cur.completionTokens += Math.max(0, log.completionTokens || 0);
+      cur.cachedTokens += Math.max(0, log.cachedTokens || 0);
+      if (log.cacheHit) cur.cacheHits += 1;
+      if (log.status >= 400) cur.errors += 1;
+      cur.failovers += Math.max(0, log.failovers || 0);
+      cur.latencySumMs += Math.max(0, log.latencyMs || 0);
+      synth.set(key, cur);
+    }
+
+    for (const [key, acc] of synth.entries()) {
+      hourlyRequestsSum += acc.requests;
+      byHour.set(key, {
+        requests: acc.requests,
+        promptTokens: acc.promptTokens,
+        completionTokens: acc.completionTokens,
+        cachedTokens: acc.cachedTokens,
+        cacheHits: acc.cacheHits,
+        errors: acc.errors,
+        failovers: acc.failovers,
+        avgLatencyMs: acc.requests > 0 ? Math.round(acc.latencySumMs / acc.requests) : 0,
+        estimatedUsdSaved: 0,
+      });
+    }
+  }
+
+  // Final fallback when hourlySeries and recentLogs are both empty while requestsToday > 0
+  if (hourlyRequestsSum === 0 && payload && (payload.requestsToday ?? 0) > 0) {
+    const anchorKey = new Date(anchorMs).toISOString().slice(0, 13);
+    byHour.set(anchorKey, {
+      requests: payload.requestsToday,
+      promptTokens: payload.promptTokensToday ?? 0,
+      completionTokens: payload.completionTokensToday ?? 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: payload.failoversDodgedToday ?? 0,
+      avgLatencyMs: 0,
+      estimatedUsdSaved: payload.estimatedUsdSavedToday ?? 0,
+    });
+  }
+
+  const out: ChartBucketPoint[] = [];
+  for (let i = 23; i >= 0; i--) {
+    const key = new Date(anchorMs - i * 3_600_000).toISOString().slice(0, 13);
+    const data = byHour.get(key);
+    out.push({
+      key,
+      axisLabel: formatHourTick(key),
+      tooltipLabel: formatHourTooltip(key),
+      requests: data?.requests ?? 0,
+      promptTokens: data?.promptTokens ?? 0,
+      completionTokens: data?.completionTokens ?? 0,
+      cachedTokens: data?.cachedTokens ?? 0,
+      cacheHits: data?.cacheHits ?? 0,
+      errors: data?.errors ?? 0,
+      failovers: data?.failovers ?? 0,
+      avgLatencyMs: data?.avgLatencyMs ?? 0,
+      estimatedUsdSaved: data?.estimatedUsdSaved ?? 0,
+    });
+  }
+  return out;
+}
+
 function normalizeDailySeries(
   payload: UsageTelemetryPayload | null,
-  days: WindowDays,
-): readonly DailyTelemetryPoint[] {
+  days: 7 | 30,
+): readonly ChartBucketPoint[] {
   const byDay = new Map<string, DailyTelemetryPoint>();
   const rawSeries = payload?.dailySeries ?? [];
 
@@ -322,24 +511,25 @@ function normalizeDailySeries(
 
   const anchorMs = Date.parse(`${endDayIso}T00:00:00Z`);
   const safeAnchorMs = Number.isFinite(anchorMs) ? anchorMs : Date.now();
-  const out: DailyTelemetryPoint[] = [];
+  const out: ChartBucketPoint[] = [];
 
   for (let i = days - 1; i >= 0; i--) {
     const iso = new Date(safeAnchorMs - i * 86_400_000).toISOString().slice(0, 10);
-    out.push(
-      byDay.get(iso) ?? {
-        day: iso,
-        requests: 0,
-        promptTokens: 0,
-        completionTokens: 0,
-        cachedTokens: 0,
-        cacheHits: 0,
-        errors: 0,
-        failovers: 0,
-        avgLatencyMs: 0,
-        estimatedUsdSaved: 0,
-      },
-    );
+    const data = byDay.get(iso);
+    out.push({
+      key: iso,
+      axisLabel: formatShortIsoDay(iso),
+      tooltipLabel: iso,
+      requests: data?.requests ?? 0,
+      promptTokens: data?.promptTokens ?? 0,
+      completionTokens: data?.completionTokens ?? 0,
+      cachedTokens: data?.cachedTokens ?? 0,
+      cacheHits: data?.cacheHits ?? 0,
+      errors: data?.errors ?? 0,
+      failovers: data?.failovers ?? 0,
+      avgLatencyMs: data?.avgLatencyMs ?? 0,
+      estimatedUsdSaved: data?.estimatedUsdSaved ?? 0,
+    });
   }
   return out;
 }
@@ -447,15 +637,21 @@ export function UsageDashboard({
     return map;
   }, [keys]);
 
-  const totals = React.useMemo(() => deriveTotals(telemetry), [telemetry]);
+  const chartSeries = React.useMemo(
+    () => (days === 1 ? normalizeHourlySeries(telemetry) : normalizeDailySeries(telemetry, days)),
+    [telemetry, days],
+  );
+
+  const totals = React.useMemo(
+    () => deriveTotals(telemetry, chartSeries, days),
+    [telemetry, chartSeries, days],
+  );
   const totalTokens = totals.promptTokens + totals.completionTokens;
   const cacheHitRatePct =
     totals.requests > 0 ? Math.min(100, Math.round((totals.cacheHits / totals.requests) * 100)) : 0;
 
-  const dailySeries = React.useMemo(
-    () => normalizeDailySeries(telemetry, days),
-    [telemetry, days],
-  );
+  const chartTitle = days === 1 ? ui.usageChartTitle24h : ui.usageChartTitle;
+  const windowLabelShort = days === 1 ? '24h' : `${days}d`;
 
   const byApiKeyRows = React.useMemo(
     () => [...(telemetry?.byApiKey ?? [])].sort((a, b) => b.requests - a.requests),
@@ -489,7 +685,7 @@ export function UsageDashboard({
   // Chart calculations
   const chartMax = React.useMemo(() => {
     let peak = 0;
-    for (const pt of dailySeries) {
+    for (const pt of chartSeries) {
       if (metric === 'requests') {
         peak = Math.max(peak, pt.requests);
       } else if (metric === 'tokens') {
@@ -499,11 +695,11 @@ export function UsageDashboard({
       }
     }
     return niceChartMax(peak);
-  }, [dailySeries, metric]);
+  }, [chartSeries, metric]);
 
   const activePoint =
-    hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < dailySeries.length
-      ? dailySeries[hoveredIdx]
+    hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < chartSeries.length
+      ? chartSeries[hoveredIdx]
       : null;
 
   const svgW = 720;
@@ -514,21 +710,29 @@ export function UsageDashboard({
   const padBottom = 10;
   const plotW = svgW - padLeft - padRight;
   const plotH = svgH - padTop - padBottom;
-  const slotW = plotW / Math.max(1, dailySeries.length);
-  const barW = Math.max(days === 7 ? 20 : 6, Math.min(days === 7 ? 42 : 14, slotW * 0.62));
+  const slotW = plotW / Math.max(1, chartSeries.length);
+  const barW =
+    days === 7
+      ? Math.max(20, Math.min(42, slotW * 0.62))
+      : days === 1
+        ? Math.max(8, Math.min(18, slotW * 0.62))
+        : Math.max(6, Math.min(14, slotW * 0.62));
 
   const xAxisLabelIndices = React.useMemo(() => {
-    if (dailySeries.length <= 7) {
-      return dailySeries.map((_, idx) => idx);
+    if (chartSeries.length <= 7) {
+      return chartSeries.map((_, idx) => idx);
+    }
+    if (days === 1 && chartSeries.length === 24) {
+      return [0, 6, 12, 18, 23];
     }
     const step = 5;
     const indices: number[] = [0];
-    for (let i = step; i < dailySeries.length - 2; i += step) {
+    for (let i = step; i < chartSeries.length - 2; i += step) {
       indices.push(i);
     }
-    indices.push(dailySeries.length - 1);
+    indices.push(chartSeries.length - 1);
     return indices;
-  }, [dailySeries]);
+  }, [chartSeries, days]);
 
   function resolveKeyLabel(apiKeyId: string | null): {
     readonly name: string;
@@ -554,19 +758,16 @@ export function UsageDashboard({
 
   return (
     <div className="space-y-6">
-      {/* Header Row: Title + 7d/30d Switcher + Refresh */}
+      {/* Header Row: Title + 24h/7d/30d Switcher + Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
-              {ui.usageTitle}
-            </h2>
-            <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified">
-              <ShieldCheck className="size-2.5 shrink-0" aria-hidden="true" />
-              <span>{ui.usageLogsZeroPiiBadge}</span>
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">{ui.usageSubtitle}</p>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
+            {ui.usageTitle}
+          </h2>
+          <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified">
+            <ShieldCheck className="size-2.5 shrink-0" aria-hidden="true" />
+            <span>{ui.usageLogsZeroPiiBadge}</span>
+          </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -578,6 +779,7 @@ export function UsageDashboard({
             >
               {(
                 [
+                  { value: 1 as const, label: ui.usageWindow24h },
                   { value: 7 as const, label: ui.usageWindow7d },
                   { value: 30 as const, label: ui.usageWindow30d },
                 ] as const
@@ -769,7 +971,7 @@ export function UsageDashboard({
           <div className="mt-1 flex items-center gap-1 text-[10.5px] text-muted-foreground">
             <Clock className="size-2.5 shrink-0" aria-hidden="true" />
             <span dir="ltr" className="font-mono">
-              {days}d
+              {windowLabelShort}
             </span>
           </div>
         </div>
@@ -814,7 +1016,7 @@ export function UsageDashboard({
 
             <div className="space-y-1.5">
               <h3 className="text-sm font-semibold text-foreground">
-                {formatMessage(ui.usageEmptyTitle, { days })}
+                {days === 1 ? ui.usageEmptyTitle24h : formatMessage(ui.usageEmptyTitle, { days })}
               </h3>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {connectedProviderCount > 0 ? ui.usageEmptyBody : ui.usageEmptyNoSourcesBody}
@@ -859,9 +1061,9 @@ export function UsageDashboard({
         </motion.section>
       ) : (
         <>
-          {/* Pure Lightweight SVG Daily Activity Chart */}
+          {/* Pure Lightweight SVG Activity Chart (Hourly 24h or Daily 7d/30d) */}
           <section
-            aria-label={ui.usageChartTitle}
+            aria-label={chartTitle}
             className="rounded-xl border border-border bg-surface p-4 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -872,7 +1074,7 @@ export function UsageDashboard({
                     locale === 'en' && 'uppercase tracking-[0.06em]',
                   )}
                 >
-                  {ui.usageChartTitle}
+                  {chartTitle}
                 </h3>
                 {/* Chart Legend */}
                 <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted-foreground">
@@ -922,7 +1124,7 @@ export function UsageDashboard({
               <LayoutGroup id="usage-chart-metric">
                 <div
                   role="group"
-                  aria-label={ui.usageChartTitle}
+                  aria-label={chartTitle}
                   className="no-scrollbar inline-flex max-w-full items-center overflow-x-auto rounded-full border border-border bg-background/55 p-0.5 text-[11px]"
                 >
                   {(
@@ -973,7 +1175,7 @@ export function UsageDashboard({
               <svg
                 viewBox={`0 0 ${svgW} ${svgH}`}
                 role="img"
-                aria-label={`${ui.usageChartTitle} (${days}d)`}
+                aria-label={`${chartTitle} (${windowLabelShort})`}
                 className="block h-[204px] w-full overflow-hidden"
                 preserveAspectRatio="none"
               >
@@ -1008,8 +1210,8 @@ export function UsageDashboard({
                   );
                 })}
 
-                {/* Daily Columns */}
-                {dailySeries.map((pt, idx) => {
+                {/* Activity Columns */}
+                {chartSeries.map((pt, idx) => {
                   const slotX = padLeft + idx * slotW;
                   const barX = slotX + (slotW - barW) / 2;
                   const baselineY = padTop + plotH;
@@ -1049,7 +1251,7 @@ export function UsageDashboard({
                     totalStack > plotH ? (secondaryHeight / totalStack) * plotH : secondaryHeight;
 
                   return (
-                    <g key={pt.day}>
+                    <g key={pt.key}>
                       {/* Subtle hover column guide */}
                       {isHovered && (
                         <rect
@@ -1130,7 +1332,7 @@ export function UsageDashboard({
                         className="cursor-pointer focus:outline-none"
                         tabIndex={0}
                         role="button"
-                        aria-label={`${pt.day}: ${pt.requests} ${ui.usageChartMetricRequests}`}
+                        aria-label={`${pt.tooltipLabel}: ${pt.requests} ${ui.usageChartMetricRequests}`}
                         onPointerEnter={() => setHoveredIdx(idx)}
                         onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
                         onFocus={() => setHoveredIdx(idx)}
@@ -1147,18 +1349,18 @@ export function UsageDashboard({
                   role="status"
                   className="pointer-events-none absolute top-2 z-20 w-[min(212px,calc(100%-16px))] rounded-xl border border-border-strong bg-tooltip px-3 py-2.5 text-[11px] shadow-xl"
                   style={
-                    hoveredIdx < dailySeries.length / 2
+                    hoveredIdx < chartSeries.length / 2
                       ? {
-                          left: `clamp(8px, ${(((hoveredIdx + 0.5) / dailySeries.length) * 100 + 4).toFixed(1)}%, max(8px, calc(100% - 220px)))`,
+                          left: `clamp(8px, ${(((hoveredIdx + 0.5) / chartSeries.length) * 100 + 4).toFixed(1)}%, max(8px, calc(100% - 220px)))`,
                         }
                       : {
-                          right: `clamp(8px, ${(((dailySeries.length - hoveredIdx - 0.5) / dailySeries.length) * 100 + 4).toFixed(1)}%, max(8px, calc(100% - 220px)))`,
+                          right: `clamp(8px, ${(((chartSeries.length - hoveredIdx - 0.5) / chartSeries.length) * 100 + 4).toFixed(1)}%, max(8px, calc(100% - 220px)))`,
                         }
                   }
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
                     <span dir="ltr" className="font-mono font-semibold text-foreground">
-                      {activePoint.day}
+                      {activePoint.tooltipLabel}
                     </span>
                     {activePoint.estimatedUsdSaved > 0 && (
                       <span dir="ltr" className="font-mono text-[10px] font-medium text-verified">
@@ -1244,14 +1446,14 @@ export function UsageDashboard({
                 </div>
               )}
 
-              {/* X-Axis Date Labels */}
+              {/* X-Axis Labels (HH:00 for 24h, Mon D for 7d/30d) */}
               <div
                 dir="ltr"
                 className="mt-1 flex items-center justify-between gap-1 overflow-hidden ps-10 pe-1 font-mono text-[9.5px] text-muted-foreground tabular-nums sm:text-[10px]"
               >
                 {xAxisLabelIndices.map((idx) => (
-                  <span key={dailySeries[idx]!.day} className="truncate">
-                    {formatShortIsoDay(dailySeries[idx]!.day)}
+                  <span key={chartSeries[idx]!.key} className="truncate">
+                    {chartSeries[idx]!.axisLabel}
                   </span>
                 ))}
               </div>
@@ -1528,22 +1730,19 @@ export function UsageDashboard({
             className="rounded-xl border border-border bg-surface p-4 sm:p-5"
           >
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3
-                    className={cn(
-                      'text-xs font-semibold text-foreground',
-                      locale === 'en' && 'uppercase tracking-[0.06em]',
-                    )}
-                  >
-                    {ui.usageLogsTitle}
-                  </h3>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background/55 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                    <CheckCircle2 className="size-2.5 text-verified" aria-hidden="true" />
-                    <span>{ui.usageLogsZeroPiiBadge}</span>
-                  </span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">{ui.usageLogsSubtitle}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3
+                  className={cn(
+                    'text-xs font-semibold text-foreground',
+                    locale === 'en' && 'uppercase tracking-[0.06em]',
+                  )}
+                >
+                  {ui.usageLogsTitle}
+                </h3>
+                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background/55 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <CheckCircle2 className="size-2.5 text-verified" aria-hidden="true" />
+                  <span>{ui.usageLogsZeroPiiBadge}</span>
+                </span>
               </div>
               <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {recentLogs.length} / 25

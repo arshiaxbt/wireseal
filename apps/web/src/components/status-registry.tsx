@@ -575,14 +575,9 @@ export function StatusRegistry() {
           onClick={() => setProvidersOpen((prev) => !prev)}
           className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-start"
         >
-          <div>
-            <span className="text-sm font-semibold text-foreground">
-              {formatMessage(t.status.zeroCardProvidersTitle, { count: directory.providers.length })}
-            </span>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Free daily limits and reset times for every upstream provider.
-            </p>
-          </div>
+          <span className="text-sm font-semibold text-foreground">
+            {formatMessage(t.status.zeroCardProvidersTitle, { count: directory.providers.length })}
+          </span>
           <ChevronDown
             aria-hidden="true"
             className={cn(

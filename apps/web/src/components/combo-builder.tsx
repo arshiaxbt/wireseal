@@ -407,7 +407,6 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
       <section className="space-y-4 border-b border-border pb-8">
         <div>
           <h2 className="text-sm font-semibold text-foreground">{t.keys.starterCombosTitle}</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t.keys.starterCombosSub}</p>
           <AnimatePresence initial={false}>
             {starterError && (
               <motion.div
@@ -563,17 +562,14 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
       {/* Custom Combos Section — Direct on Canvas */}
       <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <GitBranch className="size-4 text-verified" />
-              <h2 className="text-sm font-semibold text-foreground">
-                {t.keys.customCombos}{' '}
-                <span className="font-mono font-normal text-muted-foreground">
-                  ({combos.length}/{MAX_USER_ROUTING_PRESETS})
-                </span>
-              </h2>
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t.keys.customCombosSub}</p>
+          <div className="flex items-center gap-2">
+            <GitBranch className="size-4 text-verified" />
+            <h2 className="text-sm font-semibold text-foreground">
+              {t.keys.customCombos}{' '}
+              <span className="font-mono font-normal text-muted-foreground">
+                ({combos.length}/{MAX_USER_ROUTING_PRESETS})
+              </span>
+            </h2>
           </div>
 
           <button

@@ -18,6 +18,19 @@ export interface DailyUsagePoint {
   readonly estimatedUsdSaved: number;
 }
 
+export interface HourlyUsagePoint {
+  readonly hour: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
 export interface ApiKeyUsageRow {
   readonly apiKeyId: string;
   readonly requests: number;
@@ -89,6 +102,7 @@ export interface AccountTelemetryPayload {
     readonly remainingSeconds: number;
   }>;
   readonly dailySeries: readonly DailyUsagePoint[];
+  readonly hourlySeries?: readonly HourlyUsagePoint[];
   readonly byApiKey: readonly ApiKeyUsageRow[];
   readonly byModel: readonly ModelUsageRow[];
   readonly recentLogs: readonly RecentRequestLogRow[];
@@ -99,6 +113,15 @@ const DEFAULT_TELEMETRY_DAYS = 7;
 const MIN_TELEMETRY_DAYS = 1;
 const MAX_TELEMETRY_DAYS = 30;
 
+function parseWindowParam(raw: string | null): number | null {
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === '24h' || normalized === '1d') return 1;
+  if (normalized === '7d') return 7;
+  if (normalized === '30d') return 30;
+  return null;
+}
+
 function parseDaysParam(raw: string | null): number {
   if (!raw) return DEFAULT_TELEMETRY_DAYS;
   const trimmed = raw.trim();
@@ -106,6 +129,12 @@ function parseDaysParam(raw: string | null): number {
   const parsed = Number.parseInt(trimmed, 10);
   if (!Number.isFinite(parsed)) return DEFAULT_TELEMETRY_DAYS;
   return Math.max(MIN_TELEMETRY_DAYS, Math.min(MAX_TELEMETRY_DAYS, parsed));
+}
+
+function resolveTelemetryDays(searchParams: URLSearchParams): number {
+  const fromWindow = parseWindowParam(searchParams.get('window'));
+  if (fromWindow !== null) return fromWindow;
+  return parseDaysParam(searchParams.get('days'));
 }
 
 function emptyWindowTotals(): TelemetryWindowTotals {
@@ -136,6 +165,7 @@ function emptyTelemetry(userId: string, daysRequested: number): AccountTelemetry
     byProvider: {},
     activeCooldowns: [],
     dailySeries: [],
+    ...(daysRequested === 1 ? { hourlySeries: [] } : {}),
     byApiKey: [],
     byModel: [],
     recentLogs: [],
@@ -159,7 +189,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const daysRequested = parseDaysParam(requestUrl.searchParams.get('days'));
+  const daysRequested = resolveTelemetryDays(requestUrl.searchParams);
 
   if (actor.isDemo) {
     return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
@@ -214,34 +244,49 @@ export async function GET(request: Request) {
     }
 
     const data = (await res.json()) as Partial<Omit<AccountTelemetryPayload, 'available'>>;
-    const base = emptyTelemetry(actor.userId, daysRequested);
+    const { hourlySeries: rawHourlySeries, ...restData } = data;
+    const { hourlySeries: _baseHourly, ...baseWithoutHourly } = emptyTelemetry(
+      actor.userId,
+      daysRequested,
+    );
     const resolvedDays =
       typeof data.daysRequested === 'number' && Number.isFinite(data.daysRequested)
         ? Math.max(MIN_TELEMETRY_DAYS, Math.min(MAX_TELEMETRY_DAYS, Math.trunc(data.daysRequested)))
         : daysRequested;
+    const resolvedHourlySeries: readonly HourlyUsagePoint[] | undefined = Array.isArray(
+      rawHourlySeries,
+    )
+      ? rawHourlySeries
+      : resolvedDays === 1
+        ? []
+        : undefined;
 
     const payload: AccountTelemetryPayload = {
-      ...base,
-      ...data,
+      ...baseWithoutHourly,
+      ...restData,
       available: true,
-      userId: typeof data.userId === 'string' && data.userId ? data.userId : base.userId,
-      day: typeof data.day === 'string' && data.day ? data.day : base.day,
+      userId:
+        typeof data.userId === 'string' && data.userId ? data.userId : baseWithoutHourly.userId,
+      day: typeof data.day === 'string' && data.day ? data.day : baseWithoutHourly.day,
       daysRequested: resolvedDays,
       byProvider:
         data.byProvider && typeof data.byProvider === 'object' && !Array.isArray(data.byProvider)
           ? data.byProvider
-          : base.byProvider,
+          : baseWithoutHourly.byProvider,
       activeCooldowns: Array.isArray(data.activeCooldowns)
         ? data.activeCooldowns
-        : base.activeCooldowns,
-      dailySeries: Array.isArray(data.dailySeries) ? data.dailySeries : base.dailySeries,
-      byApiKey: Array.isArray(data.byApiKey) ? data.byApiKey : base.byApiKey,
-      byModel: Array.isArray(data.byModel) ? data.byModel : base.byModel,
-      recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : base.recentLogs,
+        : baseWithoutHourly.activeCooldowns,
+      dailySeries: Array.isArray(data.dailySeries)
+        ? data.dailySeries
+        : baseWithoutHourly.dailySeries,
+      ...(resolvedHourlySeries !== undefined ? { hourlySeries: resolvedHourlySeries } : {}),
+      byApiKey: Array.isArray(data.byApiKey) ? data.byApiKey : baseWithoutHourly.byApiKey,
+      byModel: Array.isArray(data.byModel) ? data.byModel : baseWithoutHourly.byModel,
+      recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : baseWithoutHourly.recentLogs,
       totalsInWindow:
         data.totalsInWindow && typeof data.totalsInWindow === 'object'
-          ? { ...base.totalsInWindow, ...data.totalsInWindow }
-          : base.totalsInWindow,
+          ? { ...baseWithoutHourly.totalsInWindow, ...data.totalsInWindow }
+          : baseWithoutHourly.totalsInWindow,
     };
 
     return NextResponse.json(payload, {

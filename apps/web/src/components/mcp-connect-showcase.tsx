@@ -69,8 +69,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   en: {
     title: 'Wireseal MCP Server',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) =>
-      `Use ${count} verified free AI models and live Ed25519 receipt checks natively inside Claude, ChatGPT, Cursor & VS Code.`,
+    pitch: (count) => `${count} free models & live verification in your AI apps.`,
     serverUrlLabel: 'MCP Server URL',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -87,7 +86,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     getKeyLink: 'Get free key to auto-fill',
     addToCursor: 'Add to Cursor',
     installInVsCode: 'Install in VS Code',
-    oneClickHint: 'Opens your editor directly with Wireseal MCP preconfigured.',
+    oneClickHint: 'Opens preconfigured in your editor.',
     orPasteConfig: 'Or add to',
     runInTerminal: 'Run one command in your terminal',
     copyCommand: 'Copy Command',
@@ -106,8 +105,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     windsurfHint: 'Add to Windsurf MCP settings',
     toolsLabel: '4 Live Gateway Tools',
     oauthReadyBadge: 'OAuth 2.1 Ready',
-    oauthReadyNote:
-      'Claude, ChatGPT, Cursor & VS Code auto-discover PKCE sign-in from the MCP URL, or use a wsl_live_ Bearer key.',
+    oauthReadyNote: 'OAuth 2.1 auto-discovery or wsl_live_ key.',
     toolDesc: {
       wireseal_delegate_subtask: 'Run verified free models via your vault',
       wireseal_list_live_models: 'Inspect live catalog, ZDR & speeds',
@@ -118,8 +116,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   fa: {
     title: 'سرور MCP وایرسیل',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) =>
-      `از ${count} مدل رایگان تاییدشده و راستی‌آزمایی زنده Ed25519 مستقیماً درون Claude، ChatGPT، Cursor و VS Code استفاده کنید.`,
+    pitch: (count) => `${count} مدل رایگان و راستی‌آزمایی زنده در اپ‌های هوش مصنوعی.`,
     serverUrlLabel: 'نشانی سرور MCP',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -136,7 +133,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     getKeyLink: 'دریافت کلید رایگان برای جای‌گذاری خودکار',
     addToCursor: 'افزودن به Cursor',
     installInVsCode: 'نصب در VS Code',
-    oneClickHint: 'ویرایشگر شما را مستقیم با تنظیمات آماده MCP باز می‌کند.',
+    oneClickHint: 'با تنظیمات آماده در ویرایشگر باز می‌شود.',
     orPasteConfig: 'یا اضافه کنید به',
     runInTerminal: 'این دستور را در ترمینال اجرا کنید',
     copyCommand: 'کپی دستور',
@@ -155,8 +152,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     windsurfHint: 'به فایل تنظیمات MCP در Windsurf اضافه کنید',
     toolsLabel: '۴ ابزار زنده درگاه',
     oauthReadyBadge: 'آماده OAuth 2.1',
-    oauthReadyNote:
-      'کلاینت‌های Claude، ChatGPT، Cursor و VS Code ورود PKCE را خودکار از نشانی MCP کشف می‌کنند یا می‌توانید کلید Bearer وارد کنید.',
+    oauthReadyNote: 'کشف خودکار OAuth 2.1 یا کلید wsl_live_.',
     toolDesc: {
       wireseal_delegate_subtask: 'اجرای مدل‌های رایگان تاییدشده از خزانه شما',
       wireseal_list_live_models: 'بررسی فهرست زنده، ZDR و سرعت‌ها',
@@ -167,8 +163,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   zh: {
     title: 'Wireseal MCP 服务器',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) =>
-      `在 Claude、ChatGPT、Cursor 与 VS Code 中原生调用 ${count} 个已验证免费模型，并实时核验 Ed25519 回执。`,
+    pitch: (count) => `在你的 AI 应用中使用 ${count} 个免费模型与实时验证。`,
     serverUrlLabel: 'MCP 服务器地址',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -185,7 +180,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     getKeyLink: '获取免费密钥以自动填入',
     addToCursor: '添加到 Cursor',
     installInVsCode: '安装到 VS Code',
-    oneClickHint: '直接拉起编辑器并预填 Wireseal MCP 配置。',
+    oneClickHint: '直接拉起编辑器并预填配置。',
     orPasteConfig: '或粘贴至',
     runInTerminal: '在终端运行一行命令',
     copyCommand: '复制命令',
@@ -204,8 +199,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     windsurfHint: '添加到 Windsurf MCP 配置文件',
     toolsLabel: '4 个实时网关工具',
     oauthReadyBadge: '支持 OAuth 2.1',
-    oauthReadyNote:
-      'Claude、ChatGPT、Cursor 与 VS Code 可直接从 MCP 地址自动发现 PKCE 登录，也可手动使用 Bearer 密钥。',
+    oauthReadyNote: '支持 OAuth 2.1 自动发现或 wsl_live_ 密钥。',
     toolDesc: {
       wireseal_delegate_subtask: '通过你的密钥池执行免费模型任务',
       wireseal_list_live_models: '查询实时模型目录、ZDR 与速率',
@@ -216,8 +210,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   es: {
     title: 'Servidor MCP de Wireseal',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) =>
-      `Usa ${count} modelos gratuitos verificados y comprobaciones Ed25519 en vivo dentro de Claude, ChatGPT, Cursor y VS Code.`,
+    pitch: (count) => `${count} modelos gratis y verificación en vivo en tus apps de IA.`,
     serverUrlLabel: 'URL del Servidor MCP',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -234,7 +227,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     getKeyLink: 'Obtén una clave gratis para autocompletar',
     addToCursor: 'Añadir a Cursor',
     installInVsCode: 'Instalar en VS Code',
-    oneClickHint: 'Abre tu editor directamente con Wireseal MCP preconfigurado.',
+    oneClickHint: 'Abre tu editor ya preconfigurado.',
     orPasteConfig: 'O añade a',
     runInTerminal: 'Ejecuta un comando en tu terminal',
     copyCommand: 'Copiar comando',
@@ -253,8 +246,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     windsurfHint: 'Añade a la configuración MCP de Windsurf',
     toolsLabel: '4 Herramientas en Vivo',
     oauthReadyBadge: 'Listo para OAuth 2.1',
-    oauthReadyNote:
-      'Claude, ChatGPT, Cursor y VS Code autodescubren el inicio PKCE desde la URL MCP, o usa una clave Bearer.',
+    oauthReadyNote: 'Autodescubrimiento OAuth 2.1 o clave wsl_live_.',
     toolDesc: {
       wireseal_delegate_subtask: 'Ejecuta modelos verificados desde tu bóveda',
       wireseal_list_live_models: 'Consulta catálogo en vivo, ZDR y velocidades',

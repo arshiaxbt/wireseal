@@ -12,8 +12,11 @@ import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import { compactNormalizedMessages } from '../lib/context-compactor.js';
 import { resetEdgeResponseCacheForTests } from '../lib/edge-cache.js';
 import {
+  clampTelemetryDays,
   QuotaCoordinatorDO,
+  recordUserCompletedCall,
   resetFallbackQuotaLimiterForTests,
+  type HourlyUsagePoint,
   type UserDailyTelemetry,
 } from '../lib/quota-do.js';
 import {
@@ -1895,11 +1898,386 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
       const tel30 = (await res30.json()) as UserDailyTelemetry;
       expect(tel30.daysRequested).toBe(30);
       expect(tel30.dailySeries).toHaveLength(30);
+      expect(tel30.hourlySeries).toBeUndefined();
       expect(tel30.totalsInWindow.requests).toBe(56); // 55 recent + 1 from 15d ago
       expect(tel30.totalsInWindow.cachedTokens).toBe(940); // 440 + 500
       expect(tel30.byModel.some((m) => m.modelId === 'qwen/qwen3.8-27b')).toBe(true);
       // 40-day-old `key_ancient` was pruned!
       expect(tel30.byApiKey.some((k) => k.apiKeyId === 'key_ancient')).toBe(false);
+    });
+
+    it('tracks 24h hourlySeries (days=1 & window=24h), returns 24 contiguous UTC buckets, blends RAM+SQLite, backfills legacy recent_request_logs, and prunes >48h rows', async () => {
+      expect(clampTelemetryDays(1)).toBe(1);
+
+      const { state, sqlite } = createSqliteDoState();
+      const kv = new MockKVNamespace();
+      const rawKey = 'wsl_live_v51_hourly_24h_key';
+      await seedApiKeyInKv(kv, rawKey, { id: 'key_day', userId: 'user_hourly' });
+
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        WIRESEAL_INTERNAL_SECRET: 'internal_v51_hourly',
+      });
+      const coordinator = new QuotaCoordinatorDO(state, env);
+
+      const HOUR = 60 * 60 * 1000;
+      // Anchor at 06:30 UTC so the 24h rolling window spans yesterday (07..23) and today (00..06)!
+      const nowMs = Date.parse('2026-12-23T06:30:00.000Z');
+
+      // 1. Stale calls >48h ago (50h ago & 49h ago -> must be pruned from hourly_usage_metrics!)
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_stale_50h',
+        modelId: 'qwen/qwen3.8-27b',
+        provider: 'groq',
+        promptTokens: 300,
+        completionTokens: 100,
+        latencyMs: 150,
+        nowMs: nowMs - 50 * HOUR, // 2026-12-21T04
+      });
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_stale_49h',
+        modelId: 'qwen/qwen3.8-27b',
+        provider: 'groq',
+        promptTokens: 200,
+        completionTokens: 50,
+        latencyMs: 110,
+        nowMs: nowMs - 49 * HOUR, // 2026-12-21T05
+      });
+
+      // 2. Call 47h ago (retained in hourly_usage_metrics <=48h, but outside 24h rolling window!)
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_47h',
+        modelId: 'qwen/qwen3.8-27b',
+        provider: 'groq',
+        promptTokens: 400,
+        completionTokens: 80,
+        latencyMs: 180,
+        nowMs: nowMs - 47 * HOUR, // 2026-12-21T07
+      });
+
+      // 3. Call 28h ago (outside 24h window -> must be excluded from 24h recentLogs, hourlySeries, totalsInWindow, byApiKey, byModel)
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_28h',
+        modelId: 'qwen/qwen3.8-27b',
+        provider: 'groq',
+        promptTokens: 500,
+        completionTokens: 100,
+        latencyMs: 200,
+        nowMs: nowMs - 28 * HOUR, // 2026-12-22T02
+      });
+
+      // 4. Yesterday UTC call INSIDE 24h rolling window (8h ago -> 2026-12-22T22)
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_night',
+        modelId: 'google/gemma-4-31b-it:free',
+        provider: 'vaaya',
+        promptTokens: 1000,
+        completionTokens: 250,
+        cachedTokens: 300,
+        cacheHit: true,
+        status: 200,
+        latencyMs: 180,
+        failoversDodged: 1,
+        nowMs: nowMs - 8 * HOUR, // 2026-12-22T22:30:00Z
+      });
+
+      // 5. Today UTC calls in current hour (2026-12-23T06) & 2h ago (2026-12-23T04, error)
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_day',
+        modelId: 'z-ai/glm-5.3:free',
+        provider: 'openrouter',
+        promptTokens: 600,
+        completionTokens: 200,
+        status: 502,
+        isError: true,
+        latencyMs: 420,
+        nowMs: nowMs - 2 * HOUR, // 2026-12-23T04:30:00Z
+      });
+      await coordinator.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_day',
+        modelId: 'z-ai/glm-5.3:free',
+        provider: 'openrouter',
+        promptTokens: 800,
+        completionTokens: 300,
+        cachedTokens: 200,
+        cacheHit: false,
+        status: 200,
+        latencyMs: 200,
+        nowMs: nowMs - 10 * 60_000, // 2026-12-23T06:20:00Z
+      });
+
+      // Verify RAM-buffered 24h telemetry BEFORE flushing to SQLite
+      const preFlush = await coordinator.getDailyTelemetry({
+        userId: 'user_hourly',
+        days: 1,
+        nowMs,
+      });
+      expect(preFlush.hourlySeries).toHaveLength(24);
+      expect(preFlush.hourlySeries?.[0]?.hour).toBe('2026-12-22T07');
+      expect(preFlush.hourlySeries?.[23]?.hour).toBe('2026-12-23T06');
+      expect(preFlush.totalsInWindow.requests).toBe(3);
+
+      // Flush via alarm() and verify 48h pruning in SQLite directly!
+      await coordinator.alarm();
+      const persistedHours = (
+        sqlite
+          .prepare(
+            'SELECT hour_bucket FROM hourly_usage_metrics WHERE user_id = ? ORDER BY hour_bucket ASC',
+          )
+          .all('user_hourly') as Array<{ hour_bucket: string }>
+      ).map((r) => r.hour_bucket);
+      expect(persistedHours).not.toContain('2026-12-21T04'); // 50h old -> pruned!
+      expect(persistedHours).not.toContain('2026-12-21T05'); // 49h old -> pruned!
+      expect(persistedHours).toContain('2026-12-21T07'); // 47h old -> retained!
+      expect(persistedHours).toContain('2026-12-22T22');
+      expect(persistedHours).toContain('2026-12-23T04');
+      expect(persistedHours).toContain('2026-12-23T06');
+
+      // Insert a legacy call directly into recent_request_logs for an hour (2026-12-23T01) with 0 rows in hourly_usage_metrics!
+      sqlite
+        .prepare(
+          `INSERT INTO recent_request_logs (
+             timestamp_ms, user_id, api_key_id, model_requested, model_served, provider,
+             status, latency_ms, prompt_tokens, completion_tokens, cached_tokens,
+             cache_hit, failovers, redacted_count, web_search_sources, receipt_id
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          Date.parse('2026-12-23T01:15:00.000Z'),
+          'user_hourly',
+          'key_legacy_backfill',
+          'google/gemma-4-31b-it:free',
+          'google/gemma-4-31b-it:free',
+          'openrouter',
+          200,
+          300,
+          500,
+          150,
+          100,
+          1,
+          0,
+          0,
+          0,
+          'rcpt_legacy_backfill_1',
+        );
+
+      // Simulate cold DO restart + add 1 more RAM-buffered call in the SAME current hour (2026-12-23T06) to test persisted+RAM blending!
+      const restarted = new QuotaCoordinatorDO(state, env);
+      await restarted.recordCompletedCall({
+        userId: 'user_hourly',
+        apiKeyId: 'key_day',
+        modelId: 'z-ai/glm-5.3:free',
+        provider: 'openrouter',
+        promptTokens: 400,
+        completionTokens: 100,
+        status: 200,
+        latencyMs: 100,
+        nowMs: nowMs - 2 * 60_000, // 2026-12-23T06:28:00Z
+      });
+
+      const quotaNamespace: DurableObjectNamespaceLike = {
+        idFromName: (name) => name,
+        get: () => restarted,
+      };
+      const appEnv = { ...env, QUOTA_DO: quotaNamespace };
+      const app = createGatewayApp({ now: () => nowMs });
+
+      // Query via ?days=1 AND ?window=24h (plus verify window takes precedence over days!)
+      const [resDays1, resWindow24h, resWindowPrecedence, resWindow7d, resWindow30d] =
+        await Promise.all([
+          app.request(
+            'http://api.wireseal.dev/v1/account/telemetry?userId=user_hourly&days=1',
+            { headers: { 'X-Wireseal-Internal-Secret': 'internal_v51_hourly' } },
+            appEnv,
+          ),
+          app.request(
+            'http://api.wireseal.dev/v1/account/telemetry?userId=user_hourly&window=24h',
+            { headers: { Authorization: `Bearer ${rawKey}` } },
+            appEnv,
+          ),
+          app.request(
+            'http://api.wireseal.dev/v1/account/telemetry?userId=user_hourly&window=24h&days=30',
+            { headers: { 'X-Wireseal-Internal-Secret': 'internal_v51_hourly' } },
+            appEnv,
+          ),
+          app.request(
+            'http://api.wireseal.dev/v1/account/telemetry?userId=user_hourly&window=7d&days=1',
+            { headers: { 'X-Wireseal-Internal-Secret': 'internal_v51_hourly' } },
+            appEnv,
+          ),
+          app.request(
+            'http://api.wireseal.dev/v1/account/telemetry?userId=user_hourly&window=30d',
+            { headers: { 'X-Wireseal-Internal-Secret': 'internal_v51_hourly' } },
+            appEnv,
+          ),
+        ]);
+
+      expect(resDays1.status).toBe(200);
+      expect(resWindow24h.status).toBe(200);
+      expect(resWindowPrecedence.status).toBe(200);
+      expect(resWindow7d.status).toBe(200);
+      expect(resWindow30d.status).toBe(200);
+
+      const telDays1 = (await resDays1.json()) as UserDailyTelemetry;
+      const telWindow24h = (await resWindow24h.json()) as UserDailyTelemetry;
+      const telPrecedence = (await resWindowPrecedence.json()) as UserDailyTelemetry;
+      const telWindow7d = (await resWindow7d.json()) as UserDailyTelemetry;
+      const telWindow30d = (await resWindow30d.json()) as UserDailyTelemetry;
+
+      expect(telWindow7d.daysRequested).toBe(7);
+      expect(telWindow7d.dailySeries).toHaveLength(7);
+      expect(telWindow7d.hourlySeries).toBeUndefined();
+      expect(telWindow30d.daysRequested).toBe(30);
+      expect(telWindow30d.dailySeries).toHaveLength(30);
+      expect(telWindow30d.hourlySeries).toBeUndefined();
+
+      expect(telWindow24h).toEqual(telDays1);
+      expect(telPrecedence).toEqual(telDays1);
+      expect(telDays1.daysRequested).toBe(1);
+
+      const series = telDays1.hourlySeries as readonly HourlyUsagePoint[];
+      expect(series).toHaveLength(24);
+      // Verify all 24 buckets are strictly contiguous UTC hours ascending ending at current UTC hour
+      for (let i = 1; i < series.length; i++) {
+        const prevMs = Date.parse(`${series[i - 1]!.hour}:00:00.000Z`);
+        const curMs = Date.parse(`${series[i]!.hour}:00:00.000Z`);
+        expect(curMs - prevMs).toBe(HOUR);
+      }
+      expect(series[0]!.hour).toBe('2026-12-22T07');
+      expect(series[23]!.hour).toBe('2026-12-23T06');
+
+      const byHour = new Map(series.map((p) => [p.hour, p]));
+      // Yesterday within 24h (persisted)
+      expect(byHour.get('2026-12-22T22')).toMatchObject({
+        requests: 1,
+        promptTokens: 1000,
+        completionTokens: 250,
+        cachedTokens: 300,
+        cacheHits: 1,
+        errors: 0,
+        failovers: 1,
+        avgLatencyMs: 180,
+      });
+      // Legacy backfilled hour (from recent_request_logs, 0 rows in hourly_usage_metrics)
+      expect(byHour.get('2026-12-23T01')).toMatchObject({
+        requests: 1,
+        promptTokens: 500,
+        completionTokens: 150,
+        cachedTokens: 100,
+        cacheHits: 1,
+        errors: 0,
+        failovers: 0,
+        avgLatencyMs: 300,
+      });
+      // Error hour (persisted)
+      expect(byHour.get('2026-12-23T04')).toMatchObject({
+        requests: 1,
+        errors: 1,
+        avgLatencyMs: 420,
+      });
+      // Current hour blended persisted (800p/300c, 200ms) + RAM delta (400p/100c, 100ms) -> 2 reqs, 150ms avg!
+      expect(byHour.get('2026-12-23T06')).toMatchObject({
+        requests: 2,
+        promptTokens: 1200,
+        completionTokens: 400,
+        cachedTokens: 200,
+        avgLatencyMs: 150,
+      });
+
+      // Rolling 24h totalsInWindow accurately sums all 5 calls in the 24h window!
+      expect(telDays1.totalsInWindow).toMatchObject({
+        requests: 5,
+        promptTokens: 3300,
+        completionTokens: 1000,
+        cachedTokens: 600,
+        cacheHits: 2,
+        errors: 1,
+        failovers: 1,
+        avgLatencyMs: 240, // (180 + 300 + 420 + 200 + 100) / 5
+      });
+
+      // recentLogs strictly filtered to last 24h (5 calls; 28h/47h/49h/50h calls excluded!)
+      expect(telDays1.recentLogs).toHaveLength(5);
+      expect(telDays1.recentLogs.every((l) => l.timestampMs >= nowMs - 24 * HOUR)).toBe(true);
+      // Cross-midnight yesterday call (key_night) included in byApiKey & byModel, while >24h key_28h excluded!
+      expect(telDays1.byApiKey.map((k) => k.apiKeyId).sort()).toEqual(['key_day', 'key_night']);
+      expect(telDays1.byModel.map((m) => m.modelId).sort()).toEqual([
+        'google/gemma-4-31b-it:free',
+        'z-ai/glm-5.3:free',
+      ]);
+
+      // Verify fallback of totalsInWindow to dailySeries today when hourlySeries is empty while requestsToday > 0
+      const { state: legacyState, sqlite: legacySqlite } = createSqliteDoState();
+      const legacyDo = new QuotaCoordinatorDO(legacyState, env);
+      await legacyDo.getDailyTelemetry({ userId: 'user_legacy_daily', days: 1, nowMs }); // initializes schema
+      legacySqlite
+        .prepare(
+          `INSERT INTO user_daily_telemetry (
+             user_id, day_bucket, requests_today, prompt_tokens_today,
+             completion_tokens_today, failovers_dodged_today, estimated_usd_saved_today
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('user_legacy_daily', '2026-12-23', 4, 1200, 300, 1, 0.05);
+      legacySqlite
+        .prepare(
+          `INSERT INTO daily_usage_metrics (
+             day, user_id, requests, prompt_tokens, completion_tokens, cached_tokens,
+             cache_hits, errors, failovers, latency_sum_ms, estimated_usd_saved
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('2026-12-23', 'user_legacy_daily', 4, 1200, 300, 150, 2, 0, 1, 800, 0.05);
+      const restartedLegacy = new QuotaCoordinatorDO(legacyState, env);
+      const legacy24h = await restartedLegacy.getDailyTelemetry({
+        userId: 'user_legacy_daily',
+        days: 1,
+        nowMs,
+      });
+      expect(legacy24h.hourlySeries).toHaveLength(24);
+      expect(legacy24h.hourlySeries?.every((p) => p.requests === 0)).toBe(true);
+      expect(legacy24h.totalsInWindow).toMatchObject({
+        requests: 4,
+        promptTokens: 1200,
+        completionTokens: 300,
+        cachedTokens: 150,
+        cacheHits: 2,
+        failovers: 1,
+        avgLatencyMs: 200,
+      });
+
+      // Verify FallbackInMemoryQuotaLimiter parity when QUOTA_DO binding is absent
+      const fallbackEnv = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        WIRESEAL_INTERNAL_SECRET: 'internal_v51_hourly',
+      });
+      await recordUserCompletedCall(fallbackEnv, {
+        userId: 'user_fallback_24h',
+        apiKeyId: 'key_fb',
+        modelId: 'google/gemma-4-31b-it:free',
+        provider: 'openrouter',
+        promptTokens: 250,
+        completionTokens: 75,
+        latencyMs: 140,
+        nowMs: nowMs - 3 * HOUR,
+      });
+      const fbApp = createGatewayApp({ now: () => nowMs });
+      const fbRes = await fbApp.request(
+        'http://api.wireseal.dev/v1/account/telemetry?userId=user_fallback_24h&window=24h',
+        { headers: { 'X-Wireseal-Internal-Secret': 'internal_v51_hourly' } },
+        fallbackEnv,
+      );
+      expect(fbRes.status).toBe(200);
+      const fbTel = (await fbRes.json()) as UserDailyTelemetry;
+      expect(fbTel.daysRequested).toBe(1);
+      expect(fbTel.hourlySeries).toHaveLength(24);
+      expect(fbTel.totalsInWindow.requests).toBe(1);
+      expect(fbTel.hourlySeries?.find((p) => p.hour === '2026-12-23T03')?.requests).toBe(1);
     });
   });
 });

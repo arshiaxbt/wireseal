@@ -137,6 +137,15 @@ const DEFAULT_OAUTH_AVAILABILITY: OAuthAvailability = {
   kado: false,
 };
 
+interface AccountIdentities {
+  readonly userId: string;
+  readonly email: string | null;
+  readonly isSyntheticEmail: boolean;
+  readonly emailVerified: boolean;
+  readonly githubLinked: boolean;
+  readonly oauthProviders: readonly string[];
+}
+
 interface ProviderTestFeedback {
   readonly status: 'testing' | 'valid' | 'warning' | 'error';
   readonly message: string;
@@ -180,28 +189,28 @@ const ZERO_REG_OAUTH_CARDS: readonly OAuthCardDef[] = [
   {
     providerId: 'openrouter',
     startPath: '/api/oauth/openrouter/start',
-    subtitle: 'GLM-5.3 · Nemotron 550B · Gemma 4 · Works at $0',
+    subtitle: 'GLM-5.3 · Nemotron · Works at $0',
     availabilityKey: 'openrouter',
   },
   {
     providerId: 'kilo-gateway',
     startPath: '/api/oauth/kilo/start',
-    subtitle: 'OAuth 2.1 CIMD · Auto-Refresh · 18+ Free Models',
+    subtitle: '18+ models · Auto-refresh',
     availabilityKey: 'kilo',
     autoRefresh: true,
   },
   {
     providerId: 'bazaarlink',
     startPath: '/api/oauth/bazaarlink/start',
-    subtitle: 'PKCE · 60 Units/day · DeepSeek & Nemotron',
+    subtitle: '60/day · DeepSeek',
     availabilityKey: 'bazaarlink',
   },
   {
     providerId: 'orcarouter',
     startPath: '/api/oauth/orcarouter/start',
-    subtitle: 'PKCE · 50 RPD · DeepSeek V4.1 & GLM-5.3',
+    subtitle: '50/day · GLM-5.3',
     availabilityKey: 'orcarouter',
-    ttlNote: '90d PKCE TTL',
+    ttlNote: '90d TTL',
   },
 ];
 
@@ -209,14 +218,14 @@ const ENV_GATED_OAUTH_CARDS: readonly OAuthCardDef[] = [
   {
     providerId: 'cloudflare-workers-ai',
     startPath: '/api/oauth/cloudflare/start',
-    subtitle: 'OAuth 2.0 · 10K Neurons/day · ZDR · Auto Account ID',
+    subtitle: '10K Neurons/day · ZDR',
     availabilityKey: 'cloudflare',
     autoRefresh: true,
   },
   {
     providerId: 'kado',
     startPath: '/api/oauth/kado/start',
-    subtitle: 'OAuth 2.0 PKCE · 1,000 RPD / 2M TPD · Ad-Funded $0',
+    subtitle: '1,000/day · Ad-funded $0',
     availabilityKey: 'kado',
     autoRefresh: true,
   },
@@ -237,16 +246,16 @@ const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
     providerId: 'aihorde',
     defaultSecret: '0000000000',
     defaultLabel: 'Remote Volunteer GPUs · 0000000000',
-    subtitle: 'Haidra non-profit remote GPU cluster · 90 RPM · Qwen 4 & Gemma 4',
+    subtitle: 'Haidra remote GPUs · 90 RPM',
     specs: '90 RPM · Anonymous 0000000000',
     supportsPersonalKey: true,
-    personalKeyPlaceholder: 'Optional personal AI Horde API key (kudos priority)',
+    personalKeyPlaceholder: 'Optional personal AI Horde API key',
   },
   {
     providerId: 'blockrun',
     defaultSecret: 'keyless',
-    defaultLabel: 'HF0/NVIDIA Remote Free Pool · keyless',
-    subtitle: 'HF0 & NVIDIA Inception remote cloud pool · 9 $0 models · Nemotron & Inkling 2',
+    defaultLabel: 'HF0/NVIDIA Remote Pool · keyless',
+    subtitle: 'HF0/NVIDIA pool · 9 free models',
     specs: '10 RPM · 100 RPH · Keyless',
     supportsPersonalKey: false,
     personalKeyPlaceholder: 'Optional BlockRun API key',
@@ -780,11 +789,18 @@ export function KeysConsole({
   const connectedParam = searchParams.get('connected')?.trim() ?? null;
   const cancelledParam = searchParams.get('oauth_cancelled')?.trim() ?? null;
   const oauthErrorParam = searchParams.get('oauth_error')?.trim() ?? null;
+  const linkedParam = searchParams.get('linked')?.trim() ?? null;
+  const linkErrorParam = searchParams.get('link_error')?.trim() ?? null;
   const noticeParam = searchParams.get('notice')?.trim() ?? null;
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
   const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
   const modelParam = searchParams.get('model')?.trim() ?? null;
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
+  const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
+
+  React.useEffect(() => {
+    setLinkBannerDismissed(false);
+  }, [linkedParam, linkErrorParam]);
 
   const [consoleTab, setConsoleTab] = React.useState<ConsoleTab>(() => {
     if (tabParam === 'usage') return 'usage';
@@ -834,8 +850,16 @@ export function KeysConsole({
   const unlockedPanelRef = React.useRef<HTMLElement | null>(null);
   const oauthSectionRef = React.useRef<HTMLElement | null>(null);
 
-  // Unified Free-Pool Telemetry HUD
+  // Unified Free-Pool Telemetry HUD & Account Identities
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
+  const [identities, setIdentities] = React.useState<AccountIdentities | null>(null);
+  const [linkGithubBusy, setLinkGithubBusy] = React.useState(false);
+  const [linkEmailInput, setLinkEmailInput] = React.useState('');
+  const [linkEmailBusy, setLinkEmailBusy] = React.useState(false);
+  const [linkInlineFeedback, setLinkInlineFeedback] = React.useState<{
+    readonly status: 'ok' | 'error';
+    readonly message: string;
+  } | null>(null);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
   // Real Gateway Verification Ping state
@@ -1074,10 +1098,11 @@ export function KeysConsole({
     if (!isAuthenticated) return;
     setLoadingKeys(true);
     try {
-      const [keysRes, credsRes, telemetryRes] = await Promise.all([
+      const [keysRes, credsRes, telemetryRes, identitiesRes] = await Promise.all([
         fetch('/api/keys', { headers: authHeaders() }),
         fetch('/api/credentials', { headers: authHeaders() }),
         fetch('/api/keys/telemetry?days=7', { headers: authHeaders() }).catch(() => null),
+        fetch('/api/account/identities', { headers: authHeaders() }).catch(() => null),
       ]);
       if (keysRes.ok) {
         const data = (await keysRes.json()) as { keys: ApiKeyItem[] };
@@ -1106,6 +1131,12 @@ export function KeysConsole({
       if (telemetryRes?.ok) {
         const data = (await telemetryRes.json()) as AccountTelemetryPayload;
         setTelemetry(data);
+      }
+      if (identitiesRes?.ok) {
+        const data = (await identitiesRes.json()) as AccountIdentities;
+        if (data && typeof data.userId === 'string') {
+          setIdentities(data);
+        }
       }
     } finally {
       setLoadingKeys(false);
@@ -1791,6 +1822,77 @@ export function KeysConsole({
     }
   }
 
+  async function handleLinkGithub() {
+    if (!isGithubOAuthConfigured || linkGithubBusy) return;
+    setLinkGithubBusy(true);
+    setLinkInlineFeedback(null);
+    try {
+      const res = await authClient.linkSocial({
+        provider: 'github',
+        callbackURL: '/keys?linked=github',
+        errorCallbackURL: '/keys?link_error=github',
+      });
+      if (res?.error) {
+        setLinkInlineFeedback({
+          status: 'error',
+          message: res.error.message ?? ui.linkErrorGithub,
+        });
+        setLinkGithubBusy(false);
+      }
+    } catch {
+      setLinkInlineFeedback({ status: 'error', message: ui.linkErrorGithub });
+      setLinkGithubBusy(false);
+    }
+  }
+
+  async function handleLinkEmailSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = linkEmailInput.trim();
+    if (!trimmed || linkEmailBusy) return;
+    setLinkEmailBusy(true);
+    setLinkInlineFeedback(null);
+    try {
+      const res = await fetch('/api/account/link-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ email: trimmed }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        alreadyLinked?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (res.status === 409 || data.error === 'email_already_in_use') {
+        setLinkInlineFeedback({ status: 'error', message: ui.linkErrorEmailInUse });
+        return;
+      }
+      if (!res.ok) {
+        setLinkInlineFeedback({
+          status: 'error',
+          message:
+            data.message ??
+            formatMessage(ui.linkErrorGeneric, { code: data.error ?? String(res.status) }),
+        });
+        return;
+      }
+      setLinkEmailInput('');
+      if (data.alreadyLinked) {
+        setLinkInlineFeedback({ status: 'ok', message: ui.linkEmailAlreadyLinked });
+        void loadConsoleData();
+      } else {
+        setLinkInlineFeedback({ status: 'ok', message: ui.linkEmailSentNotice });
+      }
+    } catch {
+      setLinkInlineFeedback({
+        status: 'error',
+        message: formatMessage(ui.linkErrorGeneric, { code: 'network' }),
+      });
+    } finally {
+      setLinkEmailBusy(false);
+    }
+  }
+
   async function handleSignOut() {
     if (session?.user) await signOut();
     if (demoSignedIn) {
@@ -1806,6 +1908,8 @@ export function KeysConsole({
     setCreateBarOpen(false);
     setCredentials([]);
     setTelemetry(null);
+    setIdentities(null);
+    setLinkInlineFeedback(null);
     setBalances({});
     setPingState({ connected: false });
     setRevealedKey(null);
@@ -1843,6 +1947,42 @@ export function KeysConsole({
       providers: MEDIA_BYOK_PROVIDERS,
     },
   ];
+
+  const linkBannerMessage = React.useMemo(() => {
+    if (linkBannerDismissed) return null;
+    if (linkedParam === 'github') {
+      return { tone: 'ok' as const, text: ui.linkedGithubNotice };
+    }
+    if (linkedParam === 'email') {
+      return { tone: 'ok' as const, text: ui.linkedEmailNotice };
+    }
+    if (linkErrorParam) {
+      if (linkErrorParam === 'invalid_or_expired') {
+        return { tone: 'error' as const, text: ui.linkErrorExpired };
+      }
+      if (linkErrorParam === 'email_already_in_use') {
+        return { tone: 'error' as const, text: ui.linkErrorEmailInUse };
+      }
+      if (linkErrorParam === 'github') {
+        return { tone: 'error' as const, text: ui.linkErrorGithub };
+      }
+      return {
+        tone: 'error' as const,
+        text: formatMessage(ui.linkErrorGeneric, { code: linkErrorParam }),
+      };
+    }
+    return null;
+  }, [
+    linkBannerDismissed,
+    linkedParam,
+    linkErrorParam,
+    ui.linkedEmailNotice,
+    ui.linkedGithubNotice,
+    ui.linkErrorEmailInUse,
+    ui.linkErrorExpired,
+    ui.linkErrorGeneric,
+    ui.linkErrorGithub,
+  ]);
 
   const oauthErrorMessage = React.useMemo(() => {
     if (!oauthErrorParam) return null;
@@ -1983,7 +2123,9 @@ export function KeysConsole({
             {isAuthenticated && (
               <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground">
                 <span dir="ltr" className="max-w-[220px] truncate font-mono">
-                  {session?.user?.email ?? 'local-preview@wireseal.dev'}
+                  {identities && !identities.isSyntheticEmail && identities.email
+                    ? identities.email
+                    : (session?.user?.email ?? 'local-preview@wireseal.dev')}
                 </span>
                 <span aria-hidden="true" className="opacity-45">
                   ·
@@ -2100,6 +2242,44 @@ export function KeysConsole({
             <span>{oauthErrorMessage}</span>
           </motion.div>
         )}
+
+        {linkBannerMessage && (
+          <motion.div
+            key={`account-link-${linkedParam ?? linkErrorParam}`}
+            initial={
+              reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'translateY(0px)',
+              transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
+            }}
+            exit={{ opacity: 0, transition: { duration: reduceMotion ? 0.01 : 0.11 } }}
+            className={cn(
+              'flex items-center justify-between gap-3 border-s-2 ps-3 text-xs',
+              linkBannerMessage.tone === 'ok'
+                ? 'border-verified text-verified'
+                : 'border-failed text-failed',
+            )}
+          >
+            <div className="flex items-center gap-2">
+              {linkBannerMessage.tone === 'ok' ? (
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{linkBannerMessage.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLinkBannerDismissed(true)}
+              aria-label={ui.dismiss}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </motion.div>
+        )}
       </AnimatePresence>
 
       {/* Signed-Out Gate — Clean, Breathable 2-Column Split (All 4 Zero-Reg 1-Click OAuth Providers!) */}
@@ -2136,7 +2316,7 @@ export function KeysConsole({
                   <div className="min-w-0">
                     <div className="text-sm font-semibold">{t.keys.continueWithOpenRouter}</div>
                     <p dir="ltr" className="mt-0.5 truncate font-mono text-[11.5px] opacity-80">
-                      GLM-5.3 · Nemotron 550B · Gemma 4 · Works at $0
+                      {ZERO_REG_OAUTH_CARDS[0]!.subtitle}
                     </p>
                   </div>
                 </div>
@@ -2172,16 +2352,6 @@ export function KeysConsole({
                     </a>
                   );
                 })}
-              </div>
-
-              <div className="flex items-start gap-3 rounded-xl border border-verified-border/60 bg-verified-bg/30 px-4 py-3.5 text-xs">
-                <ShieldCheck className="mt-0.5 size-4 shrink-0 text-verified" aria-hidden="true" />
-                <div className="min-w-0 space-y-1">
-                  <div className="font-semibold text-verified">{t.keys.zeroDollarPledgeBadge}</div>
-                  <p className="leading-relaxed text-secondary-foreground">
-                    {t.keys.zeroDollarPledgeBody}
-                  </p>
-                </div>
               </div>
             </div>
           </div>
@@ -3447,6 +3617,108 @@ export function KeysConsole({
                     </button>
                   </section>
 
+                  {/* Compact Single-Row Sign-In & Recovery Strip */}
+                  {identities && (
+                    <section
+                      aria-label={ui.signInMethodsLabel}
+                      className="space-y-2 rounded-xl border border-border bg-surface px-4 py-3"
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="text-xs font-semibold text-foreground">
+                            {ui.signInMethodsLabel}
+                          </span>
+
+                          {identities.githubLinked ? (
+                            <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
+                              <Github className="size-3 shrink-0" aria-hidden="true" />
+                              <span>GitHub</span>
+                              <Check className="size-3 shrink-0" aria-hidden="true" />
+                            </span>
+                          ) : isGithubOAuthConfigured ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleLinkGithub()}
+                              disabled={linkGithubBusy}
+                              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                            >
+                              {linkGithubBusy ? (
+                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Github className="size-3 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{ui.linkGithubBtn}</span>
+                            </button>
+                          ) : null}
+                        </div>
+
+                        {!identities.isSyntheticEmail &&
+                        identities.emailVerified &&
+                        identities.email ? (
+                          <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 font-mono text-[11px] font-medium text-verified">
+                            <Mail className="size-3 shrink-0" aria-hidden="true" />
+                            <span dir="ltr" className="truncate">
+                              {identities.email}
+                            </span>
+                            <Check className="size-3 shrink-0" aria-hidden="true" />
+                          </span>
+                        ) : (
+                          <form
+                            onSubmit={handleLinkEmailSubmit}
+                            className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap"
+                          >
+                            <input
+                              type="email"
+                              required
+                              dir="ltr"
+                              value={linkEmailInput}
+                              onChange={(e) => {
+                                setLinkEmailInput(e.target.value);
+                                if (linkInlineFeedback) setLinkInlineFeedback(null);
+                              }}
+                              placeholder={ui.linkEmailPlaceholder}
+                              aria-label={ui.emailAria}
+                              className="h-7 min-w-44 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none sm:w-52 sm:flex-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={linkEmailBusy || !linkEmailInput.trim()}
+                              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-45 instrument-press"
+                            >
+                              {linkEmailBusy ? (
+                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Mail className="size-3 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{linkEmailBusy ? ui.linkingBtn : ui.linkEmailBtn}</span>
+                            </button>
+                          </form>
+                        )}
+                      </div>
+
+                      {linkInlineFeedback && (
+                        <div
+                          className={cn(
+                            'flex items-center justify-between gap-2 border-s-2 ps-2.5 text-[11.5px]',
+                            linkInlineFeedback.status === 'ok'
+                              ? 'border-verified text-verified'
+                              : 'border-failed text-failed',
+                          )}
+                        >
+                          <span>{linkInlineFeedback.message}</span>
+                          <button
+                            type="button"
+                            onClick={() => setLinkInlineFeedback(null)}
+                            aria-label={ui.dismiss}
+                            className="cursor-pointer text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="size-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
                   {/* Accessible Models for Your wsl_live_ Key Inspector */}
                   <UnlockedModelsInspector
                     panelRef={unlockedPanelRef}
@@ -3588,12 +3860,12 @@ export function KeysConsole({
                           className="space-y-2.5 pt-1"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                            <p>
-                              {ui.statelessDescPrefix}{' '}
+                            <p className="flex items-center gap-1.5">
                               <code dir="ltr" className="font-mono text-foreground">
                                 X-Provider-Key
-                              </code>{' '}
-                              {ui.statelessDescSuffix}
+                              </code>
+                              <span aria-hidden="true">·</span>
+                              <span>{ui.statelessDesc}</span>
                             </p>
                             <CopyButton
                               value={`curl ${baseEndpoint}/chat/completions \\\n  -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\\n  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\\n  -d '{"model":"google/gemini-helium","messages":[{"role":"user","content":"Hi"}]}'`}
@@ -3922,11 +4194,6 @@ export function KeysConsole({
                                 <p dir="ltr" className="text-[11px] text-muted-foreground">
                                   {SHORT_FREE_LIMITS[providerId]}
                                 </p>
-                                {providerId === 'openrouter' && (
-                                  <p className="text-[11px] text-muted-foreground">
-                                    {t.keys.openrouterTip}
-                                  </p>
-                                )}
                               </div>
 
                               {/* Saved Labeled Slots */}
@@ -4179,9 +4446,6 @@ export function KeysConsole({
                           >
                             {ui.remoteCloudTitle}
                           </h2>
-                          <span className="inline-flex items-center rounded-full border border-degraded/45 bg-degraded/10 px-2 py-0.5 font-mono text-[10px] font-medium text-degraded">
-                            {ui.remoteCloudBadge}
-                          </span>
                         </div>
                         <p className="text-[11.5px] text-muted-foreground">
                           {ui.remoteCloudSubtitle}
@@ -5037,13 +5301,7 @@ function UnlockedModelsInspector({
                 <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
                   {formatMessage(ui.unlockedEmptyTitle, { total: totalCatalogModels })}
                 </h2>
-                <p className="max-w-2xl text-xs leading-relaxed text-secondary-foreground">
-                  {ui.unlockedEmptyBodyPrefix}{' '}
-                  <code dir="ltr" className="font-mono text-foreground">
-                    wsl_live_
-                  </code>{' '}
-                  {ui.unlockedEmptyBodySuffix}
-                </p>
+                <p className="text-xs text-secondary-foreground">{ui.unlockedEmptyBody}</p>
               </div>
             </div>
 
@@ -5481,17 +5739,9 @@ function UnlockedModelsInspector({
               </p>
             ) : (
               <p className="leading-relaxed text-verified">
-                {formatMessage(ui.unlockedFootnoteCompletePrefix, {
+                {formatMessage(ui.unlockedFootnoteComplete, {
                   total: totalCatalogModels,
-                })}{' '}
-                <button
-                  type="button"
-                  onClick={onOpenSources}
-                  className="cursor-pointer font-semibold underline underline-offset-4 hover:opacity-85"
-                >
-                  {ui.unlockedFootnoteSourcesLink}
-                </button>{' '}
-                {ui.unlockedFootnoteCompleteSuffix}
+                })}
               </p>
             )}
           </div>

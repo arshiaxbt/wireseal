@@ -330,10 +330,7 @@ export function VerifyLedger({
       {/* Borderless Receipt Lookup Bar (Direct on Canvas — Zero Gray Box) */}
       <section className="space-y-4 border-b border-border pb-7">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">{t.verify.lookupTitle}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t.verify.lookupSubtitle}</p>
-          </div>
+          <h2 className="text-sm font-semibold text-foreground">{t.verify.lookupTitle}</h2>
           {latestRealReceiptId && (
             <button
               type="button"
@@ -766,7 +763,7 @@ export function VerifyLedger({
               Technical proof &amp; audit tools
             </span>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Merkle log checkpoint, public Ed25519 keys, CLI verifier, quantization data, and failover simulator.
+              Merkle log, JWKS, CLI &amp; failover simulator.
             </p>
           </div>
           <ChevronDown
@@ -1016,12 +1013,9 @@ export function VerifyLedger({
             return (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground">
-                      {t.verify.simulatorTitle}
-                    </h3>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{t.verify.simulatorSub}</p>
-                  </div>
+                  <h3 className="text-xs font-semibold text-foreground">
+                    {t.verify.simulatorTitle}
+                  </h3>
                   <select
                     aria-label="Select model to simulate failover"
                     value={simEntry.model.id}

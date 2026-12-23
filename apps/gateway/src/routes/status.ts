@@ -447,9 +447,23 @@ export const statusRoute = new Hono<AppEnv>()
     }
 
     const day = c.req.query('day')?.trim() || undefined;
+    const rawWindow = c.req.query('window')?.trim().toLowerCase();
     const rawDays = c.req.query('days')?.trim();
+    const windowDays =
+      rawWindow === '24h' || rawWindow === '1d'
+        ? 1
+        : rawWindow === '7d'
+          ? 7
+          : rawWindow === '30d'
+            ? 30
+            : undefined;
     const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : undefined;
-    const days = parsedDays !== undefined && Number.isFinite(parsedDays) ? parsedDays : undefined;
+    const days =
+      windowDays !== undefined
+        ? windowDays
+        : parsedDays !== undefined && Number.isFinite(parsedDays)
+          ? parsedDays
+          : undefined;
     const telemetry = await getUserDailyTelemetry(c.env, {
       userId: targetUserId,
       day,

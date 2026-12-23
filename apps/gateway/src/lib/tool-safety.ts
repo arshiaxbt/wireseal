@@ -79,9 +79,47 @@ function stripHarmlessRevisionSuffix(slug: string): string {
   return current;
 }
 
+const CLUSTER_ROUTING_PREFIX_REGEX = /^(?:[a-z]\d{1,3}|fw|cf|or|nv)-/;
+const PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
+const HARMLESS_EXTRA_TAG_REGEX =
+  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9])$/;
+
+/**
+ * Matches benign token reorderings + explicit architecture size suffixes on multi-token slugs
+ * (e.g. `nvidia/nemotron-3.5-lightning` vs `FW-Nemotron-Lightning-3.5-30B-A3B`) while strictly
+ * requiring the exact same leading model family, 100% inclusion of all requested tokens, zero
+ * conflicting size tokens, and zero added tier/downgrade tokens.
+ */
+function matchesBenignTokenOrderAndSize(reqSlug: string, servedSlug: string): boolean {
+  const reqTokens = reqSlug.split(/[-_]+/).filter(Boolean);
+  const servedTokens = servedSlug.split(/[-_]+/).filter(Boolean);
+  if (reqTokens.length < 3 || servedTokens.length < reqTokens.length) return false;
+  if (reqTokens[0] !== servedTokens[0]) return false;
+
+  const servedCounts = new Map<string, number>();
+  for (const tok of servedTokens) {
+    servedCounts.set(tok, (servedCounts.get(tok) ?? 0) + 1);
+  }
+  for (const tok of reqTokens) {
+    const remaining = servedCounts.get(tok) ?? 0;
+    if (remaining <= 0) return false;
+    servedCounts.set(tok, remaining - 1);
+  }
+
+  const reqHasParamSize = reqTokens.some((tok) => PARAM_SIZE_TOKEN_REGEX.test(tok));
+  for (const [extraTok, count] of servedCounts.entries()) {
+    if (count <= 0) continue;
+    if (!HARMLESS_EXTRA_TAG_REGEX.test(extraTok)) return false;
+    if (reqHasParamSize && PARAM_SIZE_TOKEN_REGEX.test(extraTok)) return false;
+  }
+
+  return true;
+}
+
 /**
  * Detects genuine upstream silent model substitution ("bait-and-switch") while avoiding
  * false positives on benign vendor prefixes (`openai/`, `models/`), routing suffixes (`:free`),
+ * short GPU/host cluster prefixes (`B10-GLM-5.3` -> `glm-5.3`, `FW-Nemotron-Lightning-3.5-30B-A3B`),
  * capitalization (`GLM-5.3` vs `glm-5.3`), or date-stamped snapshots of the exact same model.
  */
 export function detectSilentModelSwap(
@@ -96,6 +134,13 @@ export function detectSilentModelSwap(
   const retSlug = normalizeModelBaseSlug(returnedRawModel);
   if (!retSlug) return false;
   const retStripped = stripHarmlessRevisionSuffix(retSlug);
+  const retClusterRemainder = CLUSTER_ROUTING_PREFIX_REGEX.test(retSlug)
+    ? retSlug.replace(CLUSTER_ROUTING_PREFIX_REGEX, '')
+    : null;
+  const retClusterStripped =
+    retClusterRemainder && retClusterRemainder.length > 0
+      ? stripHarmlessRevisionSuffix(retClusterRemainder)
+      : null;
 
   const candidates = [requestedUpstreamModelId];
   if (canonicalModelId && canonicalModelId !== requestedUpstreamModelId) {
@@ -109,6 +154,21 @@ export function detectSilentModelSwap(
 
     const reqStripped = stripHarmlessRevisionSuffix(reqSlug);
     if (retStripped === reqStripped) return false;
+    if (matchesBenignTokenOrderAndSize(reqStripped, retStripped)) return false;
+
+    // Strip benign GPU/host cluster routing prefixes (e.g., `B10-GLM-5.3` -> `glm-5.3`,
+    // `FW-Nemotron-Lightning-3.5-30B-A3B` -> `nemotron-lightning-3.5-30b-a3b`) ONLY when
+    // the stripped remainder matches the requested slug; never strips model family names.
+    if (
+      retClusterRemainder !== null &&
+      retClusterRemainder.length > 0 &&
+      (retClusterRemainder === reqSlug ||
+        retClusterStripped === reqStripped ||
+        (retClusterStripped !== null &&
+          matchesBenignTokenOrderAndSize(reqStripped, retClusterStripped)))
+    ) {
+      return false;
+    }
   }
 
   return true;

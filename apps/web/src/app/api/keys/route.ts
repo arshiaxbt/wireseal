@@ -87,11 +87,57 @@ const DeleteKeySchema = z.object({
 
 const MAX_ACTIVE_KEYS_PER_USER = 25;
 
+const DEFAULT_PING_MAX_TOKENS = 512;
+const RETRY_PING_MAX_TOKENS = 1024;
+
+function extractPingErrorMessage(rawJson: {
+  readonly error?: { readonly message?: string; readonly code?: string } | string;
+}): string {
+  if (typeof rawJson.error === 'string') return rawJson.error;
+  return rawJson.error?.message ?? '';
+}
+
+function isOutputTokenLimitError(
+  status: number,
+  rawJson: { readonly error?: { readonly message?: string; readonly code?: string } | string },
+): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const msg = extractPingErrorMessage(rawJson).toLowerCase();
+  return (
+    msg.includes('output token limit') ||
+    msg.includes('token limit is too low') ||
+    msg.includes('max_tokens') ||
+    msg.includes('max_completion_tokens')
+  );
+}
+
+function selectCompatiblePingModel(
+  activeProviderIds: readonly string[],
+  zdrOnly: boolean,
+  excludeModelId?: string,
+) {
+  const connectedSet = new Set(activeProviderIds);
+  const eligible = ALL_MODELS.filter(
+    (m) =>
+      m.id !== excludeModelId &&
+      m.routes.some(
+        (r) => connectedSet.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
+      ),
+  );
+  // Prefer fast non-reasoning models first so test pings never trip reasoning token floors
+  return (
+    eligible.find((m) => m.category === 'fast') ??
+    eligible.find((m) => m.category !== 'reasoning') ??
+    eligible[0]
+  );
+}
+
 async function executeGatewayPingCall(options: {
   readonly apiBase: string;
   readonly bearerKey: string;
   readonly model: string;
   readonly zdrOnly: boolean;
+  readonly maxTokens?: number;
   readonly gatewayService?: GatewayServiceBinding | null;
 }) {
   const startedAt = Date.now();
@@ -112,7 +158,7 @@ async function executeGatewayPingCall(options: {
     body: JSON.stringify({
       model: options.model,
       messages: [{ role: 'user', content: 'Reply with OK.' }],
-      max_tokens: 8,
+      max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
       stream: false,
     }),
     signal: AbortSignal.timeout(20_000),
@@ -342,40 +388,76 @@ export async function POST(request: Request) {
         }
       }
 
-      // First try canonical `wireseal/auto` as specified
+      // First try canonical `wireseal/auto` with safe token headroom (512)
       let attempt = await executeGatewayPingCall({
         apiBase,
         bearerKey,
         model: 'wireseal/auto',
         zdrOnly,
+        maxTokens: DEFAULT_PING_MAX_TOKENS,
         gatewayService,
       });
 
-      // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only or Google-only),
-      // transparently retry once using a curated model served by their connected provider.
+      // If caller's connected providers don't include wireseal/auto's routes (e.g. Pollinations-only,
+      // Groq-only, or Google-only), or upstream rejected the output token limit, transparently retry
+      // preferring a fast non-reasoning model connected to their vault and higher max_tokens when needed.
       if (!attempt.res.ok) {
         const errCode =
           typeof attempt.rawJson.error === 'object' ? attempt.rawJson.error?.code : undefined;
+        const tokenLimitErr = isOutputTokenLimitError(attempt.res.status, attempt.rawJson);
         if (
+          tokenLimitErr ||
           errCode === 'user_credential_required' ||
           errCode === 'missing_provider_credential' ||
           errCode === 'zdr_route_unavailable' ||
           attempt.res.status === 400 ||
           attempt.res.status === 422
         ) {
-          const connectedSet = new Set(activeProviderIds);
-          const compatibleModel = ALL_MODELS.find((m) =>
-            m.routes.some(
-              (r) =>
-                connectedSet.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
-            ),
-          );
-          if (compatibleModel && compatibleModel.id !== 'prime-intellect/intellect-4:free') {
+          const compatibleModel = selectCompatiblePingModel(activeProviderIds, zdrOnly);
+          if (compatibleModel) {
+            const fallbackMaxTokens =
+              tokenLimitErr || compatibleModel.category === 'reasoning'
+                ? RETRY_PING_MAX_TOKENS
+                : DEFAULT_PING_MAX_TOKENS;
             attempt = await executeGatewayPingCall({
               apiBase,
               bearerKey,
               model: compatibleModel.id,
               zdrOnly,
+              maxTokens: fallbackMaxTokens,
+              gatewayService,
+            });
+
+            // If a reasoning/strict upstream still reports an output-token-limit error, retry once with 1024
+            if (
+              !attempt.res.ok &&
+              isOutputTokenLimitError(attempt.res.status, attempt.rawJson)
+            ) {
+              const altModel = selectCompatiblePingModel(
+                activeProviderIds,
+                zdrOnly,
+                compatibleModel.id,
+              );
+              const retryModelId =
+                altModel && altModel.category !== 'reasoning' ? altModel.id : compatibleModel.id;
+              if (retryModelId !== compatibleModel.id || fallbackMaxTokens < RETRY_PING_MAX_TOKENS) {
+                attempt = await executeGatewayPingCall({
+                  apiBase,
+                  bearerKey,
+                  model: retryModelId,
+                  zdrOnly,
+                  maxTokens: RETRY_PING_MAX_TOKENS,
+                  gatewayService,
+                });
+              }
+            }
+          } else if (tokenLimitErr) {
+            attempt = await executeGatewayPingCall({
+              apiBase,
+              bearerKey,
+              model: 'wireseal/auto',
+              zdrOnly,
+              maxTokens: RETRY_PING_MAX_TOKENS,
               gatewayService,
             });
           }

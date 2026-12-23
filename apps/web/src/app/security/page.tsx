@@ -2,10 +2,27 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+const SECURITY_TITLE = 'Security Architecture & Ed25519 Proofs';
+const SECURITY_DESCRIPTION =
+  'Wireseal security architecture: Ed25519 signed receipts, RFC 6962 C2SP Merkle tlog-tiles, Anti-StealC tool firewall, AES-256-GCM vault & SSRF controls.';
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Security Architecture',
+      item: 'https://wireseal.dev/security',
+    },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'Security Architecture',
-  description:
-    'Wireseal cryptographic verification architecture: Ed25519 receipts, RFC 6962 C2SP Merkle tlog-tiles, Anti-StealC tool-call schema firewall, AES-256-GCM BYOK vault, and SSRF controls.',
+  title: SECURITY_TITLE,
+  description: SECURITY_DESCRIPTION,
   alternates: {
     canonical: '/security',
   },
@@ -13,9 +30,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/security',
     siteName: 'Wireseal',
-    title: 'Security Architecture · Wireseal',
-    description:
-      'Independent Ed25519 receipt verification, 15-minute C2SP Merkle tlog-tiles, Anti-StealC tool-call firewall, and fail-closed SSRF & :zdr controls.',
+    title: `${SECURITY_TITLE} · Wireseal`,
+    description: SECURITY_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -29,9 +45,8 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Security Architecture · Wireseal',
-    description:
-      'Ed25519 receipts, C2SP Merkle tlog-tiles, Anti-StealC tool firewall, AES-256-GCM BYOK vault, and fail-closed SSRF controls.',
+    title: `${SECURITY_TITLE} · Wireseal`,
+    description: SECURITY_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
@@ -39,6 +54,10 @@ export const metadata: Metadata = {
 export default function SecurityPage() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
           Security Architecture

@@ -7,9 +7,21 @@ import { ConnectGuide } from '@/components/connect-guide';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 
+const CONNECT_TITLE = 'Connect Guide — SDKs, Claude Code & MCP';
+const CONNECT_DESCRIPTION = `Drop-in Wireseal setup for OpenAI & Anthropic SDKs, Claude Code, Cursor, Cline, OpenWebUI, n8n, MCP & cURL across ${TOTAL_MODELS} verified free AI models.`;
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    { '@type': 'ListItem', position: 2, name: 'Connect Guide', item: 'https://wireseal.dev/connect' },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'Connect Guide — SDKs, Claude Code & MCP',
-  description: `Drop-in Wireseal setup guides for OpenAI SDKs, Anthropic SDKs, Claude Code, Cursor, Cline, Kilo Code, OpenWebUI, n8n, Streamable HTTP MCP, and cURL across ${TOTAL_MODELS} verified free models.`,
+  title: CONNECT_TITLE,
+  description: CONNECT_DESCRIPTION,
   alternates: {
     canonical: '/connect',
   },
@@ -17,8 +29,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/connect',
     siteName: 'Wireseal',
-    title: 'Connect Guide — SDKs, Claude Code & MCP · Wireseal',
-    description: `Connect Claude Code, Cursor, Cline, Python/TS SDKs, and MCP agents to ${TOTAL_MODELS} verified free AI models with inline auto-switch chains and Ed25519 receipts.`,
+    title: `${CONNECT_TITLE} · Wireseal`,
+    description: CONNECT_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -32,20 +44,26 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Connect Guide — SDKs, Claude Code & MCP · Wireseal',
-    description: `Drop-in setup for OpenAI SDKs, Claude Code, Cursor, Cline, MCP, and cURL across ${TOTAL_MODELS} verified free AI models.`,
+    title: `${CONNECT_TITLE} · Wireseal`,
+    description: CONNECT_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
 
 export default function ConnectPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs text-muted-foreground">Loading Connect Guide...</div>
-      }
-    >
-      <ConnectGuide />
-    </Suspense>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
+      <Suspense
+        fallback={
+          <div className="p-8 text-xs text-muted-foreground">Loading Connect Guide...</div>
+        }
+      >
+        <ConnectGuide />
+      </Suspense>
+    </>
   );
 }

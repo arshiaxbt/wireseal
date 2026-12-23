@@ -10,9 +10,26 @@ export const dynamic = 'force-dynamic';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 
+const VERIFY_TITLE = 'Authenticity Center & Receipt Verifier';
+const VERIFY_DESCRIPTION = `Verify Ed25519 receipts & RFC 6962 C2SP Merkle proofs offline in your browser, inspect live silent-swap drift telemetry & JWKS across ${TOTAL_MODELS} models.`;
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Authenticity & Receipt Verifier',
+      item: 'https://wireseal.dev/verify',
+    },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'Authenticity Center & Receipt Verifier',
-  description: `True browser WebCrypto Ed25519 + RFC 6962 C2SP Merkle tile inclusion verification, live silent-swap & tool-hijack drift radar, and public JWKS across ${TOTAL_MODELS} verified free models.`,
+  title: VERIFY_TITLE,
+  description: VERIFY_DESCRIPTION,
   alternates: {
     canonical: '/verify',
   },
@@ -20,8 +37,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/verify',
     siteName: 'Wireseal',
-    title: 'Authenticity Center & Receipt Verifier · Wireseal',
-    description: `Verify Ed25519 receipts and RFC 6962 C2SP Merkle inclusion proofs offline in your browser across ${TOTAL_MODELS} verified free AI models.`,
+    title: `${VERIFY_TITLE} · Wireseal`,
+    description: VERIFY_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -35,8 +52,8 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Authenticity Center & Receipt Verifier · Wireseal',
-    description: `Verify Ed25519 receipts and RFC 6962 C2SP Merkle proofs offline in your browser across ${TOTAL_MODELS} verified free AI models.`,
+    title: `${VERIFY_TITLE} · Wireseal`,
+    description: VERIFY_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
@@ -45,12 +62,18 @@ export default async function VerifyPage() {
   const directory = await getWiresealDirectoryData();
 
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs text-muted-foreground">Loading Authenticity Center...</div>
-      }
-    >
-      <VerifyLedger initialRecentReceipts={directory.recentReceipts} />
-    </Suspense>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
+      <Suspense
+        fallback={
+          <div className="p-8 text-xs text-muted-foreground">Loading Authenticity Center...</div>
+        }
+      >
+        <VerifyLedger initialRecentReceipts={directory.recentReceipts} />
+      </Suspense>
+    </>
   );
 }

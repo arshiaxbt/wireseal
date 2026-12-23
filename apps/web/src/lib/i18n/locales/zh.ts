@@ -349,7 +349,7 @@ export const zh: Messages = {
     oneClickOpenRouter: '一键连接 OpenRouter 免费 PKCE',
     addByokInKeys: '或在 /keys 添加免费 BYOK 密钥（Google · Groq · Cloudflare · Requesty · NIM）',
     liveHandshakeTitle: 'Ed25519 实时签名握手',
-    liveHandshakeDesc: '发起一次真实 max_tokens:8 BYOK 调用并返回签名回执',
+    liveHandshakeDesc: '发起一次真实的轻量级 BYOK 调用并返回签名回执',
     signInToPingDesc: '请先在第 2 步登录并连接免费供应商再运行实时测试',
     connectProviderFirstPrompt: '请先在第 2 步至少连接一个免费供应商，然后再运行实时握手测试。',
     goToStep2: '前往第 2 步',

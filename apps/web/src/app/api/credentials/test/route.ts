@@ -79,7 +79,7 @@ function checkCredentialTestRateLimit(userId: string): {
 /**
  * Auth-enforcing live key validation implementing Section 2.2 of the Wireseal V2.5 spec:
  * - Zero fake 200s on unauthenticated public `/models` endpoints.
- * - `HTTP 429` on `max_tokens: 1` probes is treated as `{ valid: true, warning: 'rate_limited' }`.
+ * - `HTTP 429` on `max_tokens: 16` probes is treated as `{ valid: true, warning: 'rate_limited' }`.
  * - Google AI Studio strictly uses `x-goog-api-key` header (NEVER `?key=` in URL).
  * - Pollinations BYOP rejects `pk_...` publishable keys and uses `Authorization: Bearer <sk_...>`.
  */
@@ -181,7 +181,7 @@ async function probeProviderCredential(
         body: JSON.stringify({
           model: 'qwen/qwen4-35b-a3b',
           messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
+          max_tokens: 16,
         }),
         signal,
       });
@@ -269,7 +269,7 @@ async function probeProviderCredential(
           body: JSON.stringify({
             model: candidateModel,
             messages: [{ role: 'user', content: 'hi' }],
-            max_tokens: 1,
+            max_tokens: 16,
           }),
           signal,
         });
@@ -309,7 +309,7 @@ async function probeProviderCredential(
         body: JSON.stringify({
           model: 'GLM-5.3',
           messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
+          max_tokens: 16,
         }),
         signal,
       });
@@ -383,7 +383,7 @@ async function probeProviderCredential(
         body: JSON.stringify({
           model: 'nvidia/nemotron-3-ultra-550b-a55b',
           messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
+          max_tokens: 16,
         }),
         signal,
       });
@@ -413,7 +413,7 @@ async function probeProviderCredential(
         body: JSON.stringify({
           model: 'glm-4.7-flash',
           messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
+          max_tokens: 16,
         }),
         signal,
       });
@@ -490,7 +490,7 @@ async function probeProviderCredential(
         body: JSON.stringify({
           model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
           messages: [{ role: 'user', content: 'hi' }],
-          max_tokens: 1,
+          max_tokens: 16,
         }),
         signal,
       });

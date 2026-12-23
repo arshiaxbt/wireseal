@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   Check,
@@ -20,6 +21,7 @@ import { signIn, useSession } from '@/lib/auth-client';
 import { LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import type { McpOAuthScope } from '@/lib/mcp-oauth';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { BrandIcon } from './brand-icon';
 import { ClientIcon, type ClientIconKey } from './client-icons';
@@ -341,6 +343,7 @@ export function McpOAuthConsent({
   const { locale, setLocale } = useI18n();
   const copy = CONSENT_COPY[locale] ?? CONSENT_COPY.en;
   const { data: sessionData } = useSession();
+  const reduceMotion = useReducedMotion();
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialIsDemo);
   const [zdrOnly, setZdrOnly] = React.useState(false);
@@ -441,6 +444,15 @@ export function McpOAuthConsent({
           : copy.registeredViaDcr
     : '';
 
+  const consentViewKey =
+    validationError || !requestData
+      ? 'invalid'
+      : redirectingTo
+        ? 'redirecting'
+        : !isAuthenticated
+          ? 'signin'
+          : 'consent';
+
   return (
     <main
       id="main-content"
@@ -449,8 +461,14 @@ export function McpOAuthConsent({
     >
       <div className="w-full max-w-[460px] space-y-4">
         {/* Main Razor-Clean Obsidian Consent Card */}
-        <section
+        <motion.section
           aria-label="Wireseal MCP OAuth 2.1 Authorization"
+          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(8px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: { duration: reduceMotion ? 0.01 : 0.22, ease: EASE_OUT },
+          }}
           className="overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-[0_24px_80px_-24px_rgba(0,0,0,0.75)]"
         >
           {/* Subtle OpticalSilkCanvas Header Accent + Wireseal L5 ↔ Client Visual Bridge */}
@@ -489,6 +507,27 @@ export function McpOAuthConsent({
           </div>
 
           <div className="p-6 sm:p-7">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={consentViewKey}
+                initial={
+                  reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.01 } }
+                    : {
+                        opacity: 0,
+                        transform: 'translateY(4px)',
+                        transition: { duration: 0.11, ease: EASE_OUT },
+                      }
+                }
+              >
             {/* Case 1: Invalid OAuth Request — NEVER redirect to untrusted redirect_uri */}
             {validationError || !requestData ? (
               <div className="space-y-5 text-center">
@@ -631,11 +670,37 @@ export function McpOAuthConsent({
                   </a>
                 </div>
 
-                {authError && (
-                  <p className="border-s-2 border-degraded ps-3 text-xs text-degraded">
-                    {authError}
-                  </p>
-                )}
+                <AnimatePresence initial={false}>
+                  {authError && (
+                    <motion.div
+                      key={`oauth-auth-err-${authError}`}
+                      initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                      animate={
+                        reduceMotion
+                          ? { opacity: 1, transition: { duration: 0.01 } }
+                          : {
+                              height: 'auto',
+                              opacity: 1,
+                              transition: { duration: 0.18, ease: EASE_OUT },
+                            }
+                      }
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.01 } }
+                          : {
+                              height: 0,
+                              opacity: 0,
+                              transition: { duration: 0.13, ease: EASE_OUT },
+                            }
+                      }
+                      className="overflow-hidden"
+                    >
+                      <p className="border-s-2 border-degraded ps-3 text-xs text-degraded">
+                        {authError}
+                      </p>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-[11.5px] text-muted-foreground">
                   <Link
@@ -793,14 +858,40 @@ export function McpOAuthConsent({
                   </div>
                 </label>
 
-                {submitError && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed"
-                  >
-                    {submitError}
-                  </div>
-                )}
+                <AnimatePresence initial={false}>
+                  {submitError && (
+                    <motion.div
+                      key={`oauth-submit-err-${submitError}`}
+                      initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                      animate={
+                        reduceMotion
+                          ? { opacity: 1, transition: { duration: 0.01 } }
+                          : {
+                              height: 'auto',
+                              opacity: 1,
+                              transition: { duration: 0.18, ease: EASE_OUT },
+                            }
+                      }
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.01 } }
+                          : {
+                              height: 0,
+                              opacity: 0,
+                              transition: { duration: 0.13, ease: EASE_OUT },
+                            }
+                      }
+                      className="overflow-hidden"
+                    >
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-failed-border bg-failed-bg px-3 py-2 text-xs text-failed"
+                      >
+                        {submitError}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* Primary White Pill Authorize + Hairline Cancel */}
                 <div className="flex items-center gap-2.5 pt-1">
@@ -835,8 +926,10 @@ export function McpOAuthConsent({
                 </div>
               </div>
             )}
+              </motion.div>
+            </AnimatePresence>
           </div>
-        </section>
+        </motion.section>
 
         {/* Quiet Footer: Brand Link + 4-Locale Switcher */}
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
@@ -844,27 +937,37 @@ export function McpOAuthConsent({
             wireseal.dev
           </Link>
 
-          <div role="group" aria-label="Language" className="inline-flex items-center gap-1">
-            {SUPPORTED_LOCALES.map((code) => {
-              const active = code === locale;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setLocale(code)}
-                  className={cn(
-                    'cursor-pointer rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors',
-                    code === 'en' && 'font-mono',
-                    active
-                      ? 'bg-surface-solid font-semibold text-foreground ring-1 ring-border-strong'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {LOCALE_META[code].shortLabel}
-                </button>
-              );
-            })}
-          </div>
+          <LayoutGroup id="oauth-locale-switcher">
+            <div role="group" aria-label="Language" className="inline-flex items-center gap-1">
+              {SUPPORTED_LOCALES.map((code) => {
+                const active = code === locale;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setLocale(code)}
+                    className={cn(
+                      'relative cursor-pointer rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors',
+                      code === 'en' && 'font-mono',
+                      active
+                        ? 'font-semibold text-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="oauth-locale-pill"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute inset-0 z-0 rounded-md bg-surface-solid ring-1 ring-border-strong"
+                      />
+                    )}
+                    <span className="relative z-10">{LOCALE_META[code].shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
         </footer>
       </div>
     </main>

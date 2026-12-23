@@ -366,7 +366,7 @@ export const fa: Messages = {
     oneClickOpenRouter: 'اتصال یک‌کلیکی OpenRouter رایگان',
     addByokInKeys: 'یا افزودن کلیدهای رایگان BYOK (Google · Groq · Cloudflare · Requesty · NIM) در /keys',
     liveHandshakeTitle: 'تست زنده امضای Ed25519',
-    liveHandshakeDesc: 'یک درخواست واقعی با کلید BYOK شما و رسید امضاشده ارسال می‌کند',
+    liveHandshakeDesc: 'یک درخواست واقعی و سبک با کلید BYOK شما و رسید امضاشده ارسال می‌کند',
     signInToPingDesc: 'ابتدا در مرحله ۲ یک سرویس‌دهنده رایگان وصل کنید تا تست زنده اجرا شود',
     connectProviderFirstPrompt:
       'ابتدا در مرحله ۲ حداقل یک سرویس‌دهنده رایگان متصل کنید تا بتوانید تست اتصال را اجرا کنید.',

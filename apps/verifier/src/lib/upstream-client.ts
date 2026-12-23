@@ -386,7 +386,14 @@ async function invokeOpenAiCompatible(
 
     const toolCalls = parseOpenAiToolCalls(message.tool_calls);
     const logprobs = parseOpenAiLogprobs(first.logprobs);
-    const text = typeof message.content === 'string' ? message.content : '';
+    const rawContent = typeof message.content === 'string' ? message.content : '';
+    const rawReasoning =
+      typeof message.reasoning_content === 'string'
+        ? message.reasoning_content
+        : typeof message.reasoning === 'string'
+          ? message.reasoning
+          : '';
+    const text = rawContent.trim().length > 0 ? rawContent : rawReasoning;
     const finishReason = typeof first.finish_reason === 'string' ? first.finish_reason : null;
 
     const upstreamRequestId =

@@ -11,6 +11,7 @@ import {
   SEMANTIC_ALIASES,
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
+import { getModelPageHref } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -55,6 +56,10 @@ export async function GET() {
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const providerCount = PROVIDER_LIST.length;
 
+  const flagshipLlms = ALL_MODELS.filter((m) => m.isFlagship).slice(0, 12);
+  const flagshipDecisions = DECISION_MODELS.filter((m) => m.isFlagship).slice(0, 6);
+  const flagshipMedia = MEDIA_MODELS.filter((m) => m.modality !== 'decision' && m.isFlagship).slice(0, 8);
+
   const lines = [
     '# Wireseal',
     '',
@@ -70,6 +75,8 @@ export async function GET() {
     `- [Live Model Arena](${appUrl}/playground): Stream two or three verified free models side by side from your browser using your own wsl_live_ key with live TTFT, tok/s, and signed receipts.`,
     `- [Full AI & Developer Reference (llms-full.txt)](${appUrl}/llms-full.txt): Exhaustive catalog of every verified model slug, zero-card provider limit, semantic alias, API header, and CLI audit command.`,
     `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Machine-readable OpenAPI 3.1 schema for all Wireseal gateway, multimodal, MCP, receipt, and transparency endpoints.`,
+    `- [MCP Registry Server Manifest (server.json)](${appUrl}/server.json): Official Model Context Protocol registry metadata for Streamable HTTP (${apiBase}/mcp) and local stdio MCP bridge.`,
+    `- [OAuth 2.1 Discovery Metadata](${appUrl}/.well-known/oauth-authorization-server): RFC 8414 OAuth 2.1 authorization server metadata for MCP clients (Claude, ChatGPT, Cursor, VS Code).`,
     `- [Security Architecture](${appUrl}/security): Technical overview of Ed25519 receipt signing, 15-minute C2SP tlog-tiles compaction, Anti-StealC tool-call firewall, and SSRF controls.`,
     `- [Privacy Policy](${appUrl}/privacy): Zero prompt logging, ciphertext-only credential storage, 7-day digest-only receipts, and fail-closed :zdr upstream routing guarantees.`,
     `- [Terms of Service](${appUrl}/terms): Zero-Operator-AI-Spend operating model, user-owned provider credentials, and upstream free-tier terms responsibility.`,
@@ -102,6 +109,25 @@ export async function GET() {
     `- Modifiers: Append \`:never-stop\` (deterministic 4-model distinct-provider peer failover on 402/429), \`:zdr\` (fail-closed zero data retention), \`:fast\` (lowest latency provider), or \`:fallback\` (explicit multi-model failover) to any model or alias.`,
     `- [Complete Model & Provider Directory](${appUrl}/llms-full.txt): Full per-model slugs, context windows, speeds, endpoints, and free-tier quotas.`,
     '',
+    '## Flagship Verified Model Pages (Canonical URLs)',
+    '### Flagship LLMs',
+    ...flagshipLlms.map(
+      (m) =>
+        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${m.privacyPolicy.toUpperCase()}.`,
+    ),
+    '',
+    '### Flagship Calibrated Decision Models (/v1/decisions)',
+    ...flagshipDecisions.map(
+      (m) =>
+        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.specLabel} · ${m.speedLabel} · score ${m.powerScore}/100 · ${m.privacyPolicy.toUpperCase()}.`,
+    ),
+    '',
+    '### Flagship Multimodal Models (Image, Audio, 3D, Video, RAG & OCR)',
+    ...flagshipMedia.map(
+      (m) =>
+        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.modality} via POST ${m.endpoint} · ${m.specLabel} · ${m.speedLabel}.`,
+    ),
+    '',
     '## Key Facts',
     '- Pricing & Economics: $0 platform fee, 0% BYOK markup forever, 100% Zero-Operator-AI-Spend (every request runs on your own free-tier OAuth PKCE or BYOK keys).',
     '- Licensing: Hybrid Open-Core — AGPL-3.0-only for gateway, verifier, db, and web portal; Apache-2.0 for `@wireseal/shared` SDK and zero-dependency `wireseal-verify` CLI.',
@@ -115,6 +141,8 @@ export async function GET() {
     `- API Base URL: ${apiBase}/v1`,
     `- Extended AI Reference: ${appUrl}/llms-full.txt`,
     `- OpenAPI 3.1 Spec: ${appUrl}/openapi.json`,
+    `- MCP Registry Manifest: ${appUrl}/server.json`,
+    `- OAuth 2.1 Discovery: ${appUrl}/.well-known/oauth-authorization-server`,
     '- GitHub: https://github.com/arshiaxbt/wireseal',
     '- X (Twitter): https://x.com/Wireseal',
     `- Security Disclosure: ${appUrl}/security`,

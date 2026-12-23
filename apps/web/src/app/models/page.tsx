@@ -9,9 +9,21 @@ export const dynamic = 'force-dynamic';
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = UPSTREAM_PROVIDER_IDS.length;
 
+const MODELS_TITLE = `${TOTAL_MODELS} Verified Free AI Models — LLMs & Media`;
+const MODELS_DESCRIPTION = `Browse and compare ${TOTAL_MODELS} live-verified free AI models across ${PROVIDER_COUNT} zero-card providers: LLMs, Decision, Image, Audio, 3D & RAG with Ed25519 receipts.`;
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    { '@type': 'ListItem', position: 2, name: 'Models', item: 'https://wireseal.dev/models' },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: `${TOTAL_MODELS} Verified Free AI Models — LLMs, Decision, Image, Audio, 3D & RAG`,
-  description: `Browse, filter, compare, and inspect ${TOTAL_MODELS} live-verified free AI models across ${PROVIDER_COUNT} zero-card providers — frontier LLMs, calibrated Decision models, Image, Audio, 3D, Video, and RAG/OCR with Ed25519 cryptographic receipts and 0% BYOK markup.`,
+  title: MODELS_TITLE,
+  description: MODELS_DESCRIPTION,
   alternates: {
     canonical: '/models',
   },
@@ -19,8 +31,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/models',
     siteName: 'Wireseal',
-    title: `${TOTAL_MODELS} Verified Free AI Models — LLMs, Decision, Image, Audio, 3D & RAG · Wireseal`,
-    description: `Compare ${TOTAL_MODELS} live-verified free AI models across ${PROVIDER_COUNT} zero-card providers with Ed25519 receipts, Never-Stop failover, and ZDR filtering.`,
+    title: `${MODELS_TITLE} · Wireseal`,
+    description: MODELS_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -34,12 +46,20 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: `${TOTAL_MODELS} Verified Free AI Models — LLMs, Decision, Image, Audio, 3D & RAG · Wireseal`,
-    description: `Browse and compare ${TOTAL_MODELS} verified free AI models across ${PROVIDER_COUNT} zero-card providers — LLMs, Decision, Image, Audio, 3D & RAG.`,
+    title: `${MODELS_TITLE} · Wireseal`,
+    description: MODELS_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
 
 export default function ModelsPage() {
-  return <BeamSplitModels />;
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
+      <BeamSplitModels />
+    </>
+  );
 }

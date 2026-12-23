@@ -111,8 +111,11 @@ html[lang="fa"] .lusion-root {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  will-change: transform, opacity;
   transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease;
+}
+
+.lusion-orbit-label.is-active {
+  will-change: transform, opacity;
 }
 
 .lusion-orbit-label-dot {
@@ -417,6 +420,9 @@ html[lang="fa"] .lusion-root {
   pointer-events: auto;
   max-width: 580px;
   text-align: left;
+}
+
+.lusion-chapter-inner.is-active {
   will-change: transform, opacity;
 }
 
@@ -549,7 +555,7 @@ html[lang="zh"] .lusion-headline {
 .lusion-footer {
   pointer-events: auto;
   width: 100%;
-  max-width: 760px;
+  max-width: 860px;
   padding-top: 16px;
   margin-top: 24px;
   border-top: 1px solid var(--lusion-hairline);
@@ -775,6 +781,15 @@ html[lang="zh"] .lusion-headline {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lusion-root {
+    transition: none;
+  }
+
+  .lusion-chapter-inner.is-active,
+  .lusion-orbit-label.is-active {
+    will-change: auto;
+  }
+
   .lusion-scroll-cue-line {
     animation: none;
     opacity: 0.7;

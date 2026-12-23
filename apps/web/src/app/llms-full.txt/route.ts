@@ -14,6 +14,7 @@ import {
   SEMANTIC_ALIASES,
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
+import { getModelPageHref } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -22,7 +23,7 @@ export const dynamic = 'force-dynamic';
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';
 
-function formatModalityCounts(): string[] {
+function formatModalityCounts(appUrl: string): string[] {
   const grouped = new Map<string, typeof MEDIA_MODELS[number][]>();
   for (const model of MEDIA_MODELS) {
     const existing = grouped.get(model.modality);
@@ -37,7 +38,7 @@ function formatModalityCounts(): string[] {
     lines.push(`### Modality: ${modality} (${models.length})`);
     for (const m of models) {
       lines.push(
-        `- \`${m.id}\` (${m.name}) | endpoint=POST ${m.endpoint} | score=${m.powerScore}/100 | providers=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | released=${m.releasedAt}`,
+        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | endpoint=POST ${m.endpoint} | score=${m.powerScore}/100 | providers=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | released=${m.releasedAt}`,
       );
     }
     lines.push('');
@@ -74,6 +75,8 @@ export async function GET() {
     `- [Live Model Arena](${appUrl}/playground): Direct browser-to-gateway SSE playground streaming 2 or 3 verified free models in parallel on your own wsl_live_ key with live TTFT, tok/s, blind A/B comparison, and per-response Ed25519 receipts.`,
     `- [Concise AI Summary (llms.txt)](${appUrl}/llms.txt): Compact high-level overview of Wireseal designed for rapid single-pass ingestion by AI assistants and search crawlers.`,
     `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Complete OpenAPI 3.1 JSON schema covering chat completions, Anthropic messages, OpenAI responses, MCP, Calibrated Decisions (/v1/decisions), all 8 media/RAG routes, receipts, status, incidents, and C2SP checkpoints.`,
+    `- [MCP Registry Server Manifest (server.json)](${appUrl}/server.json): Official MCP registry descriptor for Streamable HTTP (${apiBase}/mcp) and the zero-dependency wireseal-verify stdio bridge.`,
+    `- [OAuth 2.1 Discovery Metadata](${appUrl}/.well-known/oauth-authorization-server): RFC 8414 OAuth 2.1 Authorization Server metadata supporting PKCE & Dynamic Client Registration for MCP clients.`,
     `- [Security Architecture](${appUrl}/security): Deep dive into canonical Ed25519 receipt signing, 15-minute C2SP tlog-tiles Merkle compaction, Anti-StealC tool-call schema validation, AES-256-GCM credential encryption, and SSRF egress filtering.`,
     `- [Privacy Policy](${appUrl}/privacy): Zero prompt or completion logging, RAM-only credential decryption, 7-day digest-only receipt expiry, stateless X-Provider-Key bypass, and fail-closed :zdr routing semantics.`,
     `- [Terms of Service](${appUrl}/terms): Zero-Operator-AI-Spend operating boundaries, user-owned provider credentials, and upstream provider fair-use compliance.`,
@@ -152,22 +155,22 @@ export async function GET() {
     `### Tier 1 — 1-Click OpenRouter Free OAuth PKCE (${ELITE_MODELS.length})`,
     ...ELITE_MODELS.map(
       (m) =>
-        `- \`${m.id}\` (${m.name}) | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
+        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
     ),
     '',
     `### Tier 2 — 1-Click Pollinations BYOP OAuth 2.1 PKCE (${POLLINATIONS_BYOP_MODELS.length})`,
     ...POLLINATIONS_BYOP_MODELS.map(
       (m) =>
-        `- \`${m.id}\` (${m.name}) | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
+        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
     ),
     '',
     `### Tiers 3 & 4 — Zero-Card Free BYOK Superchargers & Specialist LLMs (${OPTIONAL_BYOK_MODELS.length})`,
     ...OPTIONAL_BYOK_MODELS.map(
       (m) =>
-        `- \`${m.id}\` (${m.name}) | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
+        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
     ),
     '',
-    ...formatModalityCounts(),
+    ...formatModalityCounts(appUrl),
     '## CLI & Local MCP Commands (Zero Runtime Dependencies, Apache-2.0)',
     '- Auto-configure Claude Code, Cursor, Cline, OpenCode, or `.env` (Never-Stop `wireseal/never-stop` ON by default; pass `--no-never-stop` for strict pinning): `npx --package=wireseal-verify wireseal init --client claude-code`',
     '- Start local stdio MCP bridge for coding agents: `npx --package=wireseal-verify wireseal mcp`',
@@ -189,6 +192,8 @@ export async function GET() {
     `- Gateway API: ${apiBase}/v1`,
     `- Concise AI Guide: ${appUrl}/llms.txt`,
     `- OpenAPI 3.1 Schema: ${appUrl}/openapi.json`,
+    `- MCP Registry Manifest: ${appUrl}/server.json`,
+    `- OAuth 2.1 Discovery: ${appUrl}/.well-known/oauth-authorization-server`,
     '- GitHub Repository: https://github.com/arshiaxbt/wireseal',
     '- X (Twitter): https://x.com/Wireseal',
     `- Security Policy: ${appUrl}/security`,

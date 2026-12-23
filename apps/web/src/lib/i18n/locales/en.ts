@@ -366,7 +366,7 @@ export const en: Messages = {
     oneClickOpenRouter: '1-Click Connect OpenRouter Free PKCE',
     addByokInKeys: 'Or add Free BYOK Keys (Google · Groq · Cloudflare · Requesty · NIM) in /keys',
     liveHandshakeTitle: 'Ed25519 Live Handshake',
-    liveHandshakeDesc: 'Fires a real max_tokens:8 BYOK call with signed receipt',
+    liveHandshakeDesc: 'Fires a real lightweight BYOK call with signed receipt',
     signInToPingDesc: 'Sign in with a free provider in Step 2 to fire a live ping',
     connectProviderFirstPrompt:
       'Connect at least one free provider in Step 2 first before running a live handshake.',

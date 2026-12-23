@@ -101,6 +101,7 @@ export function VerifyLedger({
   const [searchQuery, setSearchQuery] = React.useState('');
   const [rowStates, setRowStates] = React.useState<Record<string, RowCheckState>>({});
   const [cryptoTab, setCryptoTab] = React.useState<'jwks' | 'checkpoint'>('jwks');
+  const [auditToolsOpen, setAuditToolsOpen] = React.useState(false);
   const [simModelId, setSimModelId] = React.useState<string>(() => {
     const multiRoute = directory.models.find((m) => m.model.routes.length >= 3);
     return multiRoute?.model.id ?? directory.models[0]?.model.id ?? '';
@@ -416,7 +417,12 @@ export function VerifyLedger({
                 }
                 className="overflow-hidden"
               >
-                <div className="space-y-3 border-s-2 border-verified ps-4 pt-1 text-xs">
+                <div
+                  className={cn(
+                    'space-y-3 border-s-2 ps-4 pt-1 text-xs',
+                    lookupState.status === 'invalid' ? 'border-failed' : 'border-verified',
+                  )}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {lookupState.status === 'verified' ? (
                       <span className="inline-flex items-center gap-1.5 font-medium text-verified">
@@ -596,8 +602,31 @@ export function VerifyLedger({
           </div>
         </div>
 
-        <div className="divide-y divide-border/80">
-          {filteredModels.map((entry) => {
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={accessFilter}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'translateY(4px)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'translateY(0px)',
+              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+            }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.06 } }
+                : {
+                    opacity: 0,
+                    transform: 'translateY(-2px)',
+                    transition: { duration: 0.1, ease: EASE_OUT },
+                  }
+            }
+            className="divide-y divide-border/80"
+          >
+            {filteredModels.map((entry) => {
             const check = rowStates[entry.model.id];
             const receipt = check?.receipt ?? entry.latestReceipt;
             return (
@@ -693,17 +722,24 @@ export function VerifyLedger({
             );
           })}
 
-          {filteredModels.length === 0 && (
-            <div className="py-10 text-center text-xs text-muted-foreground">
-              {t.verify.noMatchingModels}
-            </div>
-          )}
-        </div>
+            {filteredModels.length === 0 && (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                {t.verify.noMatchingModels}
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
       </section>
 
       {/* Collapsible Technical Proof & Audit Tools (Keeps 100% of Deep Crypto/CLI/Simulator Features Zero-Clutter) */}
-      <details className="group border-t border-border pt-5">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1 text-start [&::-webkit-details-marker]:hidden">
+      <section className="border-t border-border pt-5">
+        <button
+          type="button"
+          aria-expanded={auditToolsOpen}
+          aria-controls="verify-audit-tools-panel"
+          onClick={() => setAuditToolsOpen((prev) => !prev)}
+          className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-start"
+        >
           <div>
             <span className="text-sm font-semibold text-foreground">
               Technical proof &amp; audit tools
@@ -714,11 +750,41 @@ export function VerifyLedger({
           </div>
           <ChevronDown
             aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+            className={cn(
+              'size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none',
+              auditToolsOpen && 'rotate-180',
+            )}
           />
-        </summary>
+        </button>
 
-        <div className="mt-6 space-y-8 border-t border-dashed border-border pt-6">
+        <AnimatePresence initial={false}>
+          {auditToolsOpen && (
+            <motion.div
+              id="verify-audit-tools-panel"
+              key="verify-audit-tools-panel"
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
+                  : {
+                      height: 'auto',
+                      opacity: 1,
+                      transition: { duration: 0.24, ease: EASE_OUT },
+                    }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                  : {
+                      height: 0,
+                      opacity: 0,
+                      transition: { duration: 0.17, ease: EASE_OUT },
+                    }
+              }
+              className="overflow-hidden"
+            >
+              <div className="pt-6">
+                <div className="space-y-8 border-t border-dashed border-border pt-6">
           {/* Merkle Checkpoint & Feeds */}
           <div className="space-y-4 border-b border-border pb-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -878,20 +944,46 @@ export function VerifyLedger({
                 />
               </div>
 
-              <pre
-                dir="ltr"
-                tabIndex={0}
-                role="region"
-                aria-label={
-                  cryptoTab === 'jwks' ? 'Public Ed25519 JWKS JSON' : 'C2SP Signed Merkle Checkpoint'
-                }
-                className="max-h-52 overflow-auto rounded-lg border border-border bg-inset p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
-              >
-                {cryptoTab === 'jwks'
-                  ? JSON.stringify(directory.jwks, null, 2)
-                  : directory.checkpoint?.note ??
-                    '# No C2SP Merkle checkpoint published yet.\n# Compacts every 15 minutes once receipts are persisted.'}
-              </pre>
+              <div className="overflow-hidden rounded-lg border border-border bg-inset">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.pre
+                    key={cryptoTab}
+                    dir="ltr"
+                    tabIndex={0}
+                    role="region"
+                    aria-label={
+                      cryptoTab === 'jwks'
+                        ? 'Public Ed25519 JWKS JSON'
+                        : 'C2SP Signed Merkle Checkpoint'
+                    }
+                    initial={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, transform: 'translateY(3px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.06 } }
+                        : {
+                            opacity: 0,
+                            transform: 'translateY(-2px)',
+                            transition: { duration: 0.11, ease: EASE_OUT },
+                          }
+                    }
+                    className="max-h-52 overflow-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
+                  >
+                    {cryptoTab === 'jwks'
+                      ? JSON.stringify(directory.jwks, null, 2)
+                      : directory.checkpoint?.note ??
+                        '# No C2SP Merkle checkpoint published yet.\n# Compacts every 15 minutes once receipts are persisted.'}
+                  </motion.pre>
+                </AnimatePresence>
+              </div>
             </div>
           </div>
 
@@ -927,8 +1019,12 @@ export function VerifyLedger({
               </div>
             );
           })()}
-        </div>
-      </details>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
     </div>
   );
 }

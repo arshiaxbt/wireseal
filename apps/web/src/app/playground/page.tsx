@@ -2,10 +2,27 @@
 import type { Metadata } from 'next';
 import { ModelArena } from '@/components/model-arena';
 
+const PLAYGROUND_TITLE = 'Live Model Arena — Compare Free LLMs';
+const PLAYGROUND_DESCRIPTION =
+  'Stream 2 or 3 verified free frontier AI models side by side from your browser on your wsl_live_ key with live TTFT, tok/s, Blind A/B & Ed25519 receipts.';
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Live Model Arena',
+      item: 'https://wireseal.dev/playground',
+    },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'Live Model Arena',
-  description:
-    'Stream 2 or 3 verified free frontier AI models side by side directly from your browser using your own wsl_live_ key with live TTFT, tok/s, Blind A/B voting, and Ed25519 receipts.',
+  title: PLAYGROUND_TITLE,
+  description: PLAYGROUND_DESCRIPTION,
   alternates: {
     canonical: '/playground',
   },
@@ -13,9 +30,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/playground',
     siteName: 'Wireseal',
-    title: 'Live Model Arena · Wireseal',
-    description:
-      'Compare 2 or 3 live-verified free frontier AI models side by side with real-time TTFT, tok/s telemetry, Blind A/B voting, and Ed25519 cryptographic receipts.',
+    title: `${PLAYGROUND_TITLE} · Wireseal`,
+    description: PLAYGROUND_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -29,13 +45,20 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Live Model Arena · Wireseal',
-    description:
-      'Stream 2 or 3 verified free frontier AI models side by side directly from your browser with live TTFT, tok/s, and Ed25519 receipts.',
+    title: `${PLAYGROUND_TITLE} · Wireseal`,
+    description: PLAYGROUND_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
 
 export default function PlaygroundPage() {
-  return <ModelArena />;
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
+      <ModelArena />
+    </>
+  );
 }

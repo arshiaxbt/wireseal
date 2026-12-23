@@ -175,7 +175,7 @@ function AppShellFrame({
           'relative z-30 hidden h-full shrink-0 flex-col justify-between border-e border-border bg-rail px-2.5 py-4 md:flex',
           reduceMotion
             ? ''
-            : 'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+            : 'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
           sidebarExpanded ? 'w-[228px]' : 'w-[64px]',
         )}
       >
@@ -192,13 +192,14 @@ function AppShellFrame({
           <ChevronRight
             aria-hidden="true"
             className={cn(
-              'size-3.5 transition-transform duration-200',
+              'size-3.5 transition-transform duration-200 motion-reduce:transition-none',
               sidebarExpanded && 'rotate-180',
             )}
           />
         </button>
 
-        <div className="flex flex-col gap-3.5">
+        <LayoutGroup id="app-shell-rail">
+          <div className="flex flex-col gap-3.5">
           {/* Brand Logo + Wordmark */}
           <Link
             href="/"
@@ -258,63 +259,61 @@ function AppShellFrame({
             )}
           </div>
 
-          <LayoutGroup id="app-shell-rail">
-            <nav aria-label="Main routes" className="relative flex flex-col gap-1">
-              {navItems.map((item, idx) => {
-                const Icon = item.icon;
-                const isActive = idx === activeNavIndex;
-                return (
-                  <div key={item.href} className="rail-item relative flex items-center">
-                    {isActive && (
-                      <motion.span
-                        layoutId="rail-active-edge"
-                        aria-hidden="true"
-                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
-                      />
+          <nav aria-label="Main routes" className="relative flex flex-col gap-1">
+            {navItems.map((item, idx) => {
+              const Icon = item.icon;
+              const isActive = idx === activeNavIndex;
+              return (
+                <div key={item.href} className="rail-item relative flex items-center">
+                  {isActive && (
+                    <motion.span
+                      layoutId="rail-active-edge"
+                      aria-hidden="true"
+                      transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                      className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
+                    />
+                  )}
+                  <Link
+                    href={item.href}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-label={item.label}
+                    className={cn(
+                      'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] instrument-press',
+                      isActive
+                        ? 'bg-surface font-semibold text-foreground'
+                        : 'font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground',
                     )}
-                    <Link
-                      href={item.href}
-                      aria-current={isActive ? 'page' : undefined}
-                      aria-label={item.label}
+                  >
+                    <Icon className="relative z-10 size-4 shrink-0" />
+                    <span
                       className={cn(
-                        'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] instrument-press',
-                        isActive
-                          ? 'bg-surface font-semibold text-foreground'
-                          : 'font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                        'min-w-0 flex-1 truncate transition-opacity duration-150',
+                        sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
                       )}
                     >
-                      <Icon className="relative z-10 size-4 shrink-0" />
+                      {item.label}
+                    </span>
+                    {item.count !== null && (
                       <span
+                        dir="ltr"
                         className={cn(
-                          'min-w-0 flex-1 truncate transition-opacity duration-150',
+                          'shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums transition-opacity duration-150',
                           sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
                         )}
                       >
-                        {item.label}
-                      </span>
-                      {item.count !== null && (
-                        <span
-                          dir="ltr"
-                          className={cn(
-                            'shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums transition-opacity duration-150',
-                            sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
-                          )}
-                        >
-                          {item.count}
-                        </span>
-                      )}
-                    </Link>
-                    {!sidebarExpanded && (
-                      <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-                        {item.label}
+                        {item.count}
                       </span>
                     )}
-                  </div>
-                );
-              })}
-            </nav>
-          </LayoutGroup>
+                  </Link>
+                  {!sidebarExpanded && (
+                    <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
+                      {item.label}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
         </div>
 
         {/* Bottom Utility Stack */}
@@ -344,6 +343,14 @@ function AppShellFrame({
           </div>
 
           <div className="rail-item relative flex items-center">
+            {isStatusActive && (
+              <motion.span
+                layoutId="rail-active-edge"
+                aria-hidden="true"
+                transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
+              />
+            )}
             <Link
               href="/status"
               aria-current={isStatusActive ? 'page' : undefined}
@@ -355,12 +362,6 @@ function AppShellFrame({
                   : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
               )}
             >
-              {isStatusActive && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
-                />
-              )}
               <Activity className="size-4 shrink-0" />
               <span
                 className={cn(
@@ -420,39 +421,65 @@ function AppShellFrame({
                 {t.nav.language}: {LOCALE_META[locale].nativeName}
               </span>
             )}
-            {langMenuOpen && (
-              <div
-                role="menu"
-                aria-label={t.nav.language}
-                className="absolute bottom-0 start-full z-50 ms-2 w-36 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1 shadow-2xl"
-              >
-                {SUPPORTED_LOCALES.map((code) => {
-                  const meta = LOCALE_META[code];
-                  const active = code === locale;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={active}
-                      onClick={() => {
-                        setLocale(code);
-                        setLangMenuOpen(false);
-                      }}
-                      className={cn(
-                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition-colors',
-                        active
-                          ? 'bg-primary font-semibold text-primary-foreground'
-                          : 'text-foreground hover:bg-surface-hover',
-                      )}
-                    >
-                      <span>{meta.nativeName}</span>
-                      <span className="font-mono text-[10px] opacity-80">{meta.shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <AnimatePresence>
+              {langMenuOpen && (
+                <motion.div
+                  key="lang-menu"
+                  role="menu"
+                  aria-label={t.nav.language}
+                  initial={
+                    reduceMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, transform: 'translateY(-4px)' }
+                  }
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1, transition: { duration: 0.08, ease: EASE_OUT } }
+                      : {
+                          opacity: 1,
+                          transform: 'translateY(0px)',
+                          transition: { duration: 0.15, ease: EASE_OUT },
+                        }
+                  }
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.06, ease: EASE_OUT } }
+                      : {
+                          opacity: 0,
+                          transform: 'translateY(-4px)',
+                          transition: { duration: 0.11, ease: EASE_OUT },
+                        }
+                  }
+                  className="absolute bottom-0 start-full z-50 ms-2 w-36 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1 shadow-2xl"
+                >
+                  {SUPPORTED_LOCALES.map((code) => {
+                    const meta = LOCALE_META[code];
+                    const active = code === locale;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setLocale(code);
+                          setLangMenuOpen(false);
+                        }}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition-colors',
+                          active
+                            ? 'bg-primary font-semibold text-primary-foreground'
+                            : 'text-foreground hover:bg-surface-hover',
+                        )}
+                      >
+                        <span>{meta.nativeName}</span>
+                        <span className="font-mono text-[10px] opacity-80">{meta.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <div className="rail-item relative flex items-center">
@@ -481,6 +508,7 @@ function AppShellFrame({
             )}
           </div>
         </div>
+        </LayoutGroup>
       </aside>
 
       {/* Mobile Compact Top Utility Bar (<md): ensures Live Status, Quick Setup & ⌘K Search are 100% reachable on 375px */}

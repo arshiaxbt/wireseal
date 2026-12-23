@@ -154,12 +154,12 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       providerApiKey: 'sk-or-v1-caller-ephemeral-key',
     });
 
-    // Minimal-token probe constraints verified (`max_tokens: 1..32`)
+    // Calibrated probe constraints verified (`max_tokens: 1` for Track-A anchor; `256` default for reasoning custom prompt)
     expect(capturedRequests[0]?.maxTokens).toBe(1);
     expect(capturedRequests[0]?.logprobs).toBe(true);
     expect(capturedRequests[0]?.topLogprobs).toBe(20);
     expect(capturedRequests[0]?.apiKey).toBe('sk-or-v1-caller-ephemeral-key');
-    expect(capturedRequests[1]?.maxTokens).toBeLessThanOrEqual(32);
+    expect(capturedRequests[1]?.maxTokens).toBe(256);
 
     // Full V3.0 return payload (`receipt`, `publicJwk`, `durationMs`, `merkleCheckpoint`, `telemetry.jsDivergence`)
     expect(res1.ok).toBe(true);
@@ -261,7 +261,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     // 1. Forged undeclared tool call (`bash_exec`) + silent model swap!
     const maliciousInvoker: UpstreamInvoker = {
       async invoke(req) {
-        expect(req.maxTokens).toBeLessThanOrEqual(32);
+        expect(req.maxTokens).toBe(64);
         expect(req.logprobs).toBe(false);
         return makeMockResponse({
           text: '',
@@ -761,6 +761,137 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         'prime-intellect/intellect-4-20261219',
       ),
     ).toBe(false);
+
+    // Benign GPU cluster routing prefixes (e.g. `B10-GLM-5.3`) MUST NOT false-flag as silent fallback,
+    // while genuine downgrades / swaps (with or without cluster prefix) MUST still be caught!
+    expect(detectSilentModelFallback('z-ai/glm-5.3', 'B10-GLM-5.3')).toBe(false);
+    expect(detectSilentModelFallback('z-ai/glm-5.3:free', 'B10-GLM-5.3')).toBe(false);
+    expect(detectSilentModelFallback('z-ai/glm-5.3', 'B10-GLM-5.3-20261219')).toBe(false);
+    expect(detectSilentModelFallback('z-ai/glm-5.3', 'glm-4.7-flash')).toBe(true);
+    expect(detectSilentModelFallback('z-ai/glm-5.3', 'B10-GLM-4.7-flash')).toBe(true);
+    expect(detectSilentModelFallback('openai/gpt-6.2-astra', 'gpt-6-luna')).toBe(true);
+  });
+
+  it('gives reasoning models >= 256 token headroom during live proof, falls back to reasoning_content when content is empty, and survives D1 poison-pill rows during compaction', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const keyFixture = await createTestEd25519Fixture('wireseal-reasoning-headroom');
+    const capturedRequests: UpstreamCompletionRequest[] = [];
+
+    const invoker: UpstreamInvoker = {
+      async invoke(req) {
+        capturedRequests.push(req);
+        return makeMockResponse({
+          text: 'Verified reasoning reply after chain-of-thought.',
+          modelServed: 'gpt-6.2-astra',
+          finishReason: 'stop',
+          completionTokens: 142,
+        });
+      },
+    };
+
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
+    entrypoint.configureDependenciesForTest({ invoker, store });
+
+    const res = await entrypoint.runLiveProof({
+      modelId: 'openai/gpt-6.2-astra',
+      nonce: 'astra-reasoning-nonce-01',
+      providerApiKey: 'sk_pollinations_reasoning_key',
+    });
+
+    expect(res.passed).toBe(true);
+    expect(capturedRequests[0]?.maxTokens).toBeGreaterThanOrEqual(256);
+    expect(capturedRequests[0]?.maxTokens).toBe(256);
+
+    // Explicit maxTokens up to 512 is honored for Track-B reasoning models
+    await entrypoint.runLiveProof({
+      modelId: 'openai/gpt-6.2-astra',
+      nonce: 'astra-reasoning-nonce-02',
+      providerApiKey: 'sk_pollinations_reasoning_key',
+      maxTokens: 384,
+    });
+    expect(capturedRequests[1]?.maxTokens).toBe(384);
+
+    // OpenAI-compatible client falls back to reasoning_content/reasoning ONLY when content is empty
+    let mode: 'reasoning-only' | 'content-present' = 'reasoning-only';
+    const reasoningClient = createUpstreamInvoker(
+      {},
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: 'cmpl_reason',
+            model: 'gpt-6.2-astra',
+            choices: [
+              {
+                message:
+                  mode === 'reasoning-only'
+                    ? {
+                        role: 'assistant',
+                        content: '',
+                        reasoning_content: 'Internal reasoning step reaching final answer.',
+                      }
+                    : {
+                        role: 'assistant',
+                        content: 'Final concise answer.',
+                        reasoning_content: 'Internal thought should not overwrite content.',
+                      },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      { 'pollinations-byop': 'sk_pollinations_test' },
+    );
+
+    const reasoningOnlyRes = await reasoningClient.invoke({
+      provider: 'pollinations-byop',
+      upstreamModelId: 'openai/gpt-6.2-astra',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 256,
+    });
+    expect(reasoningOnlyRes.text).toBe('Internal reasoning step reaching final answer.');
+
+    mode = 'content-present';
+    const contentPresentRes = await reasoningClient.invoke({
+      provider: 'pollinations-byop',
+      upstreamModelId: 'openai/gpt-6.2-astra',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 256,
+    });
+    expect(contentPresentRes.text).toBe('Final concise answer.');
+
+    // D1 compactor poison-pill protection: a broken/future-schema receipt row MUST NOT block compaction of valid rows
+    const futureExpiry = new Date(Date.now() + 3600_000).toISOString();
+    await d1
+      .prepare(
+        `INSERT INTO receipts (receipt_id, model_requested, model_served, upstream_provider, proof_tier, receipt_json, issued_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        'rcpt_PoisonFutureSchema1',
+        'openai/gpt-6.2-astra',
+        'openai/gpt-6.2-astra',
+        'pollinations-byop',
+        'T1-Audited',
+        JSON.stringify({ version: '1', unknownFutureField: true }),
+        '2026-12-22T00:00:00.000Z',
+        futureExpiry,
+      )
+      .run();
+
+    // Put a fresh valid unmerklized receipt after the poison pill
+    await store.putReceipt({ ...res.receipt, receiptId: 'rcpt_ValidAfterPoison001', merkleIndex: null, merkleRoot: null });
+
+    const unmerklized = await store.listUnmerklizedReceipts(10);
+    expect(unmerklized.map((r) => r.receiptId)).toEqual(['rcpt_ValidAfterPoison001']);
   });
 
   it('accepts PEM-armored Ed25519 private keys and aligns default keyId & C2SP origin with apps/gateway', async () => {

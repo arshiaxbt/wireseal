@@ -375,18 +375,29 @@ export class D1ReceiptStore implements ReceiptStore {
       .all<FullReceiptRow>();
 
     const rows = res.results ?? [];
-    return rows.map((row) => ({
-      receiptId: row.receipt_id,
-      receipt: parseReceiptRow(row),
-      merkleIndex:
-        row.merkle_index !== undefined && row.merkle_index !== null
-          ? Number(row.merkle_index)
-          : null,
-      merkleRoot: row.merkle_root ?? null,
-      issuedAt: row.issued_at,
-      createdAt: row.created_at,
-      expiresAt: row.expires_at,
-    }));
+    const records: StoredReceiptRecord[] = [];
+    for (const row of rows) {
+      try {
+        records.push({
+          receiptId: row.receipt_id,
+          receipt: parseReceiptRow(row),
+          merkleIndex:
+            row.merkle_index !== undefined && row.merkle_index !== null
+              ? Number(row.merkle_index)
+              : null,
+          merkleRoot: row.merkle_root ?? null,
+          issuedAt: row.issued_at,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+        });
+      } catch (err) {
+        console.warn(
+          `[d1-receipt-store] Skipping unparseable unmerklized receipt "${row.receipt_id}" during compaction:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+    return records;
   }
 
   async markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void> {
@@ -572,7 +583,17 @@ export class D1ReceiptStore implements ReceiptStore {
       .bind(nowIso, safeLimit)
       .all<ReceiptRow>();
 
-    const receipts = (res.results ?? []).map(parseReceiptRow);
+    const receipts: WiresealReceipt[] = [];
+    for (const row of res.results ?? []) {
+      try {
+        receipts.push(parseReceiptRow(row));
+      } catch (err) {
+        console.warn(
+          '[d1-receipt-store] Skipping unparseable incident receipt row:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
     return extractIncidentsFromReceipts(receipts, safeLimit);
   }
 

@@ -14,10 +14,15 @@ const EXPLICIT_AI_AND_SEARCH_CRAWLERS = [
   'ChatGPT-User',
   'GPTBot',
   'ClaudeBot',
+  'Claude-SearchBot',
   'anthropic-ai',
   'PerplexityBot',
   'Google-Extended',
+  'Applebot-Extended',
+  'DuckAssistBot',
 ] as const;
+
+const DISALLOWED_PATHS = ['/api/', '/oauth/'];
 
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const [envName, runtimeAppUrl, reqHeaders] = await Promise.all([
@@ -54,12 +59,12 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/api/'],
+        disallow: DISALLOWED_PATHS,
       },
       ...EXPLICIT_AI_AND_SEARCH_CRAWLERS.map((userAgent) => ({
         userAgent,
         allow: '/',
-        disallow: ['/api/'],
+        disallow: DISALLOWED_PATHS,
       })),
     ],
     sitemap: `${rawAppUrl}/sitemap.xml`,

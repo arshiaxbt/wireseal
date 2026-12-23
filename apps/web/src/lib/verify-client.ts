@@ -8,6 +8,7 @@ import {
   verifyCheckpoint,
   verifyInclusionProof,
 } from '@wireseal/shared/crypto/merkle';
+import { verifyEd25519Pure } from '@wireseal/shared/crypto/ed25519-verify';
 import type { Ed25519PublicJwk, WiresealJwks } from '@wireseal/shared/crypto/receipt';
 import type { StoredCheckpoint } from '@wireseal/shared/storage/receipt-store';
 import type { WiresealReceipt, WiresealReceiptPayload } from '@wireseal/shared/headers';
@@ -17,7 +18,7 @@ const ED25519_ALGORITHM = { name: 'Ed25519' } as const;
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
 const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 
-const ALLOWED_RECEIPT_CORE_KEYS = new Set<string>([
+export const ALLOWED_RECEIPT_CORE_KEYS: ReadonlySet<string> = new Set<string>([
   'version',
   'receiptId',
   'issuedAt',
@@ -48,6 +49,7 @@ const ALLOWED_RECEIPT_CORE_KEYS = new Set<string>([
   'routeTier',
   'routeReason',
   'comboSlug',
+  'neverStopActive',
 ]);
 
 const ALLOWED_ROUTE_TIERS = new Set(['trivial', 'standard', 'frontier']);
@@ -104,6 +106,61 @@ async function importPublicKeyFromJwk(jwk: Ed25519PublicJwk): Promise<CryptoKey>
     true,
     ['verify'],
   );
+}
+
+/**
+ * Verifies an Ed25519 signature against a public JWK with 3-tier browser resilience:
+ * 1. Native WebCrypto `importKey('jwk', ...)` + `subtle.verify(...)`
+ * 2. Native WebCrypto `importKey('raw', ...)` + `subtle.verify(...)` (Safari/WebKit JWK quirk)
+ * 3. Pure-JS RFC 8032 `verifyEd25519Pure(...)` (Chrome/Edge <137, Brave, Arc, Opera, older Firefox, WebViews, non-HTTPS)
+ */
+async function verifyEd25519WithJwk(
+  signatureBytes: Uint8Array<ArrayBuffer>,
+  messageBytes: Uint8Array<ArrayBuffer>,
+  jwk: Ed25519PublicJwk,
+): Promise<boolean> {
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || !jwk.x) {
+    return false;
+  }
+  let rawPublicKey: Uint8Array<ArrayBuffer>;
+  try {
+    rawPublicKey = base64UrlToBytes(jwk.x);
+  } catch {
+    return false;
+  }
+  if (rawPublicKey.byteLength !== 32) {
+    return false;
+  }
+
+  const subtle = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto.subtle : undefined;
+  if (subtle && typeof subtle.importKey === 'function' && typeof subtle.verify === 'function') {
+    let publicKey: CryptoKey | null = null;
+    try {
+      publicKey = await importPublicKeyFromJwk(jwk);
+    } catch {
+      try {
+        publicKey = await subtle.importKey(
+          'raw',
+          rawPublicKey,
+          ED25519_ALGORITHM,
+          false,
+          ['verify'],
+        );
+      } catch {
+        publicKey = null;
+      }
+    }
+
+    if (publicKey) {
+      try {
+        return await subtle.verify(ED25519_ALGORITHM, publicKey, signatureBytes, messageBytes);
+      } catch {
+        // Fall through to pure-JS RFC 8032 verification
+      }
+    }
+  }
+
+  return verifyEd25519Pure(signatureBytes, messageBytes, rawPublicKey);
 }
 
 function canonicalizeValue(value: unknown): unknown {
@@ -210,6 +267,32 @@ function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload 
   ) {
     return false;
   }
+  if (obj.upstreamOrigin !== undefined) {
+    if (typeof obj.upstreamOrigin !== 'string' || obj.upstreamOrigin.length > 256) {
+      return false;
+    }
+    try {
+      new URL(obj.upstreamOrigin);
+    } catch {
+      return false;
+    }
+  }
+  if (
+    obj.upstreamModelRequested !== undefined &&
+    (typeof obj.upstreamModelRequested !== 'string' ||
+      obj.upstreamModelRequested.length < 1 ||
+      obj.upstreamModelRequested.length > 200)
+  ) {
+    return false;
+  }
+  if (
+    obj.upstreamModelReturned !== undefined &&
+    (typeof obj.upstreamModelReturned !== 'string' ||
+      obj.upstreamModelReturned.length < 1 ||
+      obj.upstreamModelReturned.length > 200)
+  ) {
+    return false;
+  }
   if (obj.silentSwapDetected !== undefined && typeof obj.silentSwapDetected !== 'boolean') {
     return false;
   }
@@ -267,6 +350,9 @@ function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload 
   ) {
     return false;
   }
+  if (obj.neverStopActive !== undefined && typeof obj.neverStopActive !== 'boolean') {
+    return false;
+  }
 
   return true;
 }
@@ -276,36 +362,6 @@ function canonicalReceiptPayload(payload: WiresealReceiptPayload): string {
     throw new Error('Receipt payload failed strict schema validation.');
   }
   return JSON.stringify(canonicalizeValue(payload));
-}
-
-async function verifyReceiptEd25519(
-  receipt: WiresealReceipt,
-  publicKey: CryptoKey,
-): Promise<boolean> {
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
-  if (typeof receipt.signature !== 'string' || receipt.signature.length === 0) return false;
-
-  const { signature, merkleIndex: _merkleIndex, merkleRoot: _merkleRoot, ...corePayload } =
-    receipt;
-  if (!isValidReceiptCorePayload(corePayload)) {
-    return false;
-  }
-
-  try {
-    const signatureBytes = base64UrlToBytes(signature);
-    if (signatureBytes.byteLength !== 64) {
-      return false;
-    }
-    const canonical = canonicalReceiptPayload(corePayload);
-    return await globalThis.crypto.subtle.verify(
-      ED25519_ALGORITHM,
-      publicKey,
-      signatureBytes,
-      utf8ToBytes(canonical),
-    );
-  } catch {
-    return false;
-  }
 }
 
 export type BrowserVerifyResult =
@@ -387,13 +443,21 @@ const CLIENT_JWKS_CACHE_TTL_MS = 5 * 60_000;
 let cachedClientJwks: { readonly keys: readonly Ed25519PublicJwk[]; readonly fetchedAt: number } | null = null;
 let inFlightClientJwks: Promise<readonly Ed25519PublicJwk[]> | null = null;
 
-async function fetchClientJwksMemoized(): Promise<readonly Ed25519PublicJwk[]> {
+export function resetClientJwksCacheForTests(): void {
+  cachedClientJwks = null;
+  inFlightClientJwks = null;
+}
+
+async function fetchClientJwksMemoized(forceRefresh = false): Promise<readonly Ed25519PublicJwk[]> {
   const now = Date.now();
-  if (cachedClientJwks && now - cachedClientJwks.fetchedAt < CLIENT_JWKS_CACHE_TTL_MS) {
+  if (!forceRefresh && cachedClientJwks && now - cachedClientJwks.fetchedAt < CLIENT_JWKS_CACHE_TTL_MS) {
     return cachedClientJwks.keys;
   }
-  if (inFlightClientJwks) {
+  if (!forceRefresh && inFlightClientJwks) {
     return inFlightClientJwks;
+  }
+  if (forceRefresh) {
+    cachedClientJwks = null;
   }
   const promise = fetch('/api/jwks')
     .then(async (res) => {
@@ -415,19 +479,10 @@ async function fetchClientJwksMemoized(): Promise<readonly Ed25519PublicJwk[]> {
   return promise;
 }
 
-async function resolveCandidatePublicJwks(
-  hydratedJwks: WiresealJwks,
+function dedupeAndOrderJwks(
+  rawCandidates: readonly Ed25519PublicJwk[],
   preferredKid?: string,
-  preferredJwk?: Ed25519PublicJwk,
-): Promise<Ed25519PublicJwk[]> {
-  const fetchedKeys = await fetchClientJwksMemoized();
-
-  const rawCandidates: Ed25519PublicJwk[] = [
-    ...(preferredJwk ? [preferredJwk] : []),
-    ...fetchedKeys,
-    ...hydratedJwks.keys,
-  ];
-
+): Ed25519PublicJwk[] {
   const seenX = new Set<string>();
   const matchingKid: Ed25519PublicJwk[] = [];
   const otherKid: Ed25519PublicJwk[] = [];
@@ -440,13 +495,41 @@ async function resolveCandidatePublicJwks(
       otherKid.push(candidate);
     }
   }
-
   return [...matchingKid, ...otherKid];
 }
 
+async function resolveCandidatePublicJwks(
+  hydratedJwks: WiresealJwks,
+  preferredKid?: string,
+  preferredJwk?: Ed25519PublicJwk,
+): Promise<Ed25519PublicJwk[]> {
+  const hadStaleCache = cachedClientJwks !== null;
+  let fetchedKeys = await fetchClientJwksMemoized(false);
+
+  let ordered = dedupeAndOrderJwks(
+    [...(preferredJwk ? [preferredJwk] : []), ...fetchedKeys, ...hydratedJwks.keys],
+    preferredKid,
+  );
+
+  // If the 5-minute client JWKS cache missed `preferredKid` (e.g. key rotation) or initial
+  // `/api/jwks` fetch returned empty, bust the cache and re-fetch once before giving up.
+  const missingPreferredKid =
+    Boolean(preferredKid) && !ordered.some((candidate) => candidate.kid === preferredKid);
+  if (missingPreferredKid && (hadStaleCache || fetchedKeys.length === 0)) {
+    fetchedKeys = await fetchClientJwksMemoized(true);
+    ordered = dedupeAndOrderJwks(
+      [...(preferredJwk ? [preferredJwk] : []), ...fetchedKeys, ...hydratedJwks.keys],
+      preferredKid,
+    );
+  }
+
+  return ordered;
+}
+
 /**
- * Performs real local browser WebCrypto Ed25519 signature verification against
- * runtime `/api/jwks`, optional inline publicJwk, and SSR hydrated JWKS fallback.
+ * Performs real local browser Ed25519 signature verification (WebCrypto with automatic
+ * pure-JS RFC 8032 fallback) against runtime `/api/jwks`, optional inline publicJwk,
+ * and SSR hydrated JWKS fallback.
  * Uses OmniRoute-aware `isValidReceiptModelMatch` from `@wireseal/shared/models`.
  */
 export async function verifyReceiptInBrowser(
@@ -456,6 +539,46 @@ export async function verifyReceiptInBrowser(
 ): Promise<BrowserVerifyResult> {
   const started = performance.now();
   try {
+    if (!receiptToVerify || typeof receiptToVerify !== 'object' || Array.isArray(receiptToVerify)) {
+      return {
+        ok: false,
+        reason: 'Receipt payload failed schema validation.',
+      };
+    }
+    if (typeof receiptToVerify.signature !== 'string' || receiptToVerify.signature.length === 0) {
+      return {
+        ok: false,
+        reason: 'Receipt payload failed schema validation (missing Ed25519 signature).',
+      };
+    }
+
+    const { signature, merkleIndex: _merkleIndex, merkleRoot: _merkleRoot, ...corePayload } =
+      receiptToVerify;
+    if (!isValidReceiptCorePayload(corePayload)) {
+      return {
+        ok: false,
+        reason: 'Receipt payload failed schema validation.',
+      };
+    }
+
+    let signatureBytes: Uint8Array<ArrayBuffer>;
+    try {
+      signatureBytes = base64UrlToBytes(signature);
+    } catch {
+      return {
+        ok: false,
+        reason: 'Receipt payload failed schema validation (invalid base64url signature).',
+      };
+    }
+    if (signatureBytes.byteLength !== 64) {
+      return {
+        ok: false,
+        reason: 'Receipt payload failed schema validation (signature must be 64 bytes).',
+      };
+    }
+
+    const messageBytes = utf8ToBytes(canonicalReceiptPayload(corePayload));
+
     const candidates = await resolveCandidatePublicJwks(
       hydratedJwks,
       receiptToVerify.keyId,
@@ -471,8 +594,7 @@ export async function verifyReceiptInBrowser(
     let verifiedJwk: Ed25519PublicJwk | undefined;
     for (const candidate of candidates) {
       try {
-        const publicKey = await importPublicKeyFromJwk(candidate);
-        if (await verifyReceiptEd25519(receiptToVerify, publicKey)) {
+        if (await verifyEd25519WithJwk(signatureBytes, messageBytes, candidate)) {
           verifiedJwk = candidate;
           break;
         }
@@ -508,7 +630,7 @@ export async function verifyReceiptInBrowser(
   } catch (err) {
     return {
       ok: false,
-      reason: err instanceof Error ? err.message : 'Browser WebCrypto Ed25519 verification failed.',
+      reason: err instanceof Error ? err.message : 'Browser Ed25519 verification failed.',
     };
   }
 }
@@ -577,8 +699,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     let verifiedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
     for (const jwk of candidates) {
       try {
-        const publicKey = await importPublicKeyFromJwk(jwk);
-        const res = await verifyCheckpoint(checkpointNote, publicKey);
+        const res = await verifyCheckpoint(checkpointNote, jwk);
         if (res.valid) {
           verifiedCp = res;
           break;

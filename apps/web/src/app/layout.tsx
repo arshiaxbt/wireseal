@@ -71,11 +71,19 @@ export async function generateMetadata(): Promise<Metadata> {
   const providerCount = PROVIDER_LIST.length;
 
   const defaultTitle = `Wireseal — Free Verified AI API Gateway · ${totalModels} Models`;
-  const description = `Free OpenAI, Anthropic & MCP AI API gateway: ${totalModels} Ed25519-verified LLMs, Image, Audio, Decision, 3D & RAG models across ${providerCount} zero-card providers. 0% BYOK markup.`;
+  const description = `Free OpenAI, Anthropic & MCP gateway: ${totalModels} Ed25519-verified LLMs, Decision, Image, Audio, 3D & RAG models across ${providerCount} zero-card providers. 0% markup.`;
 
   return {
     metadataBase: new URL(canonicalBase),
     applicationName: 'Wireseal',
+    manifest: '/manifest.webmanifest',
+    icons: {
+      icon: [
+        { url: '/icon.svg', type: 'image/svg+xml' },
+        { url: '/favicon.ico', sizes: 'any' },
+      ],
+      apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    },
     title: {
       default: defaultTitle,
       template: '%s · Wireseal',
@@ -168,11 +176,28 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         url: appUrl,
         logo: {
           '@type': 'ImageObject',
-          url: `${appUrl}/icon.svg`,
-          width: 64,
-          height: 64,
+          url: `${appUrl}/apple-touch-icon.png`,
+          width: 180,
+          height: 180,
         },
         sameAs: ['https://x.com/Wireseal', 'https://github.com/arshiaxbt/wireseal'],
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${appUrl}/#website`,
+        name: 'Wireseal',
+        url: appUrl,
+        publisher: {
+          '@id': `${appUrl}/#organization`,
+        },
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: {
+            '@type': 'EntryPoint',
+            urlTemplate: `${appUrl}/models?q={search_term_string}`,
+          },
+          'query-input': 'required name=search_term_string',
+        },
       },
       {
         '@type': 'SoftwareApplication',
@@ -181,7 +206,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         applicationCategory: 'DeveloperApplication',
         applicationSubCategory: 'WebApplication',
         operatingSystem: 'Web, Linux, macOS, Windows',
-        softwareVersion: '3.5',
+        softwareVersion: '3.7',
         url: appUrl,
         image: `${appUrl}/og-image.png`,
         license: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',
@@ -215,52 +240,6 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         provider: {
           '@id': `${appUrl}/#organization`,
         },
-      },
-      {
-        '@type': 'FAQPage',
-        '@id': `${appUrl}/#faq`,
-        mainEntity: [
-          {
-            '@type': 'Question',
-            name: 'What is Wireseal and how is it free without a credit card?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: `Wireseal is an open-source, Zero-Operator-AI-Spend gateway that unifies your own free-tier OAuth PKCE sessions (OpenRouter Free, Pollinations BYOP) and zero-card BYOK API keys across ${providerCount} upstream providers into one OpenAI, Anthropic, Responses, MCP, and multimodal API with 0% BYOK markup forever.`,
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'How does Wireseal cryptographically prove models are not silently swapped?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'Every gateway response is sealed with a canonical Ed25519 signature binding the requested model, served model, upstream provider, token counts, latency, and SHA-256 request/response digests. Receipts compact every 15 minutes into an append-only RFC 6962 C2SP tlog-tiles Merkle transparency log and can be verified offline with zero runtime dependencies using npx wireseal-verify or at https://wireseal.dev/verify.',
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'Does Wireseal work with Claude Code, Cursor, OpenAI SDKs, and MCP agents?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'Yes. Wireseal supports OpenAI Chat Completions (/v1/chat/completions), OpenAI Responses (/v1/responses), Anthropic Messages (/v1/messages for Claude Code), Streamable HTTP MCP (/mcp), Calibrated Decisions (/v1/decisions), and 8 multimodal endpoints (Image, Audio TTS/STT, Embeddings, Rerank, OCR, 3D, Video). Run npx --package=wireseal-verify wireseal init --client claude-code to auto-configure in seconds.',
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'How do inline auto-switch model chains and 402/429 failover work?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'Pass comma-separated models in the model parameter (such as openai/gpt-6.2-astra,openai/gpt-6.1-sol,moonshotai/kimi-k3.1-pro) or save reusable wireseal/combo/<slug> presets. On HTTP 402 or 429, Wireseal applies a cooldown and fails over transparently, while single-model requests enforce strict Zero-Silent-Fallback unless :fallback is explicitly enabled.',
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'Does Wireseal log prompts or store plaintext BYOK keys?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'No. Wireseal never logs prompts or completions, and receipts store only SHA-256 digests. Vault credentials are encrypted with AES-256-GCM (up to 54 multi-key rotation slots) and decrypted only in Worker RAM per request, or bypassed completely with the stateless X-Provider-Key header. Append :zdr to any model slug to enforce fail-closed Zero-Data-Retention routing.',
-            },
-          },
-        ],
       },
     ],
   };

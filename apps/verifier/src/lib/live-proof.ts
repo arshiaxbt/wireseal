@@ -114,7 +114,7 @@ function computeUpstreamOrigin(provider: UpstreamProviderId): string {
  * Executes a real, user-triggered BYOK minimal-token live authenticity challenge:
  * - Strictly requires a caller-provided `providerApiKey` (Zero-Operator-AI-Spend guard;
  *   NEVER uses operator keys and NEVER fabricates a fake `signed-challenge` echo!)
- * - Executes a minimal-token probe (`max_tokens: 1..32`) against the pinned upstream origin
+ * - Executes a minimal-token probe (`max_tokens: 1` for Track-A logprob anchor; `64` default / `256` reasoning / up to `512` for Track B) against the pinned upstream origin
  * - Inspects `upstreamModelReturned` vs `upstreamModelRequested` (`silentSwapDetected`)
  * - Validates Anti-StealC tool-call schema safety (`toolCallSafety`)
  * - Computes "One Token Is Enough" base-2 $D_{JS}$ logprob divergence (Track A) or
@@ -186,7 +186,7 @@ export async function executeLiveProof(
   const checkedAt = options.checkedAt ?? new Date().toISOString();
   const receiptId = generateReceiptId();
 
-  // Select calibrated minimal-token probe (`max_tokens` strictly bounded to 1..32)
+  // Select calibrated probe token budget (`1` strictly for Track-A anchor; `256` reasoning / `64` standard, capped at `512`)
   const customPrompt = parsed.prompt?.trim();
   const useSingleTokenAnchor = probeTrack === 'track-a-logprob' && !customPrompt;
   const matchedFingerprintPrompt = customPrompt
@@ -223,8 +223,14 @@ export async function executeLiveProof(
         ? LIVE_TOOL_CALL_CHALLENGE.buildPrompt(parsed.nonce)
         : `Echo nonce ${parsed.nonce} concisely.`);
 
-  const defaultMaxTokens = useSingleTokenAnchor ? 1 : 32;
-  const effectiveMaxTokens = Math.min(32, Math.max(1, parsed.maxTokens ?? defaultMaxTokens));
+  const defaultMaxTokens = useSingleTokenAnchor
+    ? 1
+    : model.category === 'reasoning'
+      ? 256
+      : 64;
+  const effectiveMaxTokens = useSingleTokenAnchor
+    ? 1
+    : Math.min(512, Math.max(1, parsed.maxTokens ?? defaultMaxTokens));
 
   // Compute deterministic nonce-bound challenge digest (ZERO plaintext ever persisted!)
   const promptSha256 = await sha256Hex(effectivePrompt);

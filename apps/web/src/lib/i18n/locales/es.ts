@@ -367,7 +367,7 @@ export const es: Messages = {
     oneClickOpenRouter: 'Conectar OpenRouter Gratis PKCE en 1 Clic',
     addByokInKeys: 'O añade claves BYOK gratis (Google · Groq · Cloudflare · Requesty · NIM) en /keys',
     liveHandshakeTitle: 'Handshake Ed25519 en Vivo',
-    liveHandshakeDesc: 'Envía una llamada real max_tokens:8 BYOK con recibo firmado',
+    liveHandshakeDesc: 'Envía una llamada BYOK ligera real con recibo firmado',
     signInToPingDesc: 'Inicia sesión con un proveedor gratis en el Paso 2 para probar en vivo',
     connectProviderFirstPrompt:
       'Conecta al menos un proveedor gratuito en el Paso 2 antes de ejecutar la prueba en vivo.',

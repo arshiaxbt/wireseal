@@ -218,7 +218,7 @@ export const LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT: LogprobDiagnosticPrompt =
 
 /**
  * Strict Tool-Call JSON Fidelity Challenge Schema (JSON Schema Draft-7).
- * Used on Track B tool-capable models during minimal-token live challenges (<= 32 tokens)
+ * Used on Track B tool-capable models during minimal-token live challenges
  * to verify Anti-StealC tool allowlisting (`blocked-undeclared`) and strict JSON schema compliance (`schema-valid`).
  */
 export const LIVE_ATTEST_TOOL_SCHEMA: Schema = {
@@ -249,7 +249,7 @@ export const LIVE_TOOL_CALL_CHALLENGE: StrictToolCallChallenge = {
     },
   ],
   schema: LIVE_ATTEST_TOOL_SCHEMA,
-  maxTokens: 32,
+  maxTokens: 96,
 };
 
 const DEFAULT_TRACK_A_THRESHOLDS: Pick<
@@ -482,14 +482,76 @@ export const STABILITY_GAP_PAIRS: readonly StabilityGapPair[] = [
 ];
 
 const PARAM_SIZE_TOKEN_REGEX = /\b\d+b\b/g;
+const CLUSTER_ROUTING_PREFIX_REGEX = /^(?:[a-z]\d{1,3}|fw|cf|or|nv)-/;
+const SINGLE_PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
+const HARMLESS_EXTRA_TAG_REGEX =
+  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9])$/;
 
 function extractParamSizeTokens(slug: string): string[] {
   return slug.match(PARAM_SIZE_TOKEN_REGEX) ?? [];
 }
 
+function matchesBenignTokenOrderAndSize(reqBase: string, servedBase: string): boolean {
+  const reqTokens = reqBase.split(/[-_]+/).filter(Boolean);
+  const servedTokens = servedBase.split(/[-_]+/).filter(Boolean);
+  if (reqTokens.length < 3 || servedTokens.length < reqTokens.length) return false;
+  if (reqTokens[0] !== servedTokens[0]) return false;
+
+  const servedCounts = new Map<string, number>();
+  for (const tok of servedTokens) {
+    servedCounts.set(tok, (servedCounts.get(tok) ?? 0) + 1);
+  }
+  for (const tok of reqTokens) {
+    const remaining = servedCounts.get(tok) ?? 0;
+    if (remaining <= 0) return false;
+    servedCounts.set(tok, remaining - 1);
+  }
+
+  const reqHasParamSize = reqTokens.some((tok) => SINGLE_PARAM_SIZE_TOKEN_REGEX.test(tok));
+  for (const [extraTok, count] of servedCounts.entries()) {
+    if (count <= 0) continue;
+    if (!HARMLESS_EXTRA_TAG_REGEX.test(extraTok)) return false;
+    if (reqHasParamSize && SINGLE_PARAM_SIZE_TOKEN_REGEX.test(extraTok)) return false;
+  }
+
+  return true;
+}
+
+function matchesWithOptionalHarmlessSuffix(reqBase: string, servedBase: string): boolean {
+  if (reqBase === servedBase) {
+    return true;
+  }
+  if (matchesBenignTokenOrderAndSize(reqBase, servedBase)) {
+    return true;
+  }
+
+  // Allow ONLY harmless version/snapshot/instruct suffixes on the exact requested basename,
+  // NEVER tier/size downgrades like `-mini`, `-nano`, `-lite`, `-flash`, `-small`, `-8b`!
+  if (servedBase.startsWith(`${reqBase}-`)) {
+    const suffix = servedBase.slice(reqBase.length);
+    const hasDowngradeTier = /-(mini|nano|lite|flash|small|tiny|haiku|instant|fast|air|micro)\b/.test(
+      suffix,
+    );
+    if (hasDowngradeTier) {
+      return false;
+    }
+    const reqSizes = extractParamSizeTokens(reqBase);
+    const servedSizes = extractParamSizeTokens(servedBase);
+    const allReqSizesPresent = reqSizes.every((size) => servedSizes.includes(size));
+    const noConflictingSizes =
+      reqSizes.length === 0 || servedSizes.every((size) => reqSizes.includes(size));
+    if (allReqSizesPresent && noConflictingSizes) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Normalizes upstream model identifiers across providers so legitimate prefix/tag
- * formatting differences (e.g. `@cf/openai/gpt-oss-120b` vs `openai/gpt-oss-120b:free`)
+ * formatting differences (e.g. `@cf/openai/gpt-oss-120b` vs `openai/gpt-oss-120b:free`,
+ * or GPU cluster routing prefixes like `B10-GLM-5.3` -> `glm-5.3`)
  * are not false-flagged as silent fallback, while genuine model substitution or
  * truncated family prefixes (e.g. `nemotron-3` for `nemotron-3-ultra-550b-a55b`) ARE caught.
  */
@@ -520,26 +582,18 @@ export function detectSilentModelFallback(
   // Allow provider namespace prefix differences on exact basename (e.g. `meta-llama/llama-4-scout` vs `meta/llama-4-scout`)
   const reqBase = reqNorm.split('/').pop() ?? reqNorm;
   const servedBase = servedNorm.split('/').pop() ?? servedNorm;
-  if (reqBase === servedBase) {
+  if (matchesWithOptionalHarmlessSuffix(reqBase, servedBase)) {
     return false;
   }
 
-  // Allow ONLY harmless version/snapshot/instruct suffixes on the exact requested basename,
-  // NEVER tier/size downgrades like `-mini`, `-nano`, `-lite`, `-flash`, `-small`, `-8b`!
-  if (servedBase.startsWith(`${reqBase}-`)) {
-    const suffix = servedBase.slice(reqBase.length);
-    const hasDowngradeTier = /-(mini|nano|lite|flash|small|tiny|haiku|instant|fast|air|micro)\b/.test(
-      suffix,
-    );
-    if (hasDowngradeTier) {
-      return true;
-    }
-    const reqSizes = extractParamSizeTokens(reqBase);
-    const servedSizes = extractParamSizeTokens(servedBase);
-    const allReqSizesPresent = reqSizes.every((size) => servedSizes.includes(size));
-    const noConflictingSizes =
-      reqSizes.length === 0 || servedSizes.every((size) => reqSizes.includes(size));
-    if (allReqSizesPresent && noConflictingSizes) {
+  // Allow benign short alphanumeric GPU/cluster routing prefixes (e.g. `B10-GLM-5.3` -> `glm-5.3`)
+  // ONLY when stripping that prefix matches the exact requested model slug (never strips family names).
+  if (CLUSTER_ROUTING_PREFIX_REGEX.test(servedBase)) {
+    const servedWithoutCluster = servedBase.replace(CLUSTER_ROUTING_PREFIX_REGEX, '');
+    if (
+      servedWithoutCluster.length > 0 &&
+      matchesWithOptionalHarmlessSuffix(reqBase, servedWithoutCluster)
+    ) {
       return false;
     }
   }

@@ -570,6 +570,10 @@ export function LandingLusionFlow() {
 
         const inner = chapterInnerRefs.current[i];
         if (inner) {
+          const isChapterActive = !reducedMotion && focus > 0.05;
+          if (inner.classList.contains('is-active') !== isChapterActive) {
+            inner.classList.toggle('is-active', isChapterActive);
+          }
           inner.style.opacity = opacity.toFixed(3);
           inner.style.transform = `translate3d(0, ${translateY.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
         }
@@ -844,6 +848,10 @@ export function LandingLusionFlow() {
             const ly = clamp(ay - 12, minSafeY, Math.max(minSafeY, maxSafeY));
             const labelOpacity = smoothstep(0.25, 0.72, w2);
             const interactive = labelOpacity > 0.15;
+            const isLabelActive = !reducedMotion && labelOpacity > 0.01;
+            if (labelEl.classList.contains('is-active') !== isLabelActive) {
+              labelEl.classList.toggle('is-active', isLabelActive);
+            }
             labelEl.style.opacity = labelOpacity.toFixed(3);
             labelEl.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0)`;
             labelEl.style.pointerEvents = interactive ? 'auto' : 'none';
@@ -854,7 +862,8 @@ export function LandingLusionFlow() {
       } else {
         for (let rIdx = 0; rIdx < orbitLabelRefs.current.length; rIdx++) {
           const labelEl = orbitLabelRefs.current[rIdx];
-          if (labelEl && labelEl.style.opacity !== '0') {
+          if (labelEl && (labelEl.style.opacity !== '0' || labelEl.classList.contains('is-active'))) {
+            labelEl.classList.remove('is-active');
             labelEl.style.opacity = '0';
             labelEl.style.pointerEvents = 'none';
             labelEl.tabIndex = -1;
@@ -1730,9 +1739,33 @@ export function LandingLusionFlow() {
             <span className="lusion-footer-sep" aria-hidden="true">
               ·
             </span>
+            <Link href="/connect" className="lusion-footer-link">
+              {t.nav.connect}
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/verify" className="lusion-footer-link">
+              {t.nav.verify}
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/playground" className="lusion-footer-link">
+              {t.nav.arena}
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
             <Link href="/status" className="lusion-footer-link">
               {t.nav.status}
             </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <a href="/llms.txt" className="lusion-footer-link">
+              llms.txt
+            </a>
             <span className="lusion-footer-sep" aria-hidden="true">
               ·
             </span>

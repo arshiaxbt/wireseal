@@ -1,0 +1,22 @@
+{
+  "name": "Wireseal",
+  "short_name": "Wireseal",
+  "description": "Free OpenAI, Anthropic, MCP & multimodal AI API gateway with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.",
+  "start_url": "/models",
+  "display": "standalone",
+  "background_color": "#090a0c",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

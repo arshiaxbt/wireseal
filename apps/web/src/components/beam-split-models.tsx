@@ -3,11 +3,13 @@
 
 import * as React from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ArrowUpRight,
   Check,
   ChevronDown,
   Columns2,
@@ -30,6 +32,7 @@ import {
 } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
@@ -39,7 +42,7 @@ import { AnimatedNumber } from './animated-number';
 import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -1109,7 +1112,8 @@ export function BeamSplitModels() {
               <ChevronDown
                 aria-hidden="true"
                 className={cn(
-                  'size-3.5 transition-transform duration-200',
+                  'size-3.5 motion-reduce:transition-none',
+                  !reduceMotion && 'transition-transform duration-200',
                   isOpen ? 'text-verified' : 'text-muted-foreground',
                 )}
                 style={{
@@ -1126,21 +1130,25 @@ export function BeamSplitModels() {
             <motion.div
               key={`${model.id}-ledger`}
               initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-              animate={{
-                height: 'auto',
-                opacity: 1,
-                transition: {
-                  duration: reduceMotion ? 0.08 : 0.24,
-                  ease: EASE_OUT,
-                },
-              }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.01 } }
+                  : {
+                      height: 'auto',
+                      opacity: 1,
+                      transition: {
+                        duration: 0.22,
+                        ease: EASE_DRAWER,
+                      },
+                    }
+              }
               exit={
                 reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.06 } }
+                  ? { opacity: 0, transition: { duration: 0.01 } }
                   : {
                       height: 0,
                       opacity: 0,
-                      transition: { duration: 0.17, ease: EASE_OUT },
+                      transition: { duration: 0.16, ease: EASE_OUT },
                     }
               }
               className="overflow-hidden"
@@ -1327,6 +1335,14 @@ export function BeamSplitModels() {
                     >
                       {isCodeOpen ? t.home.hideCode : t.home.viewCode}
                     </button>
+                    <Link
+                      href={getModelPageHref(model.id)}
+                      data-model-specs-link={model.id}
+                      className="inline-flex items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                    >
+                      <span>Model specs</span>
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Link>
                     <button
                       type="button"
                       onClick={() => openKeyModal(model.id)}
@@ -1343,17 +1359,21 @@ export function BeamSplitModels() {
                     <motion.div
                       key={`${model.id}-code`}
                       initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                      animate={{
-                        height: 'auto',
-                        opacity: 1,
-                        transition: {
-                          duration: reduceMotion ? 0.08 : 0.2,
-                          ease: EASE_OUT,
-                        },
-                      }}
+                      animate={
+                        reduceMotion
+                          ? { opacity: 1, transition: { duration: 0.01 } }
+                          : {
+                              height: 'auto',
+                              opacity: 1,
+                              transition: {
+                                duration: 0.2,
+                                ease: EASE_DRAWER,
+                              },
+                            }
+                      }
                       exit={
                         reduceMotion
-                          ? { opacity: 0, transition: { duration: 0.06 } }
+                          ? { opacity: 0, transition: { duration: 0.01 } }
                           : {
                               height: 0,
                               opacity: 0,
@@ -1434,13 +1454,38 @@ export function BeamSplitModels() {
                           </button>
                         </div>
 
-                        <pre
-                          dir="ltr"
-                          data-code-snippet={model.id}
-                          className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
-                        >
-                          <HighlightedCode code={snippet} />
-                        </pre>
+                        <AnimatePresence mode="wait" initial={false}>
+                          <motion.pre
+                            key={`${codeLang}:${neverStopEnabled ? 'ns' : 'std'}`}
+                            initial={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, transform: 'translateY(3px)' }
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: {
+                                duration: reduceMotion ? 0.01 : 0.14,
+                                ease: EASE_OUT,
+                              },
+                            }}
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.01 } }
+                                : {
+                                    opacity: 0,
+                                    transform: 'translateY(2px)',
+                                    transition: { duration: 0.08, ease: EASE_OUT },
+                                  }
+                            }
+                            dir="ltr"
+                            data-code-snippet={model.id}
+                            className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
+                          >
+                            <HighlightedCode code={snippet} />
+                          </motion.pre>
+                        </AnimatePresence>
                       </div>
                     </motion.div>
                   )}
@@ -1478,22 +1523,25 @@ export function BeamSplitModels() {
         key={media.id}
         role="listitem"
         data-media-row={media.id}
-        className="border-b border-border/60"
+        data-open={isOpen ? 'true' : 'false'}
+        className={cn(
+          'precision-row border-b transition-colors duration-150',
+          isOpen ? 'border-border-strong' : 'border-border/80',
+        )}
       >
+        {/* Precision Row Header (Matches LLM Row Pointer Spotlight + Left Emerald Tick) */}
         <div
+          onPointerMove={(e) => {
+            if (reduceMotion) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+            e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+          }}
           className={cn(
-            'group relative flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
-            isOpen ? 'bg-verified/[0.04]' : 'hover:bg-foreground/[0.025]',
+            'precision-row-header group flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
+            isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
           )}
         >
-          <span
-            aria-hidden="true"
-            className={cn(
-              'pointer-events-none absolute inset-y-2 left-0 w-[2px] rounded-full bg-verified transition-opacity duration-150',
-              isOpen ? 'opacity-100' : 'opacity-0',
-            )}
-          />
-
           <button
             type="button"
             aria-expanded={isOpen}
@@ -1514,7 +1562,10 @@ export function BeamSplitModels() {
               <span className="flex min-w-0 items-baseline gap-2.5">
                 <span
                   dir="ltr"
-                  className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground"
+                  className={cn(
+                    'truncate text-[13.5px] tracking-[-0.01em] text-foreground sm:text-[14px]',
+                    isOpen ? 'font-semibold' : 'font-medium',
+                  )}
                 >
                   {displayName}
                 </span>
@@ -1550,18 +1601,17 @@ export function BeamSplitModels() {
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-            <button
-              type="button"
-              onClick={() => openKeyModal(media.id)}
-              className={cn(
-                'hidden cursor-pointer whitespace-nowrap text-xs font-medium text-muted-foreground transition-opacity duration-150 hover:text-foreground sm:inline-block',
-                isOpen
-                  ? 'pointer-events-none opacity-0'
-                  : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+            <span className="hidden w-14 justify-end sm:inline-flex">
+              {!isOpen && (
+                <button
+                  type="button"
+                  onClick={() => openKeyModal(media.id)}
+                  className="row-hover-action cursor-pointer whitespace-nowrap text-xs font-medium text-foreground hover:underline underline-offset-4 instrument-press"
+                >
+                  {t.common.getKey}
+                </button>
               )}
-            >
-              {t.common.getKey}
-            </button>
+            </span>
             <button
               type="button"
               aria-label={isOpen ? `Collapse ${media.name}` : `Expand ${media.name}`}
@@ -1574,7 +1624,8 @@ export function BeamSplitModels() {
               <ChevronDown
                 aria-hidden="true"
                 className={cn(
-                  'size-3.5 transition-transform duration-200',
+                  'size-3.5 motion-reduce:transition-none',
+                  !reduceMotion && 'transition-transform duration-200',
                   isOpen && 'text-verified',
                 )}
                 style={{
@@ -1590,21 +1641,40 @@ export function BeamSplitModels() {
             <motion.div
               key={`${media.id}-media-ledger`}
               initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-              animate={{
-                height: 'auto',
-                opacity: 1,
-                transition: { duration: reduceMotion ? 0.08 : 0.24, ease: EASE_OUT },
-              }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.01 } }
+                  : {
+                      height: 'auto',
+                      opacity: 1,
+                      transition: { duration: 0.22, ease: EASE_DRAWER },
+                    }
+              }
               exit={
                 reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.06 } }
+                  ? { opacity: 0, transition: { duration: 0.01 } }
                   : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
               }
               className="overflow-hidden"
             >
               <div className="border-t border-dashed border-border/75 px-3 py-5 sm:px-5">
                 <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="min-w-0 space-y-1.5">
+                  {/* Col 1: Endpoint & Receipt (Micro-wave beat 0) */}
+                  <motion.div
+                    initial={
+                      reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0.01 : 0.2,
+                        delay: 0,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                    className="min-w-0 space-y-1.5"
+                  >
                     <div className="text-[11px] font-medium text-muted-foreground">
                       {t.home.endpointAndReceipt}
                     </div>
@@ -1620,9 +1690,24 @@ export function BeamSplitModels() {
                     <p className="max-w-lg text-[11.5px] text-muted-foreground">
                       {media.description}
                     </p>
-                  </div>
+                  </motion.div>
 
-                  <div className="min-w-0 space-y-1.5 lg:border-l lg:border-border/70 lg:pl-6">
+                  {/* Col 2: Pools & Model Slug (Micro-wave beat 1: 35ms) */}
+                  <motion.div
+                    initial={
+                      reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0.01 : 0.2,
+                        delay: reduceMotion ? 0 : 0.035,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                    className="min-w-0 space-y-1.5 lg:border-l lg:border-border/70 lg:pl-6"
+                  >
                     <div className="text-[11px] font-medium text-muted-foreground">
                       {t.home.zeroCardPools} · {media.releasedAt}
                     </div>
@@ -1633,7 +1718,7 @@ export function BeamSplitModels() {
                       type="button"
                       dir="ltr"
                       onClick={() => copyText(media.id, `id:${media.id}`)}
-                      className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                      className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
                     >
                       <span>{copiedKey === `id:${media.id}` ? t.home.copiedModelId : media.id}</span>
                       {copiedKey === `id:${media.id}` ? (
@@ -1642,14 +1727,29 @@ export function BeamSplitModels() {
                         <Copy className="size-3" />
                       )}
                     </button>
-                  </div>
+                  </motion.div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-3">
+                  {/* Col 3: Actions (Micro-wave beat 2: 65ms) */}
+                  <motion.div
+                    initial={
+                      reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: {
+                        duration: reduceMotion ? 0.01 : 0.2,
+                        delay: reduceMotion ? 0 : 0.065,
+                        ease: EASE_OUT,
+                      },
+                    }}
+                    className="flex shrink-0 flex-wrap items-center gap-3"
+                  >
                     <button
                       type="button"
                       onClick={() => setCodeOpenFor(showCode ? null : media.id)}
                       className={cn(
-                        'cursor-pointer text-xs font-medium transition-colors',
+                        'cursor-pointer text-xs font-medium transition-colors instrument-press',
                         showCode
                           ? 'text-foreground underline underline-offset-4'
                           : 'text-muted-foreground hover:text-foreground',
@@ -1658,6 +1758,15 @@ export function BeamSplitModels() {
                       {showCode ? t.home.hideCode : t.home.viewCode}
                     </button>
 
+                    <Link
+                      href={getModelPageHref(media.id)}
+                      data-model-specs-link={media.id}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                    >
+                      <span>Model specs</span>
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Link>
+
                     <button
                       type="button"
                       onClick={() => openKeyModal(media.id)}
@@ -1665,7 +1774,7 @@ export function BeamSplitModels() {
                     >
                       {t.home.getApiKey}
                     </button>
-                  </div>
+                  </motion.div>
                 </div>
 
                 <AnimatePresence initial={false}>
@@ -1673,15 +1782,19 @@ export function BeamSplitModels() {
                     <motion.div
                       key={`${media.id}-media-code`}
                       initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                      animate={{
-                        height: 'auto',
-                        opacity: 1,
-                        transition: { duration: reduceMotion ? 0.08 : 0.22, ease: EASE_OUT },
-                      }}
+                      animate={
+                        reduceMotion
+                          ? { opacity: 1, transition: { duration: 0.01 } }
+                          : {
+                              height: 'auto',
+                              opacity: 1,
+                              transition: { duration: 0.2, ease: EASE_DRAWER },
+                            }
+                      }
                       exit={
                         reduceMotion
-                          ? { opacity: 0, transition: { duration: 0.06 } }
-                          : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+                          ? { opacity: 0, transition: { duration: 0.01 } }
+                          : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
                       }
                       className="overflow-hidden"
                     >
@@ -1727,12 +1840,37 @@ export function BeamSplitModels() {
                           </button>
                         </div>
 
-                        <pre
-                          dir="ltr"
-                          className="overflow-x-auto border-l-2 border-border-strong pl-4 font-mono text-xs leading-relaxed text-foreground/90"
-                        >
-                          <HighlightedCode code={snippet} />
-                        </pre>
+                        <AnimatePresence mode="wait" initial={false}>
+                          <motion.pre
+                            key={codeLang}
+                            initial={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, transform: 'translateY(3px)' }
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: {
+                                duration: reduceMotion ? 0.01 : 0.14,
+                                ease: EASE_OUT,
+                              },
+                            }}
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.01 } }
+                                : {
+                                    opacity: 0,
+                                    transform: 'translateY(2px)',
+                                    transition: { duration: 0.08, ease: EASE_OUT },
+                                  }
+                            }
+                            dir="ltr"
+                            className="overflow-x-auto border-l-2 border-border-strong pl-4 font-mono text-xs leading-relaxed text-foreground/90"
+                          >
+                            <HighlightedCode code={snippet} />
+                          </motion.pre>
+                        </AnimatePresence>
                       </div>
                     </motion.div>
                   )}
@@ -1941,7 +2079,28 @@ export function BeamSplitModels() {
           </div>
         </div>
 
-        {/* Clickable Sortable Column Header Bar (LLM tabs) OR Media Ledger Header (Media tabs) */}
+        {/* Main Catalog View Swap (LLM tabs vs Decision / Image / Audio / 3D & Video / RAG & OCR) */}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={category}
+            initial={
+              reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'translateY(0px)',
+              transition: { duration: reduceMotion ? 0.01 : 0.16, ease: EASE_OUT },
+            }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.01 } }
+                : {
+                    opacity: 0,
+                    transform: 'translateY(4px)',
+                    transition: { duration: 0.1, ease: EASE_OUT },
+                  }
+            }
+          >
         {activeMediaView ? (
           filteredMediaModels.length === 0 ? (
             <div className="py-16 text-center text-xs text-muted-foreground">
@@ -1959,7 +2118,7 @@ export function BeamSplitModels() {
               </button>
             </div>
           ) : (
-            <div key={`media-${category}`} className="space-y-9">
+            <div className="space-y-9">
               {mediaBrandGroups.map((group, groupIdx) => {
                 const collapsed = Boolean(collapsedBrands[group.brandKey]);
                 const waveDelay = getWaveDelay(groupIdx, reduceMotion);
@@ -1968,13 +2127,13 @@ export function BeamSplitModels() {
                     key={group.brandKey}
                     aria-label={group.meta.name}
                     initial={
-                      reduceMotion ? false : { opacity: 0, transform: 'translateY(8px)' }
+                      reduceMotion ? false : { opacity: 0, transform: 'translateY(4px)' }
                     }
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
-                        duration: reduceMotion ? 0 : 0.24,
+                        duration: reduceMotion ? 0.01 : 0.2,
                         delay: waveDelay,
                         ease: EASE_OUT,
                       },
@@ -1995,7 +2154,10 @@ export function BeamSplitModels() {
                       </span>
                       <ChevronDown
                         aria-hidden="true"
-                        className="size-3.5 text-muted-foreground transition-transform duration-200"
+                        className={cn(
+                          'size-3.5 text-muted-foreground motion-reduce:transition-none',
+                          !reduceMotion && 'transition-transform duration-200',
+                        )}
                         style={{
                           transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
                         }}
@@ -2007,15 +2169,19 @@ export function BeamSplitModels() {
                         <motion.div
                           key={`${group.brandKey}-media-rows`}
                           initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                          animate={{
-                            height: 'auto',
-                            opacity: 1,
-                            transition: { duration: reduceMotion ? 0.08 : 0.24, ease: EASE_OUT },
-                          }}
+                          animate={
+                            reduceMotion
+                              ? { opacity: 1, transition: { duration: 0.01 } }
+                              : {
+                                  height: 'auto',
+                                  opacity: 1,
+                                  transition: { duration: 0.22, ease: EASE_DRAWER },
+                                }
+                          }
                           exit={
                             reduceMotion
-                              ? { opacity: 0, transition: { duration: 0.06 } }
-                              : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                              ? { opacity: 0, transition: { duration: 0.01 } }
+                              : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
                           }
                           className="overflow-hidden"
                         >
@@ -2146,7 +2312,7 @@ export function BeamSplitModels() {
             {sortedFlatModels.map((entry) => renderModelRow(entry, true))}
           </div>
         ) : (
-          <div key={category} className="space-y-9">
+          <div className="space-y-9">
             {brandGroups.map((group, groupIdx) => {
               const collapsed = Boolean(collapsedBrands[group.brandKey]);
               const waveDelay = getWaveDelay(groupIdx, reduceMotion);
@@ -2155,8 +2321,7 @@ export function BeamSplitModels() {
               const canTuckSecondary =
                 isDefaultUnfilteredView && primaryModels.length >= 2 && secondaryModels.length >= 2;
               const isMoreExpanded = Boolean(expandedBrandMore[group.brandKey]);
-              const displayedModels =
-                canTuckSecondary && !isMoreExpanded ? primaryModels : group.models;
+              const baseModels = canTuckSecondary ? primaryModels : group.models;
 
               return (
                 <motion.section
@@ -2165,13 +2330,13 @@ export function BeamSplitModels() {
                   initial={
                     reduceMotion
                       ? false
-                      : { opacity: 0, transform: 'translateY(8px)' }
+                      : { opacity: 0, transform: 'translateY(4px)' }
                   }
                   animate={{
                     opacity: 1,
                     transform: 'translateY(0px)',
                     transition: {
-                      duration: reduceMotion ? 0 : 0.24,
+                      duration: reduceMotion ? 0.01 : 0.2,
                       delay: waveDelay,
                       ease: EASE_OUT,
                     },
@@ -2192,7 +2357,10 @@ export function BeamSplitModels() {
                     </span>
                     <ChevronDown
                       aria-hidden="true"
-                      className="size-3.5 text-muted-foreground transition-transform duration-200"
+                      className={cn(
+                        'size-3.5 text-muted-foreground',
+                        !reduceMotion && 'transition-transform duration-200',
+                      )}
                       style={{
                         transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
                       }}
@@ -2204,24 +2372,61 @@ export function BeamSplitModels() {
                       <motion.div
                         key={`${group.brandKey}-rows`}
                         initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                        animate={{
-                          height: 'auto',
-                          opacity: 1,
-                          transition: { duration: reduceMotion ? 0.08 : 0.24, ease: EASE_OUT },
-                        }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.01 } }
+                            : {
+                                height: 'auto',
+                                opacity: 1,
+                                transition: { duration: 0.22, ease: EASE_DRAWER },
+                              }
+                        }
                         exit={
                           reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.06 } }
+                            ? { opacity: 0, transition: { duration: 0.01 } }
                             : {
                                 height: 0,
                                 opacity: 0,
-                                transition: { duration: 0.18, ease: EASE_OUT },
+                                transition: { duration: 0.16, ease: EASE_OUT },
                               }
                         }
                         className="overflow-hidden"
                       >
                         <div role="list">
-                          {displayedModels.map((entry) => renderModelRow(entry, false))}
+                          {baseModels.map((entry) => renderModelRow(entry, false))}
+                          {canTuckSecondary && (
+                            <AnimatePresence initial={false}>
+                              {isMoreExpanded && (
+                                <motion.div
+                                  key={`${group.brandKey}-secondary`}
+                                  initial={
+                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                  }
+                                  animate={
+                                    reduceMotion
+                                      ? { opacity: 1, transition: { duration: 0.01 } }
+                                      : {
+                                          height: 'auto',
+                                          opacity: 1,
+                                          transition: { duration: 0.2, ease: EASE_DRAWER },
+                                        }
+                                  }
+                                  exit={
+                                    reduceMotion
+                                      ? { opacity: 0, transition: { duration: 0.01 } }
+                                      : {
+                                          height: 0,
+                                          opacity: 0,
+                                          transition: { duration: 0.14, ease: EASE_OUT },
+                                        }
+                                  }
+                                  className="overflow-hidden"
+                                >
+                                  {secondaryModels.map((entry) => renderModelRow(entry, false))}
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          )}
                         </div>
 
                         {canTuckSecondary && (
@@ -2242,7 +2447,10 @@ export function BeamSplitModels() {
                               </span>
                               <ChevronDown
                                 aria-hidden="true"
-                                className="size-3 transition-transform duration-200"
+                                className={cn(
+                                  'size-3 motion-reduce:transition-none',
+                                  !reduceMotion && 'transition-transform duration-200',
+                                )}
                                 style={{
                                   transform: isMoreExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
                                 }}
@@ -2272,7 +2480,10 @@ export function BeamSplitModels() {
                   </span>
                   <ChevronDown
                     aria-hidden="true"
-                    className="size-3.5 transition-transform duration-200"
+                    className={cn(
+                      'size-3.5 motion-reduce:transition-none',
+                      !reduceMotion && 'transition-transform duration-200',
+                    )}
                     style={{ transform: showAllModels ? 'rotate(180deg)' : 'rotate(0deg)' }}
                   />
                 </button>
@@ -2300,6 +2511,8 @@ export function BeamSplitModels() {
             )}
           </>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
 
       {/* Floating Bottom Compare & Auto-Switch Chain Dock */}
@@ -2316,15 +2529,15 @@ export function BeamSplitModels() {
             animate={{
               opacity: 1,
               transform: 'translateY(0px)',
-              transition: { duration: reduceMotion ? 0.08 : 0.22, ease: EASE_OUT },
+              transition: { duration: reduceMotion ? 0.01 : 0.22, ease: EASE_OUT },
             }}
             exit={
               reduceMotion
-                ? { opacity: 0, transition: { duration: 0.06 } }
+                ? { opacity: 0, transition: { duration: 0.01 } }
                 : {
                     opacity: 0,
                     transform: 'translateY(10px)',
-                    transition: { duration: 0.16, ease: EASE_OUT },
+                    transition: { duration: 0.15, ease: EASE_OUT },
                   }
             }
             className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface-solid/95 px-3 py-2 shadow-2xl backdrop-blur-xl md:bottom-6"

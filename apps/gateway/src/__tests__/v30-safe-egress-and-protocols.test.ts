@@ -62,12 +62,37 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     expect(detectSilentModelSwap('google/gemma-4-31b-it:free', 'gemma-4-31B-it')).toBe(false);
     expect(detectSilentModelSwap('gemini-4-hydrogen', 'models/gemini-4-hydrogen-001')).toBe(false);
     expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'gpt-6.2-astra-2026-11-01')).toBe(false);
+    // Benign upstream GPU/host cluster routing prefixes & architecture param tags -> NOT a swap
+    expect(detectSilentModelSwap('z-ai/glm-5.3', 'B10-GLM-5.3', 'z-ai/glm-5.3:free')).toBe(false);
+    expect(detectSilentModelSwap('z-ai/glm-5.3', 'B10-GLM-5.3-2026-12-01', 'z-ai/glm-5.3:free')).toBe(
+      false,
+    );
+    expect(
+      detectSilentModelSwap(
+        'nvidia/nemotron-3.5-lightning',
+        'FW-Nemotron-Lightning-3.5-30B-A3B',
+        'nvidia/nemotron-3.5-lightning:free',
+      ),
+    ).toBe(false);
 
     // Genuine bait-and-switch model swaps -> FLAGGED!
+    expect(
+      detectSilentModelSwap(
+        'nvidia/nemotron-3.5-lightning',
+        'FW-Nemotron-3.5-Bolt-E4B',
+        'nvidia/nemotron-3.5-lightning:free',
+      ),
+    ).toBe(true);
     expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'meta-llama/llama-3-8b-instruct')).toBe(true);
     expect(detectSilentModelSwap('deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-chat-v3')).toBe(true);
     expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'openai/gpt-6.2-astra-mini')).toBe(true);
     expect(detectSilentModelSwap('z-ai/glm-5.3:free', 'qwen/qwen2.5-7b-instruct')).toBe(true);
+    expect(detectSilentModelSwap('z-ai/glm-5.3', 'glm-4.7-flash', 'z-ai/glm-5.3:free')).toBe(true);
+    expect(detectSilentModelSwap('z-ai/glm-5.3', 'B10-GLM-4.7-flash', 'z-ai/glm-5.3:free')).toBe(
+      true,
+    );
+    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'gpt-6-luna')).toBe(true);
+    expect(detectSilentModelSwap('openai/gpt-6.2-astra', 'b10-gpt-6.2-astra-mini')).toBe(true);
   });
 
   it('hard-blocks forged undeclared tool calls (HTTP 502 + signed incident receipt in /v1/incidents) for BOTH sync and streaming, and flags malformed-json & silent swaps', async () => {

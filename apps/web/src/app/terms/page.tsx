@@ -2,10 +2,27 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+const TERMS_TITLE = 'Terms of Service — Zero-Card Gateway';
+const TERMS_DESCRIPTION =
+  'Terms of service for the Wireseal Zero-Operator-AI-Spend gateway, user-owned zero-card OAuth & BYOK credentials, fair-use rules & upstream provider ToS.';
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Terms of Service',
+      item: 'https://wireseal.dev/terms',
+    },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'Terms of Service',
-  description:
-    'Terms for using the Wireseal Zero-Operator-AI-Spend gateway, user-owned zero-card OAuth & BYOK credentials, and upstream provider ToS compliance.',
+  title: TERMS_TITLE,
+  description: TERMS_DESCRIPTION,
   alternates: {
     canonical: '/terms',
   },
@@ -13,9 +30,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/terms',
     siteName: 'Wireseal',
-    title: 'Terms of Service · Wireseal',
-    description:
-      'User-owned zero-card AI gateway terms, Zero-Operator-AI-Spend boundaries, and upstream free-tier provider compliance.',
+    title: `${TERMS_TITLE} · Wireseal`,
+    description: TERMS_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -29,9 +45,8 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Terms of Service · Wireseal',
-    description:
-      'User-owned zero-card AI gateway terms, Zero-Operator-AI-Spend boundaries, and upstream provider compliance.',
+    title: `${TERMS_TITLE} · Wireseal`,
+    description: TERMS_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
@@ -39,6 +54,10 @@ export const metadata: Metadata = {
 export default function TermsPage() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
           Terms of Service

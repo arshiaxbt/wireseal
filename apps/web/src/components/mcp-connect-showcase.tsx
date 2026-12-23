@@ -310,7 +310,6 @@ export function McpConnectShowcase({
   const reduceMotion = useReducedMotion();
 
   const [selectedClient, setSelectedClient] = React.useState<McpClientId>('claude');
-  const [clientDirection, setClientDirection] = React.useState<1 | -1>(1);
   const [transport, setTransport] = React.useState<McpTransport>('http');
 
   const mcpUrl = `${apiBase}/mcp`;
@@ -319,9 +318,6 @@ export function McpConnectShowcase({
   const handleSelectClient = React.useCallback(
     (next: McpClientId) => {
       if (next === selectedClient) return;
-      const prevIdx = MCP_CLIENTS.findIndex((c) => c.id === selectedClient);
-      const nextIdx = MCP_CLIENTS.findIndex((c) => c.id === next);
-      setClientDirection(nextIdx >= prevIdx ? 1 : -1);
       setSelectedClient(next);
     },
     [selectedClient],
@@ -668,81 +664,87 @@ export function McpConnectShowcase({
         </div>
 
         {/* Visual AI Client Selector Dock: 6 Side-by-Side Brand Cards */}
-        <div
-          role="tablist"
-          aria-label="MCP compatible AI clients"
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
-        >
-          {MCP_CLIENTS.map((client, index) => {
-            const selected = selectedClient === client.id;
-            return (
-              <button
-                key={client.id}
-                type="button"
-                role="tab"
-                tabIndex={selected ? 0 : -1}
-                data-mcp-client={client.id}
-                aria-selected={selected}
-                onClick={() => handleSelectClient(client.id)}
-                onKeyDown={(e) => handleClientKeyDown(e, index)}
-                className={cn(
-                  'group relative flex cursor-pointer flex-col items-start gap-2.5 overflow-hidden rounded-xl border px-3.5 py-3 text-start transition-colors duration-150 instrument-press',
-                  selected
-                    ? 'border-verified/60 bg-verified/[0.06] shadow-[0_0_24px_-8px_rgba(16,185,129,0.4)]'
-                    : 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover',
-                )}
-              >
-                {selected && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] rounded-full bg-verified shadow-[0_0_8px_rgba(16,185,129,0.65)]"
-                  />
-                )}
+        <LayoutGroup id="mcp-client-selector">
+          <div
+            role="tablist"
+            aria-label="MCP compatible AI clients"
+            className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+          >
+            {MCP_CLIENTS.map((client, index) => {
+              const selected = selectedClient === client.id;
+              return (
+                <button
+                  key={client.id}
+                  type="button"
+                  role="tab"
+                  tabIndex={selected ? 0 : -1}
+                  data-mcp-client={client.id}
+                  aria-selected={selected}
+                  onClick={() => handleSelectClient(client.id)}
+                  onKeyDown={(e) => handleClientKeyDown(e, index)}
+                  className={cn(
+                    'group relative flex cursor-pointer flex-col items-start gap-2.5 rounded-xl border px-3.5 py-3 text-start transition-colors duration-150 instrument-press',
+                    selected
+                      ? 'border-transparent bg-transparent'
+                      : 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover',
+                  )}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="mcp-client-active-ring"
+                      aria-hidden="true"
+                      transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                      className="pointer-events-none absolute -inset-px z-0 rounded-xl border border-verified/60 bg-verified/[0.06] shadow-[0_0_24px_-8px_rgba(16,185,129,0.4)]"
+                    >
+                      <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
+                    </motion.span>
+                  )}
 
-                <div className="flex w-full items-center justify-between gap-2">
-                  <span
-                    className={cn(
-                      'inline-flex size-9 items-center justify-center rounded-lg border transition-colors duration-150',
-                      selected
-                        ? 'border-verified/45 bg-verified/12 text-foreground'
-                        : 'border-border bg-background/70 text-secondary-foreground group-hover:border-border-strong group-hover:text-foreground',
-                    )}
-                  >
-                    <ClientIcon client={client.icon} size={19} />
-                  </span>
+                  <div className="relative z-10 flex w-full items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        'inline-flex size-9 items-center justify-center rounded-lg border transition-colors duration-150',
+                        selected
+                          ? 'border-verified/45 bg-verified/12 text-foreground'
+                          : 'border-border bg-background/70 text-secondary-foreground group-hover:border-border-strong group-hover:text-foreground',
+                      )}
+                    >
+                      <ClientIcon client={client.icon} size={19} />
+                    </span>
 
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'size-1.5 rounded-full transition-opacity duration-150',
-                      selected
-                        ? 'bg-verified opacity-100 shadow-[0_0_6px_rgba(16,185,129,0.8)]'
-                        : 'bg-border-strong opacity-0 group-hover:opacity-60',
-                    )}
-                  />
-                </div>
-
-                <div className="min-w-0 space-y-0.5">
-                  <div
-                    dir="ltr"
-                    className="truncate text-[13px] font-semibold leading-tight tracking-[-0.01em] text-foreground"
-                  >
-                    {client.name}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 rounded-full transition-opacity duration-150',
+                        selected
+                          ? 'bg-verified opacity-100 shadow-[0_0_6px_rgba(16,185,129,0.8)]'
+                          : 'bg-border-strong opacity-0 group-hover:opacity-60',
+                      )}
+                    />
                   </div>
-                  <div
-                    className={cn(
-                      'truncate leading-tight',
-                      locale === 'en' ? 'font-mono text-[10.5px]' : 'text-[11px]',
-                      selected ? 'text-verified' : 'text-muted-foreground',
-                    )}
-                  >
-                    {copy.badges[client.id]}
+
+                  <div className="relative z-10 w-full min-w-0 space-y-0.5">
+                    <div
+                      dir="ltr"
+                      className="truncate text-[13px] font-semibold leading-tight tracking-[-0.01em] text-foreground"
+                    >
+                      {client.name}
+                    </div>
+                    <div
+                      className={cn(
+                        'truncate leading-tight',
+                        locale === 'en' ? 'font-mono text-[10.5px]' : 'text-[11px]',
+                        selected ? 'text-verified' : 'text-muted-foreground',
+                      )}
+                    >
+                      {copy.badges[client.id]}
+                    </div>
                   </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
 
         {/* Dynamic Client Install Surface */}
         <div className="relative overflow-hidden rounded-xl border border-border bg-inset">
@@ -787,39 +789,29 @@ export function McpConnectShowcase({
             )}
           </div>
 
-          <div className="p-4 sm:p-5">
-            <AnimatePresence mode="popLayout" initial={false} custom={clientDirection}>
+          <div className="relative p-4 sm:min-h-[172px] sm:p-5">
+            <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={`${selectedClient}:${transport}`}
-                custom={clientDirection}
-                variants={{
-                  initial: (dir: number) =>
-                    reduceMotion
-                      ? { opacity: 0 }
-                      : {
-                          opacity: 0,
-                          transform: `translateX(${dir * 8}px)`,
-                          filter: 'blur(2px)',
-                        },
-                  animate: {
-                    opacity: 1,
-                    transform: 'translateX(0px)',
-                    filter: 'blur(0px)',
-                    transition: { duration: reduceMotion ? 0.08 : 0.18, ease: EASE_OUT },
-                  },
-                  exit: (dir: number) =>
-                    reduceMotion
-                      ? { opacity: 0, transition: { duration: 0.06 } }
-                      : {
-                          opacity: 0,
-                          transform: `translateX(${dir * -8}px)`,
-                          filter: 'blur(2px)',
-                          transition: { duration: 0.12, ease: EASE_OUT },
-                        },
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, transform: 'translateY(5px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
                 }}
-                initial="initial"
-                animate="animate"
-                exit="exit"
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.01 } }
+                    : {
+                        opacity: 0,
+                        transform: 'translateY(4px)',
+                        transition: { duration: 0.11, ease: EASE_OUT },
+                      }
+                }
                 role="tabpanel"
                 aria-label={`${selectedClient} MCP setup`}
               >

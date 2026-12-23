@@ -12,9 +12,26 @@ import { KeysConsole } from '@/components/keys-console';
 
 export const dynamic = 'force-dynamic';
 
+const KEYS_TITLE = 'API Keys & Encrypted BYOK Vault';
+const KEYS_DESCRIPTION = `Issue a free wsl_live_ key via 1-click OAuth PKCE, manage 54 AES-256-GCM BYOK slots, and build failover combos across ${UPSTREAM_PROVIDER_IDS.length} zero-card providers.`;
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'API Keys & BYOK Vault',
+      item: 'https://wireseal.dev/keys',
+    },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'API Keys & Encrypted BYOK Vault',
-  description: `Get a live wsl_live_ API key in 1 click via Pollinations or OpenRouter OAuth 2.1 PKCE (zero card), manage up to 54 AES-256-GCM BYOK slots with rotation, and build custom failover combos across ${UPSTREAM_PROVIDER_IDS.length} zero-card free providers.`,
+  title: KEYS_TITLE,
+  description: KEYS_DESCRIPTION,
   alternates: {
     canonical: '/keys',
   },
@@ -22,8 +39,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/keys',
     siteName: 'Wireseal',
-    title: 'API Keys & Encrypted BYOK Vault · Wireseal',
-    description: `Issue a free wsl_live_ key via 1-click OAuth PKCE or connect up to 54 zero-card BYOK slots across ${UPSTREAM_PROVIDER_IDS.length} providers with 0% markup forever.`,
+    title: `${KEYS_TITLE} · Wireseal`,
+    description: KEYS_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -37,8 +54,8 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'API Keys & Encrypted BYOK Vault · Wireseal',
-    description: `Issue a free wsl_live_ key via 1-click OAuth PKCE or connect up to 54 zero-card BYOK slots across ${UPSTREAM_PROVIDER_IDS.length} providers with 0% markup forever.`,
+    title: `${KEYS_TITLE} · Wireseal`,
+    description: KEYS_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
@@ -62,18 +79,24 @@ export default async function KeysPage() {
     localDemoAllowed && cookieStore.get(DEMO_SESSION_COOKIE_NAME)?.value === '1';
 
   return (
-    <Suspense
-      fallback={
-        <div className="py-12 text-xs text-muted-foreground">Loading API Keys Console...</div>
-      }
-    >
-      <KeysConsole
-        isDatabaseConfigured={isDatabaseConfigured}
-        isGithubOAuthConfigured={isGithubOAuthConfigured}
-        isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
-        localDemoAllowed={localDemoAllowed}
-        initialDemoSignedIn={initialDemoSignedIn}
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
-    </Suspense>
+      <Suspense
+        fallback={
+          <div className="py-12 text-xs text-muted-foreground">Loading API Keys Console...</div>
+        }
+      >
+        <KeysConsole
+          isDatabaseConfigured={isDatabaseConfigured}
+          isGithubOAuthConfigured={isGithubOAuthConfigured}
+          isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
+          localDemoAllowed={localDemoAllowed}
+          initialDemoSignedIn={initialDemoSignedIn}
+        />
+      </Suspense>
+    </>
   );
 }

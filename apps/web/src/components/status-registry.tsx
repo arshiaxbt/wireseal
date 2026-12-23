@@ -3,7 +3,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   ChevronDown,
@@ -21,7 +21,7 @@ import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
 import { AnimatedNumber } from './animated-number';
-import { SPRING_CONTROL } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import {
@@ -86,6 +86,7 @@ export function StatusRegistry() {
 
   const [filter, setFilter] = React.useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [providersOpen, setProvidersOpen] = React.useState(false);
 
   const summary = React.useMemo(() => {
     let online = 0;
@@ -171,7 +172,18 @@ export function StatusRegistry() {
 
       {/* Borderless Summary Strip (Direct on Canvas — Zero Gray Box) */}
       <section className="grid grid-cols-2 gap-6 border-b border-border pb-5 sm:grid-cols-4">
-        <div>
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: {
+              duration: reduceMotion ? 0.01 : 0.2,
+              delay: getWaveDelay(0, reduceMotion),
+              ease: EASE_OUT,
+            },
+          }}
+        >
           <div className="text-xs text-muted-foreground">{t.status.liveModels}</div>
           <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span dir="ltr" className="text-verified">
@@ -183,25 +195,58 @@ export function StatusRegistry() {
               </span>
             )}
           </div>
-        </div>
+        </motion.div>
 
-        <div>
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: {
+              duration: reduceMotion ? 0.01 : 0.2,
+              delay: getWaveDelay(1, reduceMotion),
+              ease: EASE_OUT,
+            },
+          }}
+        >
           <div className="text-xs text-muted-foreground">{t.status.zdrCapable}</div>
           <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
             <AnimatedNumber value={summary.zdr} />
             <span className="text-xs font-normal text-muted-foreground">{t.status.noTraining}</span>
           </div>
-        </div>
+        </motion.div>
 
-        <div>
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: {
+              duration: reduceMotion ? 0.01 : 0.2,
+              delay: getWaveDelay(2, reduceMotion),
+              ease: EASE_OUT,
+            },
+          }}
+        >
           <div className="text-xs text-muted-foreground">{t.status.oauthModels}</div>
           <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
             <AnimatedNumber value={summary.oauth} />
             <span className="text-xs font-normal text-muted-foreground">{t.status.zeroCard}</span>
           </div>
-        </div>
+        </motion.div>
 
-        <div>
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: {
+              duration: reduceMotion ? 0.01 : 0.2,
+              delay: getWaveDelay(3, reduceMotion),
+              ease: EASE_OUT,
+            },
+          }}
+        >
           <div className="text-xs text-muted-foreground">{t.status.observedCalls}</div>
           <div className="mt-1 inline-flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <AnimatedNumber value={summary.observedCalls} className="text-foreground" />
@@ -209,7 +254,7 @@ export function StatusRegistry() {
               {directory.incidents.length} {t.status.swaps}
             </span>
           </div>
-        </div>
+        </motion.div>
       </section>
 
       {/* Borderless Flush Filter Tabs + Inline Search */}
@@ -275,8 +320,27 @@ export function StatusRegistry() {
       </div>
 
       {/* Borderless Hairline Live Status Table (Direct on Canvas — Zero Gray Box) */}
-      <section className="overflow-x-auto">
-        <table className="w-full min-w-[880px] border-collapse text-start text-xs">
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={filter}
+          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: { duration: reduceMotion ? 0.01 : 0.17, ease: EASE_OUT },
+          }}
+          exit={
+            reduceMotion
+              ? { opacity: 0, transition: { duration: 0.01 } }
+              : {
+                  opacity: 0,
+                  transform: 'translateY(4px)',
+                  transition: { duration: 0.1, ease: EASE_OUT },
+                }
+          }
+        >
+          <section className="overflow-x-auto">
+            <table className="w-full min-w-[880px] border-collapse text-start text-xs">
           <thead>
             <tr className="border-b border-border text-[11px] text-muted-foreground">
               <th className="sticky start-0 z-10 bg-background py-2.5 pe-4 text-start font-medium">
@@ -433,11 +497,18 @@ export function StatusRegistry() {
             )}
           </tbody>
         </table>
-      </section>
+          </section>
+        </motion.div>
+      </AnimatePresence>
 
       {/* Collapsible Free Providers Index (Zero 12-Box Clutter) */}
-      <details className="group border-t border-border pt-5">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1 text-start [&::-webkit-details-marker]:hidden">
+      <section className="border-t border-border pt-5">
+        <button
+          type="button"
+          aria-expanded={providersOpen}
+          onClick={() => setProvidersOpen((prev) => !prev)}
+          className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-start"
+        >
           <div>
             <span className="text-sm font-semibold text-foreground">
               {formatMessage(t.status.zeroCardProvidersTitle, { count: directory.providers.length })}
@@ -448,68 +519,98 @@ export function StatusRegistry() {
           </div>
           <ChevronDown
             aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180"
+            className={cn(
+              'size-4 shrink-0 text-muted-foreground motion-reduce:transition-none',
+              !reduceMotion && 'transition-transform duration-200',
+            )}
+            style={{
+              transform: providersOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+            }}
           />
-        </summary>
+        </button>
 
-        <div className="mt-5 space-y-4 border-t border-dashed border-border pt-5">
-          <div className="flex justify-end">
-            <Link
-              href="/keys"
-              className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
+        <AnimatePresence initial={false}>
+          {providersOpen && (
+            <motion.div
+              key="status-providers-accordion"
+              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1, transition: { duration: 0.01 } }
+                  : {
+                      height: 'auto',
+                      opacity: 1,
+                      transition: { duration: 0.24, ease: EASE_DRAWER },
+                    }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0, transition: { duration: 0.01 } }
+                  : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
+              }
+              className="overflow-hidden"
             >
-              <span>{t.status.connectInKeys}</span>
-              <ArrowRight className="size-3 shrink-0" />
-            </Link>
-          </div>
-
-          <div className="grid gap-x-8 gap-y-0 sm:grid-cols-2 lg:grid-cols-3">
-            {directory.providers.map((provider) => {
-              const count = directory.models.filter((e) =>
-                e.model.routes.some((r) => r.provider === provider.id),
-              ).length;
-              return (
-                <div
-                  key={provider.id}
-                  className="flex flex-col justify-between gap-2 border-b border-border/70 py-4"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="text-xs font-semibold text-foreground">
-                        {provider.name}
-                      </span>
-                      <div className="flex items-center gap-2 font-mono text-[10.5px]">
-                        <span className="text-muted-foreground">
-                          {count} {t.status.modelsSuffix}
-                        </span>
-                        {provider.privacyPolicy === 'zdr' && (
-                          <span className="text-verified">{t.common.zdr}</span>
-                        )}
-                      </div>
-                    </div>
-                    <p dir="ltr" className="text-xs leading-snug text-muted-foreground">
-                      {provider.freeLimits}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-muted-foreground">
-                    <span dir="ltr">{provider.resetSchedule}</span>
-                    <Link
-                      href={`/keys?provider=${encodeURIComponent(provider.id)}`}
-                      className="inline-flex items-center gap-1 font-sans text-xs font-medium text-foreground hover:underline underline-offset-4"
-                    >
-                      <span>
-                        {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
-                      </span>
-                      <ArrowRight className="size-3 shrink-0" />
-                    </Link>
-                  </div>
+              <div className="mt-5 space-y-4 border-t border-dashed border-border pt-5">
+                <div className="flex justify-end">
+                  <Link
+                    href="/keys"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
+                  >
+                    <span>{t.status.connectInKeys}</span>
+                    <ArrowRight className="size-3 shrink-0" />
+                  </Link>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      </details>
+
+                <div className="grid gap-x-8 gap-y-0 sm:grid-cols-2 lg:grid-cols-3">
+                  {directory.providers.map((provider) => {
+                    const count = directory.models.filter((e) =>
+                      e.model.routes.some((r) => r.provider === provider.id),
+                    ).length;
+                    return (
+                      <div
+                        key={provider.id}
+                        className="flex flex-col justify-between gap-2 border-b border-border/70 py-4"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span dir="ltr" className="text-xs font-semibold text-foreground">
+                              {provider.name}
+                            </span>
+                            <div className="flex items-center gap-2 font-mono text-[10.5px]">
+                              <span className="text-muted-foreground">
+                                {count} {t.status.modelsSuffix}
+                              </span>
+                              {provider.privacyPolicy === 'zdr' && (
+                                <span className="text-verified">{t.common.zdr}</span>
+                              )}
+                            </div>
+                          </div>
+                          <p dir="ltr" className="text-xs leading-snug text-muted-foreground">
+                            {provider.freeLimits}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-muted-foreground">
+                          <span dir="ltr">{provider.resetSchedule}</span>
+                          <Link
+                            href={`/keys?provider=${encodeURIComponent(provider.id)}`}
+                            className="inline-flex items-center gap-1 font-sans text-xs font-medium text-foreground hover:underline underline-offset-4"
+                          >
+                            <span>
+                              {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
+                            </span>
+                            <ArrowRight className="size-3 shrink-0" />
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
     </div>
   );
 }

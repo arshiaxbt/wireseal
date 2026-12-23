@@ -67,6 +67,10 @@
       "types": "./dist/crypto/merkle.d.ts",
       "import": "./dist/crypto/merkle.js"
     },
+    "./crypto/ed25519-verify": {
+      "types": "./dist/crypto/ed25519-verify.d.ts",
+      "import": "./dist/crypto/ed25519-verify.js"
+    },
     "./crypto/aes-gcm": {
       "types": "./dist/crypto/aes-gcm.d.ts",
       "import": "./dist/crypto/aes-gcm.js"

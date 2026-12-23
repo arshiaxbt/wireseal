@@ -2,10 +2,27 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+const PRIVACY_TITLE = 'Privacy Policy — Zero Prompt Logging';
+const PRIVACY_DESCRIPTION =
+  'Zero prompt logging, AES-256-GCM encrypted BYOK vault, 7-day digest-only Ed25519 receipts, and fail-closed :zdr upstream routing guarantees on Wireseal.';
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Privacy Policy',
+      item: 'https://wireseal.dev/privacy',
+    },
+  ],
+}).replace(/</g, '\\u003c');
+
 export const metadata: Metadata = {
-  title: 'Privacy Policy',
-  description:
-    'Zero prompt logging, AES-256-GCM encrypted BYOK credentials, 7-day digest-only Ed25519 receipts, and fail-closed :zdr upstream routing guarantees on Wireseal.',
+  title: PRIVACY_TITLE,
+  description: PRIVACY_DESCRIPTION,
   alternates: {
     canonical: '/privacy',
   },
@@ -13,9 +30,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/privacy',
     siteName: 'Wireseal',
-    title: 'Privacy Policy · Wireseal',
-    description:
-      'How Wireseal enforces zero prompt logging, ciphertext-only BYOK vault storage, digest-only Ed25519 receipts, and fail-closed :zdr routing.',
+    title: `${PRIVACY_TITLE} · Wireseal`,
+    description: PRIVACY_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -29,9 +45,8 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Privacy Policy · Wireseal',
-    description:
-      'Zero prompt logging, AES-256-GCM BYOK vault storage, digest-only Ed25519 receipts, and fail-closed :zdr routing.',
+    title: `${PRIVACY_TITLE} · Wireseal`,
+    description: PRIVACY_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
@@ -39,6 +54,10 @@ export const metadata: Metadata = {
 export default function PrivacyPage() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
           Privacy Policy

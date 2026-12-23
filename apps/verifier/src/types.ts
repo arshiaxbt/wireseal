@@ -282,8 +282,8 @@ export const LiveProofRequestSchema = z
     upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
     /** Caller-owned RAM-only provider key (required at runtime; NEVER stored, logged, or operator-owned). */
     providerApiKey: z.string().trim().min(1).max(512).optional(),
-    /** Minimal-token probe cap strictly bounded to 1..32 tokens. */
-    maxTokens: z.number().int().min(1).max(32).optional(),
+    /** Minimal-token probe cap bounded to 1..512 tokens (Track A anchor stays 1; Track B reasoning models default to 256). */
+    maxTokens: z.number().int().min(1).max(512).optional(),
     /** When true (or default on Track B tool-capable models without a custom prompt), runs strict tool-call JSON fidelity check. */
     includeToolCheck: z.boolean().optional(),
   })

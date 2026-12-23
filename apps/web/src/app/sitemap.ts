@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { MetadataRoute } from 'next';
 import { headers } from 'next/headers';
+import { getAllCanonicalModelPaths } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,11 @@ const ROUTES: ReadonlyArray<{
   { path: '/terms', changeFrequency: 'monthly', priority: 0.5 },
 ];
 
+function parseModelLastModified(releasedAt: string, fallback: Date): Date {
+  const parsed = new Date(`${releasedAt}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [envName, runtimeAppUrl, reqHeaders] = await Promise.all([
     readRuntimeEnvVar('ENVIRONMENT'),
@@ -50,12 +56,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     return [];
   }
 
-  const lastModified = new Date();
+  const now = new Date();
 
-  return ROUTES.map(({ path, changeFrequency, priority }) => ({
+  const coreEntries: MetadataRoute.Sitemap = ROUTES.map(({ path, changeFrequency, priority }) => ({
     url: `${rawAppUrl}${path === '/' ? '' : path}`,
-    lastModified,
+    lastModified: now,
     changeFrequency,
     priority,
   }));
+
+  const modelEntries: MetadataRoute.Sitemap = getAllCanonicalModelPaths().map((entry) => ({
+    url: `${rawAppUrl}${entry.path}`,
+    lastModified: parseModelLastModified(entry.releasedAt, now),
+    changeFrequency: 'weekly',
+    priority: entry.isFlagship ? 0.85 : 0.75,
+  }));
+
+  return [...coreEntries, ...modelEntries];
 }

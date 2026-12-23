@@ -4,7 +4,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
@@ -38,7 +38,7 @@ import { HighlightedCode } from './code-highlight';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { McpConnectShowcase } from './mcp-connect-showcase';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import {
   cn,
   formatContextLength,
@@ -480,7 +480,8 @@ export function ConnectGuide() {
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
   const [target, setTarget] = React.useState<ConnectTarget>('python');
-  const [targetDirection, setTargetDirection] = React.useState<1 | -1>(1);
+  const lastCodeTargetRef = React.useRef<ConnectTarget>('python');
+  const lastIdeTargetRef = React.useRef<ConnectTarget>('cursor');
   const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
     sharedComboTemplate?.zdrOnly ?? zdrOnly,
   );
@@ -489,15 +490,32 @@ export function ConnectGuide() {
   >('');
   const [optionsOpen, setOptionsOpen] = React.useState(false);
 
+  const activeGroup: 'code' | 'ides' = IDE_APP_TARGETS.some((item) => item.id === target)
+    ? 'ides'
+    : 'code';
+  const activeGroupTargets = activeGroup === 'ides' ? IDE_APP_TARGETS : CODE_CLI_TARGETS;
+
   const handleTargetChange = React.useCallback(
     (next: ConnectTarget) => {
       if (next === target) return;
-      const prevIdx = ALL_TARGETS.findIndex((item) => item.id === target);
-      const nextIdx = ALL_TARGETS.findIndex((item) => item.id === next);
-      setTargetDirection(nextIdx >= prevIdx ? 1 : -1);
+      if (IDE_APP_TARGETS.some((item) => item.id === next)) {
+        lastIdeTargetRef.current = next;
+      } else {
+        lastCodeTargetRef.current = next;
+      }
       setTarget(next);
     },
     [target],
+  );
+
+  const handleGroupChange = React.useCallback(
+    (nextGroup: 'code' | 'ides') => {
+      if (nextGroup === activeGroup) return;
+      const nextTarget =
+        nextGroup === 'ides' ? lastIdeTargetRef.current : lastCodeTargetRef.current;
+      handleTargetChange(nextTarget);
+    },
+    [activeGroup, handleTargetChange],
   );
 
   // Searchable Curated Model Picker Popover
@@ -534,6 +552,7 @@ export function ConnectGuide() {
 
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
   const [testerOpen, setTesterOpen] = React.useState(false);
+  const [headersOpen, setHeadersOpen] = React.useState(false);
   const [userApiKey, setUserApiKey] = React.useState<string>(lastMintedKey ?? '');
   const [statelessProviderKey, setStatelessProviderKey] = React.useState('');
   const [testPrompt, setTestPrompt] = React.useState('Reply with "OK" and your model name.');
@@ -711,7 +730,7 @@ export function ConnectGuide() {
         body: JSON.stringify({
           model: effectiveModelId,
           messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
-          max_tokens: 64,
+          max_tokens: 256,
           stream: false,
         }),
       });
@@ -1010,7 +1029,7 @@ export function ConnectGuide() {
                 </span>
                 <ChevronDown
                   aria-hidden="true"
-                  className="size-3.5 shrink-0 text-muted-foreground"
+                  className="size-3.5 shrink-0 text-muted-foreground motion-reduce:transition-none"
                   style={{
                     transform: pickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                     transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
@@ -1345,96 +1364,125 @@ export function ConnectGuide() {
           </AnimatePresence>
         </div>
 
-        {/* Clean 2-Category Target Switcher with Crisp Icons */}
-        <div
-          role="tablist"
-          aria-label="Client language or IDE"
-          className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-4"
-        >
-          {/* Group A: Code & CLI */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              role="presentation"
-              className={cn(
-                'mr-1 text-muted-foreground',
-                locale === 'en'
-                  ? 'font-mono text-[10.5px] uppercase tracking-wider'
-                  : 'text-[11px] font-medium',
-              )}
+        {/* Clean 2-Category Group Switcher + Sliding Active Target Tabs */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-4">
+          <LayoutGroup id="connect-group-tabs">
+            <div
+              role="tablist"
+              aria-label="Integration category"
+              className="inline-flex h-8 w-fit shrink-0 items-center rounded-full border border-border bg-inset p-0.5 text-[11px]"
             >
-              {copy.groupCodeCli}
-            </span>
-            {CODE_CLI_TARGETS.map((tab) => {
-              const active = target === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => handleTargetChange(tab.id)}
-                  className={cn(
-                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
-                    active
-                      ? 'border-verified/60 bg-verified/10 text-foreground shadow-[0_0_16px_-6px_rgba(16,185,129,0.45)]'
-                      : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  <ClientIcon
-                    client={tab.icon}
-                    size={14}
-                    className={active ? 'text-verified' : 'text-current'}
-                  />
-                  <span dir="ltr">{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+              {(
+                [
+                  { id: 'code' as const, label: copy.groupCodeCli, count: CODE_CLI_TARGETS.length },
+                  { id: 'ides' as const, label: copy.groupIdesApps, count: IDE_APP_TARGETS.length },
+                ]
+              ).map((group) => {
+                const active = activeGroup === group.id;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleGroupChange(group.id)}
+                    className={cn(
+                      'relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium transition-colors duration-150 instrument-press',
+                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="connect-group-pill"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute inset-0 z-0 rounded-full border border-border-strong bg-surface-solid shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{group.label}</span>
+                    <span
+                      dir="ltr"
+                      className={cn(
+                        'relative z-10 font-mono text-[10px] tabular-nums',
+                        active ? 'text-verified' : 'text-muted-foreground/80',
+                      )}
+                    >
+                      {group.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
 
           <span
             aria-hidden="true"
             className="hidden h-5 w-px shrink-0 bg-border-strong/70 lg:inline-block"
           />
 
-          {/* Group B: IDEs & Apps */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              role="presentation"
-              className={cn(
-                'mr-1 text-muted-foreground',
-                locale === 'en'
-                  ? 'font-mono text-[10.5px] uppercase tracking-wider'
-                  : 'text-[11px] font-medium',
-              )}
-            >
-              {copy.groupIdesApps}
-            </span>
-            {IDE_APP_TARGETS.map((tab) => {
-              const active = target === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => handleTargetChange(tab.id)}
-                  className={cn(
-                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
-                    active
-                      ? 'border-verified/60 bg-verified/10 text-foreground shadow-[0_0_16px_-6px_rgba(16,185,129,0.45)]'
-                      : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  <ClientIcon
-                    client={tab.icon}
-                    size={14}
-                    className={active ? 'text-verified' : 'text-current'}
-                  />
-                  <span dir="ltr">{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <LayoutGroup id="connect-target-tabs">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={activeGroup}
+                role="tablist"
+                aria-label="Client language or IDE"
+                initial={
+                  reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(4px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0.01 : 0.15, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.01 } }
+                    : {
+                        opacity: 0,
+                        transform: 'translateY(3px)',
+                        transition: { duration: 0.09, ease: EASE_OUT },
+                      }
+                }
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {activeGroupTargets.map((tab) => {
+                  const active = target === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleTargetChange(tab.id)}
+                      className={cn(
+                        'relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
+                        active
+                          ? 'border-transparent text-foreground'
+                          : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="connect-target-pill"
+                          aria-hidden="true"
+                          transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                          className="pointer-events-none absolute -inset-px z-0 rounded-lg border border-verified/60 bg-verified/10 shadow-[0_0_16px_-6px_rgba(16,185,129,0.45)]"
+                        />
+                      )}
+                      <ClientIcon
+                        client={tab.icon}
+                        size={14}
+                        className={cn('relative z-10', active ? 'text-verified' : 'text-current')}
+                      />
+                      <span dir="ltr" className="relative z-10">
+                        {tab.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
+          </LayoutGroup>
         </div>
 
         {/* Clean Syntax-Highlighted Code Surface */}
@@ -1476,38 +1524,28 @@ export function ConnectGuide() {
           </div>
 
           <div className="relative overflow-hidden">
-            <AnimatePresence mode="popLayout" initial={false} custom={targetDirection}>
+            <AnimatePresence mode="wait" initial={false}>
               <motion.pre
                 key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
-                custom={targetDirection}
-                variants={{
-                  initial: (dir: number) =>
-                    reduceMotion
-                      ? { opacity: 0 }
-                      : {
-                          opacity: 0,
-                          transform: `translateX(${dir * 8}px)`,
-                          filter: 'blur(2px)',
-                        },
-                  animate: {
-                    opacity: 1,
-                    transform: 'translateX(0px)',
-                    filter: 'blur(0px)',
-                    transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
-                  },
-                  exit: (dir: number) =>
-                    reduceMotion
-                      ? { opacity: 0, transition: { duration: 0.08 } }
-                      : {
-                          opacity: 0,
-                          transform: `translateX(${dir * -8}px)`,
-                          filter: 'blur(2px)',
-                          transition: { duration: 0.12, ease: EASE_OUT },
-                        },
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, transform: 'translateY(5px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
                 }}
-                initial="initial"
-                animate="animate"
-                exit="exit"
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.01 } }
+                    : {
+                        opacity: 0,
+                        transform: 'translateY(4px)',
+                        transition: { duration: 0.11, ease: EASE_OUT },
+                      }
+                }
                 dir="ltr"
                 tabIndex={0}
                 role="region"
@@ -1562,7 +1600,7 @@ export function ConnectGuide() {
           </div>
           <ChevronDown
             aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
+            className="size-4 shrink-0 text-muted-foreground motion-reduce:transition-none"
             style={{
               transform: testerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
               transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
@@ -1577,13 +1615,13 @@ export function ConnectGuide() {
               initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
               animate={
                 reduceMotion
-                  ? { opacity: 1, transition: { duration: 0.1 } }
-                  : { height: 'auto', opacity: 1, transition: { duration: 0.24, ease: EASE_OUT } }
+                  ? { opacity: 1, transition: { duration: 0.01 } }
+                  : { height: 'auto', opacity: 1, transition: { duration: 0.24, ease: EASE_DRAWER } }
               }
               exit={
                 reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.08 } }
-                  : { height: 0, opacity: 0, transition: { duration: 0.18, ease: EASE_OUT } }
+                  ? { opacity: 0, transition: { duration: 0.01 } }
+                  : { height: 0, opacity: 0, transition: { duration: 0.17, ease: EASE_OUT } }
               }
               className="overflow-hidden"
             >
@@ -1722,53 +1760,97 @@ export function ConnectGuide() {
                           </div>
                         )}
 
-                        <details className="text-xs">
-                          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                            {copy.responseHeaders}
-                          </summary>
-                          <div className="mt-2 divide-y divide-border/70 border-y border-border/70 font-mono text-[11px]">
-                            <HeaderLine
-                              name="X-Wireseal-Receipt-Id"
-                              value={testResult.headers.receiptId ?? '—'}
+                        <div className="text-xs">
+                          <button
+                            type="button"
+                            aria-expanded={headersOpen}
+                            onClick={() => setHeadersOpen((prev) => !prev)}
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <span>{copy.responseHeaders}</span>
+                            <ChevronDown
+                              aria-hidden="true"
+                              className={cn(
+                                'size-3 shrink-0 motion-reduce:transition-none',
+                                !reduceMotion && 'transition-transform duration-200',
+                              )}
+                              style={{
+                                transform: headersOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                              }}
                             />
-                            <HeaderLine
-                              name="X-Wireseal-Model-Served"
-                              value={testResult.headers.modelServed ?? '—'}
-                            />
-                            <HeaderLine
-                              name="X-Wireseal-Upstream-Provider"
-                              value={testResult.headers.upstreamProvider ?? '—'}
-                            />
-                            <HeaderLine
-                              name={WIRESEAL_HEADERS.QUOTA_SOURCE}
-                              value={testResult.headers.quotaSource ?? '—'}
-                            />
-                            <HeaderLine
-                              name={WIRESEAL_HEADERS.ZDR_ENFORCED}
-                              value={testResult.headers.zdrEnforced ?? '—'}
-                            />
-                            <HeaderLine
-                              name={WIRESEAL_HEADERS.TOOL_SAFETY}
-                              value={testResult.headers.toolSafety ?? '—'}
-                            />
-                            <HeaderLine
-                              name={WIRESEAL_HEADERS.FAILOVER_COUNT}
-                              value={testResult.headers.failoverCount ?? '0'}
-                            />
-                            <HeaderLine
-                              name={WIRESEAL_HEADERS.NEVER_STOP_ACTIVE}
-                              value={testResult.headers.neverStopActive ?? '—'}
-                            />
-                            <HeaderLine
-                              name={WIRESEAL_HEADERS.SIGNATURE}
-                              value={
-                                testResult.headers.signature
-                                  ? truncateMiddle(testResult.headers.signature, 16, 10)
-                                  : '—'
-                              }
-                            />
-                          </div>
-                        </details>
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {headersOpen && (
+                              <motion.div
+                                key="connect-response-headers"
+                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                animate={
+                                  reduceMotion
+                                    ? { opacity: 1, transition: { duration: 0.01 } }
+                                    : {
+                                        height: 'auto',
+                                        opacity: 1,
+                                        transition: { duration: 0.2, ease: EASE_DRAWER },
+                                      }
+                                }
+                                exit={
+                                  reduceMotion
+                                    ? { opacity: 0, transition: { duration: 0.01 } }
+                                    : {
+                                        height: 0,
+                                        opacity: 0,
+                                        transition: { duration: 0.14, ease: EASE_OUT },
+                                      }
+                                }
+                                className="overflow-hidden"
+                              >
+                                <div className="mt-2 divide-y divide-border/70 border-y border-border/70 font-mono text-[11px]">
+                                  <HeaderLine
+                                    name="X-Wireseal-Receipt-Id"
+                                    value={testResult.headers.receiptId ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name="X-Wireseal-Model-Served"
+                                    value={testResult.headers.modelServed ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name="X-Wireseal-Upstream-Provider"
+                                    value={testResult.headers.upstreamProvider ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name={WIRESEAL_HEADERS.QUOTA_SOURCE}
+                                    value={testResult.headers.quotaSource ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name={WIRESEAL_HEADERS.ZDR_ENFORCED}
+                                    value={testResult.headers.zdrEnforced ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name={WIRESEAL_HEADERS.TOOL_SAFETY}
+                                    value={testResult.headers.toolSafety ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name={WIRESEAL_HEADERS.FAILOVER_COUNT}
+                                    value={testResult.headers.failoverCount ?? '0'}
+                                  />
+                                  <HeaderLine
+                                    name={WIRESEAL_HEADERS.NEVER_STOP_ACTIVE}
+                                    value={testResult.headers.neverStopActive ?? '—'}
+                                  />
+                                  <HeaderLine
+                                    name={WIRESEAL_HEADERS.SIGNATURE}
+                                    value={
+                                      testResult.headers.signature
+                                        ? truncateMiddle(testResult.headers.signature, 16, 10)
+                                        : '—'
+                                    }
+                                  />
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
 
                         {testResult.verifiedReceipt?.receipt && (
                           <button

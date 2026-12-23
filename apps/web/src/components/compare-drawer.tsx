@@ -19,7 +19,7 @@ import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import {
@@ -144,7 +144,7 @@ export function CompareDrawer({
                 ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
                 : {
                     transform: 'translateX(0%)',
-                    transition: { duration: 0.22, ease: EASE_OUT },
+                    transition: { duration: 0.26, ease: EASE_DRAWER },
                   }
             }
             exit={
@@ -152,7 +152,7 @@ export function CompareDrawer({
                 ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
                 : {
                     transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
-                    transition: { duration: 0.17, ease: EASE_OUT },
+                    transition: { duration: 0.19, ease: EASE_DRAWER },
                   }
             }
             className="relative z-10 flex h-full w-full max-w-4xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
@@ -232,53 +232,122 @@ export function CompareDrawer({
                 }}
               />
 
-              {pinnedEntries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border bg-surface px-6 py-10 text-center">
-                  <p className="text-sm font-medium text-foreground">
-                    Pin up to 3 models to compare side by side.
-                  </p>
-                  <p className="max-w-sm text-xs text-muted-foreground">
-                    Click any dot on the Pareto chart above, click{' '}
-                    <span className="font-mono text-foreground">+</span> on any row, or add a
-                    frontier flagship below.
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {quickAddCandidates.map((cand) => (
-                      <button
-                        key={cand.model.id}
-                        type="button"
-                        onClick={() => onAddPin(cand.model.id)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-inset px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
-                      >
-                        <Plus className="size-3 text-verified" />
-                        {cand.model.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  <div
-                    className={cn(
-                      'grid gap-4',
-                      pinnedEntries.length === 1
-                        ? 'grid-cols-1 max-w-md'
-                        : pinnedEntries.length === 2
-                          ? 'grid-cols-1 md:grid-cols-2'
-                          : 'grid-cols-1 md:grid-cols-3',
-                    )}
+              <AnimatePresence mode="wait" initial={false}>
+                {pinnedEntries.length === 0 ? (
+                  <motion.div
+                    key="compare-empty"
+                    initial={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, transform: 'translateY(6px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: { duration: reduceMotion ? 0.08 : 0.18, ease: EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.06 } }
+                        : {
+                            opacity: 0,
+                            transform: 'translateY(-4px)',
+                            transition: { duration: 0.12, ease: EASE_OUT },
+                          }
+                    }
+                    className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border bg-surface px-6 py-10 text-center"
                   >
-                    {pinnedEntries.map((entry) => {
-                      const isTopContext =
-                        pinnedEntries.length > 1 && entry.model.contextLength === maxContext;
-                      const isTopSpeed =
-                        pinnedEntries.length > 1 && entry.model.typicalTokPerSec === maxSpeed;
-
-                      return (
-                        <div
-                          key={entry.model.id}
-                          className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl"
+                    <p className="text-sm font-medium text-foreground">
+                      Pin up to 3 models to compare side by side.
+                    </p>
+                    <p className="max-w-sm text-xs text-muted-foreground">
+                      Click any dot on the Pareto chart above, click{' '}
+                      <span className="font-mono text-foreground">+</span> on any row, or add a
+                      frontier flagship below.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {quickAddCandidates.map((cand) => (
+                        <button
+                          key={cand.model.id}
+                          type="button"
+                          onClick={() => onAddPin(cand.model.id)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-inset px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
                         >
+                          <Plus className="size-3 text-verified" />
+                          {cand.model.name}
+                        </button>
+                      ))}
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="compare-grid"
+                    initial={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, transform: 'translateY(6px)' }
+                    }
+                    animate={{
+                      opacity: 1,
+                      transform: 'translateY(0px)',
+                      transition: { duration: reduceMotion ? 0.08 : 0.18, ease: EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.06 } }
+                        : {
+                            opacity: 0,
+                            transform: 'translateY(-4px)',
+                            transition: { duration: 0.12, ease: EASE_OUT },
+                          }
+                    }
+                    className="space-y-5"
+                  >
+                    <div
+                      className={cn(
+                        'relative grid gap-4',
+                        pinnedEntries.length === 1
+                          ? 'grid-cols-1 max-w-md'
+                          : pinnedEntries.length === 2
+                            ? 'grid-cols-1 md:grid-cols-2'
+                            : 'grid-cols-1 md:grid-cols-3',
+                      )}
+                    >
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {pinnedEntries.map((entry) => {
+                          const isTopContext =
+                            pinnedEntries.length > 1 && entry.model.contextLength === maxContext;
+                          const isTopSpeed =
+                            pinnedEntries.length > 1 && entry.model.typicalTokPerSec === maxSpeed;
+
+                          return (
+                            <motion.div
+                              key={entry.model.id}
+                              initial={
+                                reduceMotion
+                                  ? { opacity: 0 }
+                                  : { opacity: 0, transform: 'translateY(8px) scale(0.98)' }
+                              }
+                              animate={
+                                reduceMotion
+                                  ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
+                                  : {
+                                      opacity: 1,
+                                      transform: 'translateY(0px) scale(1)',
+                                      transition: { duration: 0.2, ease: EASE_OUT },
+                                    }
+                              }
+                              exit={
+                                reduceMotion
+                                  ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                                  : {
+                                      opacity: 0,
+                                      transform: 'translateY(-4px) scale(0.97)',
+                                      transition: { duration: 0.14, ease: EASE_OUT },
+                                    }
+                              }
+                              className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl"
+                            >
                           <div className="space-y-4">
                             {/* Column Header */}
                             <div className="flex items-start justify-between gap-2">
@@ -433,45 +502,47 @@ export function CompareDrawer({
                             </div>
                           </div>
 
-                          {/* 1-Click Get API Key */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onClose();
-                              openKeyModal(entry.model.id);
-                            }}
-                            className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                          >
-                            <KeyRound className="size-3.5" />
-                            Get API Key
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Quick-Add bar if < 3 models pinned */}
-                  {pinnedEntries.length < MAX_PINNED && quickAddCandidates.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
-                      <span className="text-[11px] text-muted-foreground">
-                        Add to compare ({MAX_PINNED - pinnedEntries.length} slot
-                        {MAX_PINNED - pinnedEntries.length === 1 ? '' : 's'} left):
-                      </span>
-                      {quickAddCandidates.slice(0, 3).map((cand) => (
-                        <button
-                          key={cand.model.id}
-                          type="button"
-                          onClick={() => onAddPin(cand.model.id)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-foreground hover:border-border-strong instrument-press"
-                        >
-                          <Plus className="size-3 text-verified" />
-                          {cand.model.name}
-                        </button>
-                      ))}
+                              {/* 1-Click Get API Key */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  openKeyModal(entry.model.id);
+                                }}
+                                className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                              >
+                                <KeyRound className="size-3.5" />
+                                Get API Key
+                              </button>
+                            </motion.div>
+                          );
+                        })}
+                      </AnimatePresence>
                     </div>
-                  )}
-                </div>
-              )}
+
+                    {/* Quick-Add bar if < 3 models pinned */}
+                    {pinnedEntries.length < MAX_PINNED && quickAddCandidates.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
+                        <span className="text-[11px] text-muted-foreground">
+                          Add to compare ({MAX_PINNED - pinnedEntries.length} slot
+                          {MAX_PINNED - pinnedEntries.length === 1 ? '' : 's'} left):
+                        </span>
+                        {quickAddCandidates.slice(0, 3).map((cand) => (
+                          <button
+                            key={cand.model.id}
+                            type="button"
+                            onClick={() => onAddPin(cand.model.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-foreground hover:border-border-strong instrument-press"
+                          >
+                            <Plus className="size-3 text-verified" />
+                            {cand.model.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </motion.aside>
         </div>

@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   ArrowRight,
@@ -24,6 +25,7 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { EASE_OUT } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import {
   cn,
@@ -58,6 +60,7 @@ export function CommandPalette() {
     setThemePreference,
   } = useWireseal();
   const { locale, setLocale } = useI18n();
+  const reduceMotion = useReducedMotion();
 
   const [query, setQuery] = React.useState('');
   const [selectedIndex, setSelectedIndex] = React.useState(0);
@@ -349,8 +352,6 @@ export function CommandPalette() {
     setSelectedIndex(0);
   }, [query]);
 
-  if (!paletteOpen) return null;
-
   function executeItem(item: PaletteAction | undefined) {
     if (!item) return;
     setPaletteOpen(false);
@@ -375,20 +376,58 @@ export function CommandPalette() {
     }
   }
 
-  // Zero open/close animation by design (0ms instant keyboard response across all curated models)
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[14vh] backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Wireseal Command Palette"
-      onClick={() => setPaletteOpen(false)}
-    >
-      <div
-        ref={dialogRef}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
-      >
+    <AnimatePresence>
+      {paletteOpen && (
+        <div
+          key="command-palette-dialog"
+          className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[14vh]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Wireseal Command Palette"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{
+              opacity: 1,
+              transition: { duration: reduceMotion ? 0.08 : 0.14, ease: EASE_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: reduceMotion ? 0.06 : 0.11, ease: EASE_OUT },
+            }}
+            onClick={() => setPaletteOpen(false)}
+            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+          />
+
+          <motion.div
+            ref={dialogRef}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'translateY(-8px) scale(0.98)' }
+            }
+            animate={
+              reduceMotion
+                ? { opacity: 1, transition: { duration: 0.08, ease: EASE_OUT } }
+                : {
+                    opacity: 1,
+                    transform: 'translateY(0px) scale(1)',
+                    transition: { duration: 0.18, ease: EASE_OUT },
+                  }
+            }
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.06, ease: EASE_OUT } }
+                : {
+                    opacity: 0,
+                    transform: 'translateY(-8px) scale(0.98)',
+                    transition: { duration: 0.12, ease: EASE_OUT },
+                  }
+            }
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
+          >
         <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
@@ -442,11 +481,13 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
-          <span>↑↓ Navigate · ↵ Select · {filtered.length} matches</span>
-          <span className="font-mono">Wireseal Command</span>
+            <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
+              <span>↑↓ Navigate · ↵ Select · {filtered.length} matches</span>
+              <span className="font-mono">Wireseal Command</span>
+            </div>
+          </motion.div>
         </div>
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 }

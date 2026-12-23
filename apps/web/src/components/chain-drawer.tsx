@@ -4,7 +4,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
   ArrowUp,
@@ -23,7 +23,7 @@ import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { HighlightedCode } from './code-highlight';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatProviderShort } from '@/lib/utils';
 
@@ -119,7 +119,7 @@ export interface ChainDrawerProps {
 
 export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps) {
   const { directory, apiBaseUrl, lastMintedKey, openKeyModal } = useWireseal();
-  const { t } = useI18n();
+  const { isRtl, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const [mounted, setMounted] = React.useState(false);
@@ -307,16 +307,26 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
 
           <motion.aside
             ref={drawerRef}
-            initial={reduceMotion ? { opacity: 0 } : { transform: 'translateX(100%)' }}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)' }
+            }
             animate={
               reduceMotion
                 ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
-                : { transform: 'translateX(0%)', transition: { duration: 0.22, ease: EASE_OUT } }
+                : {
+                    transform: 'translateX(0%)',
+                    transition: { duration: 0.26, ease: EASE_DRAWER },
+                  }
             }
             exit={
               reduceMotion
                 ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
-                : { transform: 'translateX(100%)', transition: { duration: 0.17, ease: EASE_OUT } }
+                : {
+                    transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
+                    transition: { duration: 0.19, ease: EASE_DRAWER },
+                  }
             }
             className="relative z-10 flex h-full w-full max-w-2xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
@@ -437,89 +447,117 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   </button>
                 </div>
 
-                <div className="divide-y divide-border/70 border-y border-border">
-                  {chainEntries.map((entry, idx) => {
-                    const pools = Array.from(
-                      new Set(entry.model.routes.map((r) => formatProviderShort(r.provider))),
-                    );
-                    return (
-                      <div key={entry.model.id} className="py-2.5">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span
-                              className={cn(
-                                'inline-flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[10.5px] font-semibold',
-                                idx === 0
-                                  ? 'bg-verified/15 text-verified'
-                                  : 'border border-border text-muted-foreground',
-                              )}
-                            >
-                              {idx + 1}
-                            </span>
-                            <BrandIcon
-                              brandKey={getModelBrandKey(entry.model)}
-                              size={14}
-                              className="shrink-0 text-foreground"
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-baseline gap-2">
-                                <span dir="ltr" className="truncate text-xs font-semibold text-foreground">
-                                  {entry.model.name}
-                                </span>
-                                <span
-                                  dir="ltr"
-                                  className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
-                                >
-                                  {pools.join(' · ')}
-                                </span>
-                              </div>
-                              <div
-                                dir="ltr"
-                                className="truncate font-mono text-[10.5px] text-muted-foreground"
+                <div className="relative divide-y divide-border/70 border-y border-border">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {chainEntries.map((entry, idx) => {
+                      const pools = Array.from(
+                        new Set(entry.model.routes.map((r) => formatProviderShort(r.provider))),
+                      );
+                      return (
+                        <motion.div
+                          key={entry.model.id}
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'translateY(-6px)' }
+                          }
+                          animate={
+                            reduceMotion
+                              ? { opacity: 1, transition: { duration: 0.08, ease: EASE_OUT } }
+                              : {
+                                  opacity: 1,
+                                  transform: 'translateY(0px)',
+                                  transition: { duration: 0.18, ease: EASE_OUT },
+                                }
+                          }
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.06, ease: EASE_OUT } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'translateY(-4px)',
+                                  transition: { duration: 0.13, ease: EASE_OUT },
+                                }
+                          }
+                          className="py-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={cn(
+                                  'inline-flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[10.5px] font-semibold',
+                                  idx === 0
+                                    ? 'bg-verified/15 text-verified'
+                                    : 'border border-border text-muted-foreground',
+                                )}
                               >
-                                {entry.model.id}
+                                {idx + 1}
+                              </span>
+                              <BrandIcon
+                                brandKey={getModelBrandKey(entry.model)}
+                                size={14}
+                                className="shrink-0 text-foreground"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-baseline gap-2">
+                                  <span dir="ltr" className="truncate text-xs font-semibold text-foreground">
+                                    {entry.model.name}
+                                  </span>
+                                  <span
+                                    dir="ltr"
+                                    className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
+                                  >
+                                    {pools.join(' · ')}
+                                  </span>
+                                </div>
+                                <div
+                                  dir="ltr"
+                                  className="truncate font-mono text-[10.5px] text-muted-foreground"
+                                >
+                                  {entry.model.id}
+                                </div>
                               </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveStep(idx, -1)}
+                                aria-label={`Move ${entry.model.name} up`}
+                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25"
+                              >
+                                <ArrowUp className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === chainEntries.length - 1}
+                                onClick={() => moveStep(idx, 1)}
+                                aria-label={`Move ${entry.model.name} down`}
+                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25"
+                              >
+                                <ArrowDown className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeStep(entry.model.id)}
+                                aria-label={`Remove ${entry.model.name} from chain`}
+                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-failed"
+                              >
+                                <X className="size-3.5" />
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => moveStep(idx, -1)}
-                              aria-label={`Move ${entry.model.name} up`}
-                              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25"
-                            >
-                              <ArrowUp className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === chainEntries.length - 1}
-                              onClick={() => moveStep(idx, 1)}
-                              aria-label={`Move ${entry.model.name} down`}
-                              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25"
-                            >
-                              <ArrowDown className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeStep(entry.model.id)}
-                              aria-label={`Remove ${entry.model.name} from chain`}
-                              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-failed"
-                            >
-                              <X className="size-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {idx < chainEntries.length - 1 && (
-                          <div className="mt-1.5 ps-7 font-mono text-[10px] text-muted-foreground">
-                            ↓ auto-switch on 429 / 402 / quota exhausted
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          {idx < chainEntries.length - 1 && (
+                            <div className="mt-1.5 ps-7 font-mono text-[10px] text-muted-foreground">
+                              ↓ auto-switch on 429 / 402 / quota exhausted
+                            </div>
+                          )}
+                        </motion.div>
+                      );
+                    })}
+                  </AnimatePresence>
                 </div>
 
                 {/* Add Fallback Step */}
@@ -598,28 +636,41 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
 
                   {/* Code Snippets */}
                   <div className="pt-1">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-4">
-                        {SNIPPET_LANGS.map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setLang(tab.id)}
-                            className={cn(
-                              'cursor-pointer text-xs font-medium transition-colors',
-                              lang === tab.id
-                                ? 'text-foreground underline decoration-verified decoration-2 underline-offset-4'
-                                : 'text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-                      </div>
+                    <div className="mb-2 flex items-center justify-between gap-2 border-b border-border">
+                      <LayoutGroup id="chain-snippet-tabs">
+                        <div className="flex items-center gap-4">
+                          {SNIPPET_LANGS.map((tab) => {
+                            const active = lang === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setLang(tab.id)}
+                                className={cn(
+                                  'relative cursor-pointer pb-2 text-xs font-medium transition-colors duration-150',
+                                  active
+                                    ? 'text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                {tab.label}
+                                {active && (
+                                  <motion.span
+                                    layoutId="chain-snippet-pill"
+                                    aria-hidden="true"
+                                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </LayoutGroup>
                       <button
                         type="button"
                         onClick={() => copyValue(snippet, 'snippet')}
-                        className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-verified hover:underline underline-offset-4"
+                        className="mb-1.5 inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-verified hover:underline underline-offset-4"
                       >
                         {copiedTarget === 'snippet' ? (
                           <>
@@ -634,12 +685,36 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                         )}
                       </button>
                     </div>
-                    <pre
-                      dir="ltr"
-                      className="overflow-x-auto rounded-lg border border-border bg-inset px-3.5 py-3 font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
-                    >
-                      <HighlightedCode code={snippet} />
-                    </pre>
+                    <div className="overflow-x-auto rounded-lg border border-border bg-inset px-3.5 py-3">
+                      <AnimatePresence mode="wait" initial={false}>
+                        <motion.pre
+                          key={lang}
+                          dir="ltr"
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'translateY(3px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'translateY(0px)',
+                            transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.06 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'translateY(-2px)',
+                                  transition: { duration: 0.11, ease: EASE_OUT },
+                                }
+                          }
+                          className="font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
+                        >
+                          <HighlightedCode code={snippet} />
+                        </motion.pre>
+                      </AnimatePresence>
+                    </div>
                   </div>
                 </div>
               ) : (

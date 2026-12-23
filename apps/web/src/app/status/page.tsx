@@ -7,10 +7,28 @@ import { StatusRegistry } from '@/components/status-registry';
 export const dynamic = 'force-dynamic';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
+const PROVIDER_COUNT = UPSTREAM_PROVIDER_IDS.length;
+
+const STATUS_TITLE = 'Live Model Registry & Status';
+const STATUS_DESCRIPTION = `Live status registry for ${TOTAL_MODELS} verified free AI models across ${PROVIDER_COUNT} zero-card providers: 24h uptime, p50 TTFT, quantization, ZDR & quota reset clocks.`;
+
+const BREADCRUMB_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Live Model Registry & Status',
+      item: 'https://wireseal.dev/status',
+    },
+  ],
+}).replace(/</g, '\\u003c');
 
 export const metadata: Metadata = {
-  title: 'Live Model Registry & Status',
-  description: `Live executable registry of ${TOTAL_MODELS} curated free AI models across ${UPSTREAM_PROVIDER_IDS.length} zero-card providers: real-time uptime, verification state, p50 TTFT, quantization, ZDR policy, and quota reset clocks.`,
+  title: STATUS_TITLE,
+  description: STATUS_DESCRIPTION,
   alternates: {
     canonical: '/status',
   },
@@ -18,8 +36,8 @@ export const metadata: Metadata = {
     type: 'website',
     url: '/status',
     siteName: 'Wireseal',
-    title: 'Live Model Registry & Status · Wireseal',
-    description: `Real-time uptime, 24h sparklines, p50 TTFT, quantization verification, and ZDR posture across ${TOTAL_MODELS} free models and ${UPSTREAM_PROVIDER_IDS.length} zero-card providers.`,
+    title: `${STATUS_TITLE} · Wireseal`,
+    description: STATUS_DESCRIPTION,
     images: [
       {
         url: '/og-image.png',
@@ -33,12 +51,20 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@Wireseal',
     creator: '@Wireseal',
-    title: 'Live Model Registry & Status · Wireseal',
-    description: `Live uptime, p50 TTFT, quantization checks, and ZDR status for ${TOTAL_MODELS} verified free AI models across ${UPSTREAM_PROVIDER_IDS.length} zero-card providers.`,
+    title: `${STATUS_TITLE} · Wireseal`,
+    description: STATUS_DESCRIPTION,
     images: ['/og-image.png'],
   },
 };
 
 export default function StatusPage() {
-  return <StatusRegistry />;
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+      />
+      <StatusRegistry />
+    </>
+  );
 }

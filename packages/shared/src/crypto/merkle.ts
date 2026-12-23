@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   base64ToBytes,
+  base64UrlToBytes,
   bytesToBase64,
   concatBytes,
   constantTimeEqual,
   toArrayBufferBytes,
   utf8ToBytes,
 } from './encoding.js';
+import { verifyEd25519Pure } from './ed25519-verify.js';
 
 export const MERKLE_HASH_BYTES = 32;
 export const TILE_HEIGHT = 8;
@@ -420,11 +422,130 @@ export interface VerifiedCheckpointResult {
 }
 
 /**
- * Verifies a C2SP signed-note checkpoint (string or SignedMerkleCheckpoint) against an Ed25519 public key.
+ * Minimal zero-Zod Ed25519 public JWK shape accepted by `verifyCheckpoint`
+ * (structurally compatible with `Ed25519PublicJwk` without pulling `zod` into browser bundles).
+ */
+export interface CheckpointEd25519Jwk {
+  readonly kty: 'OKP';
+  readonly crv: 'Ed25519';
+  readonly x: string;
+}
+
+export type CheckpointVerifyKey = CryptoKey | Uint8Array | CheckpointEd25519Jwk;
+
+function isCheckpointEd25519Jwk(key: CheckpointVerifyKey): key is CheckpointEd25519Jwk {
+  return (
+    typeof key === 'object' &&
+    key !== null &&
+    !(key instanceof Uint8Array) &&
+    'kty' in key &&
+    'crv' in key &&
+    'x' in key
+  );
+}
+
+async function verifyEd25519CheckpointSignature(
+  publicKey: CheckpointVerifyKey,
+  rawSig: Uint8Array<ArrayBuffer>,
+  bodyBytes: Uint8Array<ArrayBuffer>,
+): Promise<boolean> {
+  const subtle = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto.subtle : undefined;
+
+  if (publicKey instanceof Uint8Array) {
+    if (publicKey.byteLength !== 32) {
+      return false;
+    }
+    if (subtle && typeof subtle.importKey === 'function' && typeof subtle.verify === 'function') {
+      try {
+        const imported = await subtle.importKey(
+          'raw',
+          toArrayBufferBytes(publicKey),
+          ED25519_ALGORITHM,
+          false,
+          ['verify'],
+        );
+        return await subtle.verify(ED25519_ALGORITHM, imported, rawSig, bodyBytes);
+      } catch {
+        // Fall through to pure-JS RFC 8032 verification
+      }
+    }
+    return verifyEd25519Pure(rawSig, bodyBytes, publicKey);
+  }
+
+  if (isCheckpointEd25519Jwk(publicKey)) {
+    if (publicKey.kty !== 'OKP' || publicKey.crv !== 'Ed25519' || !publicKey.x) {
+      return false;
+    }
+    const rawPubKey = base64UrlToBytes(publicKey.x);
+    if (rawPubKey.byteLength !== 32) {
+      return false;
+    }
+    if (subtle && typeof subtle.importKey === 'function' && typeof subtle.verify === 'function') {
+      let imported: CryptoKey | null = null;
+      try {
+        imported = await subtle.importKey(
+          'jwk',
+          {
+            kty: publicKey.kty,
+            crv: publicKey.crv,
+            x: publicKey.x,
+            ext: true,
+          },
+          ED25519_ALGORITHM,
+          true,
+          ['verify'],
+        );
+      } catch {
+        try {
+          imported = await subtle.importKey(
+            'raw',
+            rawPubKey,
+            ED25519_ALGORITHM,
+            false,
+            ['verify'],
+          );
+        } catch {
+          imported = null;
+        }
+      }
+      if (imported) {
+        try {
+          return await subtle.verify(ED25519_ALGORITHM, imported, rawSig, bodyBytes);
+        } catch {
+          // Fall through to pure-JS RFC 8032 verification
+        }
+      }
+    }
+    return verifyEd25519Pure(rawSig, bodyBytes, rawPubKey);
+  }
+
+  // CryptoKey path (with pure-JS fallback if extractable and native verify throws)
+  if (subtle && typeof subtle.verify === 'function') {
+    try {
+      return await subtle.verify(ED25519_ALGORITHM, publicKey, rawSig, bodyBytes);
+    } catch {
+      if (publicKey.extractable && typeof subtle.exportKey === 'function') {
+        try {
+          const exported = await subtle.exportKey('raw', publicKey);
+          return await verifyEd25519Pure(rawSig, bodyBytes, new Uint8Array(exported));
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Verifies a C2SP signed-note checkpoint (string or SignedMerkleCheckpoint) against an Ed25519
+ * public key (`CryptoKey`, raw 32-byte `Uint8Array`, or Ed25519 public JWK).
+ * Seamlessly falls back to pure-JS RFC 8032 verification when WebCrypto Ed25519 is unavailable.
  */
 export async function verifyCheckpoint(
   signed: string | SignedMerkleCheckpoint,
-  publicKey: CryptoKey,
+  publicKey: CheckpointVerifyKey,
   expectedOrigin?: string,
 ): Promise<VerifiedCheckpointResult> {
   try {
@@ -492,12 +613,7 @@ export async function verifyCheckpoint(
       }
 
       const rawSig = toArrayBufferBytes(payloadBytes.subarray(4));
-      const ok = await globalThis.crypto.subtle.verify(
-        ED25519_ALGORITHM,
-        publicKey,
-        rawSig,
-        bodyBytes,
-      );
+      const ok = await verifyEd25519CheckpointSignature(publicKey, rawSig, bodyBytes);
       if (ok) {
         return {
           valid: true,
@@ -513,6 +629,18 @@ export async function verifyCheckpoint(
   } catch {
     return { valid: false };
   }
+}
+
+/**
+ * Convenience wrapper verifying a C2SP signed-note checkpoint directly from an Ed25519 public JWK,
+ * using native WebCrypto when supported and seamlessly falling back to pure-JS RFC 8032 otherwise.
+ */
+export async function verifyCheckpointWithJwk(
+  signed: string | SignedMerkleCheckpoint,
+  jwk: CheckpointEd25519Jwk,
+  expectedOrigin?: string,
+): Promise<VerifiedCheckpointResult> {
+  return verifyCheckpoint(signed, jwk, expectedOrigin);
 }
 
 /**

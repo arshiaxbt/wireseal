@@ -871,6 +871,11 @@ export function createNeonTelemetryWriter(env: VerifierEnv): TelemetryDbWriter |
     },
     async insertQuarantineEvent(row) {
       await db.insert(modelQuarantineEvents).values(row);
+      // Invalidate the 6h quarantine KV cache so the next compaction/read reflects the event immediately
+      const kv = env.GATEWAY_KV as { delete?: (key: string) => Promise<void> } | undefined;
+      if (typeof kv?.delete === 'function') {
+        await kv.delete('quarantine:incidents:v1').catch(() => {});
+      }
     },
   };
 }

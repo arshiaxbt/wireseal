@@ -30,7 +30,8 @@ import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.j
 
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
 export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
-export const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 3600;
+/** 6h TTL keeps Neon Postgres suspended (scale-to-zero) between rare quarantine syncs (<4 wakeups/day instead of 96/day). */
+export const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 21600;
 export const KV_MODELS_STATUS_TTL_SECONDS = 86400; // 24 hours (freshness enforced via root updatedAt)
 export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
@@ -910,7 +911,6 @@ export async function runBatchCompaction(
     existingRecords,
     rawCatalogJson,
     existingQuarantineJson,
-    quarantineResult,
   ] = await Promise.all([
     typeof store.getCompactionWindowSummary24h === 'function'
       ? store.getCompactionWindowSummary24h(since24hIso)
@@ -935,13 +935,19 @@ export async function runBatchCompaction(
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
-    options.env.GATEWAY_KV
-      ? loadQuarantineIncidentsForCompaction(options)
-      : Promise.resolve<{ readonly ok: true; readonly incidents: readonly IncidentRecord[] }>({
-          ok: true,
-          incidents: [],
-        }),
   ]);
+
+  // Neon Free scale-to-zero guard: ONLY wake Neon Postgres when `quarantine:incidents:v1` is
+  // absent/expired (every 6h, or immediately after a real quarantine insert invalidates KV)
+  // or when an explicit test `quarantineIncidentsLoader` is injected.
+  const shouldQueryNeonQuarantine =
+    Boolean(options.env.GATEWAY_KV) &&
+    (typeof options.quarantineIncidentsLoader === 'function' || existingQuarantineJson === null);
+  const quarantineResult:
+    | { readonly ok: true; readonly incidents: readonly IncidentRecord[]; readonly skipped?: boolean }
+    | { readonly ok: false } = shouldQueryNeonQuarantine
+    ? await loadQuarantineIncidentsForCompaction(options)
+    : { ok: true, incidents: [], skipped: true };
 
   const { passiveByModel, hourlyByModel } = windowSummary;
 
@@ -1169,7 +1175,9 @@ export async function runBatchCompaction(
     kvWrites = 1;
 
     const nextQuarantineJson = quarantineResult.ok
-      ? JSON.stringify(quarantineResult.incidents)
+      ? quarantineResult.skipped
+        ? null
+        : JSON.stringify(quarantineResult.incidents)
       : existingQuarantineJson === null
         ? '[]'
         : null;

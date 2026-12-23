@@ -1237,7 +1237,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(kv.lastPutOptions.get(KV_QUARANTINE_INCIDENTS_KEY)?.expirationTtl).toBe(
       KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
     );
-    expect(KV_QUARANTINE_INCIDENTS_TTL_SECONDS).toBe(3600);
+    expect(KV_QUARANTINE_INCIDENTS_TTL_SECONDS).toBe(21600);
 
     // 2. Subsequent compaction with unchanged empty incidents SKIPS writing quarantine:incidents:v1 (strictly 1 KV write!)
     kv.putCounts.clear();
@@ -1268,7 +1268,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(run3.kvWrites).toBe(2);
     expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
     expect(JSON.parse((await kv.get(KV_QUARANTINE_INCIDENTS_KEY))!)).toEqual(activeIncidents);
-    expect(kv.lastPutOptions.get(KV_QUARANTINE_INCIDENTS_KEY)?.expirationTtl).toBe(3600);
+    expect(kv.lastPutOptions.get(KV_QUARANTINE_INCIDENTS_KEY)?.expirationTtl).toBe(21600);
 
     // 4. Repeat compaction with identical active incidents skips KV write cleanly
     kv.putCounts.clear();
@@ -1293,6 +1293,28 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     });
     expect(run5.kvWrites).toBe(1);
     expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBeUndefined();
+    expect(JSON.parse((await kv.get(KV_QUARANTINE_INCIDENTS_KEY))!)).toEqual(activeIncidents);
+
+    // 6. Neon Free scale-to-zero guard: when quarantine:incidents:v1 is warm in KV (no loader),
+    //    compactor skips waking Neon completely and keeps existing KV incidents intact.
+    kv.putCounts.clear();
+    let neonTouched = false;
+    const envWithSentinelNeon = {
+      ...env,
+      NEON_HD: {
+        get connectionString(): string {
+          neonTouched = true;
+          return 'postgres://unreachable:5432/neondb';
+        },
+      },
+    };
+    const run6 = await runBatchCompaction({
+      env: envWithSentinelNeon,
+      store,
+      nowMs: nowMs + 75 * 60 * 1000,
+    });
+    expect(neonTouched).toBe(false);
+    expect(run6.kvWrites).toBe(1);
     expect(JSON.parse((await kv.get(KV_QUARANTINE_INCIDENTS_KEY))!)).toEqual(activeIncidents);
   });
 });

@@ -43,7 +43,7 @@ push_secret() {
   echo "Syncing ${secret_name} -> ${app_dir} (${env_name})..."
   (
     cd "${ROOT_DIR}/${app_dir}"
-    printf '%s' "${secret_val}" | wrangler secret put "${secret_name}" -c "${cfg}" --env "${env_name}" >/dev/null
+    printf '%s' "${secret_val}" | pnpm exec wrangler secret put "${secret_name}" -c "${cfg}" --env "${env_name}" >/dev/null
   )
 }
 

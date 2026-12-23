@@ -44,7 +44,7 @@
     "@neondatabase/serverless": "^1.0.0",
     "@wireseal/shared": "workspace:*",
     "drizzle-orm": "^0.41.0",
-    "postgres": "^3.4.5"
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

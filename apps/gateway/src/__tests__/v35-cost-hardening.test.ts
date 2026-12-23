@@ -593,13 +593,14 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(liveTel.byProvider).toEqual({ openrouter: 25, groq: 25 });
       expect(writeQueries).toHaveLength(0);
 
-      // Fire 30s DO alarm() -> flushes ALL dirty deltas in ONE batched pass (4 upsert rows: 1 user_day + 1 telemetry + 2 providers)
+      // Fire 30s DO alarm() -> flushes ALL dirty deltas in ONE batched pass
+      // (1 user_day + 1 legacy telemetry + 2 providers + V5.0 daily/model/batched-logs/35d-prune = 12 statements, still 0 hot-path writes!)
       await coordinator.alarm();
-      expect(writeQueries.length).toBe(4);
+      expect(writeQueries.length).toBe(12);
 
       // Second alarm with clean state executes 0 writes
       await coordinator.alarm();
-      expect(writeQueries.length).toBe(4);
+      expect(writeQueries.length).toBe(12);
 
       // Cold restart: instantiate a brand-new QuotaCoordinatorDO over the same SQLite database
       const restarted = new QuotaCoordinatorDO(state, env);

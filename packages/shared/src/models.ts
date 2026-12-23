@@ -1103,12 +1103,48 @@ export const COMBO_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,31}$/;
 export const MAX_USER_ROUTING_PRESETS = 10;
 export const MAX_COMBO_STEPS = 8;
 
+export type ProviderRoutingSort = 'latency' | 'throughput' | 'zdr';
+
+export interface ProviderRoutingPreferences {
+  readonly order?: readonly UpstreamProviderId[];
+  readonly ignore?: readonly UpstreamProviderId[];
+  readonly only?: readonly UpstreamProviderId[];
+  readonly sort?: ProviderRoutingSort;
+  readonly allow_fallbacks?: boolean;
+}
+
+/**
+ * Approved zero-card recurring providers supporting strict native `json_schema` `response_format`
+ * without requiring client-side JSON extraction fallbacks.
+ */
+export const JSON_SCHEMA_NATIVE_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>([
+  'openrouter',
+  'google-ai-studio',
+  'groq',
+  'cloudflare-workers-ai',
+  'coarena',
+  'kado',
+  'requesty',
+  'kilo-gateway',
+  'bazaarlink',
+  'orcarouter',
+  'tokenrouter',
+  'munito',
+]);
+
 export interface ModelSlugModifiers {
   readonly zdr: boolean;
   readonly fast: boolean;
   readonly fallback: boolean;
   readonly neverStop: boolean;
+  readonly redact: boolean;
+  readonly compact: boolean;
+  readonly online: boolean;
+  readonly cache: boolean;
 }
+
+/** Alias of `ModelSlugModifiers` for V5.0+ consumers importing `ParsedModelSlugModifiers`. */
+export type ParsedModelSlugModifiers = ModelSlugModifiers;
 
 export interface ParsedModelSlug {
   readonly raw: string;
@@ -1203,11 +1239,13 @@ export function detectProviderFromKeyPrefix(rawKey: string): UpstreamProviderId 
   return null;
 }
 
-const SLUG_MODIFIER_SUFFIX_REGEX = /:(zdr|fast|fallback|never-stop)$/i;
+export const SLUG_MODIFIER_SUFFIX_REGEX =
+  /:(zdr|fast|fallback|never-stop|redact|compact|online|cache)$/i;
 
 /**
- * Strips trailing Wireseal routing modifiers (`:zdr`, `:fast`, `:fallback`, `:never-stop`, case-insensitive)
- * without ever stripping upstream `:free` suffixes, and detects `wireseal/combo/<slug>` targets.
+ * Strips trailing Wireseal routing modifiers (`:zdr`, `:fast`, `:fallback`, `:never-stop`,
+ * `:redact`, `:compact`, `:online`, `:cache`, case-insensitive, in any order) without ever
+ * stripping upstream `:free` suffixes, and detects `wireseal/combo/<slug>` targets.
  */
 export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
   const trimmed = rawId.trim();
@@ -1216,6 +1254,10 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
   let fast = false;
   let fallback = false;
   let neverStop = false;
+  let redact = false;
+  let compact = false;
+  let online = false;
+  let cache = false;
 
   for (;;) {
     const match = SLUG_MODIFIER_SUFFIX_REGEX.exec(baseModelId);
@@ -1229,6 +1271,14 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
       fallback = true;
     } else if (mod === 'never-stop') {
       neverStop = true;
+    } else if (mod === 'redact') {
+      redact = true;
+    } else if (mod === 'compact') {
+      compact = true;
+    } else if (mod === 'online') {
+      online = true;
+    } else if (mod === 'cache') {
+      cache = true;
     }
     baseModelId = baseModelId.slice(0, match.index);
   }
@@ -1241,13 +1291,22 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
     }
   }
 
-  const modifiers: ModelSlugModifiers = { zdr, fast, fallback, neverStop };
+  const modifiers: ModelSlugModifiers = {
+    zdr,
+    fast,
+    fallback,
+    neverStop,
+    redact,
+    compact,
+    online,
+    cache,
+  };
   return {
     raw: trimmed,
     baseModelId,
     comboSlug,
     modifiers,
-    hasModifiers: zdr || fast || fallback || neverStop,
+    hasModifiers: zdr || fast || fallback || neverStop || redact || compact || online || cache,
   };
 }
 
@@ -1291,12 +1350,23 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
 
+  const emptyModifiers: ModelSlugModifiers = {
+    zdr: false,
+    fast: false,
+    fallback: false,
+    neverStop: false,
+    redact: false,
+    compact: false,
+    online: false,
+    cache: false,
+  };
+
   if (rawParts.length < 2) {
     return {
       raw: trimmed,
       steps: [],
       modelIds: [],
-      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
+      modifiers: emptyModifiers,
       hasAliasStep: false,
       invalidStep: trimmed,
     };
@@ -1307,7 +1377,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
       raw: trimmed,
       steps: [],
       modelIds: [],
-      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
+      modifiers: emptyModifiers,
       hasAliasStep: false,
       exceedsMaxSteps: true,
     };
@@ -1317,6 +1387,10 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
   let fast = false;
   let fallback = false;
   let neverStop = false;
+  let redact = false;
+  let compact = false;
+  let online = false;
+  let cache = false;
   let hasAliasStep = false;
   const steps: ResolvedModelResult[] = [];
   const seenModelIds = new Set<string>();
@@ -1327,6 +1401,10 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
     fast = fast || parsedPart.modifiers.fast;
     fallback = fallback || parsedPart.modifiers.fallback;
     neverStop = neverStop || parsedPart.modifiers.neverStop;
+    redact = redact || parsedPart.modifiers.redact;
+    compact = compact || parsedPart.modifiers.compact;
+    online = online || parsedPart.modifiers.online;
+    cache = cache || parsedPart.modifiers.cache;
 
     const resolved = resolveModelOrAlias(parsedPart.baseModelId);
     if (!resolved) {
@@ -1334,7 +1412,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
         raw: trimmed,
         steps,
         modelIds: steps.map((s) => s.resolvedModelId),
-        modifiers: { zdr, fast, fallback, neverStop },
+        modifiers: { zdr, fast, fallback, neverStop, redact, compact, online, cache },
         hasAliasStep,
         invalidStep: part,
       };
@@ -1354,10 +1432,13 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
     raw: trimmed,
     steps,
     modelIds: steps.map((s) => s.resolvedModelId),
-    modifiers: { zdr, fast, fallback, neverStop },
+    modifiers: { zdr, fast, fallback, neverStop, redact, compact, online, cache },
     hasAliasStep,
   };
 }
+
+/** Alias of `parseInlineModelChain` for consumers importing `parseModelChain`. */
+export const parseModelChain = parseInlineModelChain;
 
 /**
  * Tier 1 — 12 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
@@ -4750,8 +4831,8 @@ const CLAUDE_HAIKU_MODEL_REGEX = /^claude-[a-z0-9._-]*haiku[a-z0-9._-]*$/i;
  * 2. Dynamic routing (user combos `wireseal/combo/<slug>`, semantic aliases like `wireseal/auto`
  *    or `wireseal/auto-code`, Claude-Haiku auto-mapped calls, explicit `:fallback` slug modifier,
  *    or explicit failover with `failoverCount > 0`) accepts any known canonical model from the Wireseal catalog.
- * 3. Pinned canonical model requests (with optional `:zdr`/`:fast` modifiers) and 0 failovers must
- *    match `resolveModelOrAlias(parsed.baseModelId)` strictly.
+ * 3. Pinned canonical model requests (with optional `:zdr`/`:fast`/`:redact`/`:compact`/`:online`/`:cache`
+ *    modifiers) and 0 failovers must match `resolveModelOrAlias(parsed.baseModelId)` strictly.
  */
 export function isValidReceiptModelMatch(
   receipt: ReceiptModelMatchInput,

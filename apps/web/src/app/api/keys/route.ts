@@ -27,10 +27,18 @@ import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { findReceiptById } from '@/lib/wireseal-data';
 import {
+  API_KEY_SCOPE_PRESETS,
   apikey,
   createNeonHttpDb,
+  getApiKeyAllowedModels,
+  getApiKeyScopePreset,
+  isApiKeyCacheEnabled,
+  isApiKeyCompactEnabled,
+  isApiKeyRedactEnabled,
   isApiKeyZdrOnly,
   serializeApiKeyMetadata,
+  type ApiKeyMetadata,
+  type ApiKeyScopePreset,
 } from '@wireseal/db';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 
@@ -70,11 +78,44 @@ async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
   return false;
 }
 
+const MAX_ACTIVE_KEYS_PER_USER = 25;
+const DEFAULT_USER_API_KEY_RPM = 120;
+const MAX_ALLOWED_MODELS_PER_KEY = 50;
+const MS_PER_DAY = 86_400_000;
+
 const CreateKeySchema = z.object({
   action: z.enum(['create', 'ping', 'demo_signout']).default('create'),
-  name: z.string().min(1).max(64).default('Default Key'),
+  name: z.string().trim().min(1).max(64).default('Default Key'),
   keyId: z.string().optional(),
   zdrOnly: z.boolean().optional(),
+  /** Optional expiry in whole days (`1..365`, e.g. `1 | 7 | 30 | 90`), or `null` for never expiring. */
+  expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
+  /** Optional per-key RPM ceiling (`1..120`, default `120`). */
+  rateLimitMax: z.number().int().min(1).max(DEFAULT_USER_API_KEY_RPM).optional(),
+  /** Optional model scope preset (`'all' | 'zdr' | 'fast' | 'flagship' | 'custom'`). */
+  scopePreset: z.enum(API_KEY_SCOPE_PRESETS).optional(),
+  /** Optional allowlist of up to 50 canonical model IDs / slugs (trimmed & deduplicated). */
+  allowedModels: z
+    .array(z.string().max(160))
+    .max(MAX_ALLOWED_MODELS_PER_KEY)
+    .transform((items) => {
+      const seen = new Set<string>();
+      const normalized: string[] = [];
+      for (const raw of items) {
+        const trimmed = raw.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        normalized.push(trimmed);
+      }
+      return normalized;
+    })
+    .optional(),
+  /** Enable automatic reversible pre-egress secret redaction (`:redact`) for this key. */
+  redactSecrets: z.boolean().optional(),
+  /** Enable automatic deterministic context compaction (`:compact`) for this key. */
+  compactContext: z.boolean().optional(),
+  /** Enable automatic `$0` edge exact-match response caching (`:cache`) for this key. */
+  cacheEnabled: z.boolean().optional(),
   /** Optional freshly minted plaintext key in browser memory for direct Gateway ping. */
   apiKey: z.string().trim().min(10).max(200).optional(),
   /** Optional Cloudflare Turnstile human-verification token for key creation. */
@@ -84,9 +125,6 @@ const CreateKeySchema = z.object({
 const DeleteKeySchema = z.object({
   id: z.string().min(1),
 });
-
-const MAX_ACTIVE_KEYS_PER_USER = 25;
-const DEFAULT_USER_API_KEY_RPM = 120;
 
 const DEFAULT_PING_MAX_TOKENS = 512;
 const RETRY_PING_MAX_TOKENS = 1024;
@@ -194,6 +232,9 @@ export async function GET(request: Request) {
         name: apikey.name,
         start: apikey.start,
         prefix: apikey.prefix,
+        enabled: apikey.enabled,
+        expiresAt: apikey.expiresAt,
+        rateLimitMax: apikey.rateLimitMax,
         metadata: apikey.metadata,
         createdAt: apikey.createdAt,
         lastRequest: apikey.lastRequest,
@@ -208,10 +249,18 @@ export async function GET(request: Request) {
       name: row.name ?? 'Wireseal Key',
       start: row.start ?? 'wsl_live_',
       prefix: row.prefix,
+      enabled: row.enabled,
       createdAt: row.createdAt.toISOString(),
       lastRequest: row.lastRequest ? row.lastRequest.toISOString() : null,
       requestCount: row.requestCount,
+      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+      rateLimitMax: row.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM,
       zdrOnly: isApiKeyZdrOnly(row.metadata),
+      scopePreset: getApiKeyScopePreset(row.metadata),
+      allowedModels: [...getApiKeyAllowedModels(row.metadata)],
+      redactSecrets: isApiKeyRedactEnabled(row.metadata),
+      compactContext: isApiKeyCompactEnabled(row.metadata),
+      cacheEnabled: isApiKeyCacheEnabled(row.metadata),
     }));
 
     return NextResponse.json(
@@ -220,7 +269,26 @@ export async function GET(request: Request) {
     );
   }
 
-  const demoKeys = getDemoKeysStore().get(actor.userId) ?? [];
+  const demoKeys = (getDemoKeysStore().get(actor.userId) ?? []).map(
+    (item): MaskedApiKeyRecord => ({
+      ...item,
+      enabled: item.enabled ?? true,
+      expiresAt: item.expiresAt ?? null,
+      rateLimitMax: item.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM,
+      zdrOnly: Boolean(item.zdrOnly || item.scopePreset === 'zdr'),
+      scopePreset:
+        item.scopePreset ??
+        (item.allowedModels && item.allowedModels.length > 0
+          ? 'custom'
+          : item.zdrOnly
+            ? 'zdr'
+            : 'all'),
+      allowedModels: Array.isArray(item.allowedModels) ? [...item.allowedModels] : [],
+      redactSecrets: Boolean(item.redactSecrets),
+      compactContext: Boolean(item.compactContext),
+      cacheEnabled: Boolean(item.cacheEnabled),
+    }),
+  );
   return NextResponse.json(
     { keys: demoKeys, mode: 'demo' },
     { headers: { 'Cache-Control': 'private, no-store' } },
@@ -550,7 +618,7 @@ export async function POST(request: Request) {
     );
   }
 
-  // Mint new `wsl_live_...` API key (SHA-256 hashed at rest, returned plaintext exactly once)
+  // Mint new `wsl_live_...` Scoped Virtual API Key (SHA-256 hashed at rest, returned plaintext exactly once)
   const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
   globalThis.crypto.getRandomValues(rawSecretBytes);
   const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
@@ -560,8 +628,30 @@ export async function POST(request: Request) {
   globalThis.crypto.getRandomValues(idBytes);
   const keyId = `key_${bytesToBase64Url(idBytes)}`;
   const now = new Date();
-  const zdrOnly = Boolean(parsed.data.zdrOnly);
-  const serializedMetadata = zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null;
+  const keyName = parsed.data.name.trim();
+  const allowedModels: readonly string[] = parsed.data.allowedModels ?? [];
+  const scopePreset: ApiKeyScopePreset =
+    parsed.data.scopePreset ??
+    (allowedModels.length > 0 ? 'custom' : parsed.data.zdrOnly ? 'zdr' : 'all');
+  const zdrOnly = Boolean(parsed.data.zdrOnly) || scopePreset === 'zdr';
+  const redactSecrets = Boolean(parsed.data.redactSecrets);
+  const compactContext = Boolean(parsed.data.compactContext);
+  const cacheEnabled = Boolean(parsed.data.cacheEnabled);
+  const rateLimitMax = parsed.data.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
+  const expiresAt =
+    parsed.data.expiresInDays != null
+      ? new Date(now.getTime() + parsed.data.expiresInDays * MS_PER_DAY)
+      : null;
+
+  const keyMetadata: ApiKeyMetadata = {
+    zdrOnly,
+    scopePreset,
+    allowedModels,
+    redactSecrets,
+    compactContext,
+    cacheEnabled,
+  };
+  const serializedMetadata = serializeApiKeyMetadata(keyMetadata);
 
   if (!actor.isDemo) {
     if (!databaseUrl) {
@@ -583,7 +673,7 @@ export async function POST(request: Request) {
     }
     await db.insert(apikey).values({
       id: keyId,
-      name: parsed.data.name.trim(),
+      name: keyName,
       start: visibleStart,
       prefix: 'wsl_live_',
       key: keyHash,
@@ -591,8 +681,9 @@ export async function POST(request: Request) {
       enabled: true,
       rateLimitEnabled: true,
       rateLimitTimeWindow: 60_000,
-      rateLimitMax: DEFAULT_USER_API_KEY_RPM,
+      rateLimitMax,
       requestCount: 0,
+      expiresAt,
       metadata: serializedMetadata,
       createdAt: now,
       updatedAt: now,
@@ -609,13 +700,21 @@ export async function POST(request: Request) {
     }
     const record: MaskedApiKeyRecord = {
       id: keyId,
-      name: parsed.data.name.trim(),
+      name: keyName,
       start: visibleStart,
       prefix: 'wsl_live_',
+      enabled: true,
       createdAt: now.toISOString(),
       lastRequest: null,
       requestCount: 0,
+      expiresAt: expiresAt ? expiresAt.toISOString() : null,
+      rateLimitMax,
       zdrOnly,
+      scopePreset,
+      allowedModels: [...allowedModels],
+      redactSecrets,
+      compactContext,
+      cacheEnabled,
     };
     getDemoKeysStore().set(actor.userId, [record, ...existing]);
   }
@@ -623,10 +722,18 @@ export async function POST(request: Request) {
   return NextResponse.json(
     {
       id: keyId,
-      name: parsed.data.name.trim(),
+      name: keyName,
       start: visibleStart,
       prefix: 'wsl_live_',
+      enabled: true,
+      expiresAt: expiresAt ? expiresAt.toISOString() : null,
+      rateLimitMax,
       zdrOnly,
+      scopePreset,
+      allowedModels: [...allowedModels],
+      redactSecrets,
+      compactContext,
+      cacheEnabled,
       plaintextKey,
       createdAt: now.toISOString(),
     },

@@ -81,12 +81,47 @@ export interface NormalizedChatRequest {
   readonly user?: string;
   readonly safety_identifier?: string;
   readonly kado_web_search?: string;
+  readonly prompt_cache_key?: string;
 }
 
 export interface OpenAiUsage {
   readonly prompt_tokens: number;
   readonly completion_tokens: number;
   readonly total_tokens: number;
+  readonly prompt_tokens_details?: {
+    readonly cached_tokens?: number;
+  };
+  readonly cache_read_input_tokens?: number;
+  readonly cache_creation_input_tokens?: number;
+}
+
+/**
+ * Extracts upstream prompt-cache read token count across OpenAI (`prompt_tokens_details.cached_tokens`),
+ * Anthropic (`cache_read_input_tokens`), OpenAI Responses (`input_tokens_details.cached_tokens`),
+ * and Google Gemini (`cachedContentTokenCount`) usage payloads.
+ */
+export function extractCachedReadTokens(usage: unknown): number {
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) {
+    return 0;
+  }
+  const u = usage as {
+    prompt_tokens_details?: { cached_tokens?: unknown };
+    input_tokens_details?: { cached_tokens?: unknown };
+    cache_read_input_tokens?: unknown;
+    cachedContentTokenCount?: unknown;
+  };
+  const candidates = [
+    u.prompt_tokens_details?.cached_tokens,
+    u.input_tokens_details?.cached_tokens,
+    u.cache_read_input_tokens,
+    u.cachedContentTokenCount,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return Math.floor(val);
+    }
+  }
+  return 0;
 }
 
 export interface NormalizedLegacyFunctionCall {

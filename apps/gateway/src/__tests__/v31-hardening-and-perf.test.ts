@@ -809,13 +809,13 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     expect(jwksAliasJson).toEqual(wellKnownJson);
     expect((jwksAliasJson as { keys: Array<{ kid: string }> }).keys[0]?.kid).toBe(keyId);
 
-    // 4. /health reports version 4.2.0 with Cache-Control: no-store
+    // 4. /health reports version 5.0.0 with Cache-Control: no-store
     const healthRes = await app.request('http://api.wireseal.dev/health', {}, env);
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get('cache-control')).toBe('no-store');
     const healthJson = (await healthRes.json()) as { ok: boolean; version: string };
     expect(healthJson.ok).toBe(true);
-    expect(healthJson.version).toBe('4.2.0');
+    expect(healthJson.version).toBe('5.0.0');
   });
 
   it('BUG-HIGH-05 + P0-7 + P0-2: true SWR catalog-sync (24h KV TTL + deduplicated waitUntil refresh), stale >30m /v1/status fallback, and 15s isolate caching on /v1/status & /v1/incidents', async () => {

@@ -887,10 +887,18 @@ async function maybeAutoMintFirstApiKey(
     name: 'Default Key',
     start: visibleStart,
     prefix: 'wsl_live_',
+    enabled: true,
     createdAt: now.toISOString(),
     lastRequest: null,
     requestCount: 0,
+    expiresAt: null,
+    rateLimitMax: DEFAULT_USER_API_KEY_RPM,
     zdrOnly,
+    scopePreset: zdrOnly ? 'zdr' : 'all',
+    allowedModels: [],
+    redactSecrets: false,
+    compactContext: false,
+    cacheEnabled: false,
   };
   demoStore.set(actor.userId, [record]);
 

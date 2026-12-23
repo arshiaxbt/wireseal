@@ -69,6 +69,11 @@ export async function seedApiKeyInKv(
     expiresAt: overrides.expiresAt ?? null,
     rateLimitMax: overrides.rateLimitMax ?? null,
     zdrOnly: overrides.zdrOnly ?? false,
+    ...(overrides.scopePreset !== undefined ? { scopePreset: overrides.scopePreset } : {}),
+    ...(overrides.allowedModels !== undefined ? { allowedModels: overrides.allowedModels } : {}),
+    ...(overrides.redactSecrets !== undefined ? { redactSecrets: overrides.redactSecrets } : {}),
+    ...(overrides.compactContext !== undefined ? { compactContext: overrides.compactContext } : {}),
+    ...(overrides.cacheEnabled !== undefined ? { cacheEnabled: overrides.cacheEnabled } : {}),
   };
   kv.seed(`apikey:sha256:${hash}`, record);
   return record;

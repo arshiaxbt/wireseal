@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHyperdriveDb, createNeonHttpDb, isApiKeyZdrOnly } from '@wireseal/db';
+import {
+  createHyperdriveDb,
+  createNeonHttpDb,
+  getApiKeyAllowedModels,
+  getApiKeyScopePreset,
+  isApiKeyCacheEnabled,
+  isApiKeyCompactEnabled,
+  isApiKeyRedactEnabled,
+  isApiKeyZdrOnly,
+  isModelAllowedForApiKeyMetadata,
+  type ApiKeyMetadata,
+  type ApiKeyScopePreset,
+  type ModelScopeCheckOptions,
+} from '@wireseal/db';
 import {
   constantTimeEqual,
   decryptSecret,
@@ -58,6 +71,11 @@ export interface AuthenticatedPrincipal {
   readonly isPlayground: boolean;
   readonly isLiveProof: boolean;
   readonly zdrOnly: boolean;
+  readonly scopePreset?: ApiKeyScopePreset;
+  readonly allowedModels?: readonly string[];
+  readonly redactSecrets?: boolean;
+  readonly compactContext?: boolean;
+  readonly cacheEnabled?: boolean;
   readonly rateLimitRpm?: number;
   readonly rateLimitRpd?: number;
   readonly rateLimitTpd?: number;
@@ -74,6 +92,11 @@ export interface CachedApiKeyRecord {
   readonly expiresAt: string | null;
   readonly rateLimitMax?: number | null;
   readonly zdrOnly?: boolean;
+  readonly scopePreset?: ApiKeyScopePreset;
+  readonly allowedModels?: readonly string[];
+  readonly redactSecrets?: boolean;
+  readonly compactContext?: boolean;
+  readonly cacheEnabled?: boolean;
 }
 
 export type AuthResult =
@@ -258,11 +281,48 @@ function extractRawCredentials(headers: Headers): {
   return { apiKey, playgroundToken: turnstileHeader };
 }
 
+function isApiKeyRecordExpired(record: CachedApiKeyRecord, nowMs: number): boolean {
+  if (!record.expiresAt) return false;
+  const expMs = Date.parse(record.expiresAt);
+  return Number.isFinite(expMs) && expMs <= nowMs;
+}
+
 function isApiKeyRecordActive(record: CachedApiKeyRecord, nowMs: number): boolean {
   if (!record.enabled) return false;
   if (record.revokedAt) return false;
-  if (record.expiresAt && Date.parse(record.expiresAt) <= nowMs) return false;
+  if (isApiKeyRecordExpired(record, nowMs)) return false;
   return true;
+}
+
+/**
+ * Checks whether `principal`'s scoped virtual key allows invoking `canonicalModelId`.
+ * Note: legacy `zdrOnly`-only keys without an explicit `scopePreset` / `allowedModels`
+ * continue to be enforced fail-closed by the route planner (`422 zdr_route_unavailable`);
+ * keys with an explicit V5.0 `scopePreset` (`'zdr' | 'fast' | 'flagship' | 'custom'`) or
+ * explicit `allowedModels` are enforced here via `isModelAllowedForApiKeyMetadata` -> `403 model_not_allowed_for_key`.
+ */
+export function hasExplicitPrincipalModelScope(principal: AuthenticatedPrincipal): boolean {
+  if (principal.isPlayground) return false;
+  if (Array.isArray(principal.allowedModels) && principal.allowedModels.length > 0) {
+    return true;
+  }
+  return Boolean(principal.scopePreset && principal.scopePreset !== 'all');
+}
+
+export function isModelAllowedForPrincipal(
+  principal: AuthenticatedPrincipal,
+  canonicalModelId: string,
+  opts?: ModelScopeCheckOptions,
+): boolean {
+  if (!hasExplicitPrincipalModelScope(principal)) {
+    return true;
+  }
+  const metadata: ApiKeyMetadata = {
+    ...(principal.scopePreset ? { scopePreset: principal.scopePreset } : {}),
+    ...(principal.allowedModels ? { allowedModels: principal.allowedModels } : {}),
+    ...(principal.scopePreset === 'zdr' ? { zdrOnly: true } : {}),
+  };
+  return isModelAllowedForApiKeyMetadata(metadata, canonicalModelId, opts);
 }
 
 function openPostgresDb(env: GatewayBindings) {
@@ -299,6 +359,12 @@ async function lookupApiKeyInPostgres(
       return { status: 'not_found' };
     }
 
+    const scopePreset = getApiKeyScopePreset(row.metadata);
+    const allowedModels = getApiKeyAllowedModels(row.metadata);
+    const hasExplicitScopeInMetadata =
+      typeof row.metadata === 'string' &&
+      (row.metadata.includes('"scopePreset"') || row.metadata.includes('"allowedModels"'));
+
     return {
       status: 'found',
       record: {
@@ -309,6 +375,13 @@ async function lookupApiKeyInPostgres(
         expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
         rateLimitMax: row.rateLimitMax ?? null,
         zdrOnly: isApiKeyZdrOnly(row.metadata),
+        ...(hasExplicitScopeInMetadata || allowedModels.length > 0
+          ? { scopePreset }
+          : {}),
+        ...(allowedModels.length > 0 ? { allowedModels } : {}),
+        ...(isApiKeyRedactEnabled(row.metadata) ? { redactSecrets: true } : {}),
+        ...(isApiKeyCompactEnabled(row.metadata) ? { compactContext: true } : {}),
+        ...(isApiKeyCacheEnabled(row.metadata) ? { cacheEnabled: true } : {}),
       },
     };
   } catch {
@@ -738,7 +811,7 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
       }
     }
 
-    if (!record || !isApiKeyRecordActive(record, nowMs)) {
+    if (!record) {
       apiKeyIsolateCache.delete(keyHash);
       return {
         ok: false,
@@ -748,6 +821,28 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
       };
     }
 
+    if (record.enabled && !record.revokedAt && isApiKeyRecordExpired(record, nowMs)) {
+      apiKeyIsolateCache.delete(keyHash);
+      return {
+        ok: false,
+        status: 401,
+        code: 'api_key_expired',
+        message: 'Wireseal API key has expired. Issue a new key in the Wireseal dashboard.',
+      };
+    }
+
+    if (!isApiKeyRecordActive(record, nowMs)) {
+      apiKeyIsolateCache.delete(keyHash);
+      return {
+        ok: false,
+        status: 401,
+        code: 'invalid_api_key',
+        message: 'Invalid, expired, or revoked Wireseal API key.',
+      };
+    }
+
+    const recordZdr = record.zdrOnly === true || record.scopePreset === 'zdr';
+
     return {
       ok: true,
       principal: {
@@ -755,7 +850,14 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
         apiKeyId: record.id,
         isPlayground: false,
         isLiveProof,
-        zdrOnly: headerZdrOnly || record.zdrOnly === true,
+        zdrOnly: headerZdrOnly || recordZdr,
+        ...(record.scopePreset ? { scopePreset: record.scopePreset } : {}),
+        ...(record.allowedModels && record.allowedModels.length > 0
+          ? { allowedModels: record.allowedModels }
+          : {}),
+        ...(record.redactSecrets === true ? { redactSecrets: true } : {}),
+        ...(record.compactContext === true ? { compactContext: true } : {}),
+        ...(record.cacheEnabled === true ? { cacheEnabled: true } : {}),
         ...(record.rateLimitMax && record.rateLimitMax > 0
           ? { rateLimitRpm: record.rateLimitMax }
           : {}),

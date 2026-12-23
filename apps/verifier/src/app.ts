@@ -90,7 +90,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       {
         ok: true,
         service: 'wireseal-verifier',
-        version: '4.2.0',
+        version: '5.0.0',
         environment: c.env.ENVIRONMENT ?? 'dev',
         driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
         tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
@@ -277,7 +277,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
         {
           service: 'wireseal-verifier',
           environment: c.env?.ENVIRONMENT ?? 'dev',
-          release: '4.2.0',
+          release: '5.0.0',
           route: c.req.path,
           tags: {
             path: c.req.path,

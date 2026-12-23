@@ -20,21 +20,39 @@ import {
   getNeverStopChainForModel,
   getProviderMetadata,
   HEADER_WIRESEAL_ATTEMPTED_PROVIDERS,
+  HEADER_WIRESEAL_CACHE,
+  HEADER_WIRESEAL_CACHE_READ_TOKENS,
+  HEADER_WIRESEAL_COMPACT,
+  HEADER_WIRESEAL_COMPACTED_CHARS,
+  HEADER_WIRESEAL_COMPACTED_RATIO,
   HEADER_WIRESEAL_FAILOVER_COUNT,
   HEADER_WIRESEAL_FAILOVER_REASON,
   HEADER_WIRESEAL_MAPPED_FROM,
   HEADER_WIRESEAL_NEVER_STOP,
   HEADER_WIRESEAL_NEVER_STOP_ACTIVE,
+  HEADER_WIRESEAL_ONLINE,
+  HEADER_WIRESEAL_PROVIDER_IGNORE,
+  HEADER_WIRESEAL_PROVIDER_ONLY,
+  HEADER_WIRESEAL_PROVIDER_ORDER,
   HEADER_WIRESEAL_QUEUED_MS,
+  HEADER_WIRESEAL_REDACT,
+  HEADER_WIRESEAL_REDACT_MODE,
+  HEADER_WIRESEAL_REDACTED_COUNT,
   HEADER_WIRESEAL_ROUTE_REASON,
   HEADER_WIRESEAL_ROUTE_TIER,
+  HEADER_WIRESEAL_SESSION_ID,
   HEADER_WIRESEAL_SILENT_SWAP,
+  HEADER_WIRESEAL_SORT,
+  HEADER_WIRESEAL_STRUCTURED_OUTPUT,
   HEADER_WIRESEAL_TOOL_SAFETY,
+  HEADER_WIRESEAL_WEB_SEARCH,
+  HEADER_WIRESEAL_WEB_SOURCES,
   HEADER_WIRESEAL_ZDR_ENFORCED,
   InMemoryReceiptStore,
   isComboModelId,
   isInlineModelChain,
   isValidReceiptModelMatch,
+  JSON_SCHEMA_NATIVE_PROVIDERS,
   LLM_PROVIDER_IDS,
   listMediaModels,
   listPublicModels,
@@ -47,6 +65,7 @@ import {
   OPTIONAL_BYOK_MODELS,
   parseCloudflareByokCredential,
   parseInlineModelChain,
+  parseModelChain,
   parseModelSlugModifiers,
   parseRoutingModifiers,
   PROVIDER_LIST,
@@ -56,11 +75,15 @@ import {
   resolveMediaModelOrAlias,
   resolveModelOrAlias,
   SEMANTIC_ALIASES,
+  SLUG_MODIFIER_SUFFIX_REGEX,
   SPECIALIST_EXTRA_MODELS,
   STARTER_COMBO_TEMPLATES,
   UPSTREAM_PROVIDER_IDS,
   UpstreamProviderIdSchema,
   WIRESEAL_HEADERS,
+  type ParsedModelSlugModifiers,
+  type ProviderRoutingPreferences,
+  type ProviderRoutingSort,
 } from '../index.js';
 
 describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Model Multimodal/Decision Catalog (94 Total), 41 Providers, 6 OAuth & Aliases', () => {
@@ -923,56 +946,128 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       raw: 'z-ai/glm-5.3:free:zdr',
       baseModelId: 'z-ai/glm-5.3:free',
       comboSlug: null,
-      modifiers: { zdr: true, fast: false, fallback: false, neverStop: false },
+      modifiers: {
+        zdr: true,
+        fast: false,
+        fallback: false,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(parseModelSlugModifiers('wireseal/auto:zdr:fast')).toEqual({
       raw: 'wireseal/auto:zdr:fast',
       baseModelId: 'wireseal/auto',
       comboSlug: null,
-      modifiers: { zdr: true, fast: true, fallback: false, neverStop: false },
+      modifiers: {
+        zdr: true,
+        fast: true,
+        fallback: false,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(parseModelSlugModifiers('z-ai/glm-5.3:free:FALLBACK:ZDR:Fast')).toEqual({
       raw: 'z-ai/glm-5.3:free:FALLBACK:ZDR:Fast',
       baseModelId: 'z-ai/glm-5.3:free',
       comboSlug: null,
-      modifiers: { zdr: true, fast: true, fallback: true, neverStop: false },
+      modifiers: {
+        zdr: true,
+        fast: true,
+        fallback: true,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(parseModelSlugModifiers('google/gemini-helium:fallback')).toEqual({
       raw: 'google/gemini-helium:fallback',
       baseModelId: 'google/gemini-helium',
       comboSlug: null,
-      modifiers: { zdr: false, fast: false, fallback: true, neverStop: false },
+      modifiers: {
+        zdr: false,
+        fast: false,
+        fallback: true,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(parseRoutingModifiers('google/gemini-helium:never-stop')).toEqual({
       raw: 'google/gemini-helium:never-stop',
       baseModelId: 'google/gemini-helium',
       comboSlug: null,
-      modifiers: { zdr: false, fast: false, fallback: false, neverStop: true },
+      modifiers: {
+        zdr: false,
+        fast: false,
+        fallback: false,
+        neverStop: true,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(parseRoutingModifiers('google/gemini-helium:zdr:NEVER-STOP:fast')).toEqual({
       raw: 'google/gemini-helium:zdr:NEVER-STOP:fast',
       baseModelId: 'google/gemini-helium',
       comboSlug: null,
-      modifiers: { zdr: true, fast: true, fallback: false, neverStop: true },
+      modifiers: {
+        zdr: true,
+        fast: true,
+        fallback: false,
+        neverStop: true,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(parseModelSlugModifiers('wireseal/fast')).toEqual({
       raw: 'wireseal/fast',
       baseModelId: 'wireseal/fast',
       comboSlug: null,
-      modifiers: { zdr: false, fast: false, fallback: false, neverStop: false },
+      modifiers: {
+        zdr: false,
+        fast: false,
+        fallback: false,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: false,
     });
     expect(parseModelSlugModifiers('wireseal/combo/swe-daily:zdr')).toEqual({
       raw: 'wireseal/combo/swe-daily:zdr',
       baseModelId: 'wireseal/combo/swe-daily',
       comboSlug: 'swe-daily',
-      modifiers: { zdr: true, fast: false, fallback: false, neverStop: false },
+      modifiers: {
+        zdr: true,
+        fast: false,
+        fallback: false,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: false,
+        cache: false,
+      },
       hasModifiers: true,
     });
     expect(isComboModelId('wireseal/combo/swe-daily')).toBe(true);
@@ -982,7 +1077,16 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
 
     const resolvedMod = resolveModelOrAlias('z-ai/glm-5.3:free:zdr:fast');
     expect(resolvedMod?.resolvedModelId).toBe('z-ai/glm-5.3:free');
-    expect(resolvedMod?.modifiers).toEqual({ zdr: true, fast: true, fallback: false, neverStop: false });
+    expect(resolvedMod?.modifiers).toEqual({
+      zdr: true,
+      fast: true,
+      fallback: false,
+      neverStop: false,
+      redact: false,
+      compact: false,
+      online: false,
+      cache: false,
+    });
 
     const resolvedAutoCode = resolveModelOrAlias('wireseal/auto-code:zdr');
     expect(resolvedAutoCode?.resolvedModelId).toBe('z-ai/glm-5.3:free');
@@ -1347,6 +1451,10 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       fast: false,
       fallback: false,
       neverStop: false,
+      redact: false,
+      compact: false,
+      online: false,
+      cache: false,
     });
     expect(parsedChain?.invalidStep).toBeUndefined();
 
@@ -1455,5 +1563,265 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
         silentSwapDetected: true,
       }).ok,
     ).toBe(false);
+  });
+
+  it('supports all 8 V5.0 composable slug modifiers, parseModelChain, granular routing types, JSON_SCHEMA_NATIVE_PROVIDERS, receipt matching, and V5.0 headers', () => {
+    expect(SLUG_MODIFIER_SUFFIX_REGEX.test('x:redact')).toBe(true);
+    expect(SLUG_MODIFIER_SUFFIX_REGEX.test('x:compact')).toBe(true);
+    expect(SLUG_MODIFIER_SUFFIX_REGEX.test('x:online')).toBe(true);
+    expect(SLUG_MODIFIER_SUFFIX_REGEX.test('x:cache')).toBe(true);
+    expect(SLUG_MODIFIER_SUFFIX_REGEX.test('x:free')).toBe(false);
+
+    expect(parseModelSlugModifiers('openai/gpt-6.2-sol:redact:never-stop')).toEqual({
+      raw: 'openai/gpt-6.2-sol:redact:never-stop',
+      baseModelId: 'openai/gpt-6.2-sol',
+      comboSlug: null,
+      modifiers: {
+        zdr: false,
+        fast: false,
+        fallback: false,
+        neverStop: true,
+        redact: true,
+        compact: false,
+        online: false,
+        cache: false,
+      },
+      hasModifiers: true,
+    });
+
+    expect(parseRoutingModifiers('z-ai/glm-5.3:free:zdr:compact:cache')).toEqual({
+      raw: 'z-ai/glm-5.3:free:zdr:compact:cache',
+      baseModelId: 'z-ai/glm-5.3:free',
+      comboSlug: null,
+      modifiers: {
+        zdr: true,
+        fast: false,
+        fallback: false,
+        neverStop: false,
+        redact: false,
+        compact: true,
+        online: false,
+        cache: true,
+      },
+      hasModifiers: true,
+    });
+
+    expect(parseModelSlugModifiers('google/gemini-helium:online')).toEqual({
+      raw: 'google/gemini-helium:online',
+      baseModelId: 'google/gemini-helium',
+      comboSlug: null,
+      modifiers: {
+        zdr: false,
+        fast: false,
+        fallback: false,
+        neverStop: false,
+        redact: false,
+        compact: false,
+        online: true,
+        cache: false,
+      },
+      hasModifiers: true,
+    });
+
+    // All 8 composable modifiers in reverse/mixed-case order while strictly preserving :free
+    const allEight: ParsedModelSlugModifiers = parseModelSlugModifiers(
+      'z-ai/glm-5.3:free:CACHE:Online:COMPACT:Redact:NEVER-STOP:FALLBACK:Fast:ZDR',
+    ).modifiers;
+    expect(allEight).toEqual({
+      zdr: true,
+      fast: true,
+      fallback: true,
+      neverStop: true,
+      redact: true,
+      compact: true,
+      online: true,
+      cache: true,
+    });
+    expect(
+      parseModelSlugModifiers(
+        'z-ai/glm-5.3:free:CACHE:Online:COMPACT:Redact:NEVER-STOP:FALLBACK:Fast:ZDR',
+      ).baseModelId,
+    ).toBe('z-ai/glm-5.3:free');
+
+    // Combo slug with V5.0 modifiers
+    expect(parseModelSlugModifiers('wireseal/combo/swe-daily:redact:compact:cache:zdr')).toEqual({
+      raw: 'wireseal/combo/swe-daily:redact:compact:cache:zdr',
+      baseModelId: 'wireseal/combo/swe-daily',
+      comboSlug: 'swe-daily',
+      modifiers: {
+        zdr: true,
+        fast: false,
+        fallback: false,
+        neverStop: false,
+        redact: true,
+        compact: true,
+        online: false,
+        cache: true,
+      },
+      hasModifiers: true,
+    });
+
+    // parseModelChain alias + inline chains carrying V5.0 modifiers across multiple steps
+    expect(parseModelChain).toBe(parseInlineModelChain);
+    const v5Chain = parseModelChain(
+      'openai/gpt-6.2-sol:redact, z-ai/glm-5.3:free:compact:cache, google/gemini-helium:online:zdr',
+    );
+    expect(v5Chain?.invalidStep).toBeUndefined();
+    expect(v5Chain?.modelIds).toEqual([
+      'openai/gpt-6.2-sol',
+      'z-ai/glm-5.3:free',
+      'google/gemini-helium',
+    ]);
+    expect(v5Chain?.modifiers).toEqual({
+      zdr: true,
+      fast: false,
+      fallback: false,
+      neverStop: false,
+      redact: true,
+      compact: true,
+      online: true,
+      cache: true,
+    });
+
+    // Invalid chain branches return full 8-flag modifier objects
+    const tooShortChain = parseModelChain('google/gemini-helium,');
+    expect(tooShortChain?.invalidStep).toBe('google/gemini-helium,');
+    expect(tooShortChain?.modifiers).toEqual({
+      zdr: false,
+      fast: false,
+      fallback: false,
+      neverStop: false,
+      redact: false,
+      compact: false,
+      online: false,
+      cache: false,
+    });
+
+    // ProviderRoutingSort, ProviderRoutingPreferences & JSON_SCHEMA_NATIVE_PROVIDERS
+    const routingSort: ProviderRoutingSort = 'latency';
+    const routingPrefs: ProviderRoutingPreferences = {
+      order: ['openrouter', 'groq'],
+      ignore: ['aihorde'],
+      only: ['openrouter', 'groq', 'cloudflare-workers-ai'],
+      sort: routingSort,
+      allow_fallbacks: true,
+    };
+    expect(routingPrefs.sort).toBe('latency');
+    expect(routingPrefs.order).toEqual(['openrouter', 'groq']);
+
+    const expectedJsonSchemaProviders = [
+      'openrouter',
+      'google-ai-studio',
+      'groq',
+      'cloudflare-workers-ai',
+      'coarena',
+      'kado',
+      'requesty',
+      'kilo-gateway',
+      'bazaarlink',
+      'orcarouter',
+      'tokenrouter',
+      'munito',
+    ] as const;
+    expect(JSON_SCHEMA_NATIVE_PROVIDERS.size).toBe(12);
+    for (const provider of expectedJsonSchemaProviders) {
+      expect(JSON_SCHEMA_NATIVE_PROVIDERS.has(provider)).toBe(true);
+      expect(UPSTREAM_PROVIDER_IDS).toContain(provider);
+    }
+    expect(JSON_SCHEMA_NATIVE_PROVIDERS.has('aihorde')).toBe(false);
+    expect(JSON_SCHEMA_NATIVE_PROVIDERS.has('modelscope')).toBe(false);
+
+    // Receipt model match verification seamlessly strips V5.0 modifiers without weakening silent-swap detection
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'z-ai/glm-5.3:free:zdr:compact:cache',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'google/gemini-helium:online:redact:compact:cache',
+        modelServed: 'google/gemini-helium',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'openai/gpt-6.2-sol:redact:never-stop',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 0,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'google/gemini-helium:online:redact:compact:cache',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'google/gemini-helium:redact,z-ai/glm-5.3:free:compact:cache',
+        modelServed: 'z-ai/glm-5.3:free',
+        failoverCount: 1,
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'google/gemini-helium:redact,z-ai/glm-5.3:free:compact:cache',
+        modelServed: 'liquid/lfm-3-1.7b:free',
+        failoverCount: 1,
+      }).ok,
+    ).toBe(false);
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/auto:online:cache',
+        modelServed: 'google/gemini-helium',
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      isValidReceiptModelMatch({
+        modelRequested: 'wireseal/combo/swe-daily:zdr:redact:compact',
+        modelServed: 'z-ai/glm-5.3:free',
+      }),
+    ).toEqual({ ok: true });
+
+    // All 17 V5.0 HTTP header constants exposed via WIRESEAL_HEADERS & HEADER_WIRESEAL_*
+    expect(WIRESEAL_HEADERS.CACHE).toBe('X-Wireseal-Cache');
+    expect(WIRESEAL_HEADERS.CACHE_READ_TOKENS).toBe('X-Wireseal-Cache-Read-Tokens');
+    expect(WIRESEAL_HEADERS.SESSION_ID).toBe('X-Wireseal-Session-Id');
+    expect(WIRESEAL_HEADERS.REDACT).toBe('X-Wireseal-Redact');
+    expect(WIRESEAL_HEADERS.REDACT_MODE).toBe('X-Wireseal-Redact-Mode');
+    expect(WIRESEAL_HEADERS.REDACTED_COUNT).toBe('X-Wireseal-Redacted-Count');
+    expect(WIRESEAL_HEADERS.COMPACT).toBe('X-Wireseal-Compact');
+    expect(WIRESEAL_HEADERS.COMPACTED_CHARS).toBe('X-Wireseal-Compacted-Chars');
+    expect(WIRESEAL_HEADERS.COMPACTED_RATIO).toBe('X-Wireseal-Compacted-Ratio');
+    expect(WIRESEAL_HEADERS.ONLINE).toBe('X-Wireseal-Online');
+    expect(WIRESEAL_HEADERS.WEB_SEARCH).toBe('X-Wireseal-Web-Search');
+    expect(WIRESEAL_HEADERS.WEB_SOURCES).toBe('X-Wireseal-Web-Sources');
+    expect(WIRESEAL_HEADERS.STRUCTURED_OUTPUT).toBe('X-Wireseal-Structured-Output');
+    expect(WIRESEAL_HEADERS.PROVIDER_ORDER).toBe('X-Wireseal-Provider-Order');
+    expect(WIRESEAL_HEADERS.PROVIDER_IGNORE).toBe('X-Wireseal-Provider-Ignore');
+    expect(WIRESEAL_HEADERS.PROVIDER_ONLY).toBe('X-Wireseal-Provider-Only');
+    expect(WIRESEAL_HEADERS.SORT).toBe('X-Wireseal-Sort');
+
+    expect(HEADER_WIRESEAL_CACHE).toBe('X-Wireseal-Cache');
+    expect(HEADER_WIRESEAL_CACHE_READ_TOKENS).toBe('X-Wireseal-Cache-Read-Tokens');
+    expect(HEADER_WIRESEAL_SESSION_ID).toBe('X-Wireseal-Session-Id');
+    expect(HEADER_WIRESEAL_REDACT).toBe('X-Wireseal-Redact');
+    expect(HEADER_WIRESEAL_REDACT_MODE).toBe('X-Wireseal-Redact-Mode');
+    expect(HEADER_WIRESEAL_REDACTED_COUNT).toBe('X-Wireseal-Redacted-Count');
+    expect(HEADER_WIRESEAL_COMPACT).toBe('X-Wireseal-Compact');
+    expect(HEADER_WIRESEAL_COMPACTED_CHARS).toBe('X-Wireseal-Compacted-Chars');
+    expect(HEADER_WIRESEAL_COMPACTED_RATIO).toBe('X-Wireseal-Compacted-Ratio');
+    expect(HEADER_WIRESEAL_ONLINE).toBe('X-Wireseal-Online');
+    expect(HEADER_WIRESEAL_WEB_SEARCH).toBe('X-Wireseal-Web-Search');
+    expect(HEADER_WIRESEAL_WEB_SOURCES).toBe('X-Wireseal-Web-Sources');
+    expect(HEADER_WIRESEAL_STRUCTURED_OUTPUT).toBe('X-Wireseal-Structured-Output');
+    expect(HEADER_WIRESEAL_PROVIDER_ORDER).toBe('X-Wireseal-Provider-Order');
+    expect(HEADER_WIRESEAL_PROVIDER_IGNORE).toBe('X-Wireseal-Provider-Ignore');
+    expect(HEADER_WIRESEAL_PROVIDER_ONLY).toBe('X-Wireseal-Provider-Only');
+    expect(HEADER_WIRESEAL_SORT).toBe('X-Wireseal-Sort');
   });
 });

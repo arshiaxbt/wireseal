@@ -28,6 +28,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -57,6 +58,7 @@ import { CopyButton } from './copy-button';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
 import { ComboBuilder } from './combo-builder';
+import { UsageDashboard } from './usage-dashboard';
 import { TurnstileWidget } from './turnstile-widget';
 import { EN_KEYS_UI } from './keys-console-locales/en';
 import type { ComplianceItem, KeysUiStrings } from './keys-console-locales/types';
@@ -71,15 +73,27 @@ import {
   isRetiredProvider,
 } from '@/lib/utils';
 
+type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
+type KeyExpiryDays = 1 | 7 | 30 | 90 | null;
+type KeyRateLimitRpm = 10 | 30 | 60 | 120;
+
 interface ApiKeyItem {
   readonly id: string;
   readonly name: string;
   readonly start: string;
   readonly prefix: string;
+  readonly enabled?: boolean;
   readonly createdAt: string;
   readonly lastRequest: string | null;
   readonly requestCount: number;
+  readonly expiresAt?: string | null;
+  readonly rateLimitMax?: number | null;
   readonly zdrOnly: boolean;
+  readonly scopePreset?: KeyScopePreset | null;
+  readonly allowedModels?: readonly string[] | null;
+  readonly redactSecrets?: boolean;
+  readonly compactContext?: boolean;
+  readonly cacheEnabled?: boolean;
 }
 
 type StoredCredentialType =
@@ -149,7 +163,7 @@ export interface KeysConsoleProps {
   readonly initialDemoSignedIn?: boolean;
 }
 
-type ConsoleTab = 'keys' | 'sources' | 'combos';
+type ConsoleTab = 'keys' | 'sources' | 'combos' | 'usage';
 type ByokFilter = 'all' | 'connected' | 'core' | 'nonzdr' | 'optin' | 'media';
 type ByokGroupKey = 'core' | 'nonzdr' | 'optin' | 'media';
 
@@ -567,6 +581,100 @@ function formatMediaModalityTag(modality: MediaModality): string {
   }
 }
 
+interface ScopableModelOption {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'llm' | 'media';
+  readonly tagLabel: string;
+  readonly isZdr: boolean;
+  readonly isFlagship: boolean;
+}
+
+const SCOPABLE_CATALOG_MODELS: readonly ScopableModelOption[] = (() => {
+  const seen = new Set<string>();
+  const out: ScopableModelOption[] = [];
+  for (const m of [...ALL_MODELS].sort((a, b) => a.popularityRank - b.popularityRank)) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    out.push({
+      id: m.id,
+      name: m.name,
+      kind: 'llm',
+      tagLabel: 'LLM',
+      isZdr: m.privacyPolicy === 'zdr',
+      isFlagship: Boolean(m.isFlagship),
+    });
+  }
+  for (const m of [...MEDIA_MODELS].sort((a, b) => a.popularityRank - b.popularityRank)) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    out.push({
+      id: m.id,
+      name: m.name,
+      kind: 'media',
+      tagLabel: formatMediaModalityTag(m.modality),
+      isZdr: m.privacyPolicy === 'zdr',
+      isFlagship: Boolean(m.isFlagship),
+    });
+  }
+  return out;
+})();
+
+const KEY_EXPIRY_OPTIONS: readonly { readonly value: KeyExpiryDays; readonly uiKey: 'ruleExpiryNever' | 'ruleExpiry24h' | 'ruleExpiry7d' | 'ruleExpiry30d' | 'ruleExpiry90d' }[] = [
+  { value: null, uiKey: 'ruleExpiryNever' },
+  { value: 1, uiKey: 'ruleExpiry24h' },
+  { value: 7, uiKey: 'ruleExpiry7d' },
+  { value: 30, uiKey: 'ruleExpiry30d' },
+  { value: 90, uiKey: 'ruleExpiry90d' },
+];
+
+const KEY_RATE_LIMIT_OPTIONS: readonly KeyRateLimitRpm[] = [10, 30, 60, 120];
+
+const KEY_SCOPE_OPTIONS: readonly {
+  readonly value: KeyScopePreset;
+  readonly uiKey:
+    | 'ruleScopeAll'
+    | 'ruleScopeZdr'
+    | 'ruleScopeFast'
+    | 'ruleScopeFlagship'
+    | 'ruleScopeCustom';
+}[] = [
+  { value: 'all', uiKey: 'ruleScopeAll' },
+  { value: 'zdr', uiKey: 'ruleScopeZdr' },
+  { value: 'fast', uiKey: 'ruleScopeFast' },
+  { value: 'flagship', uiKey: 'ruleScopeFlagship' },
+  { value: 'custom', uiKey: 'ruleScopeCustom' },
+];
+
+function formatKeyExpiryBadge(
+  expiresAtIso: string | null | undefined,
+  nowMs: number,
+  ui: KeysUiStrings,
+): {
+  readonly label: string;
+  readonly tone: 'neutral' | 'urgent' | 'expired';
+} | null {
+  if (!expiresAtIso) return null;
+  const expMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(expMs)) return null;
+  const diffMs = expMs - nowMs;
+  if (diffMs <= 0) {
+    return { label: ui.keyBadgeExpired, tone: 'expired' };
+  }
+  const days = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+  const hours = Math.floor((diffMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+  if (days >= 1) {
+    return {
+      label: formatMessage(ui.expiresInDays, { n: days }),
+      tone: days <= 3 ? 'urgent' : 'neutral',
+    };
+  }
+  return {
+    label: formatMessage(ui.expiresInHours, { n: Math.max(1, hours) }),
+    tone: 'urgent',
+  };
+}
+
 function getComplianceForProvider(
   providerId: UpstreamProviderId,
   ui: KeysUiStrings,
@@ -679,6 +787,7 @@ export function KeysConsole({
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
 
   const [consoleTab, setConsoleTab] = React.useState<ConsoleTab>(() => {
+    if (tabParam === 'usage') return 'usage';
     if (comboParam || tabParam === 'combos') return 'combos';
     if (focusedProviderParam || tabParam === 'sources') return 'sources';
     return 'keys';
@@ -701,6 +810,16 @@ export function KeysConsole({
   const [createBarOpen, setCreateBarOpen] = React.useState(false);
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
   const [newKeyZdrOnly, setNewKeyZdrOnly] = React.useState(false);
+  const [keyRulesOpen, setKeyRulesOpen] = React.useState(false);
+  const [newKeyExpiryDays, setNewKeyExpiryDays] = React.useState<KeyExpiryDays>(null);
+  const [newKeyRateLimit, setNewKeyRateLimit] = React.useState<KeyRateLimitRpm>(120);
+  const [newKeyScopePreset, setNewKeyScopePreset] = React.useState<KeyScopePreset>('all');
+  const [newKeyAllowedModels, setNewKeyAllowedModels] = React.useState<string[]>([]);
+  const [customModelSearch, setCustomModelSearch] = React.useState('');
+  const [newKeyRedactSecrets, setNewKeyRedactSecrets] = React.useState(false);
+  const [newKeyCompactContext, setNewKeyCompactContext] = React.useState(false);
+  const [newKeyCacheEnabled, setNewKeyCacheEnabled] = React.useState(false);
+  const [usageRefreshSignal, setUsageRefreshSignal] = React.useState(0);
   const [minting, setMinting] = React.useState(false);
   const [mintError, setMintError] = React.useState<string | null>(null);
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
@@ -958,7 +1077,7 @@ export function KeysConsole({
       const [keysRes, credsRes, telemetryRes] = await Promise.all([
         fetch('/api/keys', { headers: authHeaders() }),
         fetch('/api/credentials', { headers: authHeaders() }),
-        fetch('/api/keys/telemetry', { headers: authHeaders() }).catch(() => null),
+        fetch('/api/keys/telemetry?days=7', { headers: authHeaders() }).catch(() => null),
       ]);
       if (keysRes.ok) {
         const data = (await keysRes.json()) as { keys: ApiKeyItem[] };
@@ -999,7 +1118,9 @@ export function KeysConsole({
   }, [loadConsoleData]);
 
   React.useEffect(() => {
-    if (comboParam || tabParam === 'combos') {
+    if (tabParam === 'usage') {
+      setConsoleTab('usage');
+    } else if (comboParam || tabParam === 'combos') {
       setConsoleTab('combos');
     } else if (focusedProviderParam || tabParam === 'sources') {
       setConsoleTab('sources');
@@ -1157,10 +1278,93 @@ export function KeysConsole({
     }
   }
 
+  const filteredCustomModels = React.useMemo(() => {
+    const q = customModelSearch.trim().toLowerCase();
+    if (!q) return SCOPABLE_CATALOG_MODELS;
+    return SCOPABLE_CATALOG_MODELS.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        m.tagLabel.toLowerCase().includes(q),
+    );
+  }, [customModelSearch]);
+
+  const activeCustomRuleCount = React.useMemo(() => {
+    let count = 0;
+    if (newKeyExpiryDays !== null) count++;
+    if (newKeyRateLimit !== 120) count++;
+    if (newKeyScopePreset !== 'all') count++;
+    if (newKeyRedactSecrets) count++;
+    if (newKeyCompactContext) count++;
+    if (newKeyCacheEnabled) count++;
+    return count;
+  }, [
+    newKeyCacheEnabled,
+    newKeyCompactContext,
+    newKeyExpiryDays,
+    newKeyRateLimit,
+    newKeyRedactSecrets,
+    newKeyScopePreset,
+  ]);
+
+  function resetKeyRules() {
+    setNewKeyZdrOnly(false);
+    setNewKeyExpiryDays(null);
+    setNewKeyRateLimit(120);
+    setNewKeyScopePreset('all');
+    setNewKeyAllowedModels([]);
+    setCustomModelSearch('');
+    setNewKeyRedactSecrets(false);
+    setNewKeyCompactContext(false);
+    setNewKeyCacheEnabled(false);
+    setMintError(null);
+  }
+
+  function handleSelectScopePreset(preset: KeyScopePreset) {
+    setMintError(null);
+    setNewKeyScopePreset((prev) => {
+      if (preset === 'zdr') {
+        setNewKeyZdrOnly(true);
+      } else if (preset === 'all') {
+        setNewKeyZdrOnly(false);
+      } else if (prev === 'zdr') {
+        setNewKeyZdrOnly(false);
+      }
+      return preset;
+    });
+  }
+
+  function handleToggleZdrPill(checked: boolean) {
+    setNewKeyZdrOnly(checked);
+    if (checked && newKeyScopePreset === 'all') {
+      setNewKeyScopePreset('zdr');
+    } else if (!checked && newKeyScopePreset === 'zdr') {
+      setNewKeyScopePreset('all');
+    }
+  }
+
+  function handleToggleAllowedModel(modelId: string) {
+    setMintError(null);
+    setNewKeyAllowedModels((prev) => {
+      if (prev.includes(modelId)) {
+        return prev.filter((id) => id !== modelId);
+      }
+      if (prev.length >= 50) return prev;
+      return [...prev, modelId];
+    });
+  }
+
   async function handleMintKey(event?: React.FormEvent) {
     event?.preventDefault();
+    if (newKeyScopePreset === 'custom' && newKeyAllowedModels.length === 0) {
+      setKeyRulesOpen(true);
+      setMintError(ui.ruleCustomEmptyHint);
+      return;
+    }
     setMinting(true);
     setMintError(null);
+    const effectiveZdrOnly = newKeyZdrOnly || newKeyScopePreset === 'zdr';
+    const effectiveAllowedModels = newKeyScopePreset === 'custom' ? newKeyAllowedModels : [];
     try {
       const res = await fetch('/api/keys', {
         method: 'POST',
@@ -1168,7 +1372,14 @@ export function KeysConsole({
         body: JSON.stringify({
           action: 'create',
           name: newKeyName.trim() || 'Wireseal Key',
-          zdrOnly: newKeyZdrOnly,
+          zdrOnly: effectiveZdrOnly,
+          expiresInDays: newKeyExpiryDays,
+          rateLimitMax: newKeyRateLimit,
+          scopePreset: newKeyScopePreset,
+          allowedModels: effectiveAllowedModels,
+          redactSecrets: newKeyRedactSecrets,
+          compactContext: newKeyCompactContext,
+          cacheEnabled: newKeyCacheEnabled,
           ...(mintTurnstileToken ? { turnstileToken: mintTurnstileToken } : {}),
         }),
       });
@@ -1178,27 +1389,49 @@ export function KeysConsole({
           name: string;
           start: string;
           prefix: string;
+          enabled?: boolean;
           zdrOnly: boolean;
+          expiresAt?: string | null;
+          rateLimitMax?: number | null;
+          scopePreset?: KeyScopePreset | null;
+          allowedModels?: readonly string[] | null;
+          redactSecrets?: boolean;
+          compactContext?: boolean;
+          cacheEnabled?: boolean;
           plaintextKey: string;
           createdAt: string;
         };
+        const fallbackExpiresAt =
+          newKeyExpiryDays !== null
+            ? new Date(Date.now() + newKeyExpiryDays * 86_400_000).toISOString()
+            : null;
         setAutoMintedBanner(false);
         setRevealedKey(created.plaintextKey);
         setLastMintedKey(created.plaintextKey);
         setCreateBarOpen(false);
+        setKeyRulesOpen(false);
         setKeys((prev) => [
           {
             id: created.id,
             name: created.name,
             start: created.start,
             prefix: created.prefix,
+            enabled: created.enabled ?? true,
             createdAt: created.createdAt,
             lastRequest: null,
             requestCount: 0,
-            zdrOnly: Boolean(created.zdrOnly),
+            expiresAt: created.expiresAt !== undefined ? created.expiresAt : fallbackExpiresAt,
+            rateLimitMax: created.rateLimitMax ?? newKeyRateLimit,
+            zdrOnly: Boolean(created.zdrOnly ?? effectiveZdrOnly),
+            scopePreset: created.scopePreset ?? newKeyScopePreset,
+            allowedModels: created.allowedModels ?? effectiveAllowedModels,
+            redactSecrets: created.redactSecrets ?? newKeyRedactSecrets,
+            compactContext: created.compactContext ?? newKeyCompactContext,
+            cacheEnabled: created.cacheEnabled ?? newKeyCacheEnabled,
           },
           ...prev,
         ]);
+        resetKeyRules();
       } else {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         setMintError(errData.error ?? formatMessage(ui.errMintGeneric, { status: res.status }));
@@ -1270,6 +1503,7 @@ export function KeysConsole({
         receipt: data.receipt,
       });
       await loadConsoleData();
+      setUsageRefreshSignal((n) => n + 1);
     } catch {
       setPingState({
         connected: false,
@@ -2160,6 +2394,17 @@ export function KeysConsole({
                       badge: null,
                       highlight: false,
                     },
+                    {
+                      id: 'usage' as const,
+                      label: ui.tabUsage,
+                      badge: (() => {
+                        const totalCount =
+                          telemetry?.totalsInWindow?.requests ?? telemetry?.requestsToday ?? 0;
+                        return totalCount > 0 ? String(totalCount) : null;
+                      })(),
+                      highlight:
+                        (telemetry?.totalsInWindow?.requests ?? telemetry?.requestsToday ?? 0) > 0,
+                    },
                   ]
                 ).map((tab) => {
                   const active = consoleTab === tab.id;
@@ -2366,12 +2611,51 @@ export function KeysConsole({
                               <input
                                 type="checkbox"
                                 checked={newKeyZdrOnly}
-                                onChange={(e) => setNewKeyZdrOnly(e.target.checked)}
+                                onChange={(e) => handleToggleZdrPill(e.target.checked)}
                                 className="sr-only"
                               />
                               <Shield className="size-3 shrink-0" aria-hidden="true" />
                               <span>{ui.zdrToggleShort}</span>
                             </label>
+
+                            <button
+                              type="button"
+                              aria-expanded={keyRulesOpen}
+                              onClick={() => setKeyRulesOpen((prev) => !prev)}
+                              className={cn(
+                                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition-colors instrument-press',
+                                keyRulesOpen || activeCustomRuleCount > 0
+                                  ? 'border-border-strong bg-background/70 text-foreground'
+                                  : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                              )}
+                            >
+                              <SlidersHorizontal
+                                className={cn(
+                                  'size-3 shrink-0',
+                                  activeCustomRuleCount > 0 ? 'text-verified' : 'opacity-80',
+                                )}
+                                aria-hidden="true"
+                              />
+                              <span>{ui.keyRulesToggle}</span>
+                              {activeCustomRuleCount > 0 && (
+                                <span
+                                  dir="ltr"
+                                  className="rounded-full border border-verified-border bg-verified-bg px-1.5 py-px font-mono text-[9.5px] font-semibold text-verified tabular-nums"
+                                >
+                                  {activeCustomRuleCount}
+                                </span>
+                              )}
+                              <ChevronDown
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-3 shrink-0 text-muted-foreground motion-reduce:transition-none',
+                                  !reduceMotion && 'transition-transform duration-200',
+                                )}
+                                style={{
+                                  transform: keyRulesOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                }}
+                              />
+                            </button>
 
                             <button
                               type="submit"
@@ -2396,6 +2680,407 @@ export function KeysConsole({
                               </button>
                             )}
                           </div>
+
+                          {/* Collapsible "Key Rules & Scope" Panel */}
+                          <AnimatePresence initial={false}>
+                            {keyRulesOpen && (
+                              <motion.div
+                                key="key-rules-scope-panel"
+                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                animate={
+                                  reduceMotion
+                                    ? { opacity: 1, transition: { duration: 0.01 } }
+                                    : {
+                                        height: 'auto',
+                                        opacity: 1,
+                                        transition: { duration: 0.22, ease: EASE_DRAWER },
+                                      }
+                                }
+                                exit={
+                                  reduceMotion
+                                    ? { opacity: 0, transition: { duration: 0.01 } }
+                                    : {
+                                        height: 0,
+                                        opacity: 0,
+                                        transition: { duration: 0.16, ease: EASE_OUT },
+                                      }
+                                }
+                                className="overflow-hidden"
+                              >
+                                <div className="space-y-4 border-t border-dashed border-border pt-3.5">
+                                  {/* Row 1: Expiry + Rate Limit */}
+                                  <div className="grid gap-4 sm:grid-cols-2">
+                                    {/* Expiry Chips */}
+                                    <div className="min-w-0 space-y-2">
+                                      <div className="text-[11px] font-medium text-muted-foreground">
+                                        {ui.ruleExpiryLabel}
+                                      </div>
+                                      <div
+                                        role="group"
+                                        aria-label={ui.ruleExpiryLabel}
+                                        className="flex flex-wrap items-center gap-1.5"
+                                      >
+                                        {KEY_EXPIRY_OPTIONS.map((opt) => {
+                                          const active = newKeyExpiryDays === opt.value;
+                                          return (
+                                            <button
+                                              key={String(opt.value)}
+                                              type="button"
+                                              aria-pressed={active}
+                                              onClick={() => setNewKeyExpiryDays(opt.value)}
+                                              className={cn(
+                                                'cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors instrument-press',
+                                                active
+                                                  ? 'border-primary bg-primary text-primary-foreground'
+                                                  : 'border-border bg-background/50 text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                                              )}
+                                            >
+                                              {ui[opt.uiKey]}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    {/* Rate Limit Chips */}
+                                    <div className="min-w-0 space-y-2">
+                                      <div className="text-[11px] font-medium text-muted-foreground">
+                                        {ui.ruleRateLimitLabel}
+                                      </div>
+                                      <div
+                                        role="group"
+                                        aria-label={ui.ruleRateLimitLabel}
+                                        className="flex flex-wrap items-center gap-1.5"
+                                      >
+                                        {KEY_RATE_LIMIT_OPTIONS.map((rpm) => {
+                                          const active = newKeyRateLimit === rpm;
+                                          return (
+                                            <button
+                                              key={rpm}
+                                              type="button"
+                                              aria-pressed={active}
+                                              onClick={() => setNewKeyRateLimit(rpm)}
+                                              dir="ltr"
+                                              className={cn(
+                                                'cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums transition-colors instrument-press',
+                                                active
+                                                  ? 'border-primary bg-primary text-primary-foreground'
+                                                  : 'border-border bg-background/50 text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                                              )}
+                                            >
+                                              {rpm} RPM
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {/* Row 2: Model Scope + Custom Allowlist Multi-Select */}
+                                  <div className="space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[11px] font-medium text-muted-foreground">
+                                        {ui.ruleScopeLabel}
+                                      </span>
+                                      {activeCustomRuleCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={resetKeyRules}
+                                          className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                                        >
+                                          {ui.keyRulesReset}
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    <div
+                                      role="group"
+                                      aria-label={ui.ruleScopeLabel}
+                                      className="flex flex-wrap items-center gap-1.5"
+                                    >
+                                      {KEY_SCOPE_OPTIONS.map((opt) => {
+                                        const active = newKeyScopePreset === opt.value;
+                                        return (
+                                          <button
+                                            key={opt.value}
+                                            type="button"
+                                            aria-pressed={active}
+                                            onClick={() => handleSelectScopePreset(opt.value)}
+                                            className={cn(
+                                              'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors instrument-press',
+                                              active
+                                                ? opt.value === 'zdr'
+                                                  ? 'border-verified-border bg-verified-bg text-verified'
+                                                  : 'border-primary bg-primary text-primary-foreground'
+                                                : 'border-border bg-background/50 text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                                            )}
+                                          >
+                                            {opt.value === 'zdr' && (
+                                              <Shield className="size-3 shrink-0" aria-hidden="true" />
+                                            )}
+                                            <span>{ui[opt.uiKey]}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {/* Searchable Custom Model Allowlist Picker */}
+                                    <AnimatePresence initial={false}>
+                                      {newKeyScopePreset === 'custom' && (
+                                        <motion.div
+                                          key="custom-allowlist-picker"
+                                          initial={
+                                            reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                          }
+                                          animate={
+                                            reduceMotion
+                                              ? { opacity: 1, transition: { duration: 0.01 } }
+                                              : {
+                                                  height: 'auto',
+                                                  opacity: 1,
+                                                  transition: { duration: 0.2, ease: EASE_DRAWER },
+                                                }
+                                          }
+                                          exit={
+                                            reduceMotion
+                                              ? { opacity: 0, transition: { duration: 0.01 } }
+                                              : {
+                                                  height: 0,
+                                                  opacity: 0,
+                                                  transition: { duration: 0.14, ease: EASE_OUT },
+                                                }
+                                          }
+                                          className="overflow-hidden"
+                                        >
+                                          <div className="space-y-2.5 rounded-xl border border-border bg-background/55 p-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <div className="relative min-w-0 flex-1 sm:max-w-xs">
+                                                <Search
+                                                  className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                                                  aria-hidden="true"
+                                                />
+                                                <input
+                                                  type="text"
+                                                  value={customModelSearch}
+                                                  onChange={(e) =>
+                                                    setCustomModelSearch(e.target.value)
+                                                  }
+                                                  placeholder={ui.ruleCustomSearchPlaceholder}
+                                                  aria-label={ui.ruleCustomSearchPlaceholder}
+                                                  className="h-8 w-full rounded-lg border border-border bg-background/80 pe-7 ps-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                                                />
+                                                {customModelSearch && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setCustomModelSearch('')}
+                                                    aria-label={ui.unlockedClearFilter}
+                                                    className="absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                                                  >
+                                                    <X className="size-3" aria-hidden="true" />
+                                                  </button>
+                                                )}
+                                              </div>
+
+                                              <div className="flex items-center gap-2.5 text-[11px]">
+                                                <span
+                                                  dir="ltr"
+                                                  className={cn(
+                                                    'font-mono tabular-nums',
+                                                    newKeyAllowedModels.length > 0
+                                                      ? 'font-semibold text-verified'
+                                                      : 'text-muted-foreground',
+                                                  )}
+                                                >
+                                                  {formatMessage(ui.ruleCustomSelectedCount, {
+                                                    count: newKeyAllowedModels.length,
+                                                  })}
+                                                </span>
+                                                {newKeyAllowedModels.length > 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setNewKeyAllowedModels([])}
+                                                    className="cursor-pointer text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                                                  >
+                                                    {ui.ruleCustomClearAll}
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </div>
+
+                                            {/* Selected Model Chips */}
+                                            {newKeyAllowedModels.length > 0 && (
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                {newKeyAllowedModels.map((modelId) => (
+                                                  <button
+                                                    key={modelId}
+                                                    type="button"
+                                                    onClick={() => handleToggleAllowedModel(modelId)}
+                                                    className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-verified hover:opacity-85"
+                                                  >
+                                                    <span dir="ltr" className="truncate">
+                                                      {modelId}
+                                                    </span>
+                                                    <X className="size-2.5 shrink-0" aria-hidden="true" />
+                                                  </button>
+                                                ))}
+                                              </div>
+                                            )}
+
+                                            {/* Searchable Multi-Select Model Chips */}
+                                            {filteredCustomModels.length === 0 ? (
+                                              <div className="py-4 text-center text-xs text-muted-foreground">
+                                                {ui.ruleCustomNoMatch}
+                                              </div>
+                                            ) : (
+                                              <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pe-1">
+                                                {filteredCustomModels.map((model) => {
+                                                  const selected = newKeyAllowedModels.includes(
+                                                    model.id,
+                                                  );
+                                                  const limitReached =
+                                                    !selected && newKeyAllowedModels.length >= 50;
+                                                  return (
+                                                    <button
+                                                      key={model.id}
+                                                      type="button"
+                                                      aria-pressed={selected}
+                                                      disabled={limitReached}
+                                                      onClick={() =>
+                                                        handleToggleAllowedModel(model.id)
+                                                      }
+                                                      title={model.id}
+                                                      className={cn(
+                                                        'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-start text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 instrument-press',
+                                                        selected
+                                                          ? 'border-verified-border bg-verified-bg/65 text-foreground'
+                                                          : 'border-border bg-surface text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                                                      )}
+                                                    >
+                                                      <BrandIcon
+                                                        brandKey={getModelBrandKey(model.id)}
+                                                        size={12}
+                                                        className="shrink-0"
+                                                      />
+                                                      <span className="max-w-[160px] truncate font-medium">
+                                                        {model.name}
+                                                      </span>
+                                                      <span
+                                                        dir="ltr"
+                                                        className="shrink-0 rounded border border-border/80 px-1 py-px font-mono text-[9px] text-muted-foreground"
+                                                      >
+                                                        {model.tagLabel}
+                                                      </span>
+                                                      {selected && (
+                                                        <Check
+                                                          className="size-3 shrink-0 text-verified"
+                                                          aria-hidden="true"
+                                                        />
+                                                      )}
+                                                    </button>
+                                                  );
+                                                })}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </motion.div>
+                                      )}
+                                    </AnimatePresence>
+                                  </div>
+
+                                  {/* Row 3: Auto-Modifiers Toggles */}
+                                  <div className="space-y-2">
+                                    <div className="text-[11px] font-medium text-muted-foreground">
+                                      {ui.ruleModifiersLabel}
+                                    </div>
+                                    <div className="grid gap-2 sm:grid-cols-3">
+                                      {(
+                                        [
+                                          {
+                                            id: 'redact',
+                                            checked: newKeyRedactSecrets,
+                                            onToggle: () => setNewKeyRedactSecrets((v) => !v),
+                                            title: ui.ruleModRedactTitle,
+                                            tag: ':redact',
+                                            desc: ui.ruleModRedactDesc,
+                                          },
+                                          {
+                                            id: 'compact',
+                                            checked: newKeyCompactContext,
+                                            onToggle: () => setNewKeyCompactContext((v) => !v),
+                                            title: ui.ruleModCompactTitle,
+                                            tag: ':compact',
+                                            desc: ui.ruleModCompactDesc,
+                                          },
+                                          {
+                                            id: 'cache',
+                                            checked: newKeyCacheEnabled,
+                                            onToggle: () => setNewKeyCacheEnabled((v) => !v),
+                                            title: ui.ruleModCacheTitle,
+                                            tag: ':cache',
+                                            desc: ui.ruleModCacheDesc,
+                                          },
+                                        ] as const
+                                      ).map((mod) => (
+                                        <button
+                                          key={mod.id}
+                                          type="button"
+                                          role="switch"
+                                          aria-checked={mod.checked}
+                                          onClick={mod.onToggle}
+                                          className={cn(
+                                            'flex min-w-0 cursor-pointer flex-col gap-1 rounded-xl border p-3 text-start transition-colors instrument-press',
+                                            mod.checked
+                                              ? 'border-verified-border bg-verified-bg/45'
+                                              : 'border-border bg-background/45 hover:border-border-strong',
+                                          )}
+                                        >
+                                          <div className="flex items-center justify-between gap-2">
+                                            <div className="flex min-w-0 items-center gap-1.5">
+                                              <span className="truncate text-xs font-medium text-foreground">
+                                                {mod.title}
+                                              </span>
+                                              <code
+                                                dir="ltr"
+                                                className={cn(
+                                                  'shrink-0 font-mono text-[10px]',
+                                                  mod.checked
+                                                    ? 'font-semibold text-verified'
+                                                    : 'text-muted-foreground',
+                                                )}
+                                              >
+                                                {mod.tag}
+                                              </code>
+                                            </div>
+                                            <span
+                                              aria-hidden="true"
+                                              className={cn(
+                                                'inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors',
+                                                mod.checked
+                                                  ? 'border-verified-border bg-verified'
+                                                  : 'border-border-strong bg-surface',
+                                              )}
+                                            >
+                                              <span
+                                                className={cn(
+                                                  'size-2.5 rounded-full transition-transform duration-150',
+                                                  mod.checked
+                                                    ? 'translate-x-3 bg-primary-foreground'
+                                                    : 'translate-x-0 bg-muted-foreground',
+                                                )}
+                                              />
+                                            </span>
+                                          </div>
+                                          <p className="text-[11px] leading-snug text-muted-foreground">
+                                            {mod.desc}
+                                          </p>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
 
                           <TurnstileWidget
                             onToken={setMintTurnstileToken}
@@ -2519,15 +3204,107 @@ export function KeysConsole({
                                   className="transition-colors duration-150 hover:bg-surface-hover"
                                 >
                                   <td className="py-3.5 pe-4">
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-medium text-foreground">{key.name}</span>
-                                      {key.zdrOnly && (
-                                        <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
-                                          <Shield className="size-2.5" aria-hidden="true" />
-                                          {t.common.zdrOnly}
-                                        </span>
-                                      )}
-                                    </div>
+                                    {(() => {
+                                      const expiryBadge = formatKeyExpiryBadge(
+                                        key.expiresAt,
+                                        nowMs,
+                                        ui,
+                                      );
+                                      const rpmCap = key.rateLimitMax ?? 120;
+                                      const isZdrBadge = key.zdrOnly || key.scopePreset === 'zdr';
+                                      const allowedCount = key.allowedModels?.length ?? 0;
+
+                                      return (
+                                        <div className="space-y-1.5">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="font-medium text-foreground">
+                                              {key.name}
+                                            </span>
+                                            {isZdrBadge && (
+                                              <span
+                                                dir="ltr"
+                                                className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified"
+                                              >
+                                                <Shield className="size-2.5" aria-hidden="true" />
+                                                <span>ZDR</span>
+                                              </span>
+                                            )}
+                                            {key.scopePreset === 'fast' && (
+                                              <span className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
+                                                {ui.keyBadgeFastOnly}
+                                              </span>
+                                            )}
+                                            {key.scopePreset === 'flagship' && (
+                                              <span className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
+                                                {ui.keyBadgeFlagship}
+                                              </span>
+                                            )}
+                                            {key.scopePreset === 'custom' && allowedCount > 0 && (
+                                              <span
+                                                title={key.allowedModels?.join(', ')}
+                                                className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-foreground"
+                                              >
+                                                {allowedCount === 1
+                                                  ? ui.keyBadgeModelSingle
+                                                  : formatMessage(ui.keyBadgeModelsCount, {
+                                                      count: allowedCount,
+                                                    })}
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          <div className="flex flex-wrap items-center gap-1">
+                                            <span
+                                              dir="ltr"
+                                              className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
+                                            >
+                                              {rpmCap} RPM
+                                            </span>
+                                            {expiryBadge && (
+                                              <span
+                                                className={cn(
+                                                  'inline-flex items-center rounded-full border px-2 py-px font-mono text-[10px] tabular-nums',
+                                                  expiryBadge.tone === 'expired'
+                                                    ? 'border-failed-border bg-failed-bg text-failed'
+                                                    : expiryBadge.tone === 'urgent'
+                                                      ? 'border-degraded-border bg-degraded-bg text-degraded'
+                                                      : 'border-border bg-background/55 text-muted-foreground',
+                                                )}
+                                              >
+                                                {expiryBadge.label}
+                                              </span>
+                                            )}
+                                            {key.redactSecrets && (
+                                              <span
+                                                dir="ltr"
+                                                title={ui.ruleModRedactDesc}
+                                                className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-2 py-px font-mono text-[10px] font-medium text-verified"
+                                              >
+                                                :redact
+                                              </span>
+                                            )}
+                                            {key.compactContext && (
+                                              <span
+                                                dir="ltr"
+                                                title={ui.ruleModCompactDesc}
+                                                className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-px font-mono text-[10px] font-medium text-secondary-foreground"
+                                              >
+                                                :compact
+                                              </span>
+                                            )}
+                                            {key.cacheEnabled && (
+                                              <span
+                                                dir="ltr"
+                                                title={ui.ruleModCacheDesc}
+                                                className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-2 py-px font-mono text-[10px] font-medium text-verified"
+                                              >
+                                                :cache
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
                                   </td>
                                   <td className="px-3 py-3.5 font-mono text-[11.5px] text-secondary-foreground">
                                     <span dir="ltr">{key.start}••••••••</span>
@@ -4091,6 +4868,23 @@ export function KeysConsole({
 
               {/* TAB 3: FAILOVER COMBOS */}
               {consoleTab === 'combos' && <ComboBuilder authHeaders={authHeaders} />}
+
+              {/* TAB 4: USAGE & ANALYTICS */}
+              {consoleTab === 'usage' && (
+                <UsageDashboard
+                  keys={keys}
+                  initialTelemetry={telemetry}
+                  authHeaders={authHeaders}
+                  ui={ui}
+                  locale={locale}
+                  connectedProviderCount={activeConnectedProviderCount}
+                  connectGuideHref={connectGuideHref}
+                  pinging={pinging}
+                  refreshSignal={usageRefreshSignal}
+                  onRunTestPing={() => void handleTestPing()}
+                  onOpenSources={() => setConsoleTab('sources')}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>

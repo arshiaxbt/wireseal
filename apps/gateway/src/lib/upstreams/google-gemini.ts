@@ -1372,6 +1372,13 @@ export function toGeminiPayload(
     payload.generationConfig = generationConfig;
   }
 
+  if (
+    typeof request.prompt_cache_key === 'string' &&
+    request.prompt_cache_key.trim().startsWith('cachedContents/')
+  ) {
+    payload.cachedContent = request.prompt_cache_key.trim();
+  }
+
   if (request.tools && request.tools.length > 0) {
     payload.tools = [
       {
@@ -1445,6 +1452,7 @@ interface GeminiResponsePayload {
     readonly candidatesTokenCount?: number;
     readonly thoughtsTokenCount?: number;
     readonly totalTokenCount?: number;
+    readonly cachedContentTokenCount?: number;
   };
 }
 
@@ -1478,15 +1486,23 @@ function computeGeminiUsage(usage: GeminiResponsePayload['usageMetadata']): {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  prompt_tokens_details?: { cached_tokens: number };
 } {
   const promptTokens = usage?.promptTokenCount ?? 0;
   const candidateTokens = usage?.candidatesTokenCount ?? 0;
   const thoughtsTokens = usage?.thoughtsTokenCount ?? 0;
   const completionTokens = candidateTokens + thoughtsTokens;
+  const cachedTokens =
+    typeof usage?.cachedContentTokenCount === 'number' &&
+    Number.isFinite(usage.cachedContentTokenCount) &&
+    usage.cachedContentTokenCount > 0
+      ? Math.floor(usage.cachedContentTokenCount)
+      : 0;
   return {
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
     total_tokens: usage?.totalTokenCount ?? promptTokens + completionTokens,
+    ...(cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
   };
 }
 

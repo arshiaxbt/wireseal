@@ -5,10 +5,76 @@ import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-sto
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
+export interface DailyUsagePoint {
+  readonly day: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
+export interface ApiKeyUsageRow {
+  readonly apiKeyId: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly lastUsedAtMs: number;
+}
+
+export interface ModelUsageRow {
+  readonly modelId: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+}
+
+export interface RecentRequestLogRow {
+  readonly timestampMs: number;
+  readonly apiKeyId: string | null;
+  readonly modelRequested: string;
+  readonly modelServed: string;
+  readonly provider: string;
+  readonly status: number;
+  readonly latencyMs: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHit: boolean;
+  readonly failovers: number;
+  readonly redactedCount: number;
+  readonly webSearchSources: number;
+  readonly receiptId: string | null;
+}
+
+export interface TelemetryWindowTotals {
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
 export interface AccountTelemetryPayload {
   readonly available: boolean;
   readonly userId: string;
   readonly day: string;
+  readonly daysRequested: number;
   readonly requestsToday: number;
   readonly promptTokensToday: number;
   readonly completionTokensToday: number;
@@ -22,13 +88,46 @@ export interface AccountTelemetryPayload {
     readonly cooldownUntilMs: number;
     readonly remainingSeconds: number;
   }>;
+  readonly dailySeries: readonly DailyUsagePoint[];
+  readonly byApiKey: readonly ApiKeyUsageRow[];
+  readonly byModel: readonly ModelUsageRow[];
+  readonly recentLogs: readonly RecentRequestLogRow[];
+  readonly totalsInWindow: TelemetryWindowTotals;
 }
 
-function emptyTelemetry(userId: string): AccountTelemetryPayload {
+const DEFAULT_TELEMETRY_DAYS = 7;
+const MIN_TELEMETRY_DAYS = 1;
+const MAX_TELEMETRY_DAYS = 30;
+
+function parseDaysParam(raw: string | null): number {
+  if (!raw) return DEFAULT_TELEMETRY_DAYS;
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) return DEFAULT_TELEMETRY_DAYS;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_TELEMETRY_DAYS;
+  return Math.max(MIN_TELEMETRY_DAYS, Math.min(MAX_TELEMETRY_DAYS, parsed));
+}
+
+function emptyWindowTotals(): TelemetryWindowTotals {
+  return {
+    requests: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    cachedTokens: 0,
+    cacheHits: 0,
+    errors: 0,
+    failovers: 0,
+    avgLatencyMs: 0,
+    estimatedUsdSaved: 0,
+  };
+}
+
+function emptyTelemetry(userId: string, daysRequested: number): AccountTelemetryPayload {
   return {
     available: false,
     userId,
     day: new Date().toISOString().slice(0, 10),
+    daysRequested,
     requestsToday: 0,
     promptTokensToday: 0,
     completionTokensToday: 0,
@@ -36,11 +135,16 @@ function emptyTelemetry(userId: string): AccountTelemetryPayload {
     estimatedUsdSavedToday: 0,
     byProvider: {},
     activeCooldowns: [],
+    dailySeries: [],
+    byApiKey: [],
+    byModel: [],
+    recentLogs: [],
+    totalsInWindow: emptyWindowTotals(),
   };
 }
 
 /**
- * Authenticated server-side proxy to Gateway `GET /v1/account/telemetry?userId=...`
+ * Authenticated server-side proxy to Gateway `GET /v1/account/telemetry?userId=...&days=...`
  * using `X-Wireseal-Internal-Secret` so the internal secret never leaves the server.
  */
 export async function GET(request: Request) {
@@ -55,8 +159,10 @@ export async function GET(request: Request) {
     );
   }
 
+  const daysRequested = parseDaysParam(requestUrl.searchParams.get('days'));
+
   if (actor.isDemo) {
-    return NextResponse.json(emptyTelemetry(actor.userId), {
+    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
       status: 200,
       headers: { 'Cache-Control': 'private, no-store' },
     });
@@ -69,7 +175,7 @@ export async function GET(request: Request) {
   ]);
   const secret = internalSecret || verifierSecret;
   if (!secret) {
-    return NextResponse.json(emptyTelemetry(actor.userId), {
+    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
       status: 200,
       headers: { 'Cache-Control': 'private, no-store' },
     });
@@ -77,7 +183,10 @@ export async function GET(request: Request) {
 
   const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
   const dayParam = requestUrl.searchParams.get('day')?.trim();
-  const qs = new URLSearchParams({ userId: actor.userId });
+  const qs = new URLSearchParams({
+    userId: actor.userId,
+    days: String(daysRequested),
+  });
   if (dayParam && /^\d{4}-\d{2}-\d{2}$/.test(dayParam)) {
     qs.set('day', dayParam);
   }
@@ -91,33 +200,56 @@ export async function GET(request: Request) {
         Accept: 'application/json',
         'X-Wireseal-Internal-Secret': secret,
       },
-      signal: AbortSignal.timeout(3_500),
+      signal: AbortSignal.timeout(5_000),
     };
     const res = gatewayService
       ? await gatewayService.fetch(targetUrl, init)
       : await fetch(targetUrl, init);
 
     if (!res.ok) {
-      return NextResponse.json(emptyTelemetry(actor.userId), {
+      return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
         status: 200,
         headers: { 'Cache-Control': 'private, no-store' },
       });
     }
 
-    const data = (await res.json()) as Omit<AccountTelemetryPayload, 'available'>;
-    return NextResponse.json(
-      {
-        ...emptyTelemetry(actor.userId),
-        ...data,
-        available: true,
-      },
-      {
-        status: 200,
-        headers: { 'Cache-Control': 'private, no-store' },
-      },
-    );
+    const data = (await res.json()) as Partial<Omit<AccountTelemetryPayload, 'available'>>;
+    const base = emptyTelemetry(actor.userId, daysRequested);
+    const resolvedDays =
+      typeof data.daysRequested === 'number' && Number.isFinite(data.daysRequested)
+        ? Math.max(MIN_TELEMETRY_DAYS, Math.min(MAX_TELEMETRY_DAYS, Math.trunc(data.daysRequested)))
+        : daysRequested;
+
+    const payload: AccountTelemetryPayload = {
+      ...base,
+      ...data,
+      available: true,
+      userId: typeof data.userId === 'string' && data.userId ? data.userId : base.userId,
+      day: typeof data.day === 'string' && data.day ? data.day : base.day,
+      daysRequested: resolvedDays,
+      byProvider:
+        data.byProvider && typeof data.byProvider === 'object' && !Array.isArray(data.byProvider)
+          ? data.byProvider
+          : base.byProvider,
+      activeCooldowns: Array.isArray(data.activeCooldowns)
+        ? data.activeCooldowns
+        : base.activeCooldowns,
+      dailySeries: Array.isArray(data.dailySeries) ? data.dailySeries : base.dailySeries,
+      byApiKey: Array.isArray(data.byApiKey) ? data.byApiKey : base.byApiKey,
+      byModel: Array.isArray(data.byModel) ? data.byModel : base.byModel,
+      recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : base.recentLogs,
+      totalsInWindow:
+        data.totalsInWindow && typeof data.totalsInWindow === 'object'
+          ? { ...base.totalsInWindow, ...data.totalsInWindow }
+          : base.totalsInWindow,
+    };
+
+    return NextResponse.json(payload, {
+      status: 200,
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   } catch {
-    return NextResponse.json(emptyTelemetry(actor.userId), {
+    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
       status: 200,
       headers: { 'Cache-Control': 'private, no-store' },
     });

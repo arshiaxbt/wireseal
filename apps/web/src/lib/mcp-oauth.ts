@@ -1567,10 +1567,18 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
     name: keyName,
     start: visibleStart,
     prefix: 'wsl_live_',
+    enabled: true,
     createdAt: now.toISOString(),
     lastRequest: null,
     requestCount: 0,
+    expiresAt: null,
+    rateLimitMax: 120,
     zdrOnly: input.zdrOnly,
+    scopePreset: input.zdrOnly ? 'zdr' : 'all',
+    allowedModels: [],
+    redactSecrets: false,
+    compactContext: false,
+    cacheEnabled: false,
   };
   demoStore.set(input.userId, [record, ...existing]);
 

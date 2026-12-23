@@ -14,7 +14,9 @@ import {
   GitBranch,
   KeyRound,
   Loader2,
+  Package,
   Play,
+  Route,
   Search,
   Shield,
   ShieldCheck,
@@ -51,6 +53,9 @@ import {
 } from '@/lib/utils';
 
 type ConnectTarget =
+  | 'ts-sdk'
+  | 'ai-sdk'
+  | 'py-sdk'
   | 'python'
   | 'javascript'
   | 'curl'
@@ -62,16 +67,61 @@ type ConnectTarget =
   | 'openwebui'
   | 'n8n';
 
+type SdkShowcaseTab = 'ts-sdk' | 'ai-sdk' | 'py-sdk';
+
+type ComposableSlugModifier =
+  | ':zdr'
+  | ':fast'
+  | ':never-stop'
+  | ':redact'
+  | ':compact'
+  | ':online'
+  | ':cache'
+  | ':fallback';
+
+const COMPOSABLE_MODIFIER_ORDER: readonly ComposableSlugModifier[] = [
+  ':zdr',
+  ':fast',
+  ':never-stop',
+  ':redact',
+  ':compact',
+  ':online',
+  ':cache',
+  ':fallback',
+];
+
 interface TargetDef {
   readonly id: ConnectTarget;
   readonly label: string;
   readonly icon: ClientIconKey;
   readonly hint: string;
+  readonly installCmd?: string;
 }
 
 const CODE_CLI_TARGETS: readonly TargetDef[] = [
-  { id: 'python', label: 'Python', icon: 'python', hint: 'openai SDK · /v1' },
-  { id: 'javascript', label: 'JavaScript', icon: 'javascript', hint: 'openai SDK · /v1' },
+  {
+    id: 'ts-sdk',
+    label: '@wireseal/sdk',
+    icon: 'javascript',
+    hint: 'TypeScript SDK · 0 deps',
+    installCmd: 'npm i @wireseal/sdk',
+  },
+  {
+    id: 'ai-sdk',
+    label: 'Vercel AI SDK',
+    icon: 'javascript',
+    hint: '@wireseal/sdk/ai-sdk',
+    installCmd: 'npm i @wireseal/sdk @ai-sdk/openai-compatible ai',
+  },
+  {
+    id: 'py-sdk',
+    label: 'Python SDK',
+    icon: 'python',
+    hint: 'wireseal · 0 deps',
+    installCmd: 'pip install wireseal',
+  },
+  { id: 'python', label: 'OpenAI Python', icon: 'python', hint: 'openai SDK · /v1' },
+  { id: 'javascript', label: 'OpenAI JS', icon: 'javascript', hint: 'openai SDK · /v1' },
   { id: 'curl', label: 'cURL', icon: 'curl', hint: 'POST /v1/chat/completions' },
   { id: 'cli', label: 'CLI (npx)', icon: 'cli', hint: 'wireseal init' },
 ];
@@ -110,21 +160,37 @@ interface ConnectLocalCopy {
   readonly promptPlaceholder: string;
   readonly verifiedLabel: string;
   readonly networkError: string;
+  readonly sdkSectionTitle: string;
+  readonly sdkSectionSubtitle: string;
+  readonly sdkZeroDepBadge: string;
+  readonly sdkInstallLabel: string;
+  readonly modifiersTitle: string;
+  readonly modifiersSubtitle: string;
+  readonly modifiersClickHint: string;
+  readonly routingCardTitle: string;
+  readonly routingCardSubtitle: string;
+  readonly modDescZdr: string;
+  readonly modDescFast: string;
+  readonly modDescNeverStop: string;
+  readonly modDescRedact: string;
+  readonly modDescCompact: string;
+  readonly modDescOnline: string;
+  readonly modDescCache: string;
 }
 
 const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
   en: {
-    protocolPill: 'OpenAI · Anthropic · MCP',
+    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
     baseUrlLabel: 'Base URL',
     keyReady: 'Key ready',
     directSectionTitle: 'Direct API, SDKs & Coding IDEs',
     directSectionSubtitle: 'Drop-in OpenAI and Anthropic endpoints with cryptographic receipts on every reply.',
-    groupCodeCli: 'Code & CLI',
+    groupCodeCli: 'SDKs, Code & CLI',
     groupIdesApps: 'IDEs & Apps',
     modelLabel: 'Model',
-    routingOptions: 'Routing options',
-    hideOptions: 'Hide options',
-    optionPrefix: 'Modifier',
+    routingOptions: 'Routing modifiers',
+    hideOptions: 'Hide modifiers',
+    optionPrefix: 'Modifiers',
     searchPlaceholder: (count) => `Search all ${count} models or providers...`,
     noMatchingModels: 'No matching models.',
     semanticAliases: 'Semantic Aliases',
@@ -136,19 +202,38 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     promptPlaceholder: 'Say hello...',
     verifiedLabel: 'Verified',
     networkError: 'Network Error',
+    sdkSectionTitle: 'Official SDKs & V5.0 Routing Reference',
+    sdkSectionSubtitle:
+      'Zero-dependency Apache-2.0 clients for TypeScript, Vercel AI SDK, and Python with typed receipt metadata, composable modifiers, and granular provider routing.',
+    sdkZeroDepBadge: '0 deps · Apache-2.0',
+    sdkInstallLabel: 'Install',
+    modifiersTitle: 'Composable Modifiers Quick Reference',
+    modifiersSubtitle:
+      'Append any combination to a model slug or toggle per-request headers. Click any row to toggle it in the snippet above.',
+    modifiersClickHint: 'Click to toggle',
+    routingCardTitle: 'Granular provider Routing & Sticky Cache',
+    routingCardSubtitle:
+      'Control exact provider order, allow/block lists, latency/ZDR sorting, strict json_schema auto-repair, and session-sticky prompt caching.',
+    modDescZdr: 'Fail-closed Zero Data Retention (HTTP 422 if no ZDR route)',
+    modDescFast: 'Sort eligible providers by lowest latency / TTFT',
+    modDescNeverStop: 'Auto 4-model distinct-provider peer failover on 402/429',
+    modDescRedact: 'Reversible RAM-only secret & PII shield across JSON & SSE',
+    modDescCompact: 'Deterministic stack-trace & verbose log context compactor',
+    modDescOnline: 'Live zero-key web search grounding with cited sources',
+    modDescCache: '$0 edge exact-match cache (auto-bypasses :zdr & :online)',
   },
   fa: {
-    protocolPill: 'OpenAI · Anthropic · MCP',
+    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
     baseUrlLabel: 'Base URL',
     keyReady: 'کلید آماده است',
     directSectionTitle: 'اتصال مستقیم API، SDKها و محیط‌های کدنویسی',
     directSectionSubtitle: 'نقاط اتصال آماده OpenAI و Anthropic با رسید رمزنگاری‌شده در هر پاسخ.',
-    groupCodeCli: 'کد و ترمینال',
+    groupCodeCli: 'SDK، کد و ترمینال',
     groupIdesApps: 'IDEها و ابزارها',
     modelLabel: 'مدل',
-    routingOptions: 'گزینه‌های مسیریابی',
-    hideOptions: 'بستن گزینه‌ها',
-    optionPrefix: 'پسوند',
+    routingOptions: 'پسوندهای مسیریابی',
+    hideOptions: 'بستن پسوندها',
+    optionPrefix: 'پسوندها',
     searchPlaceholder: (count) => `جستجو در میان ${count} مدل یا سرویس‌دهنده...`,
     noMatchingModels: 'مدلی یافت نشد.',
     semanticAliases: 'نام‌های مستعار هوشمند',
@@ -160,18 +245,37 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     promptPlaceholder: 'سلام بنویسید...',
     verifiedLabel: 'تایید شد',
     networkError: 'خطای شبکه',
+    sdkSectionTitle: 'SDKهای رسمی و مرجع مسیریابی V5.0',
+    sdkSectionSubtitle:
+      'کلاینت‌های بدون وابستگی (Apache-2.0) برای TypeScript، Vercel AI SDK و Python با فراداده رسید، پسوندهای ترکیبی و مسیریابی دقیق سرویس‌دهنده.',
+    sdkZeroDepBadge: '0 deps · Apache-2.0',
+    sdkInstallLabel: 'نصب',
+    modifiersTitle: 'مرجع سریع پسوندهای ترکیبی',
+    modifiersSubtitle:
+      'هر ترکیبی را به انتهای نام مدل اضافه کنید یا روی هر ردیف کلیک کنید تا در کد بالا فعال/غیرفعال شود.',
+    modifiersClickHint: 'کلیک برای تغییر',
+    routingCardTitle: 'مسیریابی دقیق provider و کش چسبان نشست',
+    routingCardSubtitle:
+      'کنترل دقیق ترتیب، مسدودسازی یا محدودسازی سرویس‌دهنده، مرتب‌سازی سرعت/ZDR، تعمیر خودکار json_schema و کش چسبان پرامپت.',
+    modDescZdr: 'حفظ حریم خصوصی بدون آموزش (خطای ۴۲۲ در نبود مسیر ZDR)',
+    modDescFast: 'اولویت به کم‌ترین تاخیر و سریع‌ترین سرویس‌دهنده',
+    modDescNeverStop: 'جایگزینی خودکار ۴ مدله میان سرویس‌دهنده‌ها هنگام ۴۰۲/۴۲۹',
+    modDescRedact: 'سپر برگشت‌پذیر حذف کلیدهای محرمانه و PII فقط در RAM',
+    modDescCompact: 'فشرده‌ساز هوشمند لاگ‌ها و ردپشته‌های تکراری برای صرفه‌جویی سهمیه',
+    modDescOnline: 'جستجوی زنده وب بدون نیاز به کلید با درج منابع',
+    modDescCache: 'کش لبه‌ای رایگان پاسخ‌های تکراری (خاموش خودکار در :zdr و :online)',
   },
   zh: {
-    protocolPill: 'OpenAI · Anthropic · MCP',
+    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
     baseUrlLabel: 'Base URL',
     keyReady: '密钥就绪',
     directSectionTitle: '直连 API、SDK 与编程 IDE',
     directSectionSubtitle: '即插即用的 OpenAI 与 Anthropic 协议端点，每次回复均附带加密回执。',
-    groupCodeCli: '代码与 CLI',
+    groupCodeCli: 'SDK、代码与 CLI',
     groupIdesApps: 'IDE 与应用',
     modelLabel: '模型',
-    routingOptions: '路由选项',
-    hideOptions: '收起选项',
+    routingOptions: '路由修饰符',
+    hideOptions: '收起修饰符',
     optionPrefix: '修饰符',
     searchPlaceholder: (count) => `搜索全部 ${count} 个模型或供应商...`,
     noMatchingModels: '没有匹配的模型。',
@@ -184,19 +288,37 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     promptPlaceholder: '输入测试消息...',
     verifiedLabel: '已验证',
     networkError: '网络错误',
+    sdkSectionTitle: '官方 SDK 与 V5.0 路由速查',
+    sdkSectionSubtitle:
+      '零运行时依赖的 Apache-2.0 TypeScript、Vercel AI SDK 与 Python 客户端，内置回执元数据、可组合修饰符与精细供应商路由。',
+    sdkZeroDepBadge: '0 deps · Apache-2.0',
+    sdkInstallLabel: '安装',
+    modifiersTitle: '可组合修饰符速查',
+    modifiersSubtitle: '可在模型名后任意组合追加，或点击任意行立即切换上方代码片段。',
+    modifiersClickHint: '点击切换',
+    routingCardTitle: '精细 provider 路由与会话粘性缓存',
+    routingCardSubtitle:
+      '自定义供应商优先级、黑白名单、延迟/ZDR 排序、严格 json_schema 自动修复与会话级提示词缓存亲和。',
+    modDescZdr: '严格零数据留存（无 ZDR 路由时快速失败返回 HTTP 422）',
+    modDescFast: '按最低延迟与首字时间优先排序供应商',
+    modDescNeverStop: '遇 402/429 自动跨 4 家独立供应商对等故障转移',
+    modDescRedact: '纯内存可逆密钥与 PII 脱敏护盾（支持 JSON 与 SSE 流）',
+    modDescCompact: '确定性上下文压缩，折叠重复堆栈与冗长日志',
+    modDescOnline: '零密钥实时联网搜索增强并返回引用来源',
+    modDescCache: '$0 边缘精确匹配缓存（开启 :zdr 或 :online 时自动旁路）',
   },
   es: {
-    protocolPill: 'OpenAI · Anthropic · MCP',
+    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
     baseUrlLabel: 'URL Base',
     keyReady: 'Clave lista',
     directSectionTitle: 'API Directa, SDKs e IDEs de Código',
     directSectionSubtitle: 'Endpoints compatibles con OpenAI y Anthropic con recibos criptográficos en cada respuesta.',
-    groupCodeCli: 'Código y CLI',
+    groupCodeCli: 'SDKs, Código y CLI',
     groupIdesApps: 'IDEs y Apps',
     modelLabel: 'Modelo',
-    routingOptions: 'Opciones de ruta',
-    hideOptions: 'Ocultar opciones',
-    optionPrefix: 'Modificador',
+    routingOptions: 'Modificadores de ruta',
+    hideOptions: 'Ocultar modificadores',
+    optionPrefix: 'Modificadores',
     searchPlaceholder: (count) => `Buscar entre ${count} modelos o proveedores...`,
     noMatchingModels: 'Sin modelos coincidentes.',
     semanticAliases: 'Alias Semánticos',
@@ -208,6 +330,25 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     promptPlaceholder: 'Di hola...',
     verifiedLabel: 'Verificado',
     networkError: 'Error de red',
+    sdkSectionTitle: 'SDKs Oficiales y Referencia V5.0',
+    sdkSectionSubtitle:
+      'Clientes Apache-2.0 sin dependencias para TypeScript, Vercel AI SDK y Python con recibos tipados, modificadores componibles y enrutamiento granular.',
+    sdkZeroDepBadge: '0 deps · Apache-2.0',
+    sdkInstallLabel: 'Instalar',
+    modifiersTitle: 'Referencia Rápida de Modificadores',
+    modifiersSubtitle:
+      'Combina cualquier sufijo en el modelo o haz clic en una fila para alternarlo en el código superior.',
+    modifiersClickHint: 'Clic para alternar',
+    routingCardTitle: 'Enrutamiento provider y Caché Sticky',
+    routingCardSubtitle:
+      'Define orden, listas ignore/only, ordenación por latencia/ZDR, reparación automática json_schema y afinidad de caché por sesión.',
+    modDescZdr: 'Zero Data Retention estricto (HTTP 422 si no hay ruta ZDR)',
+    modDescFast: 'Ordena proveedores elegibles por menor latencia / TTFT',
+    modDescNeverStop: 'Failover automático en cadena de 4 proveedores ante 402/429',
+    modDescRedact: 'Escudo reversible de secretos y PII en RAM (JSON y SSE)',
+    modDescCompact: 'Compactador determinista de stack traces y logs extensos',
+    modDescOnline: 'Búsqueda web en vivo sin clave con fuentes citadas',
+    modDescCache: 'Caché exacta $0 en el edge (omite automáticamente :zdr y :online)',
   },
 };
 
@@ -260,15 +401,127 @@ function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null 
   }
 }
 
+function buildSdkShowcaseSnippet(options: {
+  readonly tab: SdkShowcaseTab;
+  readonly baseModelId: string;
+  readonly apiBase: string;
+  readonly apiKey: string;
+  readonly zdrHeader: boolean;
+}): string {
+  const { tab, baseModelId, apiBase, apiKey, zdrHeader } = options;
+
+  switch (tab) {
+    case 'ts-sdk':
+      return `import { createWiresealClient, buildWiresealModelId } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${apiBase}/v1",
+  defaultModifiers: {${zdrHeader ? ' zdr: true,' : ''} neverStop: true, redact: true, compact: true, cache: true },
+  defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
+  sessionId: "agent_session_01",
+});
+
+const { data, meta } = await client.chat.completions.create({
+  model: buildWiresealModelId("${baseModelId}", { online: true }),
+  messages: [{ role: "user", content: "Summarize today's release notes." }],
+  provider: { order: ["groq", "openrouter"], sort: "latency" },
+});
+
+console.log(data.choices[0]?.message.content);
+console.log(meta.receiptId, meta.redactedCount, meta.cacheStatus, meta.signature);`;
+
+    case 'ai-sdk':
+      return `import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { generateText } from "ai";
+import { createWireseal } from "@wireseal/sdk/ai-sdk";
+
+const wiresealConfig = createWireseal({
+  apiKey: "${apiKey}",
+  baseURL: "${apiBase}/v1",
+  defaultModifiers: {${zdrHeader ? ' zdr: true,' : ''} neverStop: true, redact: true, compact: true, online: true, cache: true },
+  defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
+  sessionId: "nextjs_agent_01",
+});
+
+const wireseal = createOpenAICompatible({ name: "wireseal", ...wiresealConfig });
+
+const { text } = await generateText({
+  model: wireseal("${baseModelId}"),
+  prompt: "Audit this diff safely with reversible secret redaction.",
+});
+
+console.log(text);
+console.log(wiresealConfig.lastMeta?.receiptId, wiresealConfig.lastMeta?.servedProvider);`;
+
+    case 'py-sdk':
+      return `from wireseal import Wireseal, create_openai_client
+
+# 1. Zero-dependency Python SDK (stdlib only)
+client = Wireseal(api_key="${apiKey}", base_url="${apiBase}/v1", session_id="py_agent_01")
+res = client.chat_completions(
+    model="${baseModelId}",
+    messages=[{"role": "user", "content": "Check the latest RFC 6962 status."}],
+    never_stop=True,${zdrHeader ? '\n    zdr=True,' : ''}
+    redact=True,
+    compact=True,
+    online=True,
+    cache=True,
+    provider_routing={"order": ["groq", "google-ai-studio"], "sort": "latency"},
+)
+print(res.data["choices"][0]["message"]["content"])
+print(res.meta.receipt_id, res.meta.served_provider, res.meta.redacted_count)
+
+# 2. Drop-in openai.OpenAI helper (pip install "wireseal[openai]")
+oai = create_openai_client(api_key="${apiKey}", base_url="${apiBase}/v1", redact=True, online=True, cache=True)`;
+  }
+}
+
+function buildProviderRoutingSnippet(options: {
+  readonly modelId: string;
+  readonly apiBase: string;
+  readonly apiKey: string;
+}): string {
+  const { modelId, apiBase, apiKey } = options;
+  return `curl ${apiBase}/v1/chat/completions \\
+  -H "Authorization: Bearer ${apiKey}" \\
+  -H "X-Wireseal-Session-Id: repo_refactor_42" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${modelId}",
+    "messages": [{"role": "user", "content": "Extract package version as JSON."}],
+    "provider": {
+      "order": ["groq", "google-ai-studio", "openrouter"],
+      "ignore": ["aihorde"],
+      "only": ["groq", "google-ai-studio", "openrouter"],
+      "sort": "latency",
+      "allow_fallbacks": true
+    },
+    "response_format": {
+      "type": "json_schema",
+      "json_schema": {
+        "name": "release",
+        "strict": true,
+        "schema": {
+          "type": "object",
+          "properties": { "version": { "type": "string" } },
+          "required": ["version"]
+        }
+      }
+    }
+  }'`;
+}
+
 function buildCodeSnippet(options: {
   readonly target: ConnectTarget;
   readonly modelId: string;
+  readonly baseModelId: string;
   readonly apiBase: string;
   readonly requiresByokHeader: boolean;
   readonly zdrHeader: boolean;
   readonly apiKey: string;
 }): string {
-  const { target, modelId, apiBase, requiresByokHeader, zdrHeader, apiKey } = options;
+  const { target, modelId, baseModelId, apiBase, requiresByokHeader, zdrHeader, apiKey } = options;
 
   const extraHeadersList: Array<[string, string]> = [];
   if (zdrHeader) {
@@ -279,6 +532,17 @@ function buildCodeSnippet(options: {
   }
 
   switch (target) {
+    case 'ts-sdk':
+    case 'ai-sdk':
+    case 'py-sdk':
+      return buildSdkShowcaseSnippet({
+        tab: target,
+        baseModelId,
+        apiBase,
+        apiKey,
+        zdrHeader,
+      });
+
     case 'cli': {
       const flags: string[] = [];
       const isNeverStopAlias =
@@ -441,6 +705,12 @@ interface DirectTestResult {
     readonly toolSafety: string | null;
     readonly failoverCount: string | null;
     readonly neverStopActive: string | null;
+    readonly cacheStatus: string | null;
+    readonly cacheReadTokens: string | null;
+    readonly redactedCount: string | null;
+    readonly compactedChars: string | null;
+    readonly webSearch: string | null;
+    readonly structuredOutput: string | null;
   };
   readonly verifiedReceipt?: {
     readonly receipt: WiresealReceipt;
@@ -479,16 +749,25 @@ export function ConnectGuide() {
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
-  const [target, setTarget] = React.useState<ConnectTarget>('python');
-  const lastCodeTargetRef = React.useRef<ConnectTarget>('python');
+  const [target, setTarget] = React.useState<ConnectTarget>('ts-sdk');
+  const [sdkTab, setSdkTab] = React.useState<SdkShowcaseTab>('ts-sdk');
+  const lastCodeTargetRef = React.useRef<ConnectTarget>('ts-sdk');
   const lastIdeTargetRef = React.useRef<ConnectTarget>('cursor');
   const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
     sharedComboTemplate?.zdrOnly ?? zdrOnly,
   );
-  const [slugModifier, setSlugModifier] = React.useState<
-    '' | ':never-stop' | ':zdr' | ':fast' | ':fallback'
-  >('');
+  const [activeModifiers, setActiveModifiers] = React.useState<readonly ComposableSlugModifier[]>(
+    [],
+  );
   const [optionsOpen, setOptionsOpen] = React.useState(false);
+
+  const toggleModifier = React.useCallback((mod: ComposableSlugModifier) => {
+    setActiveModifiers((prev) =>
+      prev.includes(mod)
+        ? prev.filter((item) => item !== mod)
+        : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || prev.includes(item)),
+    );
+  }, []);
 
   const activeGroup: 'code' | 'ides' = IDE_APP_TARGETS.some((item) => item.id === target)
     ? 'ides'
@@ -659,20 +938,45 @@ export function ConnectGuide() {
   const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
   const directOAuth = selectedEntry ? getModelDirectOAuthStart(selectedEntry.model) : null;
   const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
-  const effectiveModelId =
-    slugModifier &&
-    !selectedModelId.endsWith(slugModifier) &&
-    !(slugModifier === ':never-stop' && selectedModelId === 'wireseal/never-stop')
-      ? `${selectedModelId}${slugModifier}`
-      : selectedModelId;
+  const effectiveModifiers = React.useMemo(
+    () =>
+      activeModifiers.filter(
+        (mod) =>
+          !selectedModelId.endsWith(mod) &&
+          !(mod === ':never-stop' && selectedModelId === 'wireseal/never-stop'),
+      ),
+    [activeModifiers, selectedModelId],
+  );
+  const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
   const snippet = buildCodeSnippet({
     target,
     modelId: effectiveModelId,
+    baseModelId: selectedModelId,
     apiBase,
     requiresByokHeader,
     zdrHeader: zdrHeaderEnabled,
     apiKey: snippetApiKey,
   });
+  const sdkShowcaseSnippet = React.useMemo(
+    () =>
+      buildSdkShowcaseSnippet({
+        tab: sdkTab,
+        baseModelId: selectedModelId,
+        apiBase,
+        apiKey: snippetApiKey,
+        zdrHeader: zdrHeaderEnabled,
+      }),
+    [apiBase, sdkTab, selectedModelId, snippetApiKey, zdrHeaderEnabled],
+  );
+  const providerRoutingSnippet = React.useMemo(
+    () =>
+      buildProviderRoutingSnippet({
+        modelId: effectiveModelId,
+        apiBase,
+        apiKey: snippetApiKey,
+      }),
+    [apiBase, effectiveModelId, snippetApiKey],
+  );
 
   function handleDownloadEnv() {
     const envLines = [
@@ -745,6 +1049,12 @@ export function ConnectGuide() {
         toolSafety: res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY),
         failoverCount: res.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT),
         neverStopActive: res.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE),
+        cacheStatus: res.headers.get(WIRESEAL_HEADERS.CACHE),
+        cacheReadTokens: res.headers.get(WIRESEAL_HEADERS.CACHE_READ_TOKENS),
+        redactedCount: res.headers.get(WIRESEAL_HEADERS.REDACTED_COUNT),
+        compactedChars: res.headers.get(WIRESEAL_HEADERS.COMPACTED_CHARS),
+        webSearch: res.headers.get(WIRESEAL_HEADERS.WEB_SEARCH),
+        structuredOutput: res.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT),
       };
 
       const rawJson = (await res.json().catch(() => ({}))) as {
@@ -833,6 +1143,12 @@ export function ConnectGuide() {
           toolSafety: null,
           failoverCount: null,
           neverStopActive: null,
+          cacheStatus: null,
+          cacheReadTokens: null,
+          redactedCount: null,
+          compactedChars: null,
+          webSearch: null,
+          structuredOutput: null,
         },
       });
     } finally {
@@ -1060,8 +1376,8 @@ export function ConnectGuide() {
                     title={'title' in preset ? preset.title : undefined}
                     onClick={() => {
                       setSelectedModelId(preset.id);
-                      if (preset.id === 'wireseal/never-stop' && slugModifier === ':never-stop') {
-                        setSlugModifier('');
+                      if (preset.id === 'wireseal/never-stop') {
+                        setActiveModifiers((prev) => prev.filter((item) => item !== ':never-stop'));
                       }
                     }}
                     className={cn(
@@ -1097,19 +1413,19 @@ export function ConnectGuide() {
 
               <button
                 type="button"
-                aria-expanded={optionsOpen || slugModifier !== ''}
+                aria-expanded={optionsOpen || activeModifiers.length > 0}
                 onClick={() => setOptionsOpen((prev) => !prev)}
                 className={cn(
                   'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
-                  optionsOpen || slugModifier
+                  optionsOpen || activeModifiers.length > 0
                     ? 'border-verified-border bg-verified-bg text-verified'
                     : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
                 )}
               >
                 <SlidersHorizontal className="size-3" aria-hidden="true" />
                 <span>
-                  {slugModifier
-                    ? `${copy.optionPrefix}: ${slugModifier}`
+                  {activeModifiers.length > 0
+                    ? `${copy.optionPrefix}: ${activeModifiers.join('')}`
                     : optionsOpen
                       ? copy.hideOptions
                       : copy.routingOptions}
@@ -1118,9 +1434,9 @@ export function ConnectGuide() {
             </div>
           </div>
 
-          {/* Collapsible Inline Routing Modifiers */}
+          {/* Collapsible Inline Composable V5.0 Routing Modifiers */}
           <AnimatePresence initial={false}>
-            {(optionsOpen || slugModifier !== '') && (
+            {(optionsOpen || activeModifiers.length > 0) && (
               <motion.div
                 key="connect-routing-modifiers"
                 initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
@@ -1141,24 +1457,40 @@ export function ConnectGuide() {
                     dir="ltr"
                     role="group"
                     aria-label={t.connect.slugModifiersTitle}
-                    className="flex flex-wrap items-center gap-2 font-mono text-[11px]"
+                    className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]"
                   >
-                    {(['', ':never-stop', ':zdr', ':fast', ':fallback'] as const).map((mod) => (
-                      <button
-                        key={mod || 'none'}
-                        type="button"
-                        aria-pressed={slugModifier === mod}
-                        onClick={() => setSlugModifier(mod)}
-                        className={cn(
-                          'cursor-pointer rounded-md border px-2 py-0.5 transition-colors instrument-press',
-                          slugModifier === mod
-                            ? 'border-verified-border bg-verified-bg font-semibold text-verified'
-                            : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-                        )}
-                      >
-                        {mod || t.connect.defaultModifier}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      aria-pressed={activeModifiers.length === 0}
+                      onClick={() => setActiveModifiers([])}
+                      className={cn(
+                        'cursor-pointer rounded-md border px-2 py-0.5 transition-colors instrument-press',
+                        activeModifiers.length === 0
+                          ? 'border-verified-border bg-verified-bg font-semibold text-verified'
+                          : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                      )}
+                    >
+                      {t.connect.defaultModifier}
+                    </button>
+                    {COMPOSABLE_MODIFIER_ORDER.map((mod) => {
+                      const active = activeModifiers.includes(mod);
+                      return (
+                        <button
+                          key={mod}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleModifier(mod)}
+                          className={cn(
+                            'cursor-pointer rounded-md border px-2 py-0.5 transition-colors instrument-press',
+                            active
+                              ? 'border-verified-border bg-verified-bg font-semibold text-verified'
+                              : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                          )}
+                        >
+                          {mod}
+                        </button>
+                      );
+                    })}
                   </div>
                   <p className="text-[11px] text-muted-foreground">{t.connect.slugModifiersDesc}</p>
                 </div>
@@ -1289,11 +1621,10 @@ export function ConnectGuide() {
                               aria-selected={selectedModelId === alias.id}
                               onClick={() => {
                                 setSelectedModelId(alias.id);
-                                if (
-                                  alias.id === 'wireseal/never-stop' &&
-                                  slugModifier === ':never-stop'
-                                ) {
-                                  setSlugModifier('');
+                                if (alias.id === 'wireseal/never-stop') {
+                                  setActiveModifiers((prev) =>
+                                    prev.filter((item) => item !== ':never-stop'),
+                                  );
                                 }
                                 setPickerOpen(false);
                                 setPickerQuery('');
@@ -1510,6 +1841,29 @@ export function ConnectGuide() {
             </div>
           </div>
 
+          {activeTargetDef.installCmd && (
+            <div
+              dir="ltr"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-background/40 px-4 py-2 font-mono text-[11px]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-muted-foreground">{copy.sdkInstallLabel}:</span>
+                <code className="truncate text-foreground">{activeTargetDef.installCmd}</code>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="hidden rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified sm:inline-flex">
+                  {copy.sdkZeroDepBadge}
+                </span>
+                <CopyButton
+                  value={activeTargetDef.installCmd}
+                  label={t.common.copy}
+                  copiedLabel={t.common.copied}
+                  className="h-6 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
+                />
+              </div>
+            </div>
+          )}
+
           <div className="relative overflow-hidden">
             <AnimatePresence mode="wait" initial={false}>
               <motion.pre
@@ -1593,6 +1947,300 @@ export function ConnectGuide() {
           <span className={cn('text-[11px] text-verified', locale === 'en' && 'font-mono')}>
             {t.connect.zeroSilentSwaps}
           </span>
+        </div>
+      </section>
+
+      {/* Section 2B: Official V5.0 SDKs, Composable Modifiers & Granular Provider Routing */}
+      <section aria-label={copy.sdkSectionTitle} className="space-y-5 border-t border-border pt-7">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground sm:text-[17px]">
+                {copy.sdkSectionTitle}
+              </h2>
+              <span
+                dir="ltr"
+                className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10.5px] font-medium text-verified"
+              >
+                <Package className="size-3" aria-hidden="true" />
+                {copy.sdkZeroDepBadge}
+              </span>
+            </div>
+            <p className="max-w-3xl text-xs text-muted-foreground">{copy.sdkSectionSubtitle}</p>
+          </div>
+        </div>
+
+        {/* Official SDK Showcase Card: TypeScript SDK, Vercel AI SDK, Python SDK */}
+        <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="flex flex-col gap-3 border-b border-border/80 bg-surface-solid/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <LayoutGroup id="connect-v50-sdk-tabs">
+              <div
+                role="tablist"
+                aria-label="Official Wireseal SDKs"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {(
+                  [
+                    {
+                      id: 'ts-sdk' as const,
+                      label: '@wireseal/sdk',
+                      sub: 'TypeScript',
+                      icon: 'javascript' as const,
+                      install: 'npm i @wireseal/sdk',
+                    },
+                    {
+                      id: 'ai-sdk' as const,
+                      label: '@wireseal/sdk/ai-sdk',
+                      sub: 'Vercel AI SDK',
+                      icon: 'javascript' as const,
+                      install: 'npm i @wireseal/sdk @ai-sdk/openai-compatible ai',
+                    },
+                    {
+                      id: 'py-sdk' as const,
+                      label: 'wireseal',
+                      sub: 'Python 3.10+',
+                      icon: 'python' as const,
+                      install: 'pip install wireseal',
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = sdkTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSdkTab(item.id)}
+                      className={cn(
+                        'relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
+                        active
+                          ? 'border-transparent text-foreground'
+                          : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="connect-v50-sdk-pill"
+                          aria-hidden="true"
+                          transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                          className="pointer-events-none absolute -inset-px z-0 rounded-lg border border-verified/60 bg-verified/10"
+                        />
+                      )}
+                      <ClientIcon
+                        client={item.icon}
+                        size={14}
+                        className={cn('relative z-10', active ? 'text-verified' : 'text-current')}
+                      />
+                      <span dir="ltr" className="relative z-10 font-mono text-[11.5px]">
+                        {item.label}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="relative z-10 hidden text-[10.5px] text-muted-foreground md:inline"
+                      >
+                        · {item.sub}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(() => {
+                const installCmd =
+                  sdkTab === 'ts-sdk'
+                    ? 'npm i @wireseal/sdk'
+                    : sdkTab === 'ai-sdk'
+                      ? 'npm i @wireseal/sdk @ai-sdk/openai-compatible ai'
+                      : 'pip install wireseal';
+                return (
+                  <div
+                    dir="ltr"
+                    className="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-background/60 py-0.5 pl-3 pr-1 font-mono text-[11px]"
+                  >
+                    <code className="truncate text-foreground">{installCmd}</code>
+                    <CopyButton
+                      value={installCmd}
+                      label={t.common.copy}
+                      copiedLabel={t.common.copied}
+                      className="h-6 rounded-full border-border bg-surface px-2 text-[10px]"
+                    />
+                  </div>
+                );
+              })()}
+              <CopyButton
+                value={sdkShowcaseSnippet}
+                label={t.connect.copyCode}
+                copiedLabel={t.common.copied}
+                className="h-7 rounded-full border-transparent bg-primary px-3 text-primary-foreground hover:border-transparent hover:bg-primary hover:text-primary-foreground hover:opacity-90"
+              />
+            </div>
+          </div>
+
+          <div className="relative overflow-hidden">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.pre
+                key={`${sdkTab}:${selectedModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
+                initial={
+                  reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(4px)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                  transition: { duration: reduceMotion ? 0.01 : 0.16, ease: EASE_OUT },
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.01 } }
+                    : {
+                        opacity: 0,
+                        transform: 'translateY(3px)',
+                        transition: { duration: 0.1, ease: EASE_OUT },
+                      }
+                }
+                dir="ltr"
+                tabIndex={0}
+                role="region"
+                aria-label={`${sdkTab} official SDK example`}
+                className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-secondary-foreground"
+              >
+                <HighlightedCode code={sdkShowcaseSnippet} />
+              </motion.pre>
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Composable Modifiers Ledger + Granular Provider Routing Card */}
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Left: Interactive Composable Modifiers Quick Reference */}
+          <div className="overflow-hidden rounded-xl border border-border bg-surface lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="text-xs font-semibold text-foreground">{copy.modifiersTitle}</h3>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{copy.modifiersSubtitle}</p>
+              </div>
+              <span className="shrink-0 rounded-full border border-border bg-inset px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                {copy.modifiersClickHint}
+              </span>
+            </div>
+
+            <div className="divide-y divide-border/70">
+              {(
+                [
+                  {
+                    mod: ':zdr' as const,
+                    header: WIRESEAL_HEADERS.ZDR_ONLY,
+                    desc: copy.modDescZdr,
+                  },
+                  {
+                    mod: ':fast' as const,
+                    header: `${WIRESEAL_HEADERS.SORT}: latency`,
+                    desc: copy.modDescFast,
+                  },
+                  {
+                    mod: ':never-stop' as const,
+                    header: WIRESEAL_HEADERS.NEVER_STOP,
+                    desc: copy.modDescNeverStop,
+                  },
+                  {
+                    mod: ':redact' as const,
+                    header: WIRESEAL_HEADERS.REDACT,
+                    desc: copy.modDescRedact,
+                  },
+                  {
+                    mod: ':compact' as const,
+                    header: WIRESEAL_HEADERS.COMPACT,
+                    desc: copy.modDescCompact,
+                  },
+                  {
+                    mod: ':online' as const,
+                    header: WIRESEAL_HEADERS.ONLINE,
+                    desc: copy.modDescOnline,
+                  },
+                  {
+                    mod: ':cache' as const,
+                    header: WIRESEAL_HEADERS.CACHE,
+                    desc: copy.modDescCache,
+                  },
+                ] as const
+              ).map((row) => {
+                const active = activeModifiers.includes(row.mod);
+                return (
+                  <button
+                    key={row.mod}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleModifier(row.mod)}
+                    className={cn(
+                      'flex w-full cursor-pointer flex-col gap-1.5 px-4 py-2.5 text-start transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between sm:gap-3',
+                      active && 'bg-verified/6',
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        dir="ltr"
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold',
+                          active
+                            ? 'border-verified-border bg-verified-bg text-verified'
+                            : 'border-border bg-inset text-foreground',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'size-1.5 rounded-full',
+                            active ? 'bg-verified' : 'bg-muted-foreground/40',
+                          )}
+                        />
+                        {row.mod}
+                      </span>
+                      <span className="min-w-0 text-xs text-secondary-foreground">{row.desc}</span>
+                    </div>
+                    <code
+                      dir="ltr"
+                      className="shrink-0 font-mono text-[10.5px] text-muted-foreground"
+                    >
+                      {row.header}
+                    </code>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Granular provider: { order, ignore, only, sort } + json_schema Snippet */}
+          <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-inset lg:col-span-5">
+            <div className="flex items-start justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-4 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Route className="size-3.5 shrink-0 text-verified" aria-hidden="true" />
+                  <h3 className="text-xs font-semibold text-foreground">{copy.routingCardTitle}</h3>
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {copy.routingCardSubtitle}
+                </p>
+              </div>
+              <CopyButton
+                value={providerRoutingSnippet}
+                label={t.common.copy}
+                copiedLabel={t.common.copied}
+                className="h-7 shrink-0 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
+              />
+            </div>
+
+            <pre
+              dir="ltr"
+              tabIndex={0}
+              role="region"
+              aria-label="Granular provider routing snippet"
+              className="flex-1 overflow-x-auto p-4 font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
+            >
+              <HighlightedCode code={providerRoutingSnippet} />
+            </pre>
+          </div>
         </div>
       </section>
 
@@ -1848,6 +2496,42 @@ export function ConnectGuide() {
                                     name={WIRESEAL_HEADERS.NEVER_STOP_ACTIVE}
                                     value={testResult.headers.neverStopActive ?? '—'}
                                   />
+                                  {testResult.headers.cacheStatus && (
+                                    <HeaderLine
+                                      name={WIRESEAL_HEADERS.CACHE}
+                                      value={testResult.headers.cacheStatus}
+                                    />
+                                  )}
+                                  {testResult.headers.cacheReadTokens && (
+                                    <HeaderLine
+                                      name={WIRESEAL_HEADERS.CACHE_READ_TOKENS}
+                                      value={testResult.headers.cacheReadTokens}
+                                    />
+                                  )}
+                                  {testResult.headers.redactedCount && (
+                                    <HeaderLine
+                                      name={WIRESEAL_HEADERS.REDACTED_COUNT}
+                                      value={testResult.headers.redactedCount}
+                                    />
+                                  )}
+                                  {testResult.headers.compactedChars && (
+                                    <HeaderLine
+                                      name={WIRESEAL_HEADERS.COMPACTED_CHARS}
+                                      value={testResult.headers.compactedChars}
+                                    />
+                                  )}
+                                  {testResult.headers.webSearch && (
+                                    <HeaderLine
+                                      name={WIRESEAL_HEADERS.WEB_SEARCH}
+                                      value={testResult.headers.webSearch}
+                                    />
+                                  )}
+                                  {testResult.headers.structuredOutput && (
+                                    <HeaderLine
+                                      name={WIRESEAL_HEADERS.STRUCTURED_OUTPUT}
+                                      value={testResult.headers.structuredOutput}
+                                    />
+                                  )}
                                   <HeaderLine
                                     name={WIRESEAL_HEADERS.SIGNATURE}
                                     value={

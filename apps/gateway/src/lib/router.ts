@@ -7,14 +7,22 @@ import {
   getModelById,
   getNeverStopChainForModel,
   isInlineModelChain,
+  JSON_SCHEMA_NATIVE_PROVIDERS,
+  LLM_PROVIDER_IDS,
   ModelStatusRecordSchema,
   ModelStatusSnapshotSchema,
   parseInlineModelChain,
   parseModelSlugModifiers,
   resolveModelOrAlias,
+  sha256Hex,
+  UPSTREAM_PROVIDER_IDS,
+  WIRESEAL_HEADERS,
+  type LlmUpstreamProviderId,
   type ModelStatusRecord,
   type ModelStatusSnapshot,
   type ProofTier,
+  type ProviderRoutingPreferences,
+  type ProviderRoutingSort,
   type QuotaSource,
   type RouteComplexityTier,
   type SemanticAlias,
@@ -31,6 +39,7 @@ import type {
 } from '../env.js';
 import {
   inferProviderFromKeyPrefix,
+  isModelAllowedForPrincipal,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
@@ -65,6 +74,7 @@ import {
   REASONING_UPSTREAM_TTFB_TIMEOUT_MS,
   UpstreamHttpError,
   type NormalizedChatRequest,
+  type NormalizedMessage,
   type UpstreamInvocationResult,
 } from './upstreams/index.js';
 
@@ -231,8 +241,246 @@ interface IsolateModelStatusCacheEntry {
 
 const modelStatusIsolateCache = new Map<string, IsolateModelStatusCacheEntry>();
 
+export const SESSION_AFFINITY_TTL_MS = 10 * 60 * 1000;
+const SESSION_AFFINITY_MAX_ENTRIES = 512;
+const LLM_PROVIDER_ID_SET = new Set<string>(LLM_PROVIDER_IDS);
+const ALL_UPSTREAM_PROVIDER_ID_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
+const VALID_ROUTING_SORTS = new Set<string>(['latency', 'throughput', 'zdr']);
+
+interface SessionAffinityEntry {
+  readonly provider: LlmUpstreamProviderId;
+  readonly atMs: number;
+}
+
+const sessionAffinityMap = new Map<string, SessionAffinityEntry>();
+
+export function resetSessionAffinityCacheForTests(): void {
+  sessionAffinityMap.clear();
+}
+
 export function resetModelStatusCacheForTests(): void {
   modelStatusIsolateCache.clear();
+  sessionAffinityMap.clear();
+}
+
+function extractPlainTextFromMessage(msg: NormalizedMessage): string {
+  if (typeof msg.content === 'string') return msg.content;
+  if (Array.isArray(msg.content)) {
+    return msg.content
+      .filter((p): p is { readonly type: 'text'; readonly text: string } => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n');
+  }
+  return '';
+}
+
+/**
+ * Computes the bounded session-sticky affinity key from `userId` plus either an explicit
+ * `X-Wireseal-Session-Id` header or `sha256(systemPrompt + firstUserTurn)`.
+ */
+export async function computeSessionAffinityKey(options: {
+  readonly userId: string;
+  readonly sessionIdHeader?: string | null;
+  readonly messages?: readonly NormalizedMessage[];
+}): Promise<string | undefined> {
+  const userId = options.userId.trim();
+  if (!userId) return undefined;
+
+  const explicitSessionId = options.sessionIdHeader?.trim();
+  if (explicitSessionId) {
+    return `${userId}:sid:${explicitSessionId.slice(0, 128)}`;
+  }
+
+  if (!options.messages || options.messages.length === 0) {
+    return undefined;
+  }
+
+  const systemParts: string[] = [];
+  let firstUserText = '';
+  for (const msg of options.messages) {
+    if (msg.role === 'system' || msg.role === 'developer') {
+      const t = extractPlainTextFromMessage(msg).trim();
+      if (t) systemParts.push(t);
+    } else if (msg.role === 'user' && !firstUserText) {
+      firstUserText = extractPlainTextFromMessage(msg).trim();
+    }
+  }
+  const systemText = systemParts.join('\n');
+  if (!systemText && !firstUserText) {
+    return undefined;
+  }
+  const digest = await sha256Hex(`${systemText}\u0000${firstUserText}`);
+  return `${userId}:fp:${digest.slice(0, 32)}`;
+}
+
+export function getSessionStickyProvider(
+  sessionKey: string | undefined,
+  nowMs: number,
+): LlmUpstreamProviderId | undefined {
+  if (!sessionKey) return undefined;
+  const entry = sessionAffinityMap.get(sessionKey);
+  if (!entry) return undefined;
+  if (nowMs < entry.atMs || nowMs - entry.atMs >= SESSION_AFFINITY_TTL_MS) {
+    sessionAffinityMap.delete(sessionKey);
+    return undefined;
+  }
+  // Refresh LRU order on read
+  sessionAffinityMap.delete(sessionKey);
+  sessionAffinityMap.set(sessionKey, entry);
+  return entry.provider;
+}
+
+export function recordSessionStickyProvider(
+  sessionKey: string | undefined,
+  provider: UpstreamProviderId,
+  nowMs: number,
+): void {
+  if (!sessionKey || !LLM_PROVIDER_ID_SET.has(provider)) return;
+  if (sessionAffinityMap.has(sessionKey)) {
+    sessionAffinityMap.delete(sessionKey);
+  } else if (sessionAffinityMap.size >= SESSION_AFFINITY_MAX_ENTRIES) {
+    const oldest = sessionAffinityMap.keys().next().value;
+    if (oldest !== undefined) {
+      sessionAffinityMap.delete(oldest);
+    }
+  }
+  sessionAffinityMap.set(sessionKey, {
+    provider: provider as LlmUpstreamProviderId,
+    atMs: nowMs,
+  });
+}
+
+export interface ParsedProviderRoutingPreferences extends ProviderRoutingPreferences {
+  readonly hasExplicitOnly?: boolean;
+}
+
+function parseProviderListInput(raw: unknown): {
+  readonly present: boolean;
+  readonly providers: readonly UpstreamProviderId[];
+} {
+  if (raw === undefined || raw === null) {
+    return { present: false, providers: [] };
+  }
+  const tokens: string[] = [];
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return { present: false, providers: [] };
+    for (const part of trimmed.split(',')) {
+      const norm = part.trim().toLowerCase();
+      if (norm) tokens.push(norm);
+    }
+  } else if (Array.isArray(raw)) {
+    if (raw.length === 0) return { present: false, providers: [] };
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        const norm = item.trim().toLowerCase();
+        if (norm) tokens.push(norm);
+      }
+    }
+  } else {
+    return { present: false, providers: [] };
+  }
+
+  const seen = new Set<UpstreamProviderId>();
+  const valid: UpstreamProviderId[] = [];
+  for (const token of tokens) {
+    if (ALL_UPSTREAM_PROVIDER_ID_SET.has(token)) {
+      const id = token as UpstreamProviderId;
+      if (!seen.has(id)) {
+        seen.add(id);
+        valid.push(id);
+      }
+    }
+  }
+  return { present: tokens.length > 0, providers: valid };
+}
+
+/**
+ * Parses granular V5.0 request-level provider routing preferences from BOTH `body.provider`
+ * (`{ order, ignore, only, sort, allow_fallbacks }`) and `X-Wireseal-Provider-*` / `X-Wireseal-Sort` headers.
+ */
+export function parseProviderRoutingPreferences(
+  bodyProvider: unknown,
+  headers: Headers,
+): ParsedProviderRoutingPreferences | undefined {
+  const obj =
+    bodyProvider && typeof bodyProvider === 'object' && !Array.isArray(bodyProvider)
+      ? (bodyProvider as Record<string, unknown>)
+      : null;
+
+  const bodyOrder = parseProviderListInput(obj?.order);
+  const headerOrder = parseProviderListInput(headers.get(WIRESEAL_HEADERS.PROVIDER_ORDER));
+  const order = bodyOrder.present
+    ? bodyOrder.providers
+    : headerOrder.present
+      ? headerOrder.providers
+      : undefined;
+
+  const bodyIgnore = parseProviderListInput(obj?.ignore);
+  const headerIgnore = parseProviderListInput(headers.get(WIRESEAL_HEADERS.PROVIDER_IGNORE));
+  const ignoreSet = new Set<UpstreamProviderId>([
+    ...bodyIgnore.providers,
+    ...headerIgnore.providers,
+  ]);
+  const ignore = ignoreSet.size > 0 ? Array.from(ignoreSet) : undefined;
+
+  const bodyOnly = parseProviderListInput(obj?.only);
+  const headerOnly = parseProviderListInput(headers.get(WIRESEAL_HEADERS.PROVIDER_ONLY));
+  let only: readonly UpstreamProviderId[] | undefined;
+  let hasExplicitOnly = false;
+  if (bodyOnly.present && headerOnly.present) {
+    hasExplicitOnly = true;
+    const headerSet = new Set(headerOnly.providers);
+    only = bodyOnly.providers.filter((p) => headerSet.has(p));
+  } else if (bodyOnly.present) {
+    hasExplicitOnly = true;
+    only = bodyOnly.providers;
+  } else if (headerOnly.present) {
+    hasExplicitOnly = true;
+    only = headerOnly.providers;
+  }
+
+  const rawSort =
+    (typeof obj?.sort === 'string' ? obj.sort : headers.get(WIRESEAL_HEADERS.SORT))
+      ?.trim()
+      .toLowerCase() ?? '';
+  const sort: ProviderRoutingSort | undefined = VALID_ROUTING_SORTS.has(rawSort)
+    ? (rawSort as ProviderRoutingSort)
+    : undefined;
+
+  const allowFallbacks =
+    typeof obj?.allow_fallbacks === 'boolean' ? obj.allow_fallbacks : undefined;
+
+  if (
+    !order &&
+    !ignore &&
+    !hasExplicitOnly &&
+    !sort &&
+    allowFallbacks === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...(order && order.length > 0 ? { order } : {}),
+    ...(ignore && ignore.length > 0 ? { ignore } : {}),
+    ...(only !== undefined ? { only } : {}),
+    ...(hasExplicitOnly ? { hasExplicitOnly: true } : {}),
+    ...(sort ? { sort } : {}),
+    ...(allowFallbacks !== undefined ? { allow_fallbacks: allowFallbacks } : {}),
+  };
+}
+
+export function isWiresealModelAllowedByPrincipal(
+  principal: AuthenticatedPrincipal,
+  model: WiresealModel,
+): boolean {
+  return isModelAllowedForPrincipal(principal, model.id, {
+    isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+    isFlagship: model.isFlagship === true,
+    isSubagent: model.isSubagent === true,
+    category: model.category,
+  });
 }
 
 function parseIsoTimestampMs(value: unknown): number | null {
@@ -759,6 +1007,9 @@ function expandCandidatesForModel(options: {
   readonly cooldownMap: ReadonlyMap<string, CooldownRecord>;
   readonly preferredProvider: UpstreamProviderId | undefined;
   readonly restrictProvider?: UpstreamProviderId;
+  readonly providerPrefs?: ParsedProviderRoutingPreferences;
+  readonly stickyProvider?: LlmUpstreamProviderId;
+  readonly preferNativeJsonSchema?: boolean;
   readonly zdrOnly: boolean;
   readonly isFallbackModel: boolean;
   readonly ignoreCooldowns?: boolean;
@@ -769,6 +1020,7 @@ function expandCandidatesForModel(options: {
   readonly skippedZdr: boolean;
   readonly skippedOffline: boolean;
   readonly skippedCooldown: boolean;
+  readonly skippedProviderFilter: boolean;
   readonly skippedCooldownReasons: readonly string[];
   readonly minCooldownSeconds: number | null;
   readonly missingCredential: boolean;
@@ -781,6 +1033,9 @@ function expandCandidatesForModel(options: {
     cooldownMap,
     preferredProvider,
     restrictProvider,
+    providerPrefs,
+    stickyProvider,
+    preferNativeJsonSchema,
     zdrOnly,
     isFallbackModel,
     ignoreCooldowns,
@@ -792,6 +1047,7 @@ function expandCandidatesForModel(options: {
   let skippedZdr = false;
   let skippedOffline = false;
   let skippedCooldown = false;
+  let skippedProviderFilter = false;
   const skippedCooldownReasons: string[] = [];
   let minCooldownSeconds: number | null = null;
   let missingCredential = false;
@@ -803,20 +1059,69 @@ function expandCandidatesForModel(options: {
       skippedZdr: false,
       skippedOffline: true,
       skippedCooldown: false,
+      skippedProviderFilter: false,
       skippedCooldownReasons,
       minCooldownSeconds: null,
       missingCredential: false,
     };
   }
 
-  const baseRoutes = restrictProvider
+  let baseRoutes: readonly UpstreamRoute[] = restrictProvider
     ? model.routes.filter((r) => r.provider === restrictProvider)
     : model.routes;
 
+  if (providerPrefs?.hasExplicitOnly) {
+    const onlySet = new Set<UpstreamProviderId>(providerPrefs.only ?? []);
+    const filtered = baseRoutes.filter((r) => onlySet.has(r.provider));
+    if (filtered.length < baseRoutes.length) {
+      skippedProviderFilter = true;
+    }
+    baseRoutes = filtered;
+  }
+
+  if (providerPrefs?.ignore && providerPrefs.ignore.length > 0) {
+    const ignoreSet = new Set<UpstreamProviderId>(providerPrefs.ignore);
+    const filtered = baseRoutes.filter((r) => !ignoreSet.has(r.provider));
+    if (filtered.length < baseRoutes.length) {
+      skippedProviderFilter = true;
+    }
+    baseRoutes = filtered;
+  }
+
+  const orderIndexMap = new Map<UpstreamProviderId, number>();
+  if (providerPrefs?.order && providerPrefs.order.length > 0) {
+    providerPrefs.order.forEach((p, idx) => orderIndexMap.set(p, idx));
+  }
+
   const sortedRoutes = [...baseRoutes].sort((a, b) => {
+    if (orderIndexMap.size > 0) {
+      const aOrd = orderIndexMap.get(a.provider);
+      const bOrd = orderIndexMap.get(b.provider);
+      if (aOrd !== undefined && bOrd !== undefined && aOrd !== bOrd) return aOrd - bOrd;
+      if (aOrd !== undefined && bOrd === undefined) return -1;
+      if (bOrd !== undefined && aOrd === undefined) return 1;
+    }
     if (preferredProvider) {
       if (a.provider === preferredProvider && b.provider !== preferredProvider) return -1;
       if (b.provider === preferredProvider && a.provider !== preferredProvider) return 1;
+    }
+    if (providerPrefs?.sort === 'zdr') {
+      const aZdr = a.privacyPolicy === 'zdr' ? 0 : 1;
+      const bZdr = b.privacyPolicy === 'zdr' ? 0 : 1;
+      if (aZdr !== bZdr) return aZdr - bZdr;
+    } else if (providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput') {
+      const aSpeed = PROVIDER_STATIC_SPEED_RANK[a.provider] ?? 99;
+      const bSpeed = PROVIDER_STATIC_SPEED_RANK[b.provider] ?? 99;
+      if (aSpeed !== bSpeed) return aSpeed - bSpeed;
+    }
+    if (preferNativeJsonSchema) {
+      const aNative = JSON_SCHEMA_NATIVE_PROVIDERS.has(a.provider) ? 0 : 1;
+      const bNative = JSON_SCHEMA_NATIVE_PROVIDERS.has(b.provider) ? 0 : 1;
+      if (aNative !== bNative) return aNative - bNative;
+    }
+    if (stickyProvider) {
+      if (a.provider === stickyProvider && b.provider !== stickyProvider) return -1;
+      if (b.provider === stickyProvider && a.provider !== stickyProvider) return 1;
     }
     return a.priority - b.priority;
   });
@@ -885,6 +1190,7 @@ function expandCandidatesForModel(options: {
     skippedZdr,
     skippedOffline,
     skippedCooldown,
+    skippedProviderFilter,
     skippedCooldownReasons,
     minCooldownSeconds,
     missingCredential,
@@ -930,6 +1236,9 @@ export async function planRouteExecution(options: {
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly nowMs?: number;
   readonly complexityInput?: PromptComplexityInput;
+  readonly providerPrefs?: ParsedProviderRoutingPreferences;
+  readonly sessionKey?: string;
+  readonly preferNativeJsonSchema?: boolean;
   readonly quotaInput?: Omit<AcquireQuotaInput, 'modelId'> & { readonly modelId?: string };
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
@@ -937,6 +1246,11 @@ export async function planRouteExecution(options: {
   readonly resolveUserCombos?: UserCombosResolver;
 }): Promise<RoutePlan> {
   const nowMs = options.nowMs ?? Date.now();
+  const providerPrefs = options.providerPrefs;
+  const disableFallbacksByPref = providerPrefs?.allow_fallbacks === false;
+  const stickyProvider = getSessionStickyProvider(options.sessionKey, nowMs);
+  const preferNativeJsonSchema = options.preferNativeJsonSchema === true;
+  const hasExplicitProviderOrder = Boolean(providerPrefs?.order && providerPrefs.order.length > 0);
   const parsedSlug = parseModelSlugModifiers(options.requestedModel);
   const inlineChain = isInlineModelChain(options.requestedModel)
     ? parseInlineModelChain(options.requestedModel)
@@ -964,10 +1278,14 @@ export async function planRouteExecution(options: {
     parsedSlug.modifiers.zdr ||
     Boolean(inlineChain?.modifiers.zdr);
   const effectiveAllowFallback =
-    options.allowFallback ||
-    parsedSlug.modifiers.fallback ||
-    Boolean(inlineChain?.modifiers.fallback);
-  const preferFast = parsedSlug.modifiers.fast || Boolean(inlineChain?.modifiers.fast);
+    !disableFallbacksByPref &&
+    (options.allowFallback ||
+      parsedSlug.modifiers.fallback ||
+      Boolean(inlineChain?.modifiers.fallback));
+  const preferFast =
+    !hasExplicitProviderOrder &&
+    providerPrefs?.sort !== 'zdr' &&
+    (parsedSlug.modifiers.fast || Boolean(inlineChain?.modifiers.fast));
 
   const isComboAttempt =
     !inlineChain &&
@@ -977,10 +1295,11 @@ export async function planRouteExecution(options: {
   const resolved =
     !inlineChain && !isComboAttempt ? resolveModelOrAlias(parsedSlug.raw) : null;
   const effectiveNeverStop =
-    Boolean(options.neverStop) ||
-    parsedSlug.modifiers.neverStop ||
-    Boolean(inlineChain?.modifiers.neverStop) ||
-    alias?.id === 'wireseal/never-stop';
+    !disableFallbacksByPref &&
+    (Boolean(options.neverStop) ||
+      parsedSlug.modifiers.neverStop ||
+      Boolean(inlineChain?.modifiers.neverStop) ||
+      alias?.id === 'wireseal/never-stop');
 
   if (!inlineChain && !isComboAttempt && !resolved) {
     throw new RouteResolutionError({
@@ -988,6 +1307,17 @@ export async function planRouteExecution(options: {
       code: 'model_not_found',
       message: `Unknown model "${options.requestedModel}". Query GET /v1/models?include_byok=true for available curated models and semantic aliases.`,
     });
+  }
+
+  // V5.0 Scoped Virtual Key fast-fail check on pinned canonical models (before vault/DO RPCs!)
+  if (!inlineChain && !isComboAttempt && !alias && resolved) {
+    if (!isWiresealModelAllowedByPrincipal(options.principal, resolved.model)) {
+      throw new RouteResolutionError({
+        status: 403,
+        code: 'model_not_allowed_for_key',
+        message: `API key scope does not permit model "${resolved.model.id}".`,
+      });
+    }
   }
 
   if (isComboAttempt && (!parsedSlug.comboSlug || options.principal.isPlayground)) {
@@ -1021,6 +1351,7 @@ export async function planRouteExecution(options: {
     !alias &&
     !effectiveAllowFallback &&
     !effectiveNeverStop &&
+    !providerPrefs &&
     Boolean(options.principal.statelessProviderKey) &&
     Boolean(defaultStatelessProvider) &&
     Boolean(
@@ -1108,6 +1439,8 @@ export async function planRouteExecution(options: {
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
+    let anySkippedProviderFilter = false;
+    let anyDisallowedByKeyScope = false;
     const skippedCooldownReasons = new Set<string>();
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
@@ -1116,6 +1449,10 @@ export async function planRouteExecution(options: {
       const list: RouteCandidate[] = [];
       for (let idx = 0; idx < inlineChain.steps.length; idx++) {
         const stepModel = inlineChain.steps[idx]!.model;
+        if (!isWiresealModelAllowedByPrincipal(options.principal, stepModel)) {
+          anyDisallowedByKeyScope = true;
+          continue;
+        }
         if (stepModel.routes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0)) {
           anyConnectedRouteFound = true;
         }
@@ -1126,6 +1463,9 @@ export async function planRouteExecution(options: {
           userCreds,
           cooldownMap,
           preferredProvider: options.principal.preferredProvider,
+          providerPrefs,
+          stickyProvider,
+          preferNativeJsonSchema,
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: idx > 0,
           ignoreCooldowns,
@@ -1133,6 +1473,7 @@ export async function planRouteExecution(options: {
         if (!ignoreCooldowns) {
           if (res.skippedZdr) anySkippedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
+          if (res.skippedProviderFilter) anySkippedProviderFilter = true;
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
             for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
@@ -1168,12 +1509,30 @@ export async function planRouteExecution(options: {
       }
     }
 
+    if (disableFallbacksByPref && allCandidates.length > 1) {
+      allCandidates = [allCandidates[0]!];
+    }
+
     if (allCandidates.length === 0) {
+      if (anyDisallowedByKeyScope && !anyConnectedRouteFound) {
+        throw new RouteResolutionError({
+          status: 403,
+          code: 'model_not_allowed_for_key',
+          message: `API key scope does not permit any model in chain "${inlineChain.raw}".`,
+        });
+      }
       if (effectiveZdrOnly && anySkippedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
           message: `No Zero-Data-Retention (ZDR) route is currently connected or available for chain "${inlineChain.raw}".`,
+        });
+      }
+      if (anySkippedProviderFilter && !anySkippedCooldown) {
+        throw new RouteResolutionError({
+          status: 422,
+          code: 'provider_routing_no_match',
+          message: `No route matched the requested provider routing preferences for chain "${inlineChain.raw}".`,
         });
       }
       if (anySkippedCooldown) {
@@ -1202,7 +1561,7 @@ export async function planRouteExecution(options: {
       requestedModelId: inlineChain.raw,
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
-      allowFallback: true,
+      allowFallback: !disableFallbacksByPref,
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
@@ -1227,6 +1586,8 @@ export async function planRouteExecution(options: {
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
+    let anySkippedProviderFilter = false;
+    let anyDisallowedByKeyScope = false;
     const skippedCooldownReasons = new Set<string>();
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
@@ -1236,6 +1597,10 @@ export async function planRouteExecution(options: {
       for (const step of preset.steps) {
         const stepModel = getModelById(step.modelId) ?? resolveModelOrAlias(step.modelId)?.model;
         if (!stepModel) continue;
+        if (!isWiresealModelAllowedByPrincipal(options.principal, stepModel)) {
+          anyDisallowedByKeyScope = true;
+          continue;
+        }
         const candidateRoutes = step.provider
           ? stepModel.routes.filter((r) => r.provider === step.provider)
           : stepModel.routes;
@@ -1250,6 +1615,9 @@ export async function planRouteExecution(options: {
           cooldownMap,
           preferredProvider: step.provider ?? options.principal.preferredProvider,
           restrictProvider: step.provider,
+          providerPrefs,
+          stickyProvider,
+          preferNativeJsonSchema,
           zdrOnly: comboZdrOnly,
           isFallbackModel: false,
           ignoreCooldowns,
@@ -1257,6 +1625,7 @@ export async function planRouteExecution(options: {
         if (!ignoreCooldowns) {
           if (res.skippedZdr) anySkippedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
+          if (res.skippedProviderFilter) anySkippedProviderFilter = true;
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
             for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
@@ -1293,12 +1662,30 @@ export async function planRouteExecution(options: {
       }
     }
 
+    if (disableFallbacksByPref && allCandidates.length > 1) {
+      allCandidates = [allCandidates[0]!];
+    }
+
     if (allCandidates.length === 0) {
+      if (anyDisallowedByKeyScope && !anyConnectedRouteFound) {
+        throw new RouteResolutionError({
+          status: 403,
+          code: 'model_not_allowed_for_key',
+          message: `API key scope does not permit any model in combo "${preset.slug}".`,
+        });
+      }
       if (comboZdrOnly && anySkippedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
           message: `No Zero-Data-Retention (ZDR) route is currently connected or available for combo "${preset.slug}".`,
+        });
+      }
+      if (anySkippedProviderFilter && !anySkippedCooldown) {
+        throw new RouteResolutionError({
+          status: 422,
+          code: 'provider_routing_no_match',
+          message: `No route matched the requested provider routing preferences for combo "${preset.slug}".`,
         });
       }
       if (anySkippedCooldown) {
@@ -1327,7 +1714,7 @@ export async function planRouteExecution(options: {
       requestedModelId: parsedSlug.raw,
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
-      allowFallback: true,
+      allowFallback: !disableFallbacksByPref,
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: comboZdrOnly,
       candidates: allCandidates,
@@ -1348,12 +1735,22 @@ export async function planRouteExecution(options: {
         ? classifyPromptComplexity(options.complexityInput)
         : undefined;
 
-    const eligibleModels = ALL_MODELS.filter((model) => {
+    const scopeFilteredModels = ALL_MODELS.filter((model) => {
       if (alias.id === 'wireseal/vision' && !model.supportsVision) {
         return false;
       }
-      return true;
-    }).sort((a, b) => {
+      return isWiresealModelAllowedByPrincipal(options.principal, model);
+    });
+
+    if (scopeFilteredModels.length === 0) {
+      throw new RouteResolutionError({
+        status: 403,
+        code: 'model_not_allowed_for_key',
+        message: `API key scope does not permit any model for alias "${alias.id}".`,
+      });
+    }
+
+    const eligibleModels = scopeFilteredModels.sort((a, b) => {
       const scoreDiff =
         scoreModelForSemanticAlias(b, alias, statusMap.get(b.id), complexity) -
         scoreModelForSemanticAlias(a, alias, statusMap.get(a.id), complexity);
@@ -1364,6 +1761,7 @@ export async function planRouteExecution(options: {
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
+    let anySkippedProviderFilter = false;
     const skippedCooldownReasons = new Set<string>();
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
@@ -1381,6 +1779,9 @@ export async function planRouteExecution(options: {
           userCreds,
           cooldownMap,
           preferredProvider: options.principal.preferredProvider,
+          providerPrefs,
+          stickyProvider,
+          preferNativeJsonSchema,
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: false,
           ignoreCooldowns,
@@ -1388,6 +1789,7 @@ export async function planRouteExecution(options: {
         if (!ignoreCooldowns) {
           if (res.skippedZdr) anySkippedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
+          if (res.skippedProviderFilter) anySkippedProviderFilter = true;
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
             for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
@@ -1450,12 +1852,23 @@ export async function planRouteExecution(options: {
       }
     }
 
+    if (disableFallbacksByPref && allCandidates.length > 1) {
+      allCandidates = [allCandidates[0]!];
+    }
+
     if (allCandidates.length === 0) {
       if (effectiveZdrOnly && anySkippedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
           message: `No Zero-Data-Retention (ZDR) route is currently connected or available for "${alias.id}". Connect a ZDR provider (OpenRouter, Groq, Cloudflare Workers AI, Vaaya, CLōD, Nous Portal, Munito, TokenRouter, Merkium, or Synap402).`,
+        });
+      }
+      if (anySkippedProviderFilter && !anySkippedCooldown) {
+        throw new RouteResolutionError({
+          status: 422,
+          code: 'provider_routing_no_match',
+          message: `No route matched the requested provider routing preferences for "${alias.id}".`,
         });
       }
       if (anySkippedCooldown) {
@@ -1484,7 +1897,7 @@ export async function planRouteExecution(options: {
       requestedModelId: resolved.requestedId,
       targetModel: allCandidates[0]!.model,
       isSemanticAlias: true,
-      allowFallback: true,
+      allowFallback: !disableFallbacksByPref,
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
@@ -1496,7 +1909,7 @@ export async function planRouteExecution(options: {
 
   // === Branch B: Pinned Canonical Model ID (Strict Zero-Silent-Swap unless :never-stop / X-Wireseal-Never-Stop / :fallback) ===
   const targetModel = resolved!.model;
-  const allowModelFailover = effectiveAllowFallback || effectiveNeverStop;
+  const allowModelFailover = !disableFallbacksByPref && (effectiveAllowFallback || effectiveNeverStop);
   const targetProviderSet = new Set<UpstreamProviderId>(targetModel.routes.map((r) => r.provider));
   const hasAnyZdrRoute = targetModel.routes.some((r) => r.privacyPolicy === 'zdr');
   if (effectiveZdrOnly && !hasAnyZdrRoute && !allowModelFailover) {
@@ -1514,6 +1927,9 @@ export async function planRouteExecution(options: {
     userCreds,
     cooldownMap,
     preferredProvider: options.principal.preferredProvider,
+    providerPrefs,
+    stickyProvider,
+    preferNativeJsonSchema,
     zdrOnly: effectiveZdrOnly,
     isFallbackModel: false,
   });
@@ -1532,6 +1948,7 @@ export async function planRouteExecution(options: {
     for (const fallbackId of fallbackModelIds) {
       const fallbackModel = getModelById(fallbackId);
       if (!fallbackModel) continue;
+      if (!isWiresealModelAllowedByPrincipal(options.principal, fallbackModel)) continue;
       if (effectiveZdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
       const fb = expandCandidatesForModel({
         model: fallbackModel,
@@ -1540,6 +1957,9 @@ export async function planRouteExecution(options: {
         userCreds,
         cooldownMap,
         preferredProvider: options.principal.preferredProvider,
+        providerPrefs,
+        stickyProvider,
+        preferNativeJsonSchema,
         zdrOnly: effectiveZdrOnly,
         isFallbackModel: true,
         ignoreCooldowns,
@@ -1633,6 +2053,9 @@ export async function planRouteExecution(options: {
       userCreds,
       cooldownMap,
       preferredProvider: options.principal.preferredProvider,
+      providerPrefs,
+      stickyProvider,
+      preferNativeJsonSchema,
       zdrOnly: effectiveZdrOnly,
       isFallbackModel: false,
       ignoreCooldowns: true,
@@ -1656,12 +2079,23 @@ export async function planRouteExecution(options: {
     allCandidates = expandFallbackCandidates(true, true);
   }
 
+  if (disableFallbacksByPref && allCandidates.length > 1) {
+    allCandidates = [allCandidates[0]!];
+  }
+
   if (allCandidates.length === 0) {
     if (effectiveZdrOnly && (primary.skippedZdr || !hasAnyZdrRoute)) {
       throw new RouteResolutionError({
         status: 422,
         code: 'zdr_route_unavailable',
         message: `No Zero-Data-Retention (ZDR) upstream route is currently available for "${targetModel.id}".`,
+      });
+    }
+    if (primary.skippedProviderFilter && !primary.skippedCooldown) {
+      throw new RouteResolutionError({
+        status: 422,
+        code: 'provider_routing_no_match',
+        message: `No route matched the requested provider routing preferences for "${targetModel.id}".`,
       });
     }
     if (primary.skippedCooldown) {
@@ -1731,11 +2165,12 @@ export async function executeRoutedInference(options: {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
   readonly userId?: string;
+  readonly sessionKey?: string;
   readonly ttfbTimeoutMs?: number;
   readonly sleepImpl?: SleepFn;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
 }): Promise<RoutedExecutionResult> {
-  const { plan, request, env, fetchImpl, nowMs, userId, ttfbTimeoutMs, onBackgroundWrite } = options;
+  const { plan, request, env, fetchImpl, nowMs, userId, sessionKey, ttfbTimeoutMs, onBackgroundWrite } = options;
   const sleep = options.sleepImpl ?? defaultSleepImpl;
   let lastError: UpstreamHttpError | null = null;
   let lastFailoverReason: string | undefined;
@@ -1830,6 +2265,11 @@ export async function executeRoutedInference(options: {
         } else {
           void proactivePromise;
         }
+      }
+
+      // V5.0 Session-Sticky Provider Affinity: remember healthy provider for 10 minutes per session
+      if (sessionKey) {
+        recordSessionStickyProvider(sessionKey, candidate.route.provider, nowMs + queuedMs);
       }
 
       return {

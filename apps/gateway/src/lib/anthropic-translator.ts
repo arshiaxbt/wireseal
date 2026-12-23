@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
-import type {
-  NormalizedCacheControl,
-  NormalizedChatRequest,
-  NormalizedContentPart,
-  NormalizedMessage,
-  NormalizedToolCall,
-  NormalizedToolDefinition,
-  OpenAiChatCompletion,
-  ReasoningEffort,
+import {
+  extractCachedReadTokens,
+  type NormalizedCacheControl,
+  type NormalizedChatRequest,
+  type NormalizedContentPart,
+  type NormalizedMessage,
+  type NormalizedToolCall,
+  type NormalizedToolDefinition,
+  type OpenAiChatCompletion,
+  type ReasoningEffort,
 } from './upstreams/types.js';
 
 const AnthropicTextBlockSchema = z
@@ -249,6 +250,8 @@ export const AnthropicMessagesRequestSchema = z.object({
     .passthrough()
     .nullable()
     .optional(),
+  provider: z.unknown().optional(),
+  prompt_cache_key: z.string().min(1).max(256).nullable().optional(),
 });
 
 export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSchema>;
@@ -379,6 +382,7 @@ export interface AnthropicMessageResponse {
   readonly usage: {
     readonly input_tokens: number;
     readonly output_tokens: number;
+    readonly cache_read_input_tokens?: number;
   };
 }
 
@@ -871,6 +875,7 @@ export function anthropicToOpenAiRequest(
     ...(req.tool_choice != null ? { tool_choice: mapToolChoice(req.tool_choice) } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(req.metadata?.user_id ? { user: req.metadata.user_id } : {}),
+    ...(req.prompt_cache_key ? { prompt_cache_key: req.prompt_cache_key } : {}),
   };
 }
 
@@ -957,6 +962,8 @@ export function openAiToAnthropicResponse(
     ? completion.id
     : `msg_${completion.id.replace(/^chatcmpl[-_]?/, '')}`;
 
+  const cachedReadTokens = extractCachedReadTokens(completion.usage);
+
   return {
     id: cleanId,
     type: 'message',
@@ -968,6 +975,7 @@ export function openAiToAnthropicResponse(
     usage: {
       input_tokens: completion.usage?.prompt_tokens ?? 0,
       output_tokens: completion.usage?.completion_tokens ?? 0,
+      ...(cachedReadTokens > 0 ? { cache_read_input_tokens: cachedReadTokens } : {}),
     },
   };
 }

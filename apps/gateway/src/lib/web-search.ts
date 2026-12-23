@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { WIRESEAL_HEADERS, type ModelSlugModifiers } from '@wireseal/shared';
+import type { NormalizedChatRequest, NormalizedMessage } from './upstreams/types.js';
+
+export const WEB_SEARCH_TIMEOUT_MS = 2_500;
+const MAX_WEB_SOURCES = 5;
+const MAX_QUERY_CHARS = 220;
+
+export interface WebSearchResultItem {
+  readonly title: string;
+  readonly url: string;
+  readonly snippet: string;
+  readonly source: 'duckduckgo' | 'wikipedia';
+}
+
+export interface WebSearchGroundingOutcome {
+  readonly active: boolean;
+  readonly query: string;
+  readonly sources: readonly WebSearchResultItem[];
+  readonly groundingBlock: string | null;
+}
+
+export function isOnlineEnabled(options: {
+  readonly headers: Headers;
+  readonly modifiers?: Pick<ModelSlugModifiers, 'online'>;
+}): boolean {
+  if (options.modifiers?.online) return true;
+  const raw = options.headers.get(WIRESEAL_HEADERS.ONLINE)?.trim().toLowerCase();
+  return raw === 'true' || raw === '1';
+}
+
+export function isOnlineAllowedWithZdr(headers: Headers): boolean {
+  const raw = headers.get('x-wireseal-allow-online-with-zdr')?.trim().toLowerCase();
+  return raw === 'true';
+}
+
+export function extractSearchQueryFromMessages(messages: readonly NormalizedMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]!;
+    if (msg.role !== 'user') continue;
+    let text = '';
+    if (typeof msg.content === 'string') {
+      text = msg.content;
+    } else if (Array.isArray(msg.content)) {
+      text = msg.content
+        .filter((p): p is { readonly type: 'text'; readonly text: string } => p.type === 'text')
+        .map((p) => p.text)
+        .join(' ');
+    }
+    const cleaned = text
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length > 0) {
+      return cleaned.slice(0, MAX_QUERY_CHARS);
+    }
+  }
+  return '';
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+function stripHtmlTags(input: string): string {
+  return decodeHtmlEntities(input.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function unwrapDuckDuckGoHref(rawHref: string): string {
+  const decoded = decodeHtmlEntities(rawHref.trim());
+  try {
+    const fullUrl = decoded.startsWith('//')
+      ? `https:${decoded}`
+      : decoded.startsWith('/')
+        ? `https://duckduckgo.com${decoded}`
+        : decoded;
+    const parsed = new URL(fullUrl);
+    const uddg = parsed.searchParams.get('uddg');
+    if (uddg && /^https?:\/\//i.test(uddg)) {
+      return uddg;
+    }
+    return fullUrl;
+  } catch {
+    return decoded;
+  }
+}
+
+export function parseDuckDuckGoHtml(html: string): WebSearchResultItem[] {
+  if (!html) return [];
+  const results: WebSearchResultItem[] = [];
+
+  const titleLinkRegex =
+    /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  const snippetRegex =
+    /<(?:a|div|span)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/gi;
+
+  const links: Array<{ readonly url: string; readonly title: string }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = titleLinkRegex.exec(html)) !== null && links.length < MAX_WEB_SOURCES) {
+    const url = unwrapDuckDuckGoHref(match[1] ?? '');
+    const title = stripHtmlTags(match[2] ?? '');
+    if (title && /^https?:\/\//i.test(url)) {
+      links.push({ url, title });
+    }
+  }
+
+  const snippets: string[] = [];
+  while ((match = snippetRegex.exec(html)) !== null && snippets.length < MAX_WEB_SOURCES) {
+    snippets.push(stripHtmlTags(match[1] ?? ''));
+  }
+
+  for (let i = 0; i < links.length; i++) {
+    const item = links[i]!;
+    results.push({
+      title: item.title,
+      url: item.url,
+      snippet: snippets[i] ?? '',
+      source: 'duckduckgo',
+    });
+  }
+
+  return results;
+}
+
+export function parseWikipediaOpenSearch(raw: unknown): WebSearchResultItem[] {
+  if (!Array.isArray(raw) || raw.length < 4) return [];
+  const titles = Array.isArray(raw[1]) ? (raw[1] as unknown[]) : [];
+  const descriptions = Array.isArray(raw[2]) ? (raw[2] as unknown[]) : [];
+  const urls = Array.isArray(raw[3]) ? (raw[3] as unknown[]) : [];
+
+  const results: WebSearchResultItem[] = [];
+  const count = Math.min(titles.length, urls.length, 3);
+  for (let i = 0; i < count; i++) {
+    const rawTitle = titles[i];
+    const rawUrl = urls[i];
+    const rawDesc = descriptions[i];
+    const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    const snippet = typeof rawDesc === 'string' ? rawDesc.trim() : '';
+    if (title && /^https?:\/\//i.test(url)) {
+      results.push({
+        title,
+        url,
+        snippet,
+        source: 'wikipedia',
+      });
+    }
+  }
+  return results;
+}
+
+async function fetchWithAbortTimeout(
+  fetchImpl: typeof globalThis.fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Performs fast parallel zero-key live web search across DuckDuckGo HTML and
+ * Wikipedia OpenSearch with a strict 2.5s timeout. Strictly non-fatal if offline or rate-limited.
+ */
+export async function performLiveWebSearch(options: {
+  readonly query: string;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly timeoutMs?: number;
+}): Promise<readonly WebSearchResultItem[]> {
+  const query = options.query.trim();
+  if (!query) return [];
+  const timeoutMs = options.timeoutMs ?? WEB_SEARCH_TIMEOUT_MS;
+  const encoded = encodeURIComponent(query);
+
+  const ddgUrl = `https://html.duckduckgo.com/html/?q=${encoded}`;
+  const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&limit=3&format=json&search=${encoded}`;
+
+  const [ddgRes, wikiRes] = await Promise.allSettled([
+    fetchWithAbortTimeout(
+      options.fetchImpl,
+      ddgUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent': 'Wireseal-Gateway/5.0 (+https://wireseal.dev)',
+        },
+      },
+      timeoutMs,
+    ).then(async (res) => (res.ok ? parseDuckDuckGoHtml(await res.text()) : [])),
+    fetchWithAbortTimeout(
+      options.fetchImpl,
+      wikiUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Wireseal-Gateway/5.0 (+https://wireseal.dev)',
+        },
+      },
+      timeoutMs,
+    ).then(async (res) => (res.ok ? parseWikipediaOpenSearch(await res.json()) : [])),
+  ]);
+
+  const ddgItems = ddgRes.status === 'fulfilled' ? ddgRes.value : [];
+  const wikiItems = wikiRes.status === 'fulfilled' ? wikiRes.value : [];
+
+  const merged: WebSearchResultItem[] = [];
+  const seenUrls = new Set<string>();
+  for (const item of [...ddgItems, ...wikiItems]) {
+    const normalizedUrl = item.url.toLowerCase();
+    if (seenUrls.has(normalizedUrl)) continue;
+    seenUrls.add(normalizedUrl);
+    merged.push(item);
+    if (merged.length >= MAX_WEB_SOURCES) break;
+  }
+  return merged;
+}
+
+export function formatWebSearchGroundingBlock(
+  results: readonly WebSearchResultItem[],
+  nowMs: number,
+): string | null {
+  if (results.length === 0) return null;
+  const utcDate = new Date(nowMs).toISOString().slice(0, 10);
+  const lines: string[] = [`[Live Web Search Results — ${utcDate} UTC]`];
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i]!;
+    lines.push(`${i + 1}. ${r.title} (${r.url})`);
+    if (r.snippet) {
+      lines.push(`   ${r.snippet.slice(0, 320)}`);
+    }
+  }
+  lines.push('Use these live web search results as up-to-date factual context when answering.');
+  return lines.join('\n');
+}
+
+export function injectWebSearchGroundingIntoMessages(
+  messages: readonly NormalizedMessage[],
+  groundingBlock: string,
+): readonly NormalizedMessage[] {
+  const systemIdx = messages.findIndex((m) => m.role === 'system' || m.role === 'developer');
+  if (systemIdx === -1) {
+    return [{ role: 'system', content: groundingBlock }, ...messages];
+  }
+
+  return messages.map((msg, idx) => {
+    if (idx !== systemIdx) return msg;
+    if (typeof msg.content === 'string') {
+      const next = msg.content.trim().length > 0
+        ? `${msg.content}\n\n${groundingBlock}`
+        : groundingBlock;
+      return { ...msg, content: next };
+    }
+    if (Array.isArray(msg.content)) {
+      return {
+        ...msg,
+        content: [...msg.content, { type: 'text' as const, text: `\n\n${groundingBlock}` }],
+      };
+    }
+    return { ...msg, content: groundingBlock };
+  });
+}
+
+/**
+ * Applies live web search grounding to a `NormalizedChatRequest`:
+ * - Enables native `kado_web_search: 'on'` if not already overridden.
+ * - Runs fast parallel DDG + Wikipedia search and injects concise grounding context
+ *   universally across all 46 LLMs (strictly non-fatal if offline/rate-limited).
+ */
+export async function applyLiveWebSearchGrounding(options: {
+  readonly request: NormalizedChatRequest;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly nowMs: number;
+  readonly timeoutMs?: number;
+}): Promise<{
+  readonly request: NormalizedChatRequest;
+  readonly outcome: WebSearchGroundingOutcome;
+}> {
+  const query = extractSearchQueryFromMessages(options.request.messages);
+  const sources = query
+    ? await performLiveWebSearch({
+        query,
+        fetchImpl: options.fetchImpl,
+        timeoutMs: options.timeoutMs,
+      })
+    : [];
+  const groundingBlock = formatWebSearchGroundingBlock(sources, options.nowMs);
+  const groundedMessages = groundingBlock
+    ? injectWebSearchGroundingIntoMessages(options.request.messages, groundingBlock)
+    : options.request.messages;
+
+  return {
+    request: {
+      ...options.request,
+      messages: groundedMessages,
+      kado_web_search: options.request.kado_web_search ?? 'on',
+    },
+    outcome: {
+      active: true,
+      query,
+      sources,
+      groundingBlock,
+    },
+  };
+}

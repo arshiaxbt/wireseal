@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  JSON_SCHEMA_NATIVE_PROVIDERS,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
+import type { GatewayBindings } from '../env.js';
+import type { RouteCandidate } from './router.js';
+import {
+  dispatchToUpstream,
+  type NormalizedChatRequest,
+  type OpenAiChatCompletion,
+} from './upstreams/index.js';
+
+export type StructuredOutputHeaderStatus = 'native' | 'validated' | 'repaired';
+
+export interface ExtractedJsonSchemaSpec {
+  readonly name: string;
+  readonly schema: Record<string, unknown>;
+  readonly strict: boolean;
+}
+
+export function extractJsonSchemaSpec(responseFormat: unknown): ExtractedJsonSchemaSpec | null {
+  if (!responseFormat || typeof responseFormat !== 'object' || Array.isArray(responseFormat)) {
+    return null;
+  }
+  const rf = responseFormat as {
+    type?: unknown;
+    json_schema?: {
+      name?: unknown;
+      schema?: unknown;
+      strict?: unknown;
+    };
+  };
+  if (rf.type !== 'json_schema') return null;
+  const js = rf.json_schema;
+  if (!js || typeof js !== 'object' || Array.isArray(js)) return null;
+  if (!js.schema || typeof js.schema !== 'object' || Array.isArray(js.schema)) return null;
+
+  return {
+    name: typeof js.name === 'string' && js.name.trim().length > 0 ? js.name.trim() : 'response_schema',
+    schema: js.schema as Record<string, unknown>,
+    strict: js.strict === true,
+  };
+}
+
+/**
+ * Strips trailing commas before `}` or `]` outside quoted JSON strings.
+ */
+function stripTrailingCommasOutsideStrings(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+
+    if (ch === ',') {
+      let lookahead = i + 1;
+      while (lookahead < input.length && /\s/.test(input[lookahead]!)) {
+        lookahead++;
+      }
+      const nextChar = input[lookahead];
+      if (nextChar === '}' || nextChar === ']') {
+        // Drop trailing comma cleanly
+        continue;
+      }
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
+/**
+ * Extracts raw JSON from markdown fences (```` ```json ... ``` ````) or surrounding prose
+ * and repairs trailing commas before parsing.
+ */
+export function cleanAndParseJson(rawText: string):
+  | { readonly ok: true; readonly value: unknown; readonly modified: boolean }
+  | { readonly ok: false; readonly error: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Empty response text; expected JSON.' };
+  }
+
+  // Fast path: raw text is already strict JSON
+  try {
+    return { ok: true, value: JSON.parse(trimmed) as unknown, modified: false };
+  } catch {
+    // Fall through to cleaning
+  }
+
+  // 1. Strip markdown code fences ```json ... ``` or ``` ... ```
+  let candidate = trimmed;
+  const fenceMatch = /```(?:json|JSON)?\s*\r?\n?([\s\S]*?)```/.exec(trimmed);
+  if (fenceMatch && fenceMatch[1]) {
+    candidate = fenceMatch[1].trim();
+  }
+
+  // 2. Fix trailing commas and try parsing
+  const noTrailing = stripTrailingCommasOutsideStrings(candidate);
+  try {
+    return { ok: true, value: JSON.parse(noTrailing) as unknown, modified: true };
+  } catch {
+    // 3. Try extracting outermost JSON object or array if wrapped in prose
+    const firstObj = candidate.indexOf('{');
+    const lastObj = candidate.lastIndexOf('}');
+    const firstArr = candidate.indexOf('[');
+    const lastArr = candidate.lastIndexOf(']');
+
+    const spans: Array<[number, number]> = [];
+    if (firstObj !== -1 && lastObj > firstObj) spans.push([firstObj, lastObj]);
+    if (firstArr !== -1 && lastArr > firstArr) spans.push([firstArr, lastArr]);
+    spans.sort((a, b) => a[0] - b[0]);
+
+    for (const [start, end] of spans) {
+      const slice = stripTrailingCommasOutsideStrings(candidate.slice(start, end + 1));
+      try {
+        return { ok: true, value: JSON.parse(slice) as unknown, modified: true };
+      } catch {
+        // continue
+      }
+    }
+
+    return { ok: false, error: 'Response is not valid JSON after stripping fences and trailing commas.' };
+  }
+}
+
+function deepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqualJson(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+    const keysA = Object.keys(a as Record<string, unknown>);
+    const keysB = Object.keys(b as Record<string, unknown>);
+    if (keysA.length !== keysB.length) return false;
+    for (const k of keysA) {
+      if (
+        !Object.prototype.hasOwnProperty.call(b, k) ||
+        !deepEqualJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function matchesSchemaType(value: unknown, expectedType: string): boolean {
+  switch (expectedType) {
+    case 'null':
+      return value === null;
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'string':
+      return typeof value === 'string';
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'array':
+      return Array.isArray(value);
+    case 'object':
+      return value !== null && typeof value === 'object' && !Array.isArray(value);
+    default:
+      return true;
+  }
+}
+
+function validateNode(
+  value: unknown,
+  schema: Record<string, unknown>,
+  path: string,
+  errors: string[],
+): void {
+  if (value === null && schema.nullable === true) {
+    return;
+  }
+
+  // `enum` check
+  if (Array.isArray(schema.enum)) {
+    const matched = schema.enum.some((allowed) => deepEqualJson(value, allowed));
+    if (!matched) {
+      errors.push(`${path}: value ${JSON.stringify(value)} is not in enum ${JSON.stringify(schema.enum)}`);
+    }
+  }
+
+  // `const` check
+  if (Object.prototype.hasOwnProperty.call(schema, 'const')) {
+    if (!deepEqualJson(value, schema.const)) {
+      errors.push(`${path}: expected const ${JSON.stringify(schema.const)}`);
+    }
+  }
+
+  // `type` check (string or string[])
+  if (typeof schema.type === 'string') {
+    if (!matchesSchemaType(value, schema.type)) {
+      errors.push(`${path}: expected type "${schema.type}", got ${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value}`);
+      return;
+    }
+  } else if (Array.isArray(schema.type)) {
+    const allowedTypes = schema.type.filter((t): t is string => typeof t === 'string');
+    if (allowedTypes.length > 0 && !allowedTypes.some((t) => matchesSchemaType(value, t))) {
+      errors.push(`${path}: expected one of types [${allowedTypes.join(', ')}]`);
+      return;
+    }
+  }
+
+  // Object checks (`required`, `properties`, `additionalProperties`)
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    const props =
+      schema.properties && typeof schema.properties === 'object' && !Array.isArray(schema.properties)
+        ? (schema.properties as Record<string, unknown>)
+        : undefined;
+
+    if (Array.isArray(schema.required)) {
+      for (const reqKey of schema.required) {
+        if (typeof reqKey === 'string' && !Object.prototype.hasOwnProperty.call(obj, reqKey)) {
+          errors.push(`${path}: missing required property "${reqKey}"`);
+        }
+      }
+    }
+
+    if (props) {
+      for (const [key, propSchema] of Object.entries(props)) {
+        if (
+          Object.prototype.hasOwnProperty.call(obj, key) &&
+          propSchema &&
+          typeof propSchema === 'object' &&
+          !Array.isArray(propSchema)
+        ) {
+          validateNode(obj[key], propSchema as Record<string, unknown>, `${path}.${key}`, errors);
+        }
+      }
+    }
+
+    if (schema.additionalProperties === false && props) {
+      for (const key of Object.keys(obj)) {
+        if (!Object.prototype.hasOwnProperty.call(props, key)) {
+          errors.push(`${path}: additional property "${key}" is not allowed`);
+        }
+      }
+    } else if (
+      schema.additionalProperties &&
+      typeof schema.additionalProperties === 'object' &&
+      !Array.isArray(schema.additionalProperties)
+    ) {
+      const addSchema = schema.additionalProperties as Record<string, unknown>;
+      for (const key of Object.keys(obj)) {
+        if (!props || !Object.prototype.hasOwnProperty.call(props, key)) {
+          validateNode(obj[key], addSchema, `${path}.${key}`, errors);
+        }
+      }
+    }
+  }
+
+  // Array checks (`items`)
+  if (Array.isArray(value) && schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
+    const itemSchema = schema.items as Record<string, unknown>;
+    for (let i = 0; i < value.length; i++) {
+      validateNode(value[i], itemSchema, `${path}[${i}]`, errors);
+    }
+  }
+}
+
+/**
+ * Lightweight zero-dependency JSON Schema validator supporting
+ * `type`, `required`, `properties`, `enum`, `const`, `items`, `additionalProperties`, and `nullable`.
+ */
+export function validateAgainstJsonSchema(
+  value: unknown,
+  schema: Record<string, unknown>,
+): { readonly valid: boolean; readonly errors: readonly string[] } {
+  const errors: string[] = [];
+  validateNode(value, schema, '$', errors);
+  return { valid: errors.length === 0, errors };
+}
+
+function replaceCompletionContent(
+  completion: OpenAiChatCompletion,
+  nextContent: string,
+  extraUsage?: OpenAiChatCompletion['usage'],
+): OpenAiChatCompletion {
+  const firstChoice = completion.choices[0];
+  if (!firstChoice) return completion;
+
+  const baseUsage = completion.usage;
+  const mergedUsage =
+    baseUsage || extraUsage
+      ? {
+          prompt_tokens: (baseUsage?.prompt_tokens ?? 0) + (extraUsage?.prompt_tokens ?? 0),
+          completion_tokens:
+            (baseUsage?.completion_tokens ?? 0) + (extraUsage?.completion_tokens ?? 0),
+          total_tokens:
+            (baseUsage?.total_tokens ?? 0) + (extraUsage?.total_tokens ?? 0),
+          ...(baseUsage?.prompt_tokens_details
+            ? { prompt_tokens_details: baseUsage.prompt_tokens_details }
+            : {}),
+        }
+      : undefined;
+
+  return {
+    ...completion,
+    choices: [
+      {
+        ...firstChoice,
+        message: {
+          ...firstChoice.message,
+          content: nextContent,
+        },
+      },
+      ...completion.choices.slice(1),
+    ],
+    ...(mergedUsage ? { usage: mergedUsage } : {}),
+  };
+}
+
+/**
+ * Enforces `response_format: { type: 'json_schema', json_schema: { schema } }` on non-streaming completions:
+ * - If served by a provider in `JSON_SCHEMA_NATIVE_PROVIDERS` with valid clean JSON -> `'native'`.
+ * - Otherwise strips markdown fences & fixes trailing commas, validates against schema -> `'validated'`.
+ * - If invalid JSON or schema mismatch -> performs up to 1 fast auto-repair upstream retry passing
+ *   the schema + validation errors back -> `'repaired'`!
+ */
+export async function enforceStructuredOutput(options: {
+  readonly completion: OpenAiChatCompletion;
+  readonly responseFormat: unknown;
+  readonly provider: UpstreamProviderId;
+  readonly request: NormalizedChatRequest;
+  readonly candidate: RouteCandidate;
+  readonly env: GatewayBindings;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly nowMs: number;
+  readonly userId?: string;
+}): Promise<{
+  readonly completion: OpenAiChatCompletion;
+  readonly status: StructuredOutputHeaderStatus | null;
+}> {
+  const spec = extractJsonSchemaSpec(options.responseFormat);
+  if (!spec) {
+    return { completion: options.completion, status: null };
+  }
+
+  const firstChoice = options.completion.choices[0];
+  if (!firstChoice) {
+    return { completion: options.completion, status: null };
+  }
+
+  // Skip enforcement when the model chose to emit tool_calls instead of final JSON content
+  if (
+    Array.isArray(firstChoice.message.tool_calls) &&
+    firstChoice.message.tool_calls.length > 0 &&
+    (!firstChoice.message.content || firstChoice.message.content.trim().length === 0)
+  ) {
+    return { completion: options.completion, status: null };
+  }
+
+  const rawText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : '';
+  const isNativeProvider = JSON_SCHEMA_NATIVE_PROVIDERS.has(options.provider);
+
+  const parsedInitial = cleanAndParseJson(rawText);
+  let validationErrors: readonly string[] = [];
+
+  if (parsedInitial.ok) {
+    const check = validateAgainstJsonSchema(parsedInitial.value, spec.schema);
+    if (check.valid) {
+      if (isNativeProvider && !parsedInitial.modified) {
+        return { completion: options.completion, status: 'native' };
+      }
+      return {
+        completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
+        status: 'validated',
+      };
+    }
+    validationErrors = check.errors;
+  } else {
+    validationErrors = [parsedInitial.error];
+  }
+
+  // Up to 1 fast auto-repair retry passing the schema + validation errors back to the upstream
+  const repairPrompt = [
+    'Your previous response did not conform to the required JSON Schema.',
+    'Validation errors:',
+    ...validationErrors.slice(0, 12).map((e) => `- ${e}`),
+    '',
+    'Required JSON Schema:',
+    JSON.stringify(spec.schema),
+    '',
+    'Return ONLY a single valid JSON value conforming strictly to this schema. Do not wrap in markdown fences or add commentary.',
+  ].join('\n');
+
+  try {
+    const repairRequest: NormalizedChatRequest = {
+      ...options.request,
+      stream: false,
+      temperature: 0,
+      model: options.candidate.route.upstreamModelId,
+      messages: [
+        ...options.request.messages,
+        { role: 'assistant', content: rawText },
+        { role: 'user', content: repairPrompt },
+      ],
+    };
+
+    const repairedUpstream = await dispatchToUpstream({
+      route: options.candidate.route,
+      servedModelId: options.candidate.model.id,
+      maxOutputTokens: options.candidate.model.maxOutputTokens,
+      request: repairRequest,
+      env: options.env,
+      apiKey: options.candidate.apiKey,
+      ...(options.userId ? { userId: options.userId } : {}),
+      fetchImpl: options.fetchImpl,
+      nowMs: options.nowMs,
+    });
+
+    if (!repairedUpstream.stream) {
+      const repairedRaw = repairedUpstream.completion.choices[0]?.message.content ?? '';
+      const repairedParsed = cleanAndParseJson(repairedRaw);
+      if (repairedParsed.ok) {
+        const repairedCheck = validateAgainstJsonSchema(repairedParsed.value, spec.schema);
+        if (repairedCheck.valid) {
+          return {
+            completion: replaceCompletionContent(
+              options.completion,
+              JSON.stringify(repairedParsed.value),
+              repairedUpstream.completion.usage,
+            ),
+            status: 'repaired',
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: return best available response below
+  }
+
+  if (parsedInitial.ok) {
+    return {
+      completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
+      status: 'validated',
+    };
+  }
+
+  return {
+    completion: options.completion,
+    status: isNativeProvider ? 'native' : 'validated',
+  };
+}

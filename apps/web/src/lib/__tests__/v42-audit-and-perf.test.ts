@@ -694,7 +694,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       expect(res.headers.get('cache-control')).toBe('no-store');
     });
 
-    it('removes unused @better-auth/api-key and syncs 4.2.0 / verify-cli versions', async () => {
+    it('removes unused @better-auth/api-key and syncs 5.0.0 / verify-cli versions', async () => {
       const webPkg = JSON.parse(
         readFileSync(resolve(import.meta.dirname, '../../../package.json'), 'utf8'),
       ) as { dependencies?: Record<string, string> };
@@ -709,14 +709,14 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       const serverJson = JSON.parse(
         readFileSync(resolve(import.meta.dirname, '../../../public/server.json'), 'utf8'),
       ) as { version: string; packages: Array<{ identifier: string; version: string }> };
-      expect(serverJson.version).toBe('4.2.0');
+      expect(serverJson.version).toBe('5.0.0');
       expect(serverJson.packages[0]?.identifier).toBe('wireseal-verify');
       expect(serverJson.packages[0]?.version).toBe(verifyCliPkg.version);
 
       const openapiRes = await getOpenApi();
       expect(openapiRes.status).toBe(200);
       const openapi = (await openapiRes.json()) as { info: { version: string; title: string } };
-      expect(openapi.info.version).toBe('4.2.0');
+      expect(openapi.info.version).toBe('5.0.0');
     });
   });
 });

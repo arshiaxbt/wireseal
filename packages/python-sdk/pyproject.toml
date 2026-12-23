@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wireseal"
+version = "1.0.0"
+description = "Official zero-dependency Python SDK for Wireseal AI Gateway"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+authors = [
+  { name = "Wireseal Contributors" },
+]
+keywords = [
+  "wireseal",
+  "ai-gateway",
+  "llm",
+  "openai",
+  "zdr",
+  "never-stop",
+  "ed25519",
+  "receipts",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+openai = ["openai>=1.0.0"]
+
+[project.urls]
+Homepage = "https://wireseal.dev"
+Repository = "https://github.com/arshiaxbt/wireseal"
+Issues = "https://github.com/arshiaxbt/wireseal/issues"
+
+[tool.setuptools.packages.find]
+include = ["wireseal*"]

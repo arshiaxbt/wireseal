@@ -31,6 +31,17 @@ const CACHE_CONTROL_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'requesty',
 ]);
 
+/** Providers that accept OpenAI-style `prompt_cache_key` prompt-cache routing hints. */
+const PROMPT_CACHE_KEY_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
+  'openrouter',
+  'kilo-gateway',
+  'requesty',
+  'groq',
+  'bazaarlink',
+  'orcarouter',
+  'kado',
+]);
+
 /** Providers known to accept OpenAI `stream_options: { include_usage: true }`. */
 const STREAM_OPTIONS_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'openrouter',
@@ -803,6 +814,14 @@ function buildPayload(
 
   if (request.user !== undefined && !SEED_USER_UNSUPPORTED_PROVIDERS.has(provider)) {
     payload.user = request.user;
+  }
+
+  if (
+    typeof request.prompt_cache_key === 'string' &&
+    request.prompt_cache_key.trim().length > 0 &&
+    PROMPT_CACHE_KEY_CAPABLE_PROVIDERS.has(provider)
+  ) {
+    payload.prompt_cache_key = request.prompt_cache_key.trim();
   }
 
   return payload;

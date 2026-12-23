@@ -30,6 +30,10 @@ const REQUIRED_FILES = [
   'packages/shared/NOTICE',
   'packages/verify-cli/LICENSE',
   'packages/verify-cli/NOTICE',
+  'packages/sdk/LICENSE',
+  'packages/sdk/NOTICE',
+  'packages/python-sdk/LICENSE',
+  'packages/python-sdk/NOTICE',
   'packages/db/LICENSE',
   'apps/gateway/LICENSE',
   'apps/verifier/LICENSE',
@@ -62,7 +66,12 @@ if (missingLegal === 0) {
     }
   }
 
-  for (const apacheFile of ['packages/shared/LICENSE', 'packages/verify-cli/LICENSE']) {
+  for (const apacheFile of [
+    'packages/shared/LICENSE',
+    'packages/verify-cli/LICENSE',
+    'packages/sdk/LICENSE',
+    'packages/python-sdk/LICENSE',
+  ]) {
     const content = readFileSync(path.join(repoRoot, apacheFile), 'utf8');
     if (content !== canonicalApache) {
       errors.push(`[legal] ${apacheFile} does not match canonical LICENSE-APACHE-2.0`);
@@ -76,6 +85,7 @@ if (missingLegal === 0) {
 const WORKSPACE_SPDX = new Map([
   ['packages/shared', 'Apache-2.0'],
   ['packages/verify-cli', 'Apache-2.0'],
+  ['packages/sdk', 'Apache-2.0'],
   ['packages/db', 'AGPL-3.0-only'],
   ['apps/gateway', 'AGPL-3.0-only'],
   ['apps/verifier', 'AGPL-3.0-only'],
@@ -148,7 +158,7 @@ if (spdxMissing.length > 0) {
 // ---------------------------------------------------------------------------
 // 3. No copyleft contamination: Apache-2.0 packages must not import AGPL/EE
 // ---------------------------------------------------------------------------
-const APACHE_SRC_DIRS = ['packages/shared/src', 'packages/verify-cli/src'];
+const APACHE_SRC_DIRS = ['packages/shared/src', 'packages/verify-cli/src', 'packages/sdk/src'];
 const IMPORT_SPECIFIER_RE =
   /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]|(?:import|require)\(\s*['"]([^'"]+)['"]\s*\)/g;
 const FORBIDDEN_IMPORT_RE =

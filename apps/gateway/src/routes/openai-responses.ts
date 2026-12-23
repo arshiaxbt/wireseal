@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   generateReceiptId,
+  getAliasById,
+  getModelById,
+  isInlineModelChain,
+  parseInlineModelChain,
+  parseModelSlugModifiers,
   sha256Hex,
   WIRESEAL_HEADERS,
 } from '@wireseal/shared';
@@ -10,7 +15,19 @@ import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
+  compactNormalizedChatRequest,
+  isCompactEnabled,
+  type CompactionResult,
+} from '../lib/context-compactor.js';
+import {
+  computeEdgeCacheUrl,
+  readEdgeResponseCache,
+  resolveEdgeCacheDecision,
+  writeEdgeResponseCache,
+} from '../lib/edge-cache.js';
+import {
   DEFAULT_LEASE_TTL_MS,
+  recordUserCompletedCall,
   releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
@@ -24,18 +41,35 @@ import {
   writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
 import {
+  createUnmaskingOpenAiSseStream,
+  isRedactEnabled,
+  parseRedactMode,
+  redactNormalizedChatRequest,
+  unmaskOpenAiCompletion,
+  type RedactionSession,
+} from '../lib/redact-shield.js';
+import {
+  computeSessionAffinityKey,
   executeRoutedInference,
   isNeverStopHeaderEnabled,
+  isWiresealModelAllowedByPrincipal,
+  parseProviderRoutingPreferences,
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
 import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
+import {
+  enforceStructuredOutput,
+  extractJsonSchemaSpec,
+  type StructuredOutputHeaderStatus,
+} from '../lib/structured-output.js';
 import {
   createSafeEgressOpenAiSseStream,
   extractDeclaredToolNamesFromOpenAi,
   inspectOpenAiCompletionToolCalls,
 } from '../lib/tool-safety.js';
 import {
+  extractCachedReadTokens,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -45,6 +79,12 @@ import {
   type OpenAiChatCompletion,
   type ReasoningEffort,
 } from '../lib/upstreams/index.js';
+import {
+  applyLiveWebSearchGrounding,
+  isOnlineAllowedWithZdr,
+  isOnlineEnabled,
+  type WebSearchGroundingOutcome,
+} from '../lib/web-search.js';
 
 const ResponsesContentPartSchema = z
   .object({
@@ -168,6 +208,8 @@ const OpenAiResponsesRequestSchema = z
     stream: z.boolean().nullable().optional().default(false),
     user: z.string().nullable().optional(),
     safety_identifier: z.string().min(1).max(256).nullable().optional(),
+    prompt_cache_key: z.string().min(1).max(256).nullable().optional(),
+    provider: z.unknown().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
     parallel_tool_calls: z.boolean().nullable().optional(),
     store: z.boolean().nullable().optional(),
@@ -515,6 +557,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
     ...(responseFormat ? { response_format: responseFormat } : {}),
     ...(req.user ? { user: req.user } : {}),
     ...(req.safety_identifier ? { safety_identifier: req.safety_identifier } : {}),
+    ...(req.prompt_cache_key ? { prompt_cache_key: req.prompt_cache_key } : {}),
   };
 }
 
@@ -586,6 +629,7 @@ function openAiCompletionToResponsesPayload(
 
   const inputTokens = completion.usage?.prompt_tokens ?? 0;
   const outputTokens = completion.usage?.completion_tokens ?? 0;
+  const cachedTokens = extractCachedReadTokens(completion.usage);
   const { status, incomplete_details } = mapFinishReasonToResponseStatus(choice?.finish_reason);
 
   return {
@@ -601,6 +645,7 @@ function openAiCompletionToResponsesPayload(
       input_tokens: inputTokens,
       output_tokens: outputTokens,
       total_tokens: completion.usage?.total_tokens ?? inputTokens + outputTokens,
+      ...(cachedTokens > 0 ? { input_tokens_details: { cached_tokens: cachedTokens } } : {}),
     },
   };
 }
@@ -1177,7 +1222,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   }
   const kadoWebSearch = c.req.header('x-kado-web-search')?.trim() || undefined;
   const baseNormalizedRequest = responsesToNormalizedChatRequest(reqData);
-  const normalizedRequest = kadoWebSearch
+  let normalizedRequest = kadoWebSearch
     ? { ...baseNormalizedRequest, kado_web_search: kadoWebSearch }
     : baseNormalizedRequest;
   const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedRequest.tools);
@@ -1185,12 +1230,220 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
   const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
 
+  const parsedSlug = parseModelSlugModifiers(reqData.model);
+  const parsedInline = isInlineModelChain(reqData.model)
+    ? parseInlineModelChain(reqData.model)
+    : null;
+  const effectiveModifiers = {
+    zdr: parsedSlug.modifiers.zdr || Boolean(parsedInline?.modifiers.zdr),
+    redact: parsedSlug.modifiers.redact || Boolean(parsedInline?.modifiers.redact),
+    compact: parsedSlug.modifiers.compact || Boolean(parsedInline?.modifiers.compact),
+    online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online),
+    cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache),
+  };
+  const effectiveZdrOnly = auth.principal.zdrOnly || effectiveModifiers.zdr;
+  const providerPrefs = parseProviderRoutingPreferences(reqData.provider, c.req.raw.headers);
+  const preferNativeJsonSchema = extractJsonSchemaSpec(normalizedRequest.response_format) !== null;
+
+  if (!parsedInline && !parsedSlug.comboSlug && !getAliasById(parsedSlug.baseModelId)) {
+    const directModel = getModelById(parsedSlug.baseModelId);
+    if (directModel && !isWiresealModelAllowedByPrincipal(auth.principal, directModel)) {
+      return responsesError(
+        403,
+        'permission_error',
+        'model_not_allowed_for_key',
+        `API key scope does not permit model "${directModel.id}".`,
+      );
+    }
+  }
+
+  const onlineActive = isOnlineEnabled({
+    headers: c.req.raw.headers,
+    modifiers: effectiveModifiers,
+  });
+  if (onlineActive && effectiveZdrOnly && !isOnlineAllowedWithZdr(c.req.raw.headers)) {
+    return responsesError(
+      422,
+      'invalid_request_error',
+      'zdr_online_conflict',
+      'Live web search (:online / X-Wireseal-Online) conflicts with Zero-Data-Retention (:zdr). Pass X-Wireseal-Allow-Online-With-Zdr: true to explicitly override.',
+    );
+  }
+
+  let compactionStats: CompactionResult | null = null;
+  if (
+    isCompactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const compacted = compactNormalizedChatRequest(normalizedRequest);
+    normalizedRequest = compacted.request;
+    compactionStats = compacted.stats;
+  }
+
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redactMode = parseRedactMode(c.req.raw.headers);
+    const redacted = redactNormalizedChatRequest(normalizedRequest, redactMode);
+    normalizedRequest = redacted.request;
+    redactSession = redacted.session;
+  }
+
+  const requestSha256Promise = sha256Hex(rawBodyText);
+
+  const cacheDecision = resolveEdgeCacheDecision({
+    headers: c.req.raw.headers,
+    modifiers: effectiveModifiers,
+    principal: auth.principal,
+    temperature: normalizedRequest.temperature,
+    zdrOnly: effectiveZdrOnly,
+    stream: normalizedRequest.stream,
+    redactActive: redactSession?.active === true,
+    redactedCount: redactSession?.redactedCount ?? 0,
+    onlineActive,
+  });
+  let edgeCacheUrl: string | null = null;
+  if (cacheDecision.active) {
+    edgeCacheUrl = await computeEdgeCacheUrl({
+      userId: auth.principal.userId,
+      endpoint: '/v1/responses',
+      canonicalModel: parsedSlug.baseModelId,
+      normalizedBody: {
+        ...normalizedRequest,
+        model: parsedSlug.baseModelId,
+      },
+    });
+    const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    if (cachedHit) {
+      const receiptId = generateReceiptId();
+      const [requestSha256, responseSha256] = await Promise.all([
+        requestSha256Promise,
+        sha256Hex(cachedHit.bodyText),
+      ]);
+      const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+      let signedReceipt;
+      try {
+        signedReceipt = await createSignedWiresealReceipt({
+          env: c.env,
+          receiptId,
+          modelRequested: reqData.model,
+          modelServed: cachedHit.modelServed,
+          upstreamProvider: cachedHit.upstreamProvider,
+          upstreamRequestId: 'edge-cache-hit',
+          proofTier: cachedHit.proofTier,
+          quotaSource: cachedHit.quotaSource,
+          stream: false,
+          requestSha256,
+          responseSha256,
+          promptTokens: cachedHit.promptTokens,
+          completionTokens: cachedHit.completionTokens,
+          ttftMs: latencyMs,
+          latencyMs,
+          issuedAtIso: new Date(runtime.now()).toISOString(),
+          toolCallSafety: 'no-tools',
+          zdrEnforced: false,
+          failoverCount: 0,
+          attemptedProviders: [cachedHit.upstreamProvider],
+        });
+      } catch (err) {
+        if (err instanceof SigningKeyUnavailableError) {
+          return responsesError(503, 'server_error', 'signing_key_unavailable', err.message);
+        }
+        throw err;
+      }
+
+      const wiresealHeaders = buildWiresealHeaders({
+        receiptId: signedReceipt.receiptId,
+        modelRequested: signedReceipt.modelRequested,
+        modelServed: signedReceipt.modelServed,
+        upstreamProvider: signedReceipt.upstreamProvider,
+        upstreamRequestId: signedReceipt.upstreamRequestId,
+        proofTier: signedReceipt.proofTier,
+        quotaSource: signedReceipt.quotaSource,
+        failoverCount: 0,
+        attemptedProviders: [cachedHit.upstreamProvider],
+        zdrEnforced: false,
+        toolCallSafety: 'no-tools',
+        cacheStatus: 'HIT',
+        ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
+        ...(compactionStats
+          ? {
+              compactedChars: compactionStats.compactedChars,
+              compactedRatio: compactionStats.compactedRatio,
+            }
+          : {}),
+        signature: signedReceipt.signature,
+      });
+
+      safeWaitUntil(
+        c,
+        Promise.allSettled([
+          recordUserCompletedCall(c.env, {
+            userId: auth.principal.userId,
+            modelId: cachedHit.modelServed,
+            modelRequested: reqData.model,
+            provider: cachedHit.upstreamProvider,
+            promptTokens: cachedHit.promptTokens ?? 0,
+            completionTokens: cachedHit.completionTokens ?? 0,
+            cacheHit: true,
+            status: 200,
+            latencyMs,
+            apiKeyId: auth.principal.apiKeyId,
+            redactedCount: redactSession?.redactedCount ?? 0,
+            receiptId: signedReceipt.receiptId,
+            nowMs: runtime.now(),
+          }),
+          incrementApiKeyUsageAsync({
+            env: c.env,
+            apiKeyId: auth.principal.apiKeyId,
+            userId: auth.principal.userId,
+            nowMs: runtime.now(),
+            onApiKeyUsed: runtime.onApiKeyUsed,
+          }),
+        ]),
+      );
+
+      return new Response(cachedHit.bodyText, {
+        status: 200,
+        headers: {
+          'Content-Type': cachedHit.contentType,
+          'Cache-Control': 'no-store',
+          ...wiresealHeaders,
+        },
+      });
+    }
+  }
+
+  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
+  if (onlineActive) {
+    const grounded = await applyLiveWebSearchGrounding({
+      request: normalizedRequest,
+      fetchImpl: runtime.fetchImpl,
+      nowMs: runtime.now(),
+    });
+    normalizedRequest = grounded.request;
+    webSearchOutcome = grounded.outcome;
+  }
+
+  const sessionKey = await computeSessionAffinityKey({
+    userId: auth.principal.userId,
+    sessionIdHeader: c.req.header(WIRESEAL_HEADERS.SESSION_ID),
+    messages: normalizedRequest.messages,
+  });
+
   const estimatedTokens = estimateTokens(rawBodyText, normalizedRequest.max_tokens);
   const preQuotaSource =
     auth.principal.isPlayground && !auth.principal.statelessProviderKey
       ? ('sandbox' as const)
       : (auth.principal.statelessProviderAuth ?? ('byok' as const));
-  const requestSha256Promise = sha256Hex(rawBodyText);
 
   let plan;
   try {
@@ -1202,6 +1455,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
+      providerPrefs,
+      sessionKey,
+      preferNativeJsonSchema,
       complexityInput: {
         messages: normalizedRequest.messages,
         ...(normalizedRequest.tools ? { tools: normalizedRequest.tools } : {}),
@@ -1265,6 +1521,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       userId: auth.principal.userId,
+      sessionKey,
       sleepImpl: runtime.sleepImpl,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     });
@@ -1304,20 +1561,41 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
 
   // === Non-Streaming Response ===
   if (!routed.upstream.stream) {
+    let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
+    let processedCompletion = routed.upstream.completion;
+    if (preferNativeJsonSchema) {
+      const enforced = await enforceStructuredOutput({
+        completion: processedCompletion,
+        responseFormat: normalizedRequest.response_format,
+        provider: routed.candidate.route.provider,
+        request: normalizedRequest,
+        candidate: routed.candidate,
+        env: c.env,
+        fetchImpl: runtime.fetchImpl,
+        nowMs: runtime.now(),
+        userId: auth.principal.userId,
+      });
+      processedCompletion = enforced.completion;
+      structuredOutputStatus = enforced.status;
+    }
+
+    processedCompletion = unmaskOpenAiCompletion(processedCompletion, redactSession);
+
     const toolInspection = inspectOpenAiCompletionToolCalls(
-      routed.upstream.completion,
+      processedCompletion,
       declaredTools,
     );
     const responsesObj = openAiCompletionToResponsesPayload(
-      routed.upstream.completion,
+      processedCompletion,
       routed.servedModelId,
       responseId,
     );
     const responseBodyText = JSON.stringify(responsesObj);
     const responseSha256 = await sha256Hex(responseBodyText);
     const latencyMs = Math.max(0, runtime.now() - startedAtMs);
-    const promptTokens = routed.upstream.completion.usage?.prompt_tokens ?? null;
-    const completionTokens = routed.upstream.completion.usage?.completion_tokens ?? null;
+    const promptTokens = processedCompletion.usage?.prompt_tokens ?? null;
+    const completionTokens = processedCompletion.usage?.completion_tokens ?? null;
+    const cacheReadTokens = extractCachedReadTokens(processedCompletion.usage);
     const actualTokens =
       promptTokens !== null || completionTokens !== null
         ? (promptTokens ?? 0) + (completionTokens ?? 0)
@@ -1374,6 +1652,12 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       throw err;
     }
 
+    const cacheHeaderStatus = cacheDecision.active
+      ? ('MISS' as const)
+      : cacheDecision.emitHeader
+        ? ('BYPASS' as const)
+        : undefined;
+
     const wiresealHeaders = buildWiresealHeaders({
       receiptId: signedReceipt.receiptId,
       modelRequested: signedReceipt.modelRequested,
@@ -1394,6 +1678,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
       ...(routed.neverStop ? { neverStopActive: true } : {}),
+      ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
+      ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+      ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
+      ...(compactionStats
+        ? {
+            compactedChars: compactionStats.compactedChars,
+            compactedRatio: compactionStats.compactedRatio,
+          }
+        : {}),
+      ...(webSearchOutcome?.active
+        ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
+        : {}),
+      ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
       signature: signedReceipt.signature,
     });
 
@@ -1403,6 +1700,24 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       toolInspection.status === 'malformed-json' ||
       routed.upstream.silentSwapDetected;
 
+    if (cacheDecision.active && edgeCacheUrl && !isBlockedToolCall) {
+      await writeEdgeResponseCache(
+        edgeCacheUrl,
+        {
+          bodyText: responseBodyText,
+          contentType: 'application/json; charset=utf-8',
+          modelServed: routed.servedModelId,
+          upstreamProvider: routed.candidate.route.provider,
+          proofTier: routed.candidate.proofTier,
+          quotaSource: routed.candidate.quotaSource,
+          promptTokens,
+          completionTokens,
+        },
+        cacheDecision.ttlSeconds,
+        runtime.now(),
+      ).catch(() => {});
+    }
+
     safeWaitUntil(
       c,
       Promise.allSettled([
@@ -1411,10 +1726,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           leaseId: lease.leaseId,
           actualTokens,
           modelId: routed.servedModelId,
+          modelRequested: routed.requestedModelId,
           provider: routed.candidate.route.provider,
           promptTokens: promptTokens ?? 0,
           completionTokens: completionTokens ?? 0,
+          cachedTokens: cacheReadTokens,
+          cacheHit: false,
+          status: isBlockedToolCall ? 502 : 200,
+          latencyMs,
           failoversDodged: routed.failoverCount,
+          apiKeyId: auth.principal.apiKeyId,
+          redactedCount: redactSession?.redactedCount ?? 0,
+          webSearchSources: webSearchOutcome?.sources.length ?? 0,
+          receiptId: signedReceipt.receiptId,
           nowMs: runtime.now(),
         }),
         persistReceiptIfRequested({
@@ -1500,8 +1824,13 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     rawModelOverridePromise: upstreamStream.rawModelPromise,
   });
 
-  const responsesSseStream = createOpenAiToResponsesSseStream(
+  const unmaskedOpenAiStream = createUnmaskingOpenAiSseStream(
     safeEgress.readable,
+    redactSession,
+  );
+
+  const responsesSseStream = createOpenAiToResponsesSseStream(
+    unmaskedOpenAiStream,
     routed.servedModelId,
     responseId,
     Math.floor(startedAtMs / 1000),
@@ -1570,6 +1899,17 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
     ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
     ...(routed.neverStop ? { neverStopActive: true } : {}),
+    ...(cacheDecision.emitHeader ? { cacheStatus: 'BYPASS' } : {}),
+    ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
+    ...(compactionStats
+      ? {
+          compactedChars: compactionStats.compactedChars,
+          compactedRatio: compactionStats.compactedRatio,
+        }
+      : {}),
+    ...(webSearchOutcome?.active
+      ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
+      : {}),
   });
 
   const finalizePromise = telemetryPromise
@@ -1653,10 +1993,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           leaseId: lease.leaseId,
           actualTokens,
           modelId: routed.servedModelId,
+          modelRequested: routed.requestedModelId,
           provider: routed.candidate.route.provider,
           promptTokens: telemetry.promptTokens ?? 0,
           completionTokens: telemetry.completionTokens ?? 0,
+          cachedTokens: telemetry.cachedTokens,
+          cacheHit: false,
+          status: egress.toolCallSafety === 'blocked-undeclared' ? 502 : 200,
+          latencyMs: telemetry.latencyMs,
           failoversDodged: routed.failoverCount,
+          apiKeyId: auth.principal.apiKeyId,
+          redactedCount: redactSession?.redactedCount ?? 0,
+          webSearchSources: webSearchOutcome?.sources.length ?? 0,
+          receiptId: signedReceipt.receiptId,
           nowMs: runtime.now(),
         }),
         persistReceiptIfRequested({

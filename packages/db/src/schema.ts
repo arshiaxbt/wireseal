@@ -114,17 +114,40 @@ export const apikey = pgTable(
 
 /**
  * Typed metadata stored inside Better Auth's `apikey.metadata` JSON column.
- * Storing per-key `zdrOnly` inside `apikey.metadata` keeps 100% compatibility
- * with `@better-auth/api-key` with zero schema-migration risk.
+ * Storing per-key scopes, ZDR locks, and V5.0 middleware defaults inside `apikey.metadata`
+ * keeps 100% compatibility with `@better-auth/api-key` with zero schema-migration risk.
  */
+export type ApiKeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
+
+export const API_KEY_SCOPE_PRESETS = ['all', 'zdr', 'fast', 'flagship', 'custom'] as const;
+
+const API_KEY_SCOPE_PRESET_SET: ReadonlySet<string> = new Set<string>(API_KEY_SCOPE_PRESETS);
+
 export interface ApiKeyMetadata {
   readonly zdrOnly?: boolean;
   readonly noTrainingOnly?: boolean;
+  readonly redactSecrets?: boolean;
+  readonly compactContext?: boolean;
+  readonly cacheEnabled?: boolean;
+  readonly scopePreset?: ApiKeyScopePreset;
+  readonly allowedModels?: readonly string[];
   readonly [key: string]: unknown;
 }
 
-export function parseApiKeyMetadata(metadata: string | null | undefined): ApiKeyMetadata {
+export type ApiKeyMetadataInput = string | ApiKeyMetadata | null | undefined;
+
+export interface ModelScopeCheckOptions {
+  readonly isZdr?: boolean;
+  readonly isFlagship?: boolean;
+  readonly isSubagent?: boolean;
+  readonly category?: string;
+}
+
+export function parseApiKeyMetadata(metadata: ApiKeyMetadataInput): ApiKeyMetadata {
   if (!metadata) return {};
+  if (typeof metadata === 'object') {
+    return Array.isArray(metadata) ? {} : metadata;
+  }
   try {
     const parsed: unknown = JSON.parse(metadata);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -136,9 +159,108 @@ export function parseApiKeyMetadata(metadata: string | null | undefined): ApiKey
   }
 }
 
-export function isApiKeyZdrOnly(metadata: string | null | undefined): boolean {
+export function isApiKeyZdrOnly(metadata: ApiKeyMetadataInput): boolean {
   const parsed = parseApiKeyMetadata(metadata);
-  return parsed.zdrOnly === true || parsed.noTrainingOnly === true;
+  return (
+    parsed.zdrOnly === true || parsed.noTrainingOnly === true || parsed.scopePreset === 'zdr'
+  );
+}
+
+export function getApiKeyAllowedModels(metadata: ApiKeyMetadataInput): readonly string[] {
+  const parsed = parseApiKeyMetadata(metadata);
+  if (!Array.isArray(parsed.allowedModels)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of parsed.allowedModels) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
+export function isApiKeyRedactEnabled(metadata: ApiKeyMetadataInput): boolean {
+  return parseApiKeyMetadata(metadata).redactSecrets === true;
+}
+
+export function isApiKeyCompactEnabled(metadata: ApiKeyMetadataInput): boolean {
+  return parseApiKeyMetadata(metadata).compactContext === true;
+}
+
+export function isApiKeyCacheEnabled(metadata: ApiKeyMetadataInput): boolean {
+  return parseApiKeyMetadata(metadata).cacheEnabled === true;
+}
+
+export function getApiKeyScopePreset(metadata: ApiKeyMetadataInput): ApiKeyScopePreset {
+  const parsed = parseApiKeyMetadata(metadata);
+  if (typeof parsed.scopePreset === 'string' && API_KEY_SCOPE_PRESET_SET.has(parsed.scopePreset)) {
+    return parsed.scopePreset as ApiKeyScopePreset;
+  }
+  if (getApiKeyAllowedModels(parsed).length > 0) {
+    return 'custom';
+  }
+  if (parsed.zdrOnly === true || parsed.noTrainingOnly === true) {
+    return 'zdr';
+  }
+  return 'all';
+}
+
+function matchesAllowedModelPattern(pattern: string, canonicalModelId: string): boolean {
+  if (pattern === '*' || pattern === canonicalModelId) {
+    return true;
+  }
+  if (pattern.endsWith('/*')) {
+    const prefix = pattern.slice(0, -1); // retains trailing '/'
+    return canonicalModelId.startsWith(prefix);
+  }
+  return false;
+}
+
+export function isModelAllowedForApiKeyMetadata(
+  metadata: ApiKeyMetadataInput,
+  canonicalModelId: string,
+  opts?: ModelScopeCheckOptions,
+): boolean {
+  const normalizedModelId = canonicalModelId.trim();
+  if (!normalizedModelId) return false;
+
+  const parsed = parseApiKeyMetadata(metadata);
+  const scopePreset = getApiKeyScopePreset(parsed);
+  const allowedModels = getApiKeyAllowedModels(parsed);
+  const zdrRequired = isApiKeyZdrOnly(parsed);
+
+  if (zdrRequired && opts?.isZdr !== true) {
+    return false;
+  }
+
+  if (scopePreset === 'custom') {
+    if (allowedModels.length === 0) {
+      return false;
+    }
+    return allowedModels.some((entry) => matchesAllowedModelPattern(entry, normalizedModelId));
+  }
+
+  if (
+    allowedModels.length > 0 &&
+    !allowedModels.some((entry) => matchesAllowedModelPattern(entry, normalizedModelId))
+  ) {
+    return false;
+  }
+
+  switch (scopePreset) {
+    case 'all':
+      return true;
+    case 'zdr':
+      return opts?.isZdr === true;
+    case 'fast':
+      return opts?.category === 'fast' || opts?.isSubagent === true;
+    case 'flagship':
+      return opts?.isFlagship === true;
+    default:
+      return false;
+  }
 }
 
 export function serializeApiKeyMetadata(metadata: ApiKeyMetadata): string {

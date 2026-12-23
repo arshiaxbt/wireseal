@@ -11,7 +11,11 @@ import {
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared';
-import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
+import {
+  createNeonHttpDb,
+  userProviderCredentials,
+  type ApiKeyScopePreset,
+} from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
 import { getAuth } from './auth';
 import {
@@ -490,10 +494,18 @@ export interface MaskedApiKeyRecord {
   readonly name: string;
   readonly start: string;
   readonly prefix: string;
+  readonly enabled: boolean;
   readonly createdAt: string;
   readonly lastRequest: string | null;
   readonly requestCount: number;
+  readonly expiresAt: string | null;
+  readonly rateLimitMax: number;
   readonly zdrOnly: boolean;
+  readonly scopePreset: ApiKeyScopePreset;
+  readonly allowedModels: readonly string[];
+  readonly redactSecrets: boolean;
+  readonly compactContext: boolean;
+  readonly cacheEnabled: boolean;
   readonly kvPurged?: boolean;
 }
 

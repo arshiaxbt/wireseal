@@ -4,6 +4,7 @@ import {
   generateReceiptId,
   MEDIA_MODELS,
   parseCloudflareByokCredential,
+  parseModelSlugModifiers,
   PROVIDER_METADATA,
   resolveMediaModelOrAlias,
   WIRESEAL_HEADERS,
@@ -18,15 +19,23 @@ import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import {
   authenticateRequest,
   incrementApiKeyUsageAsync,
+  isModelAllowedForPrincipal,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
 } from '../lib/auth.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
+  computeEdgeCacheUrl,
+  readEdgeResponseCache,
+  resolveEdgeCacheDecision,
+  writeEdgeResponseCache,
+} from '../lib/edge-cache.js';
+import {
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
   getActiveProviderCooldowns,
+  recordUserCompletedCall,
   setProviderCooldown,
 } from '../lib/quota-do.js';
 import {
@@ -461,6 +470,7 @@ async function readJsonMediaBody(
 
 async function buildMediaCandidates(options: {
   readonly c: Context<AppEnv>;
+  readonly principal: AuthenticatedPrincipal;
   readonly requestedModel: string;
   readonly expectedModalities: readonly MediaModality[];
   readonly userId: string;
@@ -470,13 +480,14 @@ async function buildMediaCandidates(options: {
   | { readonly ok: true; readonly candidates: readonly MediaCandidate[] }
   | {
       readonly ok: false;
-      readonly status: 400 | 401 | 404 | 422;
+      readonly status: 400 | 401 | 403 | 404 | 422;
       readonly code: string;
       readonly message: string;
     }
 > {
-  const { c, requestedModel, expectedModalities, zdrOnly, allowFallback } = options;
-  const resolved = resolveMediaModelOrAlias(requestedModel);
+  const { c, principal, requestedModel, expectedModalities, zdrOnly, allowFallback } = options;
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  const resolved = resolveMediaModelOrAlias(parsedSlug.baseModelId);
   if (!resolved) {
     return {
       ok: false,
@@ -495,28 +506,56 @@ async function buildMediaCandidates(options: {
     };
   }
 
+  const isMediaModelAllowed = (model: WiresealMediaModel): boolean =>
+    isModelAllowedForPrincipal(principal, model.id, {
+      isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+      isFlagship: false,
+      isSubagent: false,
+      category: model.modality,
+    });
+
+  // Scoped Virtual Key enforcement on pinned media models
+  if (!resolved.alias && !isMediaModelAllowed(resolved.model)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'model_not_allowed_for_key',
+      message: `API key scope does not permit model "${resolved.model.id}".`,
+    };
+  }
+
   const runtime = c.get('runtime');
   const nowMs = runtime.now();
   const explicitKey = c.req.header(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
   const explicitProviderRaw = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || '';
 
-  const targetModels: WiresealMediaModel[] = [resolved.model];
+  const candidateModelsRaw: WiresealMediaModel[] = [resolved.model];
   if (resolved.alias) {
     for (const fbId of resolved.alias.fallbackModelIds) {
       const fb = MEDIA_MODELS.find((m) => m.id === fbId);
-      if (fb && expectedModalities.includes(fb.modality) && !targetModels.some((m) => m.id === fb.id)) {
-        targetModels.push(fb);
+      if (fb && expectedModalities.includes(fb.modality) && !candidateModelsRaw.some((m) => m.id === fb.id)) {
+        candidateModelsRaw.push(fb);
       }
     }
   } else if (allowFallback) {
     for (const sibling of MEDIA_MODELS) {
       if (
         expectedModalities.includes(sibling.modality) &&
-        !targetModels.some((m) => m.id === sibling.id)
+        !candidateModelsRaw.some((m) => m.id === sibling.id)
       ) {
-        targetModels.push(sibling);
+        candidateModelsRaw.push(sibling);
       }
     }
+  }
+
+  const targetModels = candidateModelsRaw.filter(isMediaModelAllowed);
+  if (targetModels.length === 0) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'model_not_allowed_for_key',
+      message: `API key scope does not permit model "${resolved.model.id}".`,
+    };
   }
 
   const credsByProvider = new Map<UpstreamProviderId, ResolvedProviderCredential[]>();
@@ -643,17 +682,185 @@ async function runMediaPipeline(options: {
   readonly requestedModel: string;
   readonly expectedModalities: readonly MediaModality[];
   readonly requestBytes: Uint8Array;
+  readonly cacheEligible?: boolean;
+  readonly cacheNormalizedBody?: unknown;
   readonly invoker: (candidate: MediaCandidate) => Promise<MediaUpstreamOutput>;
 }): Promise<Response> {
-  const { c, principal, startMs, requestedModel, expectedModalities, requestBytes, invoker } = options;
+  const {
+    c,
+    principal,
+    startMs,
+    requestedModel,
+    expectedModalities,
+    requestBytes,
+    cacheEligible,
+    cacheNormalizedBody,
+    invoker,
+  } = options;
   const runtime = c.get('runtime');
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
   const zdrOnly =
-    principal.zdrOnly || c.req.header(WIRESEAL_HEADERS.ZDR_ONLY)?.toLowerCase() === 'true';
+    principal.zdrOnly ||
+    parsedSlug.modifiers.zdr ||
+    c.req.header(WIRESEAL_HEADERS.ZDR_ONLY)?.toLowerCase() === 'true';
   const allowFallback =
+    parsedSlug.modifiers.fallback ||
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.toLowerCase() === 'true';
+
+  // Enforce scoped virtual key BEFORE checking edge cache so disallowed keys never read cache!
+  const preResolved = resolveMediaModelOrAlias(parsedSlug.baseModelId);
+  if (preResolved) {
+    const allowedPrimary = isModelAllowedForPrincipal(principal, preResolved.model.id, {
+      isZdr: preResolved.model.routes.some((r) => r.privacyPolicy === 'zdr'),
+      isFlagship: false,
+      isSubagent: false,
+      category: preResolved.model.modality,
+    });
+    if (!preResolved.alias && !allowedPrimary) {
+      return c.json(
+        {
+          error: {
+            message: `API key scope does not permit model "${preResolved.model.id}".`,
+            type: 'permission_error',
+            code: 'model_not_allowed_for_key',
+          },
+        },
+        403,
+      );
+    }
+  }
+
+  // V5.0 Feature 3: Zero-Cost Edge Exact-Match Cache on /v1/embeddings, /v1/rerank, /v1/ocr, /v1/decisions
+  const cacheDecision = cacheEligible
+    ? resolveEdgeCacheDecision({
+        headers: c.req.raw.headers,
+        modifiers: parsedSlug.modifiers,
+        principal,
+        isDeterministicEndpoint: true,
+        zdrOnly,
+        stream: false,
+        redactActive: false,
+        redactedCount: 0,
+        onlineActive: false,
+      })
+    : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
+
+  let edgeCacheUrl: string | null = null;
+  if (cacheDecision.active && preResolved && expectedModalities.includes(preResolved.model.modality)) {
+    edgeCacheUrl = await computeEdgeCacheUrl({
+      userId: principal.userId,
+      endpoint: c.req.path,
+      canonicalModel: preResolved.model.id,
+      normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
+    });
+    const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    if (cachedHit) {
+      const endMs = runtime.now();
+      const latencyMs = Math.max(1, endMs - startMs);
+      const receiptId = generateReceiptId();
+      const responseBytes = new TextEncoder().encode(cachedHit.bodyText);
+      const [requestSha256, responseSha256] = await Promise.all([
+        sha256BytesHex(requestBytes),
+        sha256BytesHex(responseBytes),
+      ]);
+      let signedReceipt;
+      try {
+        signedReceipt = await createSignedWiresealReceipt({
+          env: c.env,
+          receiptId,
+          modelRequested: requestedModel,
+          modelServed: cachedHit.modelServed,
+          upstreamProvider: cachedHit.upstreamProvider,
+          upstreamRequestId: 'edge-cache-hit',
+          proofTier: cachedHit.proofTier,
+          quotaSource: cachedHit.quotaSource,
+          stream: false,
+          requestSha256,
+          responseSha256,
+          promptTokens: null,
+          completionTokens: null,
+          ttftMs: latencyMs,
+          latencyMs,
+          issuedAtIso: new Date(endMs).toISOString(),
+          silentSwapDetected: false,
+          toolCallSafety: 'no-tools',
+          zdrEnforced: false,
+          failoverCount: 0,
+          attemptedProviders: [cachedHit.upstreamProvider],
+        });
+      } catch (signErr) {
+        if (signErr instanceof SigningKeyUnavailableError) {
+          return c.json(
+            {
+              error: {
+                message: signErr.message,
+                type: 'server_error',
+                code: 'signing_key_unavailable',
+              },
+            },
+            503,
+          );
+        }
+        throw signErr;
+      }
+
+      safeWaitUntil(
+        c,
+        Promise.allSettled([
+          recordUserCompletedCall(c.env, {
+            userId: principal.userId,
+            modelId: cachedHit.modelServed,
+            modelRequested: requestedModel,
+            provider: cachedHit.upstreamProvider,
+            promptTokens: 0,
+            completionTokens: 0,
+            cacheHit: true,
+            status: 200,
+            latencyMs,
+            apiKeyId: principal.apiKeyId,
+            receiptId,
+            nowMs: endMs,
+          }),
+          incrementApiKeyUsageAsync({
+            env: c.env,
+            apiKeyId: principal.apiKeyId,
+            userId: principal.userId,
+            nowMs: endMs,
+            onApiKeyUsed: runtime.onApiKeyUsed,
+          }),
+        ]),
+      );
+
+      const wiresealHeaders = buildWiresealHeaders({
+        receiptId,
+        modelRequested: requestedModel,
+        modelServed: cachedHit.modelServed,
+        upstreamProvider: cachedHit.upstreamProvider,
+        upstreamRequestId: 'edge-cache-hit',
+        proofTier: cachedHit.proofTier,
+        quotaSource: cachedHit.quotaSource,
+        failoverCount: 0,
+        attemptedProviders: [cachedHit.upstreamProvider],
+        zdrEnforced: false,
+        toolCallSafety: 'no-tools',
+        silentSwapDetected: false,
+        cacheStatus: 'HIT',
+        signature: signedReceipt.signature,
+      });
+
+      return new Response(cachedHit.bodyText, {
+        status: 200,
+        headers: {
+          'Content-Type': cachedHit.contentType,
+          ...wiresealHeaders,
+        },
+      });
+    }
+  }
 
   const plan = await buildMediaCandidates({
     c,
+    principal,
     requestedModel,
     expectedModalities,
     userId: principal.userId,
@@ -665,7 +872,12 @@ async function runMediaPipeline(options: {
       {
         error: {
           message: plan.message,
-          type: plan.status === 401 ? 'authentication_error' : 'invalid_request_error',
+          type:
+            plan.status === 401
+              ? 'authentication_error'
+              : plan.status === 403
+                ? 'permission_error'
+                : 'invalid_request_error',
           code: plan.code,
         },
       },
@@ -756,14 +968,50 @@ async function runMediaPipeline(options: {
           }),
         );
       }
+      if (cacheDecision.active && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
+        await writeEdgeResponseCache(
+          edgeCacheUrl,
+          {
+            bodyText: new TextDecoder().decode(output.body),
+            contentType: output.contentType,
+            modelServed: candidate.model.id,
+            upstreamProvider: candidate.route.provider,
+            proofTier: 'T1-Audited',
+            quotaSource: candidate.quotaSource,
+            promptTokens: null,
+            completionTokens: null,
+          },
+          cacheDecision.ttlSeconds,
+          endMs,
+        ).catch(() => {});
+      }
+
       safeWaitUntil(
         c,
-        incrementApiKeyUsageAsync({
-          env: c.env,
-          apiKeyId: principal.apiKeyId,
-          userId: principal.userId,
-          nowMs: endMs,
-        }),
+        Promise.allSettled([
+          recordUserCompletedCall(c.env, {
+            userId: principal.userId,
+            modelId: candidate.model.id,
+            modelRequested: requestedModel,
+            provider: candidate.route.provider,
+            promptTokens: 0,
+            completionTokens: 0,
+            cacheHit: false,
+            status: 200,
+            latencyMs,
+            failoversDodged: failoverCount,
+            apiKeyId: principal.apiKeyId,
+            receiptId,
+            nowMs: endMs,
+          }),
+          incrementApiKeyUsageAsync({
+            env: c.env,
+            apiKeyId: principal.apiKeyId,
+            userId: principal.userId,
+            nowMs: endMs,
+            onApiKeyUsed: runtime.onApiKeyUsed,
+          }),
+        ]),
       );
       writeUsageAnalyticsPoint(c.env.USAGE_AE, {
         userId: principal.userId,
@@ -780,6 +1028,12 @@ async function runMediaPipeline(options: {
         latencyMs,
       });
 
+      const cacheHeaderStatus = cacheDecision.active
+        ? ('MISS' as const)
+        : cacheDecision.emitHeader
+          ? ('BYPASS' as const)
+          : undefined;
+
       const wiresealHeaders = buildWiresealHeaders({
         receiptId,
         modelRequested: requestedModel,
@@ -794,6 +1048,7 @@ async function runMediaPipeline(options: {
         zdrEnforced: zdrOnly || candidate.route.privacyPolicy === 'zdr',
         toolCallSafety: 'no-tools',
         silentSwapDetected: false,
+        ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
         signature: signedReceipt.signature,
       });
 
@@ -1844,6 +2099,8 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     requestedModel,
     expectedModalities: ['embeddings'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    cacheEligible: true,
+    cacheNormalizedBody: parsed,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -2117,6 +2374,8 @@ mediaRoute.post('/v1/rerank', async (c) => {
     requestedModel,
     expectedModalities: ['rerank'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    cacheEligible: true,
+    cacheNormalizedBody: parsed,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -2285,6 +2544,8 @@ mediaRoute.post('/v1/ocr', async (c) => {
     requestedModel,
     expectedModalities: ['ocr'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    cacheEligible: true,
+    cacheNormalizedBody: parsed,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -2723,6 +2984,8 @@ mediaRoute.post('/v1/decisions', async (c) => {
     requestedModel,
     expectedModalities: ['decision'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    cacheEligible: true,
+    cacheNormalizedBody: parsed,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 

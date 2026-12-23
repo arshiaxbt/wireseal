@@ -1,0 +1,1762 @@
+'use client';
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import * as React from 'react';
+import Link from 'next/link';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
+  CheckCircle2,
+  Clock,
+  Cpu,
+  KeyRound,
+  Loader2,
+  Radio,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { ALL_MODELS } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { AnimatedNumber } from './animated-number';
+import { BrandIcon, getModelBrandKey } from './brand-icon';
+import type { KeysUiStrings } from './keys-console-locales/types';
+import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { formatMessage, type Locale } from '@/lib/i18n';
+import { cn, formatProviderShort, formatRelativeTime, truncateMiddle } from '@/lib/utils';
+
+export interface DailyTelemetryPoint {
+  readonly day: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
+export interface ApiKeyTelemetryRow {
+  readonly apiKeyId: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens?: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly lastUsedAtMs: number;
+}
+
+export interface ModelTelemetryRow {
+  readonly modelId: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens?: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+}
+
+export interface RecentActivityLogEntry {
+  readonly timestampMs: number;
+  readonly apiKeyId: string | null;
+  readonly modelRequested: string;
+  readonly modelServed: string;
+  readonly provider: string;
+  readonly status: number;
+  readonly latencyMs: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHit: boolean;
+  readonly failovers: number;
+  readonly redactedCount: number;
+  readonly webSearchSources: number;
+  readonly receiptId: string | null;
+}
+
+export interface WindowTelemetryTotals {
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
+export interface UsageTelemetryPayload {
+  readonly available: boolean;
+  readonly daysRequested?: number;
+  readonly requestsToday: number;
+  readonly promptTokensToday: number;
+  readonly completionTokensToday: number;
+  readonly failoversDodgedToday: number;
+  readonly estimatedUsdSavedToday: number;
+  readonly byProvider: Record<string, number>;
+  readonly dailySeries?: readonly DailyTelemetryPoint[];
+  readonly byApiKey?: readonly ApiKeyTelemetryRow[];
+  readonly byModel?: readonly ModelTelemetryRow[];
+  readonly recentLogs?: readonly RecentActivityLogEntry[];
+  readonly totalsInWindow?: WindowTelemetryTotals;
+}
+
+export interface UsageDashboardKeyRef {
+  readonly id: string;
+  readonly name: string;
+  readonly start: string;
+  readonly zdrOnly: boolean;
+}
+
+export interface UsageDashboardProps {
+  readonly keys: readonly UsageDashboardKeyRef[];
+  readonly initialTelemetry: UsageTelemetryPayload | null;
+  readonly authHeaders: () => HeadersInit;
+  readonly ui: KeysUiStrings;
+  readonly locale: Locale;
+  readonly connectedProviderCount: number;
+  readonly connectGuideHref: string;
+  readonly pinging: boolean;
+  readonly refreshSignal?: number;
+  readonly onRunTestPing: () => void;
+  readonly onOpenSources: () => void;
+}
+
+type WindowDays = 7 | 30;
+type ChartMetric = 'requests' | 'tokens' | 'failovers_cache';
+
+const MODEL_NAME_MAP: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const m of ALL_MODELS) {
+    map.set(m.id, m.name);
+  }
+  for (const m of MEDIA_MODELS) {
+    if (!map.has(m.id)) {
+      map.set(m.id, m.name);
+    }
+  }
+  return map;
+})();
+
+function formatCompactCount(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  if (value >= 1_000_000_000) {
+    return `${(value / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  }
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
+  }
+  if (value >= 10_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(2).replace(/\.?0+$/, '')}K`;
+  }
+  return Math.round(value).toLocaleString('en-US');
+}
+
+function formatUsdSaved(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '$0.00';
+  if (value < 0.01) return `$${value.toFixed(3)}`;
+  if (value >= 1000) {
+    return `$${value.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  return `$${value.toFixed(2)}`;
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+function formatShortIsoDay(isoDay: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDay);
+  if (!match) return isoDay;
+  const monthIdx = Number(match[2]) - 1;
+  const dayNum = Number(match[3]);
+  const monthLabel = SHORT_MONTHS[monthIdx];
+  if (!monthLabel || !Number.isFinite(dayNum)) return isoDay;
+  return `${monthLabel} ${dayNum}`;
+}
+
+function formatUtcTooltipTime(timestampMs: number): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
+  return `${new Date(timestampMs).toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+}
+
+function deriveTotals(payload: UsageTelemetryPayload | null): WindowTelemetryTotals {
+  if (!payload) {
+    return {
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: 0,
+      avgLatencyMs: 0,
+      estimatedUsdSaved: 0,
+    };
+  }
+
+  if (payload.totalsInWindow) {
+    return payload.totalsInWindow;
+  }
+
+  if (payload.dailySeries && payload.dailySeries.length > 0) {
+    let requests = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
+    let cachedTokens = 0;
+    let cacheHits = 0;
+    let errors = 0;
+    let failovers = 0;
+    let weightedLatency = 0;
+    let estimatedUsdSaved = 0;
+
+    for (const day of payload.dailySeries) {
+      requests += day.requests;
+      promptTokens += day.promptTokens;
+      completionTokens += day.completionTokens;
+      cachedTokens += day.cachedTokens;
+      cacheHits += day.cacheHits;
+      errors += day.errors;
+      failovers += day.failovers;
+      weightedLatency += day.avgLatencyMs * day.requests;
+      estimatedUsdSaved += day.estimatedUsdSaved;
+    }
+
+    return {
+      requests,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      cacheHits,
+      errors,
+      failovers,
+      avgLatencyMs: requests > 0 ? Math.round(weightedLatency / requests) : 0,
+      estimatedUsdSaved,
+    };
+  }
+
+  return {
+    requests: payload.requestsToday ?? 0,
+    promptTokens: payload.promptTokensToday ?? 0,
+    completionTokens: payload.completionTokensToday ?? 0,
+    cachedTokens: 0,
+    cacheHits: 0,
+    errors: 0,
+    failovers: payload.failoversDodgedToday ?? 0,
+    avgLatencyMs: 0,
+    estimatedUsdSaved: payload.estimatedUsdSavedToday ?? 0,
+  };
+}
+
+function normalizeDailySeries(
+  payload: UsageTelemetryPayload | null,
+  days: WindowDays,
+): readonly DailyTelemetryPoint[] {
+  const byDay = new Map<string, DailyTelemetryPoint>();
+  const rawSeries = payload?.dailySeries ?? [];
+
+  for (const pt of rawSeries) {
+    const key = pt.day.slice(0, 10);
+    byDay.set(key, {
+      day: key,
+      requests: Math.max(0, pt.requests || 0),
+      promptTokens: Math.max(0, pt.promptTokens || 0),
+      completionTokens: Math.max(0, pt.completionTokens || 0),
+      cachedTokens: Math.max(0, pt.cachedTokens || 0),
+      cacheHits: Math.max(0, pt.cacheHits || 0),
+      errors: Math.max(0, pt.errors || 0),
+      failovers: Math.max(0, pt.failovers || 0),
+      avgLatencyMs: Math.max(0, pt.avgLatencyMs || 0),
+      estimatedUsdSaved: Math.max(0, pt.estimatedUsdSaved || 0),
+    });
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  if (byDay.size === 0 && payload && (payload.requestsToday ?? 0) > 0) {
+    byDay.set(todayIso, {
+      day: todayIso,
+      requests: payload.requestsToday,
+      promptTokens: payload.promptTokensToday ?? 0,
+      completionTokens: payload.completionTokensToday ?? 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: payload.failoversDodgedToday ?? 0,
+      avgLatencyMs: 0,
+      estimatedUsdSaved: payload.estimatedUsdSavedToday ?? 0,
+    });
+  }
+
+  // Anchor to the newest day present (or today UTC) so we always render contiguous `days` slots
+  let endDayIso = todayIso;
+  for (const key of byDay.keys()) {
+    if (key > endDayIso) endDayIso = key;
+  }
+
+  const anchorMs = Date.parse(`${endDayIso}T00:00:00Z`);
+  const safeAnchorMs = Number.isFinite(anchorMs) ? anchorMs : Date.now();
+  const out: DailyTelemetryPoint[] = [];
+
+  for (let i = days - 1; i >= 0; i--) {
+    const iso = new Date(safeAnchorMs - i * 86_400_000).toISOString().slice(0, 10);
+    out.push(
+      byDay.get(iso) ?? {
+        day: iso,
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        cacheHits: 0,
+        errors: 0,
+        failovers: 0,
+        avgLatencyMs: 0,
+        estimatedUsdSaved: 0,
+      },
+    );
+  }
+  return out;
+}
+
+function niceChartMax(rawMax: number): number {
+  if (!Number.isFinite(rawMax) || rawMax <= 0) return 4;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax)));
+  const normalized = rawMax / magnitude;
+  if (normalized <= 1.2) return Math.ceil(1.2 * magnitude);
+  if (normalized <= 2) return 2 * magnitude;
+  if (normalized <= 5) return 5 * magnitude;
+  return 10 * magnitude;
+}
+
+function getHttpStatusClasses(status: number): string {
+  if (status >= 200 && status < 300) {
+    return 'border-verified-border bg-verified-bg text-verified';
+  }
+  if (status >= 400 && status < 500) {
+    return 'border-degraded-border bg-degraded-bg text-degraded';
+  }
+  return 'border-failed-border bg-failed-bg text-failed';
+}
+
+export function UsageDashboard({
+  keys,
+  initialTelemetry,
+  authHeaders,
+  ui,
+  locale,
+  connectedProviderCount,
+  connectGuideHref,
+  pinging,
+  refreshSignal = 0,
+  onRunTestPing,
+  onOpenSources,
+}: UsageDashboardProps) {
+  const reduceMotion = useReducedMotion();
+  const [days, setDays] = React.useState<WindowDays>(7);
+  const [metric, setMetric] = React.useState<ChartMetric>('requests');
+  const [telemetry, setTelemetry] = React.useState<UsageTelemetryPayload | null>(initialTelemetry);
+  const [loading, setLoading] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
+  const [expandedModels, setExpandedModels] = React.useState(false);
+
+  const authHeadersRef = React.useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
+  const fetchTelemetry = React.useCallback(
+    async (targetDays: WindowDays, signal?: AbortSignal) => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const res = await fetch(`/api/keys/telemetry?days=${targetDays}`, {
+          headers: authHeadersRef.current(),
+          signal,
+        });
+        if (!res.ok) {
+          setLoadError(ui.usageLoadError);
+          return;
+        }
+        const json = (await res.json()) as UsageTelemetryPayload;
+        setTelemetry(json);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setLoadError(ui.usageLoadError);
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [ui.usageLoadError],
+  );
+
+  // Sync updated initialTelemetry when on the default 7d window
+  React.useEffect(() => {
+    if (
+      initialTelemetry &&
+      days === 7 &&
+      (initialTelemetry.daysRequested === undefined || initialTelemetry.daysRequested === 7)
+    ) {
+      setTelemetry((prev) => prev ?? initialTelemetry);
+    }
+  }, [days, initialTelemetry]);
+
+  // Fetch on mount, window change, or external refreshSignal (e.g. after live ping)
+  React.useEffect(() => {
+    const controller = new AbortController();
+    void fetchTelemetry(days, controller.signal);
+    return () => controller.abort();
+  }, [days, fetchTelemetry, refreshSignal]);
+
+  // Reset hover selection when window or metric switches
+  React.useEffect(() => {
+    setHoveredIdx(null);
+  }, [days, metric]);
+
+  const keyLookup = React.useMemo(() => {
+    const map = new Map<string, UsageDashboardKeyRef>();
+    for (const k of keys) {
+      map.set(k.id, k);
+    }
+    return map;
+  }, [keys]);
+
+  const totals = React.useMemo(() => deriveTotals(telemetry), [telemetry]);
+  const totalTokens = totals.promptTokens + totals.completionTokens;
+  const cacheHitRatePct =
+    totals.requests > 0 ? Math.min(100, Math.round((totals.cacheHits / totals.requests) * 100)) : 0;
+
+  const dailySeries = React.useMemo(
+    () => normalizeDailySeries(telemetry, days),
+    [telemetry, days],
+  );
+
+  const byApiKeyRows = React.useMemo(
+    () => [...(telemetry?.byApiKey ?? [])].sort((a, b) => b.requests - a.requests),
+    [telemetry?.byApiKey],
+  );
+
+  const byModelRows = React.useMemo(
+    () => [...(telemetry?.byModel ?? [])].sort((a, b) => b.requests - a.requests),
+    [telemetry?.byModel],
+  );
+
+  const recentLogs = React.useMemo(
+    () => (telemetry?.recentLogs ?? []).slice(0, 25),
+    [telemetry?.recentLogs],
+  );
+
+  const providerMix = React.useMemo(() => {
+    const entries = Object.entries(telemetry?.byProvider ?? {}).filter(([, count]) => count > 0);
+    return entries.sort((a, b) => b[1] - a[1]);
+  }, [telemetry?.byProvider]);
+
+  const hasActivity =
+    totals.requests > 0 ||
+    recentLogs.length > 0 ||
+    byApiKeyRows.length > 0 ||
+    byModelRows.length > 0;
+
+  const visibleModelRows = expandedModels ? byModelRows : byModelRows.slice(0, 8);
+  const topModelMaxRequests = byModelRows[0]?.requests ?? 1;
+
+  // Chart calculations
+  const chartMax = React.useMemo(() => {
+    let peak = 0;
+    for (const pt of dailySeries) {
+      if (metric === 'requests') {
+        peak = Math.max(peak, pt.requests);
+      } else if (metric === 'tokens') {
+        peak = Math.max(peak, pt.promptTokens + pt.completionTokens + pt.cachedTokens);
+      } else {
+        peak = Math.max(peak, pt.cacheHits + pt.failovers);
+      }
+    }
+    return niceChartMax(peak);
+  }, [dailySeries, metric]);
+
+  const activePoint =
+    hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < dailySeries.length
+      ? dailySeries[hoveredIdx]
+      : null;
+
+  const svgW = 720;
+  const svgH = 204;
+  const padLeft = 42;
+  const padRight = 10;
+  const padTop = 14;
+  const padBottom = 10;
+  const plotW = svgW - padLeft - padRight;
+  const plotH = svgH - padTop - padBottom;
+  const slotW = plotW / Math.max(1, dailySeries.length);
+  const barW = Math.max(days === 7 ? 20 : 6, Math.min(days === 7 ? 42 : 14, slotW * 0.62));
+
+  const xAxisLabelIndices = React.useMemo(() => {
+    if (dailySeries.length <= 7) {
+      return dailySeries.map((_, idx) => idx);
+    }
+    const step = 5;
+    const indices: number[] = [0];
+    for (let i = step; i < dailySeries.length - 2; i += step) {
+      indices.push(i);
+    }
+    indices.push(dailySeries.length - 1);
+    return indices;
+  }, [dailySeries]);
+
+  function resolveKeyLabel(apiKeyId: string | null): {
+    readonly name: string;
+    readonly prefix: string | null;
+    readonly isKnown: boolean;
+  } {
+    if (!apiKeyId) {
+      return { name: ui.usagePerKeyEphemeral, prefix: null, isKnown: false };
+    }
+    if (apiKeyId.startsWith('ping_')) {
+      return { name: ui.usagePerKeyEphemeral, prefix: null, isKnown: false };
+    }
+    const match = keyLookup.get(apiKeyId);
+    if (match) {
+      return { name: match.name, prefix: match.start, isKnown: true };
+    }
+    return {
+      name: ui.usagePerKeyRevoked,
+      prefix: truncateMiddle(apiKeyId, 8, 4),
+      isKnown: false,
+    };
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header Row: Title + 7d/30d Switcher + Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
+              {ui.usageTitle}
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified">
+              <ShieldCheck className="size-2.5 shrink-0" aria-hidden="true" />
+              <span>{ui.usageLogsZeroPiiBadge}</span>
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">{ui.usageSubtitle}</p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <LayoutGroup id="usage-window-days">
+            <div
+              role="group"
+              aria-label={ui.usageTitle}
+              className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-[11px]"
+            >
+              {(
+                [
+                  { value: 7 as const, label: ui.usageWindow7d },
+                  { value: 30 as const, label: ui.usageWindow30d },
+                ] as const
+              ).map((option) => {
+                const active = days === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDays(option.value)}
+                    className={cn(
+                      'relative cursor-pointer rounded-full px-3 py-1 font-medium transition-colors duration-150 instrument-press',
+                      active
+                        ? 'text-primary-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="usage-window-days-pill"
+                        aria-hidden="true"
+                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                        className="pointer-events-none absolute inset-0 z-0 rounded-full bg-primary"
+                      />
+                    )}
+                    <span className="relative z-10 whitespace-nowrap">{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
+
+          <button
+            type="button"
+            onClick={() => void fetchTelemetry(days)}
+            disabled={loading}
+            aria-label={ui.usageRefresh}
+            title={ui.usageRefresh}
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-surface text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:opacity-50 instrument-press"
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline error or preview notice */}
+      {loadError && (
+        <div className="flex items-center gap-2 border-s-2 border-degraded ps-3 text-xs text-degraded">
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{loadError}</span>
+        </div>
+      )}
+
+      {telemetry && !telemetry.available && !hasActivity && (
+        <div className="flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-muted-foreground">
+          <Activity className="size-3.5 shrink-0 text-verified" aria-hidden="true" />
+          <span>{ui.usagePreviewNotice}</span>
+        </div>
+      )}
+
+      {/* 6-Cell KPI Metric Strip */}
+      <section
+        aria-label={ui.usageTitle}
+        className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+      >
+        {/* 1. Total Requests */}
+        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+          <div className="truncate text-[11px] font-medium text-muted-foreground">
+            {ui.usageKpiRequests}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <AnimatedNumber
+              value={totals.requests}
+              format={formatCompactCount}
+              className="font-mono text-xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"
+            />
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10.5px] text-muted-foreground">
+            <span>
+              {formatMessage(ui.usageKpiTodaySub, {
+                count: formatCompactCount(telemetry?.requestsToday ?? 0),
+              })}
+            </span>
+            {totals.errors > 0 && (
+              <span className="font-mono text-failed">
+                {formatMessage(ui.usageKpiErrorsSub, {
+                  count: formatCompactCount(totals.errors),
+                })}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* 2. Total Tokens (+ Prompt Cache Saved badge) */}
+        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+          <div className="truncate text-[11px] font-medium text-muted-foreground">
+            {ui.usageKpiTokens}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span
+              dir="ltr"
+              className="font-mono text-xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"
+            >
+              {formatCompactCount(totalTokens)}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            {totals.cachedTokens > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-1.5 py-px font-mono text-[10px] font-medium text-verified">
+                <Sparkles className="size-2.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {formatMessage(ui.usageKpiPromptCacheBadge, {
+                    count: formatCompactCount(totals.cachedTokens),
+                  })}
+                </span>
+              </span>
+            ) : (
+              <span dir="ltr" className="font-mono text-muted-foreground tabular-nums">
+                {formatCompactCount(totals.promptTokens)} in ·{' '}
+                {formatCompactCount(totals.completionTokens)} out
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* 3. Edge Cache Hits */}
+        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+          <div className="truncate text-[11px] font-medium text-muted-foreground">
+            {ui.usageKpiCacheHits}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <AnimatedNumber
+              value={totals.cacheHits}
+              format={formatCompactCount}
+              className={cn(
+                'font-mono text-xl font-semibold tracking-[-0.02em] tabular-nums',
+                totals.cacheHits > 0 ? 'text-verified' : 'text-foreground',
+              )}
+            />
+          </div>
+          <div className="mt-1 text-[10.5px] text-muted-foreground">
+            {formatMessage(ui.usageKpiHitRateSub, { pct: cacheHitRatePct })}
+          </div>
+        </div>
+
+        {/* 4. Failovers Dodged */}
+        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+          <div className="truncate text-[11px] font-medium text-muted-foreground">
+            {ui.usageKpiFailovers}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <AnimatedNumber
+              value={totals.failovers}
+              format={formatCompactCount}
+              className={cn(
+                'font-mono text-xl font-semibold tracking-[-0.02em] tabular-nums',
+                totals.failovers > 0 ? 'text-verified' : 'text-foreground',
+              )}
+            />
+          </div>
+          <div className="mt-1 truncate text-[10.5px] text-muted-foreground">
+            {ui.usageKpiZeroDowntime}
+          </div>
+        </div>
+
+        {/* 5. Avg Latency */}
+        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+          <div className="truncate text-[11px] font-medium text-muted-foreground">
+            {ui.usageKpiAvgLatency}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1">
+            {totals.requests > 0 && totals.avgLatencyMs > 0 ? (
+              <>
+                <AnimatedNumber
+                  value={Math.round(totals.avgLatencyMs)}
+                  className="font-mono text-xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"
+                />
+                <span dir="ltr" className="font-mono text-xs text-muted-foreground">
+                  ms
+                </span>
+              </>
+            ) : (
+              <span dir="ltr" className="font-mono text-xl font-semibold text-muted-foreground">
+                —
+              </span>
+            )}
+          </div>
+          <div className="mt-1 flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <Clock className="size-2.5 shrink-0" aria-hidden="true" />
+            <span dir="ltr" className="font-mono">
+              {days}d
+            </span>
+          </div>
+        </div>
+
+        {/* 6. Est. USD Saved */}
+        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+          <div className="truncate text-[11px] font-medium text-muted-foreground">
+            {ui.usageKpiUsdSaved}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1">
+            <span
+              dir="ltr"
+              className={cn(
+                'font-mono text-xl font-semibold tracking-[-0.02em] tabular-nums',
+                totals.estimatedUsdSaved > 0 ? 'text-verified' : 'text-foreground',
+              )}
+            >
+              {formatUsdSaved(totals.estimatedUsdSaved)}
+            </span>
+          </div>
+          <div className="mt-1 truncate text-[10.5px] text-muted-foreground">
+            {ui.usageKpiVsPaidApi}
+          </div>
+        </div>
+      </section>
+
+      {/* Clean Empty State when 0 requests in window */}
+      {!hasActivity ? (
+        <motion.section
+          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: { duration: reduceMotion ? 0.01 : 0.2, ease: EASE_OUT },
+          }}
+          className="rounded-2xl border border-border bg-surface px-6 py-10 text-center"
+        >
+          <div className="mx-auto flex max-w-md flex-col items-center space-y-4">
+            <span className="inline-flex size-11 items-center justify-center rounded-xl border border-border-strong bg-background/60 text-verified">
+              <BarChart3 className="size-5" aria-hidden="true" />
+            </span>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-foreground">
+                {formatMessage(ui.usageEmptyTitle, { days })}
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {connectedProviderCount > 0 ? ui.usageEmptyBody : ui.usageEmptyNoSourcesBody}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              {connectedProviderCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={onRunTestPing}
+                  disabled={pinging}
+                  className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                >
+                  {pinging ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Radio className="size-3.5" aria-hidden="true" />
+                  )}
+                  <span>{ui.usageEmptyRunPingBtn}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenSources}
+                  className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  <Zap className="size-3.5" aria-hidden="true" />
+                  <span>{ui.usageEmptyConnectSourceBtn}</span>
+                </button>
+              )}
+
+              <Link
+                href={connectGuideHref}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover instrument-press"
+              >
+                <span>{ui.usageEmptyOpenConnectBtn}</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </motion.section>
+      ) : (
+        <>
+          {/* Pure Lightweight SVG Daily Activity Chart */}
+          <section
+            aria-label={ui.usageChartTitle}
+            className="rounded-xl border border-border bg-surface p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h3
+                  className={cn(
+                    'text-xs font-semibold text-foreground',
+                    locale === 'en' && 'uppercase tracking-[0.06em]',
+                  )}
+                >
+                  {ui.usageChartTitle}
+                </h3>
+                {/* Chart Legend */}
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted-foreground">
+                  {metric === 'requests' && (
+                    <>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-verified" aria-hidden="true" />
+                        <span>{ui.usageChartMetricRequests}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-failed" aria-hidden="true" />
+                        <span>{ui.usageChartLegendErrors}</span>
+                      </span>
+                    </>
+                  )}
+                  {metric === 'tokens' && (
+                    <>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="size-2 rounded-xs bg-foreground/75"
+                          aria-hidden="true"
+                        />
+                        <span>{ui.usageChartLegendPromptOut}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-verified" aria-hidden="true" />
+                        <span>{ui.usageChartLegendCached}</span>
+                      </span>
+                    </>
+                  )}
+                  {metric === 'failovers_cache' && (
+                    <>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-verified" aria-hidden="true" />
+                        <span>{ui.usageChartLegendCacheHits}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-degraded" aria-hidden="true" />
+                        <span>{ui.usageChartLegendFailovers}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Metric Switcher */}
+              <LayoutGroup id="usage-chart-metric">
+                <div
+                  role="group"
+                  aria-label={ui.usageChartTitle}
+                  className="no-scrollbar inline-flex max-w-full items-center overflow-x-auto rounded-full border border-border bg-background/55 p-0.5 text-[11px]"
+                >
+                  {(
+                    [
+                      { id: 'requests' as const, label: ui.usageChartMetricRequests },
+                      { id: 'tokens' as const, label: ui.usageChartMetricTokens },
+                      {
+                        id: 'failovers_cache' as const,
+                        label: ui.usageChartMetricFailoversCache,
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const active = metric === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setMetric(item.id)}
+                        className={cn(
+                          'relative shrink-0 cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 font-medium transition-colors duration-150 instrument-press',
+                          active
+                            ? 'text-primary-foreground'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="usage-chart-metric-pill"
+                            aria-hidden="true"
+                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                            className="pointer-events-none absolute inset-0 z-0 rounded-full bg-primary"
+                          />
+                        )}
+                        <span className="relative z-10">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
+            </div>
+
+            {/* Interactive SVG Canvas + Clamped Tooltip */}
+            <div
+              className="relative mt-4 w-full select-none"
+              onPointerLeave={() => setHoveredIdx(null)}
+            >
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                role="img"
+                aria-label={`${ui.usageChartTitle} (${days}d)`}
+                className="block h-[204px] w-full overflow-hidden"
+                preserveAspectRatio="none"
+              >
+                {/* Horizontal gridlines: 100%, 50%, 0% */}
+                {[0, 0.5, 1].map((ratio) => {
+                  const y = padTop + plotH * (1 - ratio);
+                  const val = Math.round(chartMax * ratio);
+                  return (
+                    <g key={ratio}>
+                      <line
+                        x1={padLeft}
+                        y1={y}
+                        x2={svgW - padRight}
+                        y2={y}
+                        stroke="currentColor"
+                        strokeOpacity={ratio === 0 ? 0.18 : 0.08}
+                        strokeDasharray={ratio === 0 ? undefined : '3 4'}
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={padLeft - 6}
+                        y={y + 3.5}
+                        textAnchor="end"
+                        fill="currentColor"
+                        fillOpacity={0.48}
+                        fontSize={10}
+                        fontFamily="var(--font-mono)"
+                      >
+                        {formatCompactCount(val)}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Daily Columns */}
+                {dailySeries.map((pt, idx) => {
+                  const slotX = padLeft + idx * slotW;
+                  const barX = slotX + (slotW - barW) / 2;
+                  const baselineY = padTop + plotH;
+                  const isHovered = hoveredIdx === idx;
+                  const dimOther = hoveredIdx !== null && !isHovered;
+
+                  let primaryHeight = 0;
+                  let secondaryHeight = 0;
+
+                  if (metric === 'requests') {
+                    const totalH = (pt.requests / chartMax) * plotH;
+                    const errCount = Math.min(pt.errors, pt.requests);
+                    const okCount = Math.max(0, pt.requests - errCount);
+                    primaryHeight = pt.requests > 0 ? Math.max(2, (okCount / chartMax) * plotH) : 0;
+                    secondaryHeight =
+                      errCount > 0 ? Math.max(2, (errCount / chartMax) * plotH) : 0;
+                    if (okCount === 0 && errCount > 0) {
+                      primaryHeight = 0;
+                      secondaryHeight = Math.max(3, totalH);
+                    }
+                  } else if (metric === 'tokens') {
+                    const uncached = pt.promptTokens + pt.completionTokens;
+                    primaryHeight = uncached > 0 ? Math.max(2, (uncached / chartMax) * plotH) : 0;
+                    secondaryHeight =
+                      pt.cachedTokens > 0 ? Math.max(2, (pt.cachedTokens / chartMax) * plotH) : 0;
+                  } else {
+                    primaryHeight =
+                      pt.cacheHits > 0 ? Math.max(2, (pt.cacheHits / chartMax) * plotH) : 0;
+                    secondaryHeight =
+                      pt.failovers > 0 ? Math.max(2, (pt.failovers / chartMax) * plotH) : 0;
+                  }
+
+                  const totalStack = primaryHeight + secondaryHeight;
+                  const clampedPrimary =
+                    totalStack > plotH ? (primaryHeight / totalStack) * plotH : primaryHeight;
+                  const clampedSecondary =
+                    totalStack > plotH ? (secondaryHeight / totalStack) * plotH : secondaryHeight;
+
+                  return (
+                    <g key={pt.day}>
+                      {/* Subtle hover column guide */}
+                      {isHovered && (
+                        <rect
+                          x={slotX + 1}
+                          y={padTop}
+                          width={Math.max(2, slotW - 2)}
+                          height={plotH}
+                          rx={4}
+                          fill="currentColor"
+                          fillOpacity={0.05}
+                        />
+                      )}
+
+                      {/* Idle dot when day has 0 for active metric */}
+                      {clampedPrimary === 0 && clampedSecondary === 0 && (
+                        <rect
+                          x={barX}
+                          y={baselineY - 2}
+                          width={barW}
+                          height={2}
+                          rx={1}
+                          fill="currentColor"
+                          fillOpacity={isHovered ? 0.35 : 0.14}
+                        />
+                      )}
+
+                      {/* Primary Bar */}
+                      {clampedPrimary > 0 && (
+                        <rect
+                          x={barX}
+                          y={baselineY - clampedPrimary}
+                          width={barW}
+                          height={clampedPrimary}
+                          rx={clampedSecondary > 0 ? 1 : 2.5}
+                          fill={metric === 'tokens' ? 'currentColor' : '#10B981'}
+                          fillOpacity={
+                            dimOther
+                              ? metric === 'tokens'
+                                ? 0.28
+                                : 0.36
+                              : isHovered
+                                ? metric === 'tokens'
+                                  ? 0.92
+                                  : 0.96
+                                : metric === 'tokens'
+                                  ? 0.65
+                                  : 0.8
+                          }
+                        />
+                      )}
+
+                      {/* Secondary Stacked Segment */}
+                      {clampedSecondary > 0 && (
+                        <rect
+                          x={barX}
+                          y={baselineY - clampedPrimary - clampedSecondary}
+                          width={barW}
+                          height={clampedSecondary}
+                          rx={2}
+                          fill={
+                            metric === 'requests'
+                              ? '#EF4444'
+                              : metric === 'tokens'
+                                ? '#10B981'
+                                : '#EAB308'
+                          }
+                          fillOpacity={dimOther ? 0.36 : isHovered ? 1 : 0.88}
+                        />
+                      )}
+
+                      {/* Interactive Hit Area (Pointer + Keyboard Accessible) */}
+                      <rect
+                        x={slotX}
+                        y={padTop}
+                        width={slotW}
+                        height={plotH + padBottom}
+                        fill="transparent"
+                        className="cursor-pointer focus:outline-none"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${pt.day}: ${pt.requests} ${ui.usageChartMetricRequests}`}
+                        onPointerEnter={() => setHoveredIdx(idx)}
+                        onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
+                        onFocus={() => setHoveredIdx(idx)}
+                        onBlur={() => setHoveredIdx(null)}
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {/* Interactive Floating Tooltip (clamped cleanly inside chart container) */}
+              {activePoint && hoveredIdx !== null && (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute top-2 z-20 w-[min(212px,calc(100%-16px))] rounded-xl border border-border-strong bg-tooltip px-3 py-2.5 text-[11px] shadow-xl"
+                  style={
+                    hoveredIdx < dailySeries.length / 2
+                      ? {
+                          left: `clamp(8px, ${(((hoveredIdx + 0.5) / dailySeries.length) * 100 + 4).toFixed(1)}%, max(8px, calc(100% - 220px)))`,
+                        }
+                      : {
+                          right: `clamp(8px, ${(((dailySeries.length - hoveredIdx - 0.5) / dailySeries.length) * 100 + 4).toFixed(1)}%, max(8px, calc(100% - 220px)))`,
+                        }
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
+                    <span dir="ltr" className="font-mono font-semibold text-foreground">
+                      {activePoint.day}
+                    </span>
+                    {activePoint.estimatedUsdSaved > 0 && (
+                      <span dir="ltr" className="font-mono text-[10px] font-medium text-verified">
+                        {formatUsdSaved(activePoint.estimatedUsdSaved)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-1.5 space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{ui.usageChartMetricRequests}</span>
+                      <span dir="ltr" className="font-mono font-medium text-foreground tabular-nums">
+                        {activePoint.requests.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{ui.usageChartMetricTokens}</span>
+                      <span dir="ltr" className="font-mono font-medium text-foreground tabular-nums">
+                        {formatCompactCount(
+                          activePoint.promptTokens + activePoint.completionTokens,
+                        )}
+                      </span>
+                    </div>
+                    {activePoint.cachedTokens > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">
+                          {ui.usageChartLegendCached}
+                        </span>
+                        <span dir="ltr" className="font-mono font-medium text-verified tabular-nums">
+                          {formatCompactCount(activePoint.cachedTokens)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">
+                        {ui.usageChartLegendCacheHits}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className={cn(
+                          'font-mono font-medium tabular-nums',
+                          activePoint.cacheHits > 0 ? 'text-verified' : 'text-secondary-foreground',
+                        )}
+                      >
+                        {activePoint.cacheHits.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">
+                        {ui.usageChartLegendFailovers}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className={cn(
+                          'font-mono font-medium tabular-nums',
+                          activePoint.failovers > 0 ? 'text-degraded' : 'text-secondary-foreground',
+                        )}
+                      >
+                        {activePoint.failovers.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{ui.usageChartLegendErrors}</span>
+                      <span
+                        dir="ltr"
+                        className={cn(
+                          'font-mono font-medium tabular-nums',
+                          activePoint.errors > 0 ? 'text-failed' : 'text-secondary-foreground',
+                        )}
+                      >
+                        {activePoint.errors.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                    {activePoint.avgLatencyMs > 0 && (
+                      <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-1">
+                        <span className="text-muted-foreground">{ui.usageKpiAvgLatency}</span>
+                        <span dir="ltr" className="font-mono text-secondary-foreground tabular-nums">
+                          {Math.round(activePoint.avgLatencyMs)}ms
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* X-Axis Date Labels */}
+              <div
+                dir="ltr"
+                className="mt-1 flex items-center justify-between gap-1 overflow-hidden ps-10 pe-1 font-mono text-[9.5px] text-muted-foreground tabular-nums sm:text-[10px]"
+              >
+                {xAxisLabelIndices.map((idx) => (
+                  <span key={dailySeries[idx]!.day} className="truncate">
+                    {formatShortIsoDay(dailySeries[idx]!.day)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Two-Column Breakdown: Per-API-Key Usage & Top Models */}
+          <div className="grid gap-5 lg:grid-cols-12">
+            {/* Per-API-Key Usage Table */}
+            <section
+              aria-label={ui.usagePerKeyTitle}
+              className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5 lg:col-span-6"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="size-3.5 text-verified" aria-hidden="true" />
+                  <h3
+                    className={cn(
+                      'text-xs font-semibold text-foreground',
+                      locale === 'en' && 'uppercase tracking-[0.06em]',
+                    )}
+                  >
+                    {ui.usagePerKeyTitle}
+                  </h3>
+                </div>
+                <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {byApiKeyRows.length}
+                </span>
+              </div>
+
+              {byApiKeyRows.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+                  {ui.usagePerKeyEmpty}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[420px] border-collapse text-start text-xs">
+                    <thead>
+                      <tr className="border-b border-border text-[10.5px] text-muted-foreground">
+                        <th className="py-2 pe-3 text-start font-medium">{ui.usagePerKeyColKey}</th>
+                        <th className="px-2 py-2 text-end font-medium">{ui.usagePerKeyColReqs}</th>
+                        <th className="px-2 py-2 text-end font-medium">
+                          {ui.usagePerKeyColTokens}
+                        </th>
+                        <th className="px-2 py-2 text-end font-medium">
+                          {ui.usagePerKeyColErrors}
+                        </th>
+                        <th className="px-2 py-2 text-end font-medium">
+                          {ui.usagePerKeyColFailovers}
+                        </th>
+                        <th className="py-2 ps-2 text-end font-medium">
+                          {ui.usagePerKeyColLastActive}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/70">
+                      {byApiKeyRows.map((row) => {
+                        const resolved = resolveKeyLabel(row.apiKeyId);
+                        const rowTokens = row.promptTokens + (row.completionTokens ?? 0);
+                        return (
+                          <tr
+                            key={row.apiKeyId}
+                            className="transition-colors hover:bg-surface-hover"
+                          >
+                            <td className="py-2.5 pe-3">
+                              <div className="min-w-0">
+                                <div className="truncate font-medium text-foreground">
+                                  {resolved.name}
+                                </div>
+                                {resolved.prefix && (
+                                  <code
+                                    dir="ltr"
+                                    className="block truncate font-mono text-[10.5px] text-muted-foreground"
+                                  >
+                                    {resolved.prefix}••••
+                                  </code>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-2 py-2.5 text-end font-mono font-medium text-foreground tabular-nums">
+                              <span dir="ltr">{formatCompactCount(row.requests)}</span>
+                            </td>
+                            <td className="px-2 py-2.5 text-end font-mono text-secondary-foreground tabular-nums">
+                              <span dir="ltr">{formatCompactCount(rowTokens)}</span>
+                            </td>
+                            <td className="px-2 py-2.5 text-end font-mono tabular-nums">
+                              <span
+                                dir="ltr"
+                                className={
+                                  row.errors > 0 ? 'font-medium text-failed' : 'text-muted-foreground'
+                                }
+                              >
+                                {row.errors}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2.5 text-end font-mono tabular-nums">
+                              <span
+                                dir="ltr"
+                                className={
+                                  row.failovers > 0
+                                    ? 'font-medium text-verified'
+                                    : 'text-muted-foreground'
+                                }
+                              >
+                                {row.failovers}
+                              </span>
+                            </td>
+                            <td
+                              className="py-2.5 ps-2 text-end font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                              title={formatUtcTooltipTime(row.lastUsedAtMs)}
+                            >
+                              <span suppressHydrationWarning>
+                                {row.lastUsedAtMs > 0
+                                  ? formatRelativeTime(new Date(row.lastUsedAtMs).toISOString())
+                                  : '—'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* Top Models Breakdown */}
+            <section
+              aria-label={ui.usageTopModelsTitle}
+              className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5 lg:col-span-6"
+            >
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Cpu className="size-3.5 text-verified" aria-hidden="true" />
+                    <h3
+                      className={cn(
+                        'text-xs font-semibold text-foreground',
+                        locale === 'en' && 'uppercase tracking-[0.06em]',
+                      )}
+                    >
+                      {ui.usageTopModelsTitle}
+                    </h3>
+                  </div>
+                  <span
+                    dir="ltr"
+                    className="font-mono text-[11px] text-muted-foreground tabular-nums"
+                  >
+                    {byModelRows.length}
+                  </span>
+                </div>
+
+                {byModelRows.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+                    {ui.usageTopModelsEmpty}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {visibleModelRows.map((row, idx) => {
+                      const sharePct = Math.min(
+                        100,
+                        Math.max(4, Math.round((row.requests / Math.max(1, topModelMaxRequests)) * 100)),
+                      );
+                      const displayName = MODEL_NAME_MAP.get(row.modelId) ?? row.modelId;
+                      const rowTokens = row.promptTokens + (row.completionTokens ?? 0);
+
+                      return (
+                        <div key={row.modelId} className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-3 text-xs">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                dir="ltr"
+                                className="w-4 shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                              >
+                                {idx + 1}.
+                              </span>
+                              <BrandIcon
+                                brandKey={getModelBrandKey(row.modelId)}
+                                size={14}
+                                className="shrink-0 text-foreground"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-medium text-foreground">
+                                  {displayName}
+                                </div>
+                                {displayName !== row.modelId && (
+                                  <code
+                                    dir="ltr"
+                                    className="block truncate font-mono text-[10px] text-muted-foreground"
+                                  >
+                                    {row.modelId}
+                                  </code>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5 font-mono text-[11px] tabular-nums">
+                              <span dir="ltr" className="font-semibold text-foreground">
+                                {formatCompactCount(row.requests)}
+                              </span>
+                              <span dir="ltr" className="text-muted-foreground">
+                                {formatCompactCount(rowTokens)} tok
+                              </span>
+                              {row.cacheHits > 0 && (
+                                <span
+                                  dir="ltr"
+                                  className="rounded-full border border-verified-border bg-verified-bg px-1.5 py-px text-[9.5px] font-medium text-verified"
+                                >
+                                  {row.cacheHits} cache
+                                </span>
+                              )}
+                              {row.avgLatencyMs > 0 && (
+                                <span dir="ltr" className="text-secondary-foreground">
+                                  {Math.round(row.avgLatencyMs)}ms
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Visual Share Bar */}
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/65">
+                            <div
+                              className="h-full rounded-full bg-verified transition-[width] duration-300"
+                              style={{ width: `${sharePct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {byModelRows.length > 8 && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedModels((prev) => !prev)}
+                        className="cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                      >
+                        {expandedModels
+                          ? ui.unlockedHideAllBtn
+                          : formatMessage(ui.unlockedShowAllBtn, { count: byModelRows.length })}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Providers Served Mix Strip */}
+              {providerMix.length > 0 && (
+                <div className="border-t border-border/70 pt-3">
+                  <div className="mb-2 text-[10.5px] font-medium text-muted-foreground">
+                    {ui.usageProviderMixLabel}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {providerMix.slice(0, 8).map(([providerId, count]) => (
+                      <span
+                        key={providerId}
+                        dir="ltr"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/50 px-2.5 py-0.5 font-mono text-[10.5px] text-secondary-foreground"
+                      >
+                        <span>{formatProviderShort(providerId)}</span>
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {formatCompactCount(count)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Recent Activity Log (Zero-PII Metadata — Last 25 Calls) */}
+          <section
+            aria-label={ui.usageLogsTitle}
+            className="rounded-xl border border-border bg-surface p-4 sm:p-5"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3
+                    className={cn(
+                      'text-xs font-semibold text-foreground',
+                      locale === 'en' && 'uppercase tracking-[0.06em]',
+                    )}
+                  >
+                    {ui.usageLogsTitle}
+                  </h3>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background/55 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    <CheckCircle2 className="size-2.5 text-verified" aria-hidden="true" />
+                    <span>{ui.usageLogsZeroPiiBadge}</span>
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">{ui.usageLogsSubtitle}</p>
+              </div>
+              <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {recentLogs.length} / 25
+              </span>
+            </div>
+
+            {recentLogs.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+                {ui.usageLogsEmpty}
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label={ui.usageLogsTitle}
+                className="overflow-x-auto"
+              >
+                <table className="w-full min-w-[760px] border-collapse text-start text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-[10.5px] text-muted-foreground">
+                      <th className="py-2 pe-3 text-start font-medium">{ui.usageLogsColTime}</th>
+                      <th className="px-2.5 py-2 text-start font-medium">{ui.usageLogsColKey}</th>
+                      <th className="px-2.5 py-2 text-start font-medium">{ui.usageLogsColModel}</th>
+                      <th className="px-2.5 py-2 text-start font-medium">
+                        {ui.usageLogsColProvider}
+                      </th>
+                      <th className="px-2.5 py-2 text-start font-medium">
+                        {ui.usageLogsColStatus}
+                      </th>
+                      <th className="px-2.5 py-2 text-end font-medium">
+                        {ui.usageLogsColLatency}
+                      </th>
+                      <th className="px-2.5 py-2 text-start font-medium">
+                        {ui.usageLogsColFeatures}
+                      </th>
+                      <th className="py-2 ps-2.5 text-end font-medium">
+                        {ui.usageLogsColReceipt}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {recentLogs.map((log, idx) => {
+                      const resolvedKey = resolveKeyLabel(log.apiKeyId);
+                      const showRequestedHint =
+                        Boolean(log.modelRequested) && log.modelRequested !== log.modelServed;
+                      const logTokens = log.promptTokens + log.completionTokens;
+                      const hasFeatures =
+                        log.cacheHit ||
+                        log.redactedCount > 0 ||
+                        log.webSearchSources > 0 ||
+                        log.failovers > 0;
+
+                      return (
+                        <tr
+                          key={`${log.timestampMs}-${log.receiptId ?? idx}`}
+                          className="transition-colors hover:bg-surface-hover"
+                        >
+                          <td
+                            className="whitespace-nowrap py-2.5 pe-3 font-mono text-[11px] text-muted-foreground tabular-nums"
+                            title={formatUtcTooltipTime(log.timestampMs)}
+                          >
+                            <span suppressHydrationWarning>
+                              {log.timestampMs > 0
+                                ? formatRelativeTime(new Date(log.timestampMs).toISOString())
+                                : '—'}
+                            </span>
+                          </td>
+
+                          <td className="max-w-[140px] px-2.5 py-2.5">
+                            <span
+                              className="block truncate font-medium text-foreground"
+                              title={
+                                resolvedKey.prefix
+                                  ? `${resolvedKey.name} (${resolvedKey.prefix}••••)`
+                                  : resolvedKey.name
+                              }
+                            >
+                              {resolvedKey.name}
+                            </span>
+                          </td>
+
+                          <td className="max-w-[230px] px-2.5 py-2.5">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <BrandIcon
+                                brandKey={getModelBrandKey(log.modelServed || log.modelRequested)}
+                                size={13}
+                                className="shrink-0 text-foreground"
+                              />
+                              <div className="min-w-0">
+                                <code
+                                  dir="ltr"
+                                  className="block truncate font-mono text-[11px] text-foreground"
+                                >
+                                  {log.modelServed || log.modelRequested}
+                                </code>
+                                {showRequestedHint && (
+                                  <span
+                                    dir="ltr"
+                                    className="block truncate font-mono text-[9.5px] text-muted-foreground"
+                                  >
+                                    via {log.modelRequested}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-secondary-foreground">
+                            <span dir="ltr" className="font-mono text-[11px]">
+                              {formatProviderShort(log.provider)}
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-2.5 py-2.5">
+                            <span
+                              dir="ltr"
+                              className={cn(
+                                'inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums',
+                                getHttpStatusClasses(log.status),
+                              )}
+                            >
+                              {log.status}
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-end font-mono tabular-nums">
+                            <div dir="ltr" className="text-[11px] text-foreground">
+                              {Math.round(log.latencyMs)}ms
+                            </div>
+                            {logTokens > 0 && (
+                              <div dir="ltr" className="text-[9.5px] text-muted-foreground">
+                                {formatCompactCount(logTokens)} tok
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="px-2.5 py-2.5">
+                            {hasFeatures ? (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {log.cacheHit && (
+                                  <span
+                                    dir="ltr"
+                                    className="inline-flex items-center rounded-full border border-verified-border bg-verified-bg px-1.5 py-px font-mono text-[9.5px] font-semibold text-verified"
+                                  >
+                                    CACHE HIT
+                                  </span>
+                                )}
+                                {log.redactedCount > 0 && (
+                                  <span
+                                    dir="ltr"
+                                    title={`${log.redactedCount} secret(s) auto-redacted`}
+                                    className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-1.5 py-px font-mono text-[9.5px] font-semibold text-verified"
+                                  >
+                                    {log.redactedCount > 1
+                                      ? `REDACTED ×${log.redactedCount}`
+                                      : 'REDACTED'}
+                                  </span>
+                                )}
+                                {log.webSearchSources > 0 && (
+                                  <span
+                                    dir="ltr"
+                                    title={`${log.webSearchSources} web search source(s)`}
+                                    className="inline-flex items-center rounded-full border border-border-strong bg-background/60 px-1.5 py-px font-mono text-[9.5px] font-semibold text-foreground"
+                                  >
+                                    {log.webSearchSources > 1
+                                      ? `ONLINE · ${log.webSearchSources}`
+                                      : 'ONLINE'}
+                                  </span>
+                                )}
+                                {log.failovers > 0 && (
+                                  <span
+                                    dir="ltr"
+                                    title={`${log.failovers} automatic failover(s)`}
+                                    className="inline-flex items-center rounded-full border border-degraded-border bg-degraded-bg px-1.5 py-px font-mono text-[9.5px] font-semibold text-degraded"
+                                  >
+                                    {log.failovers > 1
+                                      ? `FAILOVER ×${log.failovers}`
+                                      : 'FAILOVER'}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                                —
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="whitespace-nowrap py-2.5 ps-2.5 text-end">
+                            {log.receiptId ? (
+                              <Link
+                                href={`/verify?id=${encodeURIComponent(log.receiptId)}&receipt=${encodeURIComponent(log.receiptId)}`}
+                                className="inline-flex items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
+                              >
+                                <span>{ui.usageLogsVerifyBtn}</span>
+                                <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
+                              </Link>
+                            ) : (
+                              <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

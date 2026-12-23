@@ -4,7 +4,6 @@ import {
   ALL_MODELS,
   PROVIDER_LIST,
   SEMANTIC_ALIASES,
-  STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared/models';
 import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
@@ -19,12 +18,59 @@ export async function GET() {
     ...SEMANTIC_ALIASES.map((a) => a.id),
   ];
 
+  const providerRoutingSchema = {
+    type: 'object',
+    description:
+      'Granular V5.0 upstream provider routing preferences (also configurable via X-Wireseal-Provider-Order / Ignore / Only and X-Wireseal-Sort headers).',
+    properties: {
+      order: {
+        type: 'array',
+        items: { type: 'string', enum: PROVIDER_LIST.map((p) => p.id) },
+        description: 'Preferred upstream providers tried in order.',
+      },
+      ignore: {
+        type: 'array',
+        items: { type: 'string', enum: PROVIDER_LIST.map((p) => p.id) },
+        description: 'Upstream providers to exclude from route selection.',
+      },
+      only: {
+        type: 'array',
+        items: { type: 'string', enum: PROVIDER_LIST.map((p) => p.id) },
+        description: 'Restrict route selection exclusively to these upstream providers.',
+      },
+      sort: {
+        type: 'string',
+        enum: ['latency', 'throughput', 'zdr'],
+        description: 'Sort eligible routes by lowest latency, highest throughput, or ZDR first.',
+      },
+      allow_fallbacks: {
+        type: 'boolean',
+        default: true,
+        description: 'When false, restrict dispatch strictly to the top matching route.',
+      },
+    },
+  };
+
+  const v50RequestParameters = [
+    { $ref: '#/components/parameters/NeverStopHeader' },
+    { $ref: '#/components/parameters/RedactHeader' },
+    { $ref: '#/components/parameters/RedactModeHeader' },
+    { $ref: '#/components/parameters/CompactHeader' },
+    { $ref: '#/components/parameters/OnlineHeader' },
+    { $ref: '#/components/parameters/CacheHeader' },
+    { $ref: '#/components/parameters/SessionIdHeader' },
+    { $ref: '#/components/parameters/ProviderOrderHeader' },
+    { $ref: '#/components/parameters/ProviderIgnoreHeader' },
+    { $ref: '#/components/parameters/ProviderOnlyHeader' },
+    { $ref: '#/components/parameters/SortHeader' },
+  ];
+
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V4.2 Public Multimodal Gateway, MCP & Authenticity API',
-      version: '4.2.0',
-      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway), Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
+      title: 'Wireseal V5.0 Public Multimodal Gateway, MCP & Authenticity API',
+      version: '5.0.0',
+      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret shield, :compact context compactor, :cache $0 edge cache, :online live web search grounding), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, 7d/30d Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -54,6 +100,82 @@ export async function GET() {
           description:
             'Opt in to Never-Stop Mode (`true` or `1`) so single-model requests expand into a deterministic 4-model distinct-provider peer chain on HTTP 402/429 (combinable with fail-closed :zdr).',
           schema: { type: 'string', enum: ['true', '1'] },
+        },
+        RedactHeader: {
+          name: WIRESEAL_HEADERS.REDACT,
+          in: 'header',
+          required: false,
+          description:
+            'Enable reversible RAM-only pre-egress secret & PII redaction shield (equivalent to `:redact` modifier). Replaces API keys, JWTs, PEM keys, DB URLs, emails, and bearer tokens with `__WSL_SECRET_n__` before upstream egress and restores them on response.',
+          schema: { type: 'string', enum: ['true', '1'] },
+        },
+        RedactModeHeader: {
+          name: WIRESEAL_HEADERS.REDACT_MODE,
+          in: 'header',
+          required: false,
+          description:
+            'Set to `one-way` to keep `__WSL_SECRET_n__` placeholders redacted in responses instead of restoring originals.',
+          schema: { type: 'string', enum: ['reversible', 'one-way'] },
+        },
+        CompactHeader: {
+          name: WIRESEAL_HEADERS.COMPACT,
+          in: 'header',
+          required: false,
+          description:
+            'Enable deterministic lossless-semantics prompt context compaction (equivalent to `:compact` modifier) to collapse repeated stack traces, blank lines, and oversized stale tool outputs.',
+          schema: { type: 'string', enum: ['true', '1'] },
+        },
+        OnlineHeader: {
+          name: WIRESEAL_HEADERS.ONLINE,
+          in: 'header',
+          required: false,
+          description:
+            'Enable live zero-key web search grounding (equivalent to `:online` modifier). Fails closed with HTTP 422 `zdr_online_conflict` when `:zdr` is active unless explicitly overridden.',
+          schema: { type: 'string', enum: ['true', '1'] },
+        },
+        CacheHeader: {
+          name: WIRESEAL_HEADERS.CACHE,
+          in: 'header',
+          required: false,
+          description:
+            'Control `$0` edge exact-match response caching (`true`, `auto` for `temperature: 0`, or `no-store` to force bypass). Strictly bypassed on `:zdr`, `:online`, streaming, and redacted prompts.',
+          schema: { type: 'string', enum: ['true', 'auto', 'no-store'] },
+        },
+        SessionIdHeader: {
+          name: WIRESEAL_HEADERS.SESSION_ID,
+          in: 'header',
+          required: false,
+          description:
+            'Optional caller session identifier for 10-minute sticky upstream provider affinity and prompt-cache reuse.',
+          schema: { type: 'string', maxLength: 128 },
+        },
+        ProviderOrderHeader: {
+          name: WIRESEAL_HEADERS.PROVIDER_ORDER,
+          in: 'header',
+          required: false,
+          description: 'Comma-separated preferred upstream provider order (e.g. `groq,google-ai-studio`).',
+          schema: { type: 'string' },
+        },
+        ProviderIgnoreHeader: {
+          name: WIRESEAL_HEADERS.PROVIDER_IGNORE,
+          in: 'header',
+          required: false,
+          description: 'Comma-separated upstream provider IDs to exclude.',
+          schema: { type: 'string' },
+        },
+        ProviderOnlyHeader: {
+          name: WIRESEAL_HEADERS.PROVIDER_ONLY,
+          in: 'header',
+          required: false,
+          description: 'Comma-separated allowlist of upstream provider IDs.',
+          schema: { type: 'string' },
+        },
+        SortHeader: {
+          name: WIRESEAL_HEADERS.SORT,
+          in: 'header',
+          required: false,
+          description: 'Upstream route sorting mode (`latency`, `throughput`, or `zdr`).',
+          schema: { type: 'string', enum: ['latency', 'throughput', 'zdr'] },
         },
       },
       headers: {
@@ -99,7 +221,7 @@ export async function GET() {
         },
         [WIRESEAL_HEADERS.SIGNATURE]: {
           description:
-            'Base64url Ed25519 signature over canonical receipt JSON (emitted on stream: false only).',
+            'Base64url Ed25519 signature over canonical receipt JSON (emitted on stream: false only; streams emit signed `: wireseal-receipt` trailer).',
           schema: { type: 'string' },
         },
         [WIRESEAL_HEADERS.FAILOVER_COUNT]: {
@@ -153,6 +275,39 @@ export async function GET() {
           description:
             'Indicates whether Never-Stop Mode (wireseal/never-stop, :never-stop modifier, or X-Wireseal-Never-Stop: true) was active for automatic cross-provider 402/429 peer failover (also signed inside Ed25519 receipts as neverStopActive).',
           schema: { type: 'string', enum: ['true', 'false'] },
+        },
+        [WIRESEAL_HEADERS.CACHE]: {
+          description: 'Edge exact-match response cache outcome (`HIT`, `MISS`, or `BYPASS`).',
+          schema: { type: 'string', enum: ['HIT', 'MISS', 'BYPASS'] },
+        },
+        [WIRESEAL_HEADERS.CACHE_READ_TOKENS]: {
+          description: 'Upstream prompt-cache read tokens reported by the provider.',
+          schema: { type: 'integer', minimum: 0 },
+        },
+        [WIRESEAL_HEADERS.REDACTED_COUNT]: {
+          description: 'Number of distinct secrets/PII tokens shielded in RAM before upstream egress.',
+          schema: { type: 'integer', minimum: 0 },
+        },
+        [WIRESEAL_HEADERS.COMPACTED_CHARS]: {
+          description: 'Total prompt characters removed by `:compact` deterministic context compaction.',
+          schema: { type: 'integer', minimum: 0 },
+        },
+        [WIRESEAL_HEADERS.COMPACTED_RATIO]: {
+          description: 'Fractional reduction ratio achieved by `:compact` context compaction.',
+          schema: { type: 'number', minimum: 0, maximum: 1 },
+        },
+        [WIRESEAL_HEADERS.WEB_SEARCH]: {
+          description: 'Indicates whether `:online` live web search grounding was active.',
+          schema: { type: 'string', enum: ['active', 'none'] },
+        },
+        [WIRESEAL_HEADERS.WEB_SOURCES]: {
+          description: 'Number of live web sources injected by `:online` grounding.',
+          schema: { type: 'integer', minimum: 0 },
+        },
+        [WIRESEAL_HEADERS.STRUCTURED_OUTPUT]: {
+          description:
+            'Strict `json_schema` enforcement status (`native`, `validated`, or `repaired`).',
+          schema: { type: 'string', enum: ['native', 'validated', 'repaired'] },
         },
       },
     },
@@ -213,7 +368,7 @@ export async function GET() {
         post: {
           summary: 'OpenAI-compatible chat completions (streaming SSE & non-streaming)',
           security: [{ BearerAuth: [] }],
-          parameters: [{ $ref: '#/components/parameters/NeverStopHeader' }],
+          parameters: v50RequestParameters,
           requestBody: {
             required: true,
             content: {
@@ -226,13 +381,19 @@ export async function GET() {
                       type: 'string',
                       enum: modelEnum,
                       description:
-                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated inline failover chain, or wireseal/combo/<slug>. Append :never-stop, :zdr, :fast, or :fallback modifiers.',
+                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated inline failover chain, or wireseal/combo/<slug>. Compose trailing modifiers in any order: :zdr, :fast, :fallback, :never-stop, :redact, :compact, :online, :cache.',
                     },
                     messages: { type: 'array', items: { type: 'object' } },
                     stream: { type: 'boolean', default: false },
                     temperature: { type: 'number' },
                     max_tokens: { type: 'integer' },
                     tools: { type: 'array', items: { type: 'object' } },
+                    response_format: {
+                      type: 'object',
+                      description:
+                        'Supports strict `json_schema` routing to native providers plus deterministic validation and 1-pass auto-repair (`X-Wireseal-Structured-Output`).',
+                    },
+                    provider: providerRoutingSchema,
                   },
                 },
               },
@@ -241,6 +402,14 @@ export async function GET() {
           responses: {
             '200': {
               description: 'JSON completion or text/event-stream SSE with X-Wireseal-* headers.',
+            },
+            '403': {
+              description:
+                'Model blocked by Scoped Virtual Key policy (`model_not_allowed_for_key`).',
+            },
+            '422': {
+              description:
+                'Fail-closed ZDR rejection (`zdr_route_unavailable` or `zdr_online_conflict`).',
             },
             '429': {
               description: 'Honest rate limit / quota exhaustion (Zero-Silent-Fallback).',
@@ -252,7 +421,7 @@ export async function GET() {
         post: {
           summary: 'OpenAI Responses API compatible endpoint (streaming SSE & non-streaming)',
           security: [{ BearerAuth: [] }],
-          parameters: [{ $ref: '#/components/parameters/NeverStopHeader' }],
+          parameters: v50RequestParameters,
           requestBody: {
             required: true,
             content: {
@@ -265,13 +434,14 @@ export async function GET() {
                       type: 'string',
                       enum: modelEnum,
                       description:
-                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated chain, or wireseal/combo/<slug> with optional :never-stop / :zdr / :fast / :fallback modifiers.',
+                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated chain, or wireseal/combo/<slug> with composable :zdr/:fast/:fallback/:never-stop/:redact/:compact/:online/:cache modifiers.',
                     },
                     input: { description: 'Prompt string or structured Responses input items.' },
                     instructions: { type: 'string' },
                     tools: { type: 'array', items: { type: 'object' } },
                     max_output_tokens: { type: 'integer' },
                     stream: { type: 'boolean', default: false },
+                    provider: providerRoutingSchema,
                   },
                 },
               },
@@ -289,7 +459,7 @@ export async function GET() {
           summary:
             'Anthropic Messages API compatible endpoint (drop-in for Claude Code & Anthropic SDKs)',
           security: [{ AnthropicApiKey: [] }],
-          parameters: [{ $ref: '#/components/parameters/NeverStopHeader' }],
+          parameters: v50RequestParameters,
           requestBody: {
             required: true,
             content: {
@@ -302,13 +472,14 @@ export async function GET() {
                       type: 'string',
                       enum: modelEnum,
                       description:
-                        'Canonical model ID, semantic alias (including wireseal/never-stop), Claude alias, comma-separated chain, or wireseal/combo/<slug> with optional :never-stop / :zdr / :fast / :fallback modifiers.',
+                        'Canonical model ID, semantic alias (including wireseal/never-stop), Claude alias, comma-separated chain, or wireseal/combo/<slug> with composable :zdr/:fast/:fallback/:never-stop/:redact/:compact/:online/:cache modifiers.',
                     },
                     max_tokens: { type: 'integer' },
                     system: { type: 'string' },
                     messages: { type: 'array', items: { type: 'object' } },
                     tools: { type: 'array', items: { type: 'object' } },
                     stream: { type: 'boolean', default: false },
+                    provider: providerRoutingSchema,
                   },
                 },
               },
@@ -379,6 +550,101 @@ export async function GET() {
               description:
                 'JSON-RPC 2.0 MCP response exposing Wireseal catalog, status, receipt verification, and BYOK ask_model tools.',
             },
+          },
+        },
+      },
+      '/api/keys': {
+        get: {
+          summary:
+            'List authenticated user Scoped Virtual Keys with parsed expiry, RPM cap, scope preset, model allowlist, and auto-modifier flags',
+          responses: {
+            '200': { description: 'Masked Scoped Virtual Key records.' },
+            '401': { description: 'Authentication required.' },
+          },
+        },
+        post: {
+          summary:
+            'Mint a new Scoped Virtual Key (`wsl_live_...`, plaintext returned once) or run a live Gateway test ping',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    action: { type: 'string', enum: ['create', 'ping', 'demo_signout'], default: 'create' },
+                    name: { type: 'string', minLength: 1, maxLength: 64, default: 'Default Key' },
+                    zdrOnly: { type: 'boolean' },
+                    expiresInDays: {
+                      type: ['integer', 'null'],
+                      minimum: 1,
+                      maximum: 365,
+                      description: 'Key lifetime in days (e.g. 1, 7, 30, 90) or null for never expiring.',
+                    },
+                    rateLimitMax: {
+                      type: 'integer',
+                      minimum: 1,
+                      maximum: 120,
+                      default: 120,
+                      description: 'Per-key requests-per-minute cap.',
+                    },
+                    scopePreset: {
+                      type: 'string',
+                      enum: ['all', 'zdr', 'fast', 'flagship', 'custom'],
+                    },
+                    allowedModels: {
+                      type: 'array',
+                      maxItems: 50,
+                      items: { type: 'string' },
+                      description: 'Up to 50 canonical model IDs / slugs (trimmed & deduplicated).',
+                    },
+                    redactSecrets: { type: 'boolean' },
+                    compactContext: { type: 'boolean' },
+                    cacheEnabled: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '201': { description: 'Newly minted Scoped Virtual Key (plaintextKey returned once).' },
+            '400': { description: 'Validation failed or max active key limit reached.' },
+            '401': { description: 'Authentication required.' },
+          },
+        },
+        delete: {
+          summary: 'Revoke a Scoped Virtual Key and purge its SHA-256 cache entry from Edge KV',
+          responses: {
+            '200': { description: 'Key revoked and KV purged.' },
+          },
+        },
+      },
+      '/api/keys/telemetry': {
+        get: {
+          summary:
+            'Authenticated multi-day (7d/30d) usage analytics proxy returning daily series, per-key & per-model breakdowns, zero-PII recent logs, and window totals',
+          parameters: [
+            {
+              name: 'days',
+              in: 'query',
+              required: false,
+              schema: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
+              description: 'Rolling lookback window in days (clamped 1..30, e.g. 7 or 30).',
+            },
+            {
+              name: 'day',
+              in: 'query',
+              required: false,
+              schema: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+              description: 'Optional UTC day anchor (YYYY-MM-DD).',
+            },
+          ],
+          responses: {
+            '200': {
+              description:
+                'AccountTelemetryPayload with dailySeries, byApiKey, byModel, recentLogs, and totalsInWindow.',
+            },
+            '401': { description: 'Authentication required.' },
           },
         },
       },
@@ -476,6 +742,7 @@ export async function GET() {
         post: {
           summary: `Unified 2026 Calibrated Decision / System One API across ${DECISION_MODELS.length} zero-card recurring models (Google AI Studio, OpenRouter, Cloudflare Clef, NVIDIA NIM)`,
           security: [{ BearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
           requestBody: {
             required: true,
             content: {
@@ -500,6 +767,7 @@ export async function GET() {
                       description:
                         'Non-empty map of question IDs to calibrated schemas (noul/predicate, choice, score, locate). Wireseal translates criteria fields automatically per upstream provider.',
                     },
+                    provider: providerRoutingSchema,
                   },
                 },
               },
@@ -566,23 +834,26 @@ export async function GET() {
       },
       '/v1/embeddings': {
         post: {
-          summary: 'OpenAI-compatible 2026 text & multimodal embeddings with Ed25519 receipt',
+          summary: 'OpenAI-compatible 2026 text & multimodal embeddings with Ed25519 receipt and optional :cache edge caching',
           security: [{ BearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
           responses: { '200': { description: 'OpenAI embeddings list sealed with Ed25519 headers.' } },
         },
       },
       '/v1/rerank': {
         post: {
           summary:
-            'Cross-encoder RAG reranking (Cohere Rerank v5.0 Pro/Fast, Nemotron 3.5 Rerank 8B, BAAI BGE Reranker Base v2)',
+            'Cross-encoder RAG reranking (Cohere Rerank v5.0 Pro/Fast, Nemotron 3.5 Rerank 8B, BAAI BGE Reranker Base v2) with optional :cache edge caching',
           security: [{ BearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
           responses: { '200': { description: 'Ranked document scores sealed with Ed25519 headers.' } },
         },
       },
       '/v1/ocr': {
         post: {
-          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1, Typhoon OCR v1.5)',
+          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1, Typhoon OCR v1.5) with optional :cache edge caching',
           security: [{ BearerAuth: [] }],
+          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
           responses: { '200': { description: 'OCR text/layout JSON sealed with Ed25519 headers.' } },
         },
       },

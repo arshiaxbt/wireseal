@@ -61,6 +61,9 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
 export const DO_FLUSH_ALARM_INTERVAL_MS = 30_000;
+export const TELEMETRY_RETENTION_DAYS = 35;
+export const RECENT_REQUEST_LOGS_LIMIT = 50;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_SANDBOX_USER_RPM = 20;
 export const DEFAULT_BYOK_USER_RPM = 120;
 const DEFAULT_USER_RPD = 200;
@@ -154,6 +157,17 @@ export interface ReleaseAndRecordCallInput {
   readonly completionTokens: number;
   readonly failoversDodged?: number;
   readonly nowMs?: number;
+  /** V5.0 rich non-PII telemetry metadata */
+  readonly apiKeyId?: string | null;
+  readonly modelRequested?: string;
+  readonly cachedTokens?: number;
+  readonly cacheHit?: boolean;
+  readonly status?: number;
+  readonly isError?: boolean;
+  readonly latencyMs?: number;
+  readonly redactedCount?: number;
+  readonly webSearchSources?: number;
+  readonly receiptId?: string | null;
 }
 
 export interface ReleaseAndRecordCallResult {
@@ -204,6 +218,17 @@ export interface RecordCompletedCallInput {
   readonly completionTokens: number;
   readonly failoversDodged?: number;
   readonly nowMs?: number;
+  /** V5.0 rich non-PII telemetry metadata */
+  readonly apiKeyId?: string | null;
+  readonly modelRequested?: string;
+  readonly cachedTokens?: number;
+  readonly cacheHit?: boolean;
+  readonly status?: number;
+  readonly isError?: boolean;
+  readonly latencyMs?: number;
+  readonly redactedCount?: number;
+  readonly webSearchSources?: number;
+  readonly receiptId?: string | null;
 }
 
 export interface RecordFailoverInput {
@@ -216,7 +241,75 @@ export interface RecordFailoverInput {
 export interface GetDailyTelemetryInput {
   readonly userId: string;
   readonly day?: string;
+  readonly days?: number;
   readonly nowMs?: number;
+}
+
+export interface DailyUsageSeriesPoint {
+  readonly day: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly latencySumMs: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
+}
+
+export interface ApiKeyUsageBreakdown {
+  readonly apiKeyId: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly lastUsedAtMs: number;
+}
+
+export interface ModelUsageBreakdown {
+  readonly modelId: string;
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly latencySumMs: number;
+  readonly avgLatencyMs: number;
+}
+
+export interface RecentRequestLogEntry {
+  readonly timestampMs: number;
+  readonly apiKeyId: string | null;
+  readonly modelRequested: string;
+  readonly modelServed: string;
+  readonly provider: string;
+  readonly status: number;
+  readonly latencyMs: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHit: boolean;
+  readonly failovers: number;
+  readonly redactedCount: number;
+  readonly webSearchSources: number;
+  readonly receiptId: string | null;
+}
+
+export interface UsageWindowTotals {
+  readonly requests: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly cachedTokens: number;
+  readonly cacheHits: number;
+  readonly errors: number;
+  readonly failovers: number;
+  readonly avgLatencyMs: number;
+  readonly estimatedUsdSaved: number;
 }
 
 export interface UserDailyTelemetry {
@@ -229,6 +322,13 @@ export interface UserDailyTelemetry {
   readonly estimatedUsdSavedToday: number;
   readonly byProvider: Record<string, number>;
   readonly activeCooldowns: readonly CooldownRecord[];
+  /** V5.0 multi-day (7d / 30d) usage, per-key/per-model breakdowns, and non-PII recent logs */
+  readonly daysRequested: number;
+  readonly dailySeries: readonly DailyUsageSeriesPoint[];
+  readonly byApiKey: readonly ApiKeyUsageBreakdown[];
+  readonly byModel: readonly ModelUsageBreakdown[];
+  readonly recentLogs: readonly RecentRequestLogEntry[];
+  readonly totalsInWindow: UsageWindowTotals;
 }
 
 interface ResolvedLimits {
@@ -339,6 +439,29 @@ function normalizeDayBucket(day: string | undefined, nowMs: number): string {
   return utcDayBucket(nowMs);
 }
 
+export function clampTelemetryDays(days?: number): number {
+  if (days === undefined || !Number.isFinite(days)) {
+    return 7;
+  }
+  return Math.max(1, Math.min(TELEMETRY_RETENTION_DAYS, Math.floor(days)));
+}
+
+function subtractDaysFromDayBucket(anchorDay: string, daysBack: number): string {
+  const anchorMs = Date.parse(`${anchorDay}T00:00:00.000Z`);
+  if (!Number.isFinite(anchorMs)) {
+    return anchorDay;
+  }
+  return new Date(anchorMs - daysBack * DAY_MS).toISOString().slice(0, 10);
+}
+
+function buildDayWindowAscending(anchorDay: string, days: number): string[] {
+  const out: string[] = [];
+  for (let offset = days - 1; offset >= 0; offset--) {
+    out.push(subtractDaysFromDayBucket(anchorDay, offset));
+  }
+  return out;
+}
+
 function minuteBucket(nowMs: number): number {
   return Math.floor(nowMs / 60_000);
 }
@@ -413,6 +536,50 @@ interface DirtyProviderDelta {
   requestsDelta: number;
 }
 
+interface DirtyDailyUsageDelta {
+  readonly day: string;
+  readonly userId: string;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  cacheHits: number;
+  errors: number;
+  failovers: number;
+  latencySumMs: number;
+  estimatedUsdSaved: number;
+}
+
+interface DirtyKeyUsageDelta {
+  readonly day: string;
+  readonly userId: string;
+  readonly apiKeyId: string;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  errors: number;
+  failovers: number;
+  lastUsedAtMs: number;
+}
+
+interface DirtyModelUsageDelta {
+  readonly day: string;
+  readonly userId: string;
+  readonly modelId: string;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  cacheHits: number;
+  errors: number;
+  failovers: number;
+  latencySumMs: number;
+}
+
+interface BufferedRecentRequestLog extends RecentRequestLogEntry {
+  readonly userId: string;
+}
+
 interface CachedCooldownEntry {
   readonly provider: string;
   readonly keyLabel: string;
@@ -436,6 +603,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private schemaReady = false;
   private alarmScheduled = false;
   private lastPrunedMinute = -1;
+  private lastPrunedRetentionDay: string | null = null;
 
   private readonly inMemLeases = new Map<string, InMemoryLease>();
   private readonly inMemMinuteReq = new Map<string, MinuteCounterEntry>();
@@ -449,6 +617,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private readonly telemetryCache = new Map<string, InMemoryDailyTelemetry>();
   private readonly dirtyTelemetryDays = new Map<string, DirtyTelemetryDelta>();
   private readonly dirtyProviderKeys = new Map<string, DirtyProviderDelta>();
+
+  private readonly dirtyDailyUsage = new Map<string, DirtyDailyUsageDelta>();
+  private readonly dirtyKeyUsage = new Map<string, DirtyKeyUsageDelta>();
+  private readonly dirtyModelUsage = new Map<string, DirtyModelUsageDelta>();
+  private readonly pendingRecentLogs = new Map<string, BufferedRecentRequestLog[]>();
 
   private readonly cooldownCache = new Map<string, Map<string, CachedCooldownEntry>>();
 
@@ -465,7 +638,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       this.dirtyUserDays.size > 0 ||
       this.dirtyGlobalDays.size > 0 ||
       this.dirtyTelemetryDays.size > 0 ||
-      this.dirtyProviderKeys.size > 0
+      this.dirtyProviderKeys.size > 0 ||
+      this.dirtyDailyUsage.size > 0 ||
+      this.dirtyKeyUsage.size > 0 ||
+      this.dirtyModelUsage.size > 0 ||
+      this.pendingRecentLogs.size > 0
     );
   }
 
@@ -677,6 +854,117 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
   }
 
+  private addDirtyV50Metrics(entry: {
+    readonly userId: string;
+    readonly day: string;
+    readonly apiKeyId: string | null;
+    readonly modelId: string;
+    readonly requests: number;
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly cachedTokens: number;
+    readonly cacheHits: number;
+    readonly errors: number;
+    readonly failovers: number;
+    readonly latencySumMs: number;
+    readonly estimatedUsdSaved: number;
+    readonly timestampMs: number;
+    readonly recentLog?: BufferedRecentRequestLog;
+  }): void {
+    const dailyKey = `${entry.userId}:${entry.day}`;
+    const curDaily = this.dirtyDailyUsage.get(dailyKey);
+    if (curDaily) {
+      curDaily.requests += entry.requests;
+      curDaily.promptTokens += entry.promptTokens;
+      curDaily.completionTokens += entry.completionTokens;
+      curDaily.cachedTokens += entry.cachedTokens;
+      curDaily.cacheHits += entry.cacheHits;
+      curDaily.errors += entry.errors;
+      curDaily.failovers += entry.failovers;
+      curDaily.latencySumMs += entry.latencySumMs;
+      curDaily.estimatedUsdSaved += entry.estimatedUsdSaved;
+    } else {
+      this.dirtyDailyUsage.set(dailyKey, {
+        day: entry.day,
+        userId: entry.userId,
+        requests: entry.requests,
+        promptTokens: entry.promptTokens,
+        completionTokens: entry.completionTokens,
+        cachedTokens: entry.cachedTokens,
+        cacheHits: entry.cacheHits,
+        errors: entry.errors,
+        failovers: entry.failovers,
+        latencySumMs: entry.latencySumMs,
+        estimatedUsdSaved: entry.estimatedUsdSaved,
+      });
+    }
+
+    if (entry.apiKeyId) {
+      const kKey = `${entry.userId}:${entry.day}:${entry.apiKeyId}`;
+      const curKey = this.dirtyKeyUsage.get(kKey);
+      if (curKey) {
+        curKey.requests += entry.requests;
+        curKey.promptTokens += entry.promptTokens;
+        curKey.completionTokens += entry.completionTokens;
+        curKey.errors += entry.errors;
+        curKey.failovers += entry.failovers;
+        if (entry.timestampMs > curKey.lastUsedAtMs) {
+          curKey.lastUsedAtMs = entry.timestampMs;
+        }
+      } else {
+        this.dirtyKeyUsage.set(kKey, {
+          day: entry.day,
+          userId: entry.userId,
+          apiKeyId: entry.apiKeyId,
+          requests: entry.requests,
+          promptTokens: entry.promptTokens,
+          completionTokens: entry.completionTokens,
+          errors: entry.errors,
+          failovers: entry.failovers,
+          lastUsedAtMs: entry.timestampMs,
+        });
+      }
+    }
+
+    if (entry.modelId) {
+      const mKey = `${entry.userId}:${entry.day}:${entry.modelId}`;
+      const curModel = this.dirtyModelUsage.get(mKey);
+      if (curModel) {
+        curModel.requests += entry.requests;
+        curModel.promptTokens += entry.promptTokens;
+        curModel.completionTokens += entry.completionTokens;
+        curModel.cachedTokens += entry.cachedTokens;
+        curModel.cacheHits += entry.cacheHits;
+        curModel.errors += entry.errors;
+        curModel.failovers += entry.failovers;
+        curModel.latencySumMs += entry.latencySumMs;
+      } else {
+        this.dirtyModelUsage.set(mKey, {
+          day: entry.day,
+          userId: entry.userId,
+          modelId: entry.modelId,
+          requests: entry.requests,
+          promptTokens: entry.promptTokens,
+          completionTokens: entry.completionTokens,
+          cachedTokens: entry.cachedTokens,
+          cacheHits: entry.cacheHits,
+          errors: entry.errors,
+          failovers: entry.failovers,
+          latencySumMs: entry.latencySumMs,
+        });
+      }
+    }
+
+    if (entry.recentLog) {
+      const list = this.pendingRecentLogs.get(entry.userId) ?? [];
+      list.push(entry.recentLog);
+      if (list.length > RECENT_REQUEST_LOGS_LIMIT) {
+        list.splice(0, list.length - RECENT_REQUEST_LOGS_LIMIT);
+      }
+      this.pendingRecentLogs.set(entry.userId, list);
+    }
+  }
+
   /**
    * Executes a synchronous SQLite batch atomically using Cloudflare DO `transactionSync`
    * when available, falling back to an explicit SQLite `SAVEPOINT` for local/test drivers.
@@ -802,6 +1090,163 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           count++;
         }
 
+        let latestDayFlushed: string | null = null;
+        for (const delta of this.dirtyDailyUsage.values()) {
+          if (latestDayFlushed === null || delta.day > latestDayFlushed) {
+            latestDayFlushed = delta.day;
+          }
+          this.sql.exec(
+            `INSERT INTO daily_usage_metrics (
+               day, user_id, requests, prompt_tokens, completion_tokens, cached_tokens,
+               cache_hits, errors, failovers, latency_sum_ms, estimated_usd_saved
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(day, user_id) DO UPDATE SET
+               requests = requests + excluded.requests,
+               prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+               completion_tokens = completion_tokens + excluded.completion_tokens,
+               cached_tokens = cached_tokens + excluded.cached_tokens,
+               cache_hits = cache_hits + excluded.cache_hits,
+               errors = errors + excluded.errors,
+               failovers = failovers + excluded.failovers,
+               latency_sum_ms = latency_sum_ms + excluded.latency_sum_ms,
+               estimated_usd_saved = estimated_usd_saved + excluded.estimated_usd_saved`,
+            delta.day,
+            delta.userId,
+            delta.requests,
+            delta.promptTokens,
+            delta.completionTokens,
+            delta.cachedTokens,
+            delta.cacheHits,
+            delta.errors,
+            delta.failovers,
+            delta.latencySumMs,
+            delta.estimatedUsdSaved,
+          );
+          count++;
+        }
+
+        for (const delta of this.dirtyKeyUsage.values()) {
+          this.sql.exec(
+            `INSERT INTO key_usage_metrics (
+               day, user_id, api_key_id, requests, prompt_tokens, completion_tokens,
+               errors, failovers, last_used_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(day, user_id, api_key_id) DO UPDATE SET
+               requests = requests + excluded.requests,
+               prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+               completion_tokens = completion_tokens + excluded.completion_tokens,
+               errors = errors + excluded.errors,
+               failovers = failovers + excluded.failovers,
+               last_used_at_ms = MAX(last_used_at_ms, excluded.last_used_at_ms)`,
+            delta.day,
+            delta.userId,
+            delta.apiKeyId,
+            delta.requests,
+            delta.promptTokens,
+            delta.completionTokens,
+            delta.errors,
+            delta.failovers,
+            delta.lastUsedAtMs,
+          );
+          count++;
+        }
+
+        for (const delta of this.dirtyModelUsage.values()) {
+          this.sql.exec(
+            `INSERT INTO model_usage_metrics (
+               day, user_id, model_id, requests, prompt_tokens, completion_tokens,
+               cached_tokens, cache_hits, errors, failovers, latency_sum_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(day, user_id, model_id) DO UPDATE SET
+               requests = requests + excluded.requests,
+               prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+               completion_tokens = completion_tokens + excluded.completion_tokens,
+               cached_tokens = cached_tokens + excluded.cached_tokens,
+               cache_hits = cache_hits + excluded.cache_hits,
+               errors = errors + excluded.errors,
+               failovers = failovers + excluded.failovers,
+               latency_sum_ms = latency_sum_ms + excluded.latency_sum_ms`,
+            delta.day,
+            delta.userId,
+            delta.modelId,
+            delta.requests,
+            delta.promptTokens,
+            delta.completionTokens,
+            delta.cachedTokens,
+            delta.cacheHits,
+            delta.errors,
+            delta.failovers,
+            delta.latencySumMs,
+          );
+          count++;
+        }
+
+        // Batch-insert buffered recent non-PII request logs and enforce strict 50-row cap per user
+        for (const [logUserId, entries] of this.pendingRecentLogs.entries()) {
+          if (entries.length === 0) continue;
+          const placeholders: string[] = [];
+          const bindings: unknown[] = [];
+          for (const entry of entries) {
+            placeholders.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            bindings.push(
+              entry.timestampMs,
+              entry.userId,
+              entry.apiKeyId,
+              entry.modelRequested,
+              entry.modelServed,
+              entry.provider,
+              entry.status,
+              entry.latencyMs,
+              entry.promptTokens,
+              entry.completionTokens,
+              entry.cachedTokens,
+              entry.cacheHit ? 1 : 0,
+              entry.failovers,
+              entry.redactedCount,
+              entry.webSearchSources,
+              entry.receiptId,
+            );
+          }
+          this.sql.exec(
+            `INSERT INTO recent_request_logs (
+               timestamp_ms, user_id, api_key_id, model_requested, model_served, provider,
+               status, latency_ms, prompt_tokens, completion_tokens, cached_tokens,
+               cache_hit, failovers, redacted_count, web_search_sources, receipt_id
+             ) VALUES ${placeholders.join(', ')}`,
+            ...bindings,
+          );
+          count++;
+
+          this.sql.exec(
+            `DELETE FROM recent_request_logs
+             WHERE user_id = ?
+               AND id NOT IN (
+                 SELECT id FROM recent_request_logs
+                 WHERE user_id = ?
+                 ORDER BY timestamp_ms DESC, id DESC
+                 LIMIT ?
+               )`,
+            logUserId,
+            logUserId,
+            RECENT_REQUEST_LOGS_LIMIT,
+          );
+          count++;
+        }
+
+        // Prune multi-day telemetry rows older than 35 days (runs at most once per UTC day)
+        if (latestDayFlushed && this.lastPrunedRetentionDay !== latestDayFlushed) {
+          const cutoffDay = subtractDaysFromDayBucket(latestDayFlushed, TELEMETRY_RETENTION_DAYS);
+          const cutoffMs = Date.parse(`${cutoffDay}T00:00:00.000Z`);
+          this.sql.exec('DELETE FROM daily_usage_metrics WHERE day < ?', cutoffDay);
+          this.sql.exec('DELETE FROM key_usage_metrics WHERE day < ?', cutoffDay);
+          this.sql.exec('DELETE FROM model_usage_metrics WHERE day < ?', cutoffDay);
+          if (Number.isFinite(cutoffMs)) {
+            this.sql.exec('DELETE FROM recent_request_logs WHERE timestamp_ms < ?', cutoffMs);
+          }
+          count += 4;
+          this.lastPrunedRetentionDay = latestDayFlushed;
+        }
+
         return count;
       });
 
@@ -810,6 +1255,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       this.dirtyGlobalDays.clear();
       this.dirtyTelemetryDays.clear();
       this.dirtyProviderKeys.clear();
+      this.dirtyDailyUsage.clear();
+      this.dirtyKeyUsage.clear();
+      this.dirtyModelUsage.clear();
+      this.pendingRecentLogs.clear();
       return writeCount;
     } finally {
       this.alarmScheduled = false;
@@ -896,6 +1345,78 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY (user_id, provider, key_label)
       )
+    `);
+    // V5.0 multi-day (7d / 30d) usage, per-key/per-model metrics & non-PII recent logs (zero breaking changes)
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS daily_usage_metrics (
+        day TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_hits INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0,
+        failovers INTEGER NOT NULL DEFAULT 0,
+        latency_sum_ms REAL NOT NULL DEFAULT 0,
+        estimated_usd_saved REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, user_id)
+      )
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS key_usage_metrics (
+        day TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        api_key_id TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0,
+        failovers INTEGER NOT NULL DEFAULT 0,
+        last_used_at_ms INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, user_id, api_key_id)
+      )
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS model_usage_metrics (
+        day TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_hits INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0,
+        failovers INTEGER NOT NULL DEFAULT 0,
+        latency_sum_ms REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, user_id, model_id)
+      )
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS recent_request_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp_ms INTEGER NOT NULL,
+        user_id TEXT NOT NULL,
+        api_key_id TEXT,
+        model_requested TEXT NOT NULL,
+        model_served TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        status INTEGER NOT NULL,
+        latency_ms INTEGER NOT NULL,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_hit INTEGER NOT NULL DEFAULT 0,
+        failovers INTEGER NOT NULL DEFAULT 0,
+        redacted_count INTEGER NOT NULL DEFAULT 0,
+        web_search_sources INTEGER NOT NULL DEFAULT 0,
+        receipt_id TEXT
+      )
+    `);
+    this.sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_recent_request_logs_user_ts
+      ON recent_request_logs (user_id, timestamp_ms DESC)
     `);
     this.schemaReady = true;
   }
@@ -1176,6 +1697,16 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       completionTokens: input.completionTokens,
       failoversDodged: input.failoversDodged,
       nowMs: input.nowMs,
+      apiKeyId: input.apiKeyId,
+      modelRequested: input.modelRequested,
+      cachedTokens: input.cachedTokens,
+      cacheHit: input.cacheHit,
+      status: input.status,
+      isError: input.isError,
+      latencyMs: input.latencyMs,
+      redactedCount: input.redactedCount,
+      webSearchSources: input.webSearchSources,
+      receiptId: input.receiptId,
     });
     return { release, telemetry };
   }
@@ -1342,8 +1873,21 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const day = utcDayBucket(nowMs);
     const promptTokens = Math.max(0, Math.round(input.promptTokens));
     const completionTokens = Math.max(0, Math.round(input.completionTokens));
+    const cachedTokens = Math.max(0, Math.round(input.cachedTokens ?? 0));
+    const cacheHit = input.cacheHit === true;
+    const status =
+      typeof input.status === 'number' && Number.isFinite(input.status)
+        ? Math.round(input.status)
+        : input.isError
+          ? 500
+          : 200;
+    const isError = input.isError === true || status >= 400;
+    const latencyMs = Math.max(0, Math.round(input.latencyMs ?? 0));
     const failoversDodged = Math.max(0, Math.round(input.failoversDodged ?? 0));
+    const redactedCount = Math.max(0, Math.round(input.redactedCount ?? 0));
+    const webSearchSources = Math.max(0, Math.round(input.webSearchSources ?? 0));
     const usdSaved = estimateListPriceSavingsUsd(input.modelId, promptTokens, completionTokens);
+    const apiKeyId = input.apiKeyId?.trim() || null;
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
     const wasClean = !this.hasDirtyState();
@@ -1363,6 +1907,40 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       usdSavedDelta: usdSaved,
     });
     this.addDirtyProviderCount(input.userId, day, input.provider, 1);
+    this.addDirtyV50Metrics({
+      userId: input.userId,
+      day,
+      apiKeyId,
+      modelId: input.modelId,
+      requests: 1,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      cacheHits: cacheHit ? 1 : 0,
+      errors: isError ? 1 : 0,
+      failovers: failoversDodged,
+      latencySumMs: latencyMs,
+      estimatedUsdSaved: usdSaved,
+      timestampMs: nowMs,
+      recentLog: {
+        userId: input.userId,
+        timestampMs: nowMs,
+        apiKeyId,
+        modelRequested: input.modelRequested?.trim() || input.modelId,
+        modelServed: input.modelId,
+        provider: input.provider,
+        status,
+        latencyMs,
+        promptTokens,
+        completionTokens,
+        cachedTokens,
+        cacheHit,
+        failovers: failoversDodged,
+        redactedCount,
+        webSearchSources,
+        receiptId: input.receiptId?.trim() || null,
+      },
+    });
     this.scheduleFlushAlarmIfNeeded(wasClean);
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
@@ -1385,6 +1963,22 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       failoversDodgedDelta: count,
       usdSavedDelta: 0,
     });
+    this.addDirtyV50Metrics({
+      userId: input.userId,
+      day,
+      apiKeyId: null,
+      modelId: '',
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: count,
+      latencySumMs: 0,
+      estimatedUsdSaved: 0,
+      timestampMs: nowMs,
+    });
     this.scheduleFlushAlarmIfNeeded(wasClean);
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
@@ -1394,9 +1988,366 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.ensureSchema();
     const nowMs = input.nowMs ?? Date.now();
     const day = normalizeDayBucket(input.day, nowMs);
+    const daysRequested = clampTelemetryDays(input.days);
+    const windowDays = buildDayWindowAscending(day, daysRequested);
+    const startDay = windowDays[0]!;
+    const endDay = windowDays[windowDays.length - 1]!;
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
     const activeCooldowns = await this.getActiveCooldowns({ userId: input.userId, nowMs });
+
+    // 1. Multi-day daily series (merging persisted SQLite + unflushed RAM deltas)
+    const dailyMap = new Map<
+      string,
+      {
+        requests: number;
+        promptTokens: number;
+        completionTokens: number;
+        cachedTokens: number;
+        cacheHits: number;
+        errors: number;
+        failovers: number;
+        latencySumMs: number;
+        estimatedUsdSaved: number;
+      }
+    >();
+    for (const d of windowDays) {
+      dailyMap.set(d, {
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        cacheHits: 0,
+        errors: 0,
+        failovers: 0,
+        latencySumMs: 0,
+        estimatedUsdSaved: 0,
+      });
+    }
+
+    const dbDailyRows = this.sql
+      .exec<{
+        day: string;
+        requests: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        cached_tokens: number;
+        cache_hits: number;
+        errors: number;
+        failovers: number;
+        latency_sum_ms: number;
+        estimated_usd_saved: number;
+      }>(
+        `SELECT day, requests, prompt_tokens, completion_tokens, cached_tokens,
+                cache_hits, errors, failovers, latency_sum_ms, estimated_usd_saved
+         FROM daily_usage_metrics
+         WHERE user_id = ? AND day >= ? AND day <= ?`,
+        input.userId,
+        startDay,
+        endDay,
+      )
+      .toArray();
+
+    for (const row of dbDailyRows) {
+      const bucket = dailyMap.get(row.day);
+      if (!bucket) continue;
+      bucket.requests += Number(row.requests ?? 0);
+      bucket.promptTokens += Number(row.prompt_tokens ?? 0);
+      bucket.completionTokens += Number(row.completion_tokens ?? 0);
+      bucket.cachedTokens += Number(row.cached_tokens ?? 0);
+      bucket.cacheHits += Number(row.cache_hits ?? 0);
+      bucket.errors += Number(row.errors ?? 0);
+      bucket.failovers += Number(row.failovers ?? 0);
+      bucket.latencySumMs += Number(row.latency_sum_ms ?? 0);
+      bucket.estimatedUsdSaved += Number(row.estimated_usd_saved ?? 0);
+    }
+
+    for (const delta of this.dirtyDailyUsage.values()) {
+      if (delta.userId !== input.userId || delta.day < startDay || delta.day > endDay) continue;
+      const bucket = dailyMap.get(delta.day);
+      if (!bucket) continue;
+      bucket.requests += delta.requests;
+      bucket.promptTokens += delta.promptTokens;
+      bucket.completionTokens += delta.completionTokens;
+      bucket.cachedTokens += delta.cachedTokens;
+      bucket.cacheHits += delta.cacheHits;
+      bucket.errors += delta.errors;
+      bucket.failovers += delta.failovers;
+      bucket.latencySumMs += delta.latencySumMs;
+      bucket.estimatedUsdSaved += delta.estimatedUsdSaved;
+    }
+
+    let totRequests = 0;
+    let totPromptTokens = 0;
+    let totCompletionTokens = 0;
+    let totCachedTokens = 0;
+    let totCacheHits = 0;
+    let totErrors = 0;
+    let totFailovers = 0;
+    let totLatencySumMs = 0;
+    let totUsdSaved = 0;
+
+    const dailySeries: DailyUsageSeriesPoint[] = windowDays.map((d) => {
+      const b = dailyMap.get(d)!;
+      totRequests += b.requests;
+      totPromptTokens += b.promptTokens;
+      totCompletionTokens += b.completionTokens;
+      totCachedTokens += b.cachedTokens;
+      totCacheHits += b.cacheHits;
+      totErrors += b.errors;
+      totFailovers += b.failovers;
+      totLatencySumMs += b.latencySumMs;
+      totUsdSaved += b.estimatedUsdSaved;
+      return {
+        day: d,
+        requests: b.requests,
+        promptTokens: b.promptTokens,
+        completionTokens: b.completionTokens,
+        cachedTokens: b.cachedTokens,
+        cacheHits: b.cacheHits,
+        errors: b.errors,
+        failovers: b.failovers,
+        latencySumMs: Math.round(b.latencySumMs),
+        avgLatencyMs: b.requests > 0 ? Math.round(b.latencySumMs / b.requests) : 0,
+        estimatedUsdSaved: Number(b.estimatedUsdSaved.toFixed(6)),
+      };
+    });
+
+    // 2. Per-API-key breakdown across window
+    const keyMap = new Map<
+      string,
+      {
+        requests: number;
+        promptTokens: number;
+        completionTokens: number;
+        errors: number;
+        failovers: number;
+        lastUsedAtMs: number;
+      }
+    >();
+
+    const dbKeyRows = this.sql
+      .exec<{
+        api_key_id: string;
+        requests: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        errors: number;
+        failovers: number;
+        last_used_at_ms: number;
+      }>(
+        `SELECT api_key_id,
+                SUM(requests) AS requests,
+                SUM(prompt_tokens) AS prompt_tokens,
+                SUM(completion_tokens) AS completion_tokens,
+                SUM(errors) AS errors,
+                SUM(failovers) AS failovers,
+                MAX(last_used_at_ms) AS last_used_at_ms
+         FROM key_usage_metrics
+         WHERE user_id = ? AND day >= ? AND day <= ?
+         GROUP BY api_key_id`,
+        input.userId,
+        startDay,
+        endDay,
+      )
+      .toArray();
+
+    for (const row of dbKeyRows) {
+      keyMap.set(row.api_key_id, {
+        requests: Number(row.requests ?? 0),
+        promptTokens: Number(row.prompt_tokens ?? 0),
+        completionTokens: Number(row.completion_tokens ?? 0),
+        errors: Number(row.errors ?? 0),
+        failovers: Number(row.failovers ?? 0),
+        lastUsedAtMs: Number(row.last_used_at_ms ?? 0),
+      });
+    }
+
+    for (const delta of this.dirtyKeyUsage.values()) {
+      if (delta.userId !== input.userId || delta.day < startDay || delta.day > endDay) continue;
+      const cur = keyMap.get(delta.apiKeyId) ?? {
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        errors: 0,
+        failovers: 0,
+        lastUsedAtMs: 0,
+      };
+      cur.requests += delta.requests;
+      cur.promptTokens += delta.promptTokens;
+      cur.completionTokens += delta.completionTokens;
+      cur.errors += delta.errors;
+      cur.failovers += delta.failovers;
+      if (delta.lastUsedAtMs > cur.lastUsedAtMs) {
+        cur.lastUsedAtMs = delta.lastUsedAtMs;
+      }
+      keyMap.set(delta.apiKeyId, cur);
+    }
+
+    const byApiKey: ApiKeyUsageBreakdown[] = Array.from(keyMap.entries())
+      .map(([apiKeyId, v]) => ({
+        apiKeyId,
+        requests: v.requests,
+        promptTokens: v.promptTokens,
+        completionTokens: v.completionTokens,
+        errors: v.errors,
+        failovers: v.failovers,
+        lastUsedAtMs: v.lastUsedAtMs > 0 ? v.lastUsedAtMs : 0,
+      }))
+      .sort((a, b) => b.requests - a.requests || a.apiKeyId.localeCompare(b.apiKeyId));
+
+    // 3. Per-model breakdown across window
+    const modelMap = new Map<
+      string,
+      {
+        requests: number;
+        promptTokens: number;
+        completionTokens: number;
+        cachedTokens: number;
+        cacheHits: number;
+        errors: number;
+        failovers: number;
+        latencySumMs: number;
+      }
+    >();
+
+    const dbModelRows = this.sql
+      .exec<{
+        model_id: string;
+        requests: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        cached_tokens: number;
+        cache_hits: number;
+        errors: number;
+        failovers: number;
+        latency_sum_ms: number;
+      }>(
+        `SELECT model_id,
+                SUM(requests) AS requests,
+                SUM(prompt_tokens) AS prompt_tokens,
+                SUM(completion_tokens) AS completion_tokens,
+                SUM(cached_tokens) AS cached_tokens,
+                SUM(cache_hits) AS cache_hits,
+                SUM(errors) AS errors,
+                SUM(failovers) AS failovers,
+                SUM(latency_sum_ms) AS latency_sum_ms
+         FROM model_usage_metrics
+         WHERE user_id = ? AND day >= ? AND day <= ?
+         GROUP BY model_id`,
+        input.userId,
+        startDay,
+        endDay,
+      )
+      .toArray();
+
+    for (const row of dbModelRows) {
+      modelMap.set(row.model_id, {
+        requests: Number(row.requests ?? 0),
+        promptTokens: Number(row.prompt_tokens ?? 0),
+        completionTokens: Number(row.completion_tokens ?? 0),
+        cachedTokens: Number(row.cached_tokens ?? 0),
+        cacheHits: Number(row.cache_hits ?? 0),
+        errors: Number(row.errors ?? 0),
+        failovers: Number(row.failovers ?? 0),
+        latencySumMs: Number(row.latency_sum_ms ?? 0),
+      });
+    }
+
+    for (const delta of this.dirtyModelUsage.values()) {
+      if (delta.userId !== input.userId || delta.day < startDay || delta.day > endDay) continue;
+      const cur = modelMap.get(delta.modelId) ?? {
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        cacheHits: 0,
+        errors: 0,
+        failovers: 0,
+        latencySumMs: 0,
+      };
+      cur.requests += delta.requests;
+      cur.promptTokens += delta.promptTokens;
+      cur.completionTokens += delta.completionTokens;
+      cur.cachedTokens += delta.cachedTokens;
+      cur.cacheHits += delta.cacheHits;
+      cur.errors += delta.errors;
+      cur.failovers += delta.failovers;
+      cur.latencySumMs += delta.latencySumMs;
+      modelMap.set(delta.modelId, cur);
+    }
+
+    const byModel: ModelUsageBreakdown[] = Array.from(modelMap.entries())
+      .map(([modelId, v]) => ({
+        modelId,
+        requests: v.requests,
+        promptTokens: v.promptTokens,
+        completionTokens: v.completionTokens,
+        cachedTokens: v.cachedTokens,
+        cacheHits: v.cacheHits,
+        errors: v.errors,
+        failovers: v.failovers,
+        latencySumMs: Math.round(v.latencySumMs),
+        avgLatencyMs: v.requests > 0 ? Math.round(v.latencySumMs / v.requests) : 0,
+      }))
+      .sort((a, b) => b.requests - a.requests || a.modelId.localeCompare(b.modelId));
+
+    // 4. Recent non-PII request logs (newest first, capped at 50)
+    const dbLogRows = this.sql
+      .exec<{
+        timestamp_ms: number;
+        api_key_id: string | null;
+        model_requested: string;
+        model_served: string;
+        provider: string;
+        status: number;
+        latency_ms: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        cached_tokens: number;
+        cache_hit: number;
+        failovers: number;
+        redacted_count: number;
+        web_search_sources: number;
+        receipt_id: string | null;
+      }>(
+        `SELECT timestamp_ms, api_key_id, model_requested, model_served, provider,
+                status, latency_ms, prompt_tokens, completion_tokens, cached_tokens,
+                cache_hit, failovers, redacted_count, web_search_sources, receipt_id
+         FROM recent_request_logs
+         WHERE user_id = ?
+         ORDER BY timestamp_ms DESC, id DESC
+         LIMIT ?`,
+        input.userId,
+        RECENT_REQUEST_LOGS_LIMIT,
+      )
+      .toArray();
+
+    const persistedLogs: RecentRequestLogEntry[] = dbLogRows.map((row) => ({
+      timestampMs: Number(row.timestamp_ms),
+      apiKeyId: row.api_key_id ?? null,
+      modelRequested: row.model_requested,
+      modelServed: row.model_served,
+      provider: row.provider,
+      status: Number(row.status),
+      latencyMs: Number(row.latency_ms),
+      promptTokens: Number(row.prompt_tokens),
+      completionTokens: Number(row.completion_tokens),
+      cachedTokens: Number(row.cached_tokens),
+      cacheHit: Number(row.cache_hit) === 1,
+      failovers: Number(row.failovers),
+      redactedCount: Number(row.redacted_count),
+      webSearchSources: Number(row.web_search_sources),
+      receiptId: row.receipt_id ?? null,
+    }));
+
+    const bufferedLogs: RecentRequestLogEntry[] = (this.pendingRecentLogs.get(input.userId) ?? []).map(
+      ({ userId: _u, ...rest }) => rest,
+    );
+
+    const recentLogs = [...bufferedLogs, ...persistedLogs]
+      .sort((a, b) => b.timestampMs - a.timestampMs)
+      .slice(0, RECENT_REQUEST_LOGS_LIMIT);
 
     return {
       userId: input.userId,
@@ -1408,6 +2359,22 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       estimatedUsdSavedToday: Number(state.estimatedUsdSavedToday.toFixed(6)),
       byProvider: { ...state.byProvider },
       activeCooldowns,
+      daysRequested,
+      dailySeries,
+      byApiKey,
+      byModel,
+      recentLogs,
+      totalsInWindow: {
+        requests: totRequests,
+        promptTokens: totPromptTokens,
+        completionTokens: totCompletionTokens,
+        cachedTokens: totCachedTokens,
+        cacheHits: totCacheHits,
+        errors: totErrors,
+        failovers: totFailovers,
+        avgLatencyMs: totRequests > 0 ? Math.round(totLatencySumMs / totRequests) : 0,
+        estimatedUsdSaved: Number(totUsdSaved.toFixed(6)),
+      },
     };
   }
 
@@ -1501,6 +2468,10 @@ export class FallbackInMemoryQuotaLimiter {
   private readonly globalDayReq = new Map<string, number>();
   private readonly globalDayTokens = new Map<string, number>();
   private readonly dailyTelemetry = new Map<string, InMemoryDailyTelemetry>();
+  private readonly dailyUsage = new Map<string, DirtyDailyUsageDelta>();
+  private readonly keyUsage = new Map<string, DirtyKeyUsageDelta>();
+  private readonly modelUsage = new Map<string, DirtyModelUsageDelta>();
+  private readonly recentLogsByUser = new Map<string, RecentRequestLogEntry[]>();
   private readonly cooldowns = new Map<string, InMemoryCooldown>();
 
   acquire(env: GatewayBindings, input: AcquireQuotaInput): AcquireQuotaResult {
@@ -1686,6 +2657,16 @@ export class FallbackInMemoryQuotaLimiter {
       completionTokens: input.completionTokens,
       failoversDodged: input.failoversDodged,
       nowMs: input.nowMs,
+      apiKeyId: input.apiKeyId,
+      modelRequested: input.modelRequested,
+      cachedTokens: input.cachedTokens,
+      cacheHit: input.cacheHit,
+      status: input.status,
+      isError: input.isError,
+      latencyMs: input.latencyMs,
+      redactedCount: input.redactedCount,
+      webSearchSources: input.webSearchSources,
+      receiptId: input.receiptId,
     });
     return { release, telemetry };
   }
@@ -1780,8 +2761,21 @@ export class FallbackInMemoryQuotaLimiter {
     };
     const promptTokens = Math.max(0, Math.round(input.promptTokens));
     const completionTokens = Math.max(0, Math.round(input.completionTokens));
+    const cachedTokens = Math.max(0, Math.round(input.cachedTokens ?? 0));
+    const cacheHit = input.cacheHit === true;
+    const status =
+      typeof input.status === 'number' && Number.isFinite(input.status)
+        ? Math.round(input.status)
+        : input.isError
+          ? 500
+          : 200;
+    const isError = input.isError === true || status >= 400;
+    const latencyMs = Math.max(0, Math.round(input.latencyMs ?? 0));
     const failoversDodged = Math.max(0, Math.round(input.failoversDodged ?? 0));
+    const redactedCount = Math.max(0, Math.round(input.redactedCount ?? 0));
+    const webSearchSources = Math.max(0, Math.round(input.webSearchSources ?? 0));
     const usdSaved = estimateListPriceSavingsUsd(input.modelId, promptTokens, completionTokens);
+    const apiKeyId = input.apiKeyId?.trim() || null;
 
     existing.requestsToday += 1;
     existing.promptTokensToday += promptTokens;
@@ -1790,6 +2784,111 @@ export class FallbackInMemoryQuotaLimiter {
     existing.estimatedUsdSavedToday = Number((existing.estimatedUsdSavedToday + usdSaved).toFixed(6));
     existing.byProvider[input.provider] = (existing.byProvider[input.provider] ?? 0) + 1;
     this.dailyTelemetry.set(key, existing);
+
+    const du = this.dailyUsage.get(key) ?? {
+      day,
+      userId: input.userId,
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: 0,
+      latencySumMs: 0,
+      estimatedUsdSaved: 0,
+    };
+    du.requests += 1;
+    du.promptTokens += promptTokens;
+    du.completionTokens += completionTokens;
+    du.cachedTokens += cachedTokens;
+    du.cacheHits += cacheHit ? 1 : 0;
+    du.errors += isError ? 1 : 0;
+    du.failovers += failoversDodged;
+    du.latencySumMs += latencyMs;
+    du.estimatedUsdSaved += usdSaved;
+    this.dailyUsage.set(key, du);
+
+    if (apiKeyId) {
+      const kKey = `${input.userId}:${day}:${apiKeyId}`;
+      const ku = this.keyUsage.get(kKey) ?? {
+        day,
+        userId: input.userId,
+        apiKeyId,
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        errors: 0,
+        failovers: 0,
+        lastUsedAtMs: 0,
+      };
+      ku.requests += 1;
+      ku.promptTokens += promptTokens;
+      ku.completionTokens += completionTokens;
+      ku.errors += isError ? 1 : 0;
+      ku.failovers += failoversDodged;
+      if (nowMs > ku.lastUsedAtMs) ku.lastUsedAtMs = nowMs;
+      this.keyUsage.set(kKey, ku);
+    }
+
+    const mKey = `${input.userId}:${day}:${input.modelId}`;
+    const mu = this.modelUsage.get(mKey) ?? {
+      day,
+      userId: input.userId,
+      modelId: input.modelId,
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: 0,
+      latencySumMs: 0,
+    };
+    mu.requests += 1;
+    mu.promptTokens += promptTokens;
+    mu.completionTokens += completionTokens;
+    mu.cachedTokens += cachedTokens;
+    mu.cacheHits += cacheHit ? 1 : 0;
+    mu.errors += isError ? 1 : 0;
+    mu.failovers += failoversDodged;
+    mu.latencySumMs += latencyMs;
+    this.modelUsage.set(mKey, mu);
+
+    const logs = this.recentLogsByUser.get(input.userId) ?? [];
+    logs.unshift({
+      timestampMs: nowMs,
+      apiKeyId,
+      modelRequested: input.modelRequested?.trim() || input.modelId,
+      modelServed: input.modelId,
+      provider: input.provider,
+      status,
+      latencyMs,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      cacheHit,
+      failovers: failoversDodged,
+      redactedCount,
+      webSearchSources,
+      receiptId: input.receiptId?.trim() || null,
+    });
+    if (logs.length > RECENT_REQUEST_LOGS_LIMIT) {
+      logs.length = RECENT_REQUEST_LOGS_LIMIT;
+    }
+    this.recentLogsByUser.set(input.userId, logs);
+
+    // Prune older than 35 days
+    const cutoffDay = subtractDaysFromDayBucket(day, TELEMETRY_RETENTION_DAYS);
+    for (const [k, v] of this.dailyUsage.entries()) {
+      if (v.day < cutoffDay) this.dailyUsage.delete(k);
+    }
+    for (const [k, v] of this.keyUsage.entries()) {
+      if (v.day < cutoffDay) this.keyUsage.delete(k);
+    }
+    for (const [k, v] of this.modelUsage.entries()) {
+      if (v.day < cutoffDay) this.modelUsage.delete(k);
+    }
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
@@ -1806,15 +2905,175 @@ export class FallbackInMemoryQuotaLimiter {
       estimatedUsdSavedToday: 0,
       byProvider: {},
     };
-    existing.failoversDodgedToday += Math.max(1, Math.round(input.count ?? 1));
+    const count = Math.max(1, Math.round(input.count ?? 1));
+    existing.failoversDodgedToday += count;
     this.dailyTelemetry.set(key, existing);
+
+    const du = this.dailyUsage.get(key) ?? {
+      day,
+      userId: input.userId,
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      cacheHits: 0,
+      errors: 0,
+      failovers: 0,
+      latencySumMs: 0,
+      estimatedUsdSaved: 0,
+    };
+    du.failovers += count;
+    this.dailyUsage.set(key, du);
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
 
   getDailyTelemetry(input: GetDailyTelemetryInput): UserDailyTelemetry {
     const nowMs = input.nowMs ?? Date.now();
     const day = normalizeDayBucket(input.day, nowMs);
+    const daysRequested = clampTelemetryDays(input.days);
+    const windowDays = buildDayWindowAscending(day, daysRequested);
+    const startDay = windowDays[0]!;
+    const endDay = windowDays[windowDays.length - 1]!;
     const existing = this.dailyTelemetry.get(`${input.userId}:${day}`);
+
+    let totRequests = 0;
+    let totPromptTokens = 0;
+    let totCompletionTokens = 0;
+    let totCachedTokens = 0;
+    let totCacheHits = 0;
+    let totErrors = 0;
+    let totFailovers = 0;
+    let totLatencySumMs = 0;
+    let totUsdSaved = 0;
+
+    const dailySeries: DailyUsageSeriesPoint[] = windowDays.map((d) => {
+      const b = this.dailyUsage.get(`${input.userId}:${d}`);
+      const requests = b?.requests ?? 0;
+      const promptTokens = b?.promptTokens ?? 0;
+      const completionTokens = b?.completionTokens ?? 0;
+      const cachedTokens = b?.cachedTokens ?? 0;
+      const cacheHits = b?.cacheHits ?? 0;
+      const errors = b?.errors ?? 0;
+      const failovers = b?.failovers ?? 0;
+      const latencySumMs = b?.latencySumMs ?? 0;
+      const estimatedUsdSaved = b?.estimatedUsdSaved ?? 0;
+
+      totRequests += requests;
+      totPromptTokens += promptTokens;
+      totCompletionTokens += completionTokens;
+      totCachedTokens += cachedTokens;
+      totCacheHits += cacheHits;
+      totErrors += errors;
+      totFailovers += failovers;
+      totLatencySumMs += latencySumMs;
+      totUsdSaved += estimatedUsdSaved;
+
+      return {
+        day: d,
+        requests,
+        promptTokens,
+        completionTokens,
+        cachedTokens,
+        cacheHits,
+        errors,
+        failovers,
+        latencySumMs: Math.round(latencySumMs),
+        avgLatencyMs: requests > 0 ? Math.round(latencySumMs / requests) : 0,
+        estimatedUsdSaved: Number(estimatedUsdSaved.toFixed(6)),
+      };
+    });
+
+    const keyAgg = new Map<
+      string,
+      { requests: number; promptTokens: number; completionTokens: number; errors: number; failovers: number; lastUsedAtMs: number }
+    >();
+    for (const v of this.keyUsage.values()) {
+      if (v.userId !== input.userId || v.day < startDay || v.day > endDay) continue;
+      const cur = keyAgg.get(v.apiKeyId) ?? {
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        errors: 0,
+        failovers: 0,
+        lastUsedAtMs: 0,
+      };
+      cur.requests += v.requests;
+      cur.promptTokens += v.promptTokens;
+      cur.completionTokens += v.completionTokens;
+      cur.errors += v.errors;
+      cur.failovers += v.failovers;
+      if (v.lastUsedAtMs > cur.lastUsedAtMs) cur.lastUsedAtMs = v.lastUsedAtMs;
+      keyAgg.set(v.apiKeyId, cur);
+    }
+
+    const byApiKey: ApiKeyUsageBreakdown[] = Array.from(keyAgg.entries())
+      .map(([apiKeyId, v]) => ({
+        apiKeyId,
+        requests: v.requests,
+        promptTokens: v.promptTokens,
+        completionTokens: v.completionTokens,
+        errors: v.errors,
+        failovers: v.failovers,
+        lastUsedAtMs: v.lastUsedAtMs > 0 ? v.lastUsedAtMs : 0,
+      }))
+      .sort((a, b) => b.requests - a.requests || a.apiKeyId.localeCompare(b.apiKeyId));
+
+    const modelAgg = new Map<
+      string,
+      {
+        requests: number;
+        promptTokens: number;
+        completionTokens: number;
+        cachedTokens: number;
+        cacheHits: number;
+        errors: number;
+        failovers: number;
+        latencySumMs: number;
+      }
+    >();
+    for (const v of this.modelUsage.values()) {
+      if (v.userId !== input.userId || v.day < startDay || v.day > endDay) continue;
+      const cur = modelAgg.get(v.modelId) ?? {
+        requests: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        cacheHits: 0,
+        errors: 0,
+        failovers: 0,
+        latencySumMs: 0,
+      };
+      cur.requests += v.requests;
+      cur.promptTokens += v.promptTokens;
+      cur.completionTokens += v.completionTokens;
+      cur.cachedTokens += v.cachedTokens;
+      cur.cacheHits += v.cacheHits;
+      cur.errors += v.errors;
+      cur.failovers += v.failovers;
+      cur.latencySumMs += v.latencySumMs;
+      modelAgg.set(v.modelId, cur);
+    }
+
+    const byModel: ModelUsageBreakdown[] = Array.from(modelAgg.entries())
+      .map(([modelId, v]) => ({
+        modelId,
+        requests: v.requests,
+        promptTokens: v.promptTokens,
+        completionTokens: v.completionTokens,
+        cachedTokens: v.cachedTokens,
+        cacheHits: v.cacheHits,
+        errors: v.errors,
+        failovers: v.failovers,
+        latencySumMs: Math.round(v.latencySumMs),
+        avgLatencyMs: v.requests > 0 ? Math.round(v.latencySumMs / v.requests) : 0,
+      }))
+      .sort((a, b) => b.requests - a.requests || a.modelId.localeCompare(b.modelId));
+
+    const recentLogs = [...(this.recentLogsByUser.get(input.userId) ?? [])].slice(
+      0,
+      RECENT_REQUEST_LOGS_LIMIT,
+    );
+
     return {
       userId: input.userId,
       day,
@@ -1825,6 +3084,22 @@ export class FallbackInMemoryQuotaLimiter {
       estimatedUsdSavedToday: Number((existing?.estimatedUsdSavedToday ?? 0).toFixed(6)),
       byProvider: existing ? { ...existing.byProvider } : {},
       activeCooldowns: this.getActiveCooldowns({ userId: input.userId, nowMs }),
+      daysRequested,
+      dailySeries,
+      byApiKey,
+      byModel,
+      recentLogs,
+      totalsInWindow: {
+        requests: totRequests,
+        promptTokens: totPromptTokens,
+        completionTokens: totCompletionTokens,
+        cachedTokens: totCachedTokens,
+        cacheHits: totCacheHits,
+        errors: totErrors,
+        failovers: totFailovers,
+        avgLatencyMs: totRequests > 0 ? Math.round(totLatencySumMs / totRequests) : 0,
+        estimatedUsdSaved: Number(totUsdSaved.toFixed(6)),
+      },
     };
   }
 
@@ -1836,6 +3111,10 @@ export class FallbackInMemoryQuotaLimiter {
     this.globalDayReq.clear();
     this.globalDayTokens.clear();
     this.dailyTelemetry.clear();
+    this.dailyUsage.clear();
+    this.keyUsage.clear();
+    this.modelUsage.clear();
+    this.recentLogsByUser.clear();
     this.cooldowns.clear();
   }
 }

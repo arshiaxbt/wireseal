@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "dev.wireseal/gateway",
   "title": "Wireseal Verified Free AI Gateway",
-  "description": "Access 94 verified $0.00 recurring free AI models across 41 zero-card providers with 1-Click OAuth, Never-Stop failover, and Ed25519 receipts.",
-  "version": "4.2.0",
+  "description": "Access 94 verified $0.00 recurring free AI models across 41 zero-card providers with 1-Click OAuth, Never-Stop failover, :redact secret shield, :compact, :cache, :online web search, Scoped Virtual Keys, 30d analytics, and Ed25519 receipts.",
+  "version": "5.0.0",
   "websiteUrl": "https://wireseal.dev",
   "repository": {
     "url": "https://github.com/arshiaxbt/wireseal",

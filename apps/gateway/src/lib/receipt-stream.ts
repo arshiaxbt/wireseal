@@ -15,7 +15,10 @@ import {
   type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import type { AnalyticsEngineDatasetLike, GatewayBindings } from '../env.js';
+import type { EdgeCacheHeaderStatus } from './edge-cache.js';
 import { getSigningKeyMaterial } from './signing.js';
+import type { StructuredOutputHeaderStatus } from './structured-output.js';
+import { extractCachedReadTokens } from './upstreams/types.js';
 
 export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
 export const HEADER_WIRESEAL_FAILOVER_REASON = WIRESEAL_HEADERS.FAILOVER_REASON;
@@ -44,6 +47,15 @@ export interface ReceiptHeaderInput {
   readonly routeReason?: string;
   readonly queuedMs?: number;
   readonly neverStopActive?: boolean;
+  /** V5.0 power-feature response headers */
+  readonly cacheStatus?: EdgeCacheHeaderStatus;
+  readonly cacheReadTokens?: number;
+  readonly redactedCount?: number;
+  readonly compactedChars?: number;
+  readonly compactedRatio?: number;
+  readonly webSearchActive?: boolean;
+  readonly webSearchSources?: number;
+  readonly structuredOutput?: StructuredOutputHeaderStatus;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
 }
@@ -86,6 +98,28 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   if (input.neverStopActive) {
     headers[WIRESEAL_HEADERS.NEVER_STOP_ACTIVE] = 'true';
   }
+  if (input.cacheStatus) {
+    headers[WIRESEAL_HEADERS.CACHE] = input.cacheStatus;
+  }
+  if (typeof input.cacheReadTokens === 'number' && input.cacheReadTokens > 0) {
+    headers[WIRESEAL_HEADERS.CACHE_READ_TOKENS] = String(Math.floor(input.cacheReadTokens));
+  }
+  if (typeof input.redactedCount === 'number' && input.redactedCount >= 0) {
+    headers[WIRESEAL_HEADERS.REDACTED_COUNT] = String(Math.floor(input.redactedCount));
+  }
+  if (typeof input.compactedChars === 'number' && input.compactedChars >= 0) {
+    headers[WIRESEAL_HEADERS.COMPACTED_CHARS] = String(Math.floor(input.compactedChars));
+  }
+  if (typeof input.compactedRatio === 'number' && Number.isFinite(input.compactedRatio)) {
+    headers[WIRESEAL_HEADERS.COMPACTED_RATIO] = String(input.compactedRatio);
+  }
+  if (input.webSearchActive) {
+    headers[WIRESEAL_HEADERS.WEB_SEARCH] = 'active';
+    headers[WIRESEAL_HEADERS.WEB_SOURCES] = String(Math.max(0, Math.floor(input.webSearchSources ?? 0)));
+  }
+  if (input.structuredOutput) {
+    headers[WIRESEAL_HEADERS.STRUCTURED_OUTPUT] = input.structuredOutput;
+  }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;
   }
@@ -96,6 +130,7 @@ export interface StreamReceiptTelemetry {
   readonly responseSha256: string;
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
+  readonly cachedTokens: number;
   readonly ttftMs: number | null;
   readonly latencyMs: number;
   readonly bytesStreamed: number;
@@ -150,6 +185,7 @@ export function createReceiptHashingStream(options: {
   let ttftMs: number | null = null;
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
+  let cachedTokens = 0;
   let bytesStreamed = 0;
   let trailerEmitted = false;
   let finalSignedReceipt: WiresealReceipt | undefined;
@@ -189,6 +225,10 @@ export function createReceiptHashingStream(options: {
           if (typeof u.output_tokens === 'number' && u.output_tokens > 0) {
             completionTokens = u.output_tokens;
           }
+          const readCached = extractCachedReadTokens(u);
+          if (readCached > 0) {
+            cachedTokens = readCached;
+          }
         }
 
         // OpenAI Responses API `response.completed` / `response.incomplete` nested usage
@@ -206,6 +246,10 @@ export function createReceiptHashingStream(options: {
           if (typeof resp.usage?.output_tokens === 'number' && resp.usage.output_tokens > 0) {
             completionTokens = resp.usage.output_tokens;
           }
+          const readCached = extractCachedReadTokens(resp.usage);
+          if (readCached > 0) {
+            cachedTokens = readCached;
+          }
         }
 
         // Anthropic message_start usage (only overwrite when > 0 so 0 placeholder doesn't suppress byte fallback)
@@ -218,6 +262,10 @@ export function createReceiptHashingStream(options: {
           }
           if (typeof msg.usage?.output_tokens === 'number' && msg.usage.output_tokens > 0) {
             completionTokens = msg.usage.output_tokens;
+          }
+          const readCached = extractCachedReadTokens(msg.usage);
+          if (readCached > 0) {
+            cachedTokens = readCached;
           }
         }
       } catch {
@@ -278,6 +326,7 @@ export function createReceiptHashingStream(options: {
       responseSha256,
       promptTokens,
       completionTokens,
+      cachedTokens,
       ttftMs,
       latencyMs,
       bytesStreamed,

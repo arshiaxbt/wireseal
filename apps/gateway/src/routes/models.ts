@@ -230,6 +230,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           principal,
           env: c.env,
           nowMs: runtime.now(),
+          fetchImpl: runtime.fetchImpl,
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
           runtimeResolver: runtime.resolveProviderCredential,
           runtimeListResolver: runtime.resolveUserCredentials,

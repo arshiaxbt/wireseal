@@ -116,15 +116,21 @@ export default function PrivacyPage() {
             4. Upstream Provider ZDR vs. Training Policies
           </h2>
           <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-            Upstream free providers enforce their own retention rules. Providers marked{' '}
-            <span className="font-mono text-verified">ZDR</span> in Wireseal publish zero-training
-            terms, while certain free tiers (such as Google AI Studio free tier and NVIDIA NIM
-            trial) may log or review de-identified prompts under their respective terms. Enable{' '}
+            Upstream free providers enforce three transparent retention tiers across our 41 zero-card
+            pools: providers marked <span className="font-mono text-verified">ZDR</span> publish
+            zero-training and zero-retention terms; providers marked{' '}
+            <span className="font-mono text-foreground">Logs · No Train</span> (such as Kado
+            ad-funded, AI Horde volunteer GPUs, Kitani, Gonka, Malibu, and Fish Audio) may log or
+            route through third-party workers without training; and providers marked{' '}
+            <span className="font-mono text-degraded">Non-ZDR / Trains</span> (such as Google AI
+            Studio, NVIDIA NIM, CoArena dataset-licensing opt-in, TokenHarbor, Zro, and OpenTyphoon)
+            may archive or train on prompts under their free-tier terms. Enable{' '}
             <code className="font-mono text-foreground">ZDR-Only</code> on your key, pass{' '}
             <code className="font-mono text-foreground">X-Wireseal-Zdr-Only: true</code>, or
             append <code className="font-mono text-foreground">:zdr</code> to a model slug to fail
             closed (<code className="font-mono text-foreground">HTTP 422</code>) before any
-            non-ZDR route is contacted.
+            non-ZDR (<code className="font-mono text-foreground">upstream-logs-no-train</code> or{' '}
+            <code className="font-mono text-foreground">upstream-trains</code>) route is contacted.
           </p>
         </section>
 

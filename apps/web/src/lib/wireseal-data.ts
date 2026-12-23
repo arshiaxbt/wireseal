@@ -141,7 +141,7 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string | null;
   readonly jwks: WiresealJwks;
   readonly checkpoint: StoredCheckpoint | null;
-  /** Complete curated V4.0 38-model LLM roster across 19 zero-card recurring providers (ordered by popularityRank). */
+  /** Complete curated V4.1 46-model LLM roster across 41 zero-card recurring providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
   /** Tier 1 — 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
@@ -169,6 +169,18 @@ function deriveQuotaInfo(
     activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
   if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
+  }
+  if (activeProvider === 'bazaarlink') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-bazaarlink' };
+  }
+  if (activeProvider === 'orcarouter') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
+  }
+  if (activeProvider === 'kilo-gateway') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-kilo' };
+  }
+  if (activeProvider === 'aihorde' || activeProvider === 'blockrun') {
+    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
   }
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }

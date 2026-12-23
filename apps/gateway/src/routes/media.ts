@@ -56,10 +56,12 @@ const GENERIC_OPENAI_TTS_VOICES = new Set([
 const NON_OPENAI_TTS_PROVIDERS = new Set<UpstreamProviderId>([
   'cartesia',
   'elevenlabs',
+  'fish-audio',
   'google-ai-studio',
   'inworld',
   'cloudflare-workers-ai',
   'groq',
+  'vaaya',
 ]);
 
 const DECISION_ALLOWED_EXTRAS_BY_PROVIDER: Readonly<
@@ -466,7 +468,12 @@ async function buildMediaCandidates(options: {
   readonly allowFallback: boolean;
 }): Promise<
   | { readonly ok: true; readonly candidates: readonly MediaCandidate[] }
-  | { readonly ok: false; readonly status: 400 | 401 | 404; readonly code: string; readonly message: string }
+  | {
+      readonly ok: false;
+      readonly status: 400 | 401 | 404 | 422;
+      readonly code: string;
+      readonly message: string;
+    }
 > {
   const { c, requestedModel, expectedModalities, zdrOnly, allowFallback } = options;
   const resolved = resolveMediaModelOrAlias(requestedModel);
@@ -538,6 +545,7 @@ async function buildMediaCandidates(options: {
       principal: authPrincipal,
       env: c.env,
       nowMs,
+      fetchImpl: runtime.fetchImpl,
       onBackgroundWrite: (p) => safeWaitUntil(c, p),
       runtimeResolver: runtime.resolveProviderCredential,
       runtimeListResolver: runtime.resolveUserCredentials,
@@ -555,11 +563,15 @@ async function buildMediaCandidates(options: {
 
   const healthy: MediaCandidate[] = [];
   const cooled: MediaCandidate[] = [];
+  let skippedZdr = false;
 
   for (const model of targetModels) {
     const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sortedRoutes) {
-      if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
+      if (zdrOnly && route.privacyPolicy !== 'zdr') {
+        skippedZdr = true;
+        continue;
+      }
       if (explicitProviderRaw && route.provider !== explicitProviderRaw && !resolved.alias) continue;
       const creds = credsByProvider.get(route.provider);
       if (!creds || creds.length === 0) continue;
@@ -582,6 +594,14 @@ async function buildMediaCandidates(options: {
 
   const candidates = [...healthy, ...cooled];
   if (candidates.length === 0) {
+    if (zdrOnly && skippedZdr) {
+      return {
+        ok: false,
+        status: 422,
+        code: 'zdr_route_unavailable',
+        message: `No Zero-Data-Retention (ZDR) media route is available for "${resolved.model.id}".`,
+      };
+    }
     const neededProviders = [
       ...new Set(targetModels.flatMap((m) => m.routes.map((r) => PROVIDER_METADATA[r.provider].name))),
     ].join(', ');
@@ -1050,6 +1070,69 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         };
       }
 
+      if (provider === 'clod') {
+        const endpoint = 'https://api.clod.io/v1/images/generations';
+        const clodBody: Record<string, unknown> = {
+          model: upstreamModelId,
+          prompt,
+          ...(typeof parsed.size === 'string' && parsed.size.trim()
+            ? { size: parsed.size.trim() }
+            : {}),
+          ...(typeof parsed.n === 'number' && parsed.n > 0 ? { n: parsed.n } : {}),
+          ...(typeof parsed.response_format === 'string' && parsed.response_format.trim()
+            ? { response_format: parsed.response_format.trim() }
+            : {}),
+          ...(typeof parsed.seed === 'number' ? { seed: parsed.seed } : {}),
+          ...(parsed.image !== undefined ? { image: parsed.image } : {}),
+        };
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(clodBody),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          const json = (await res.json()) as {
+            created?: number;
+            data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+            image?: string;
+          };
+          const data = Array.isArray(json.data)
+            ? json.data
+            : typeof json.image === 'string'
+              ? [{ b64_json: json.image }]
+              : [];
+          const normalized = JSON.stringify({
+            created: typeof json.created === 'number' ? json.created : Math.floor(runtime.now() / 1000),
+            model: candidate.model.id,
+            data,
+          });
+          return {
+            body: new TextEncoder().encode(normalized),
+            contentType: 'application/json; charset=utf-8',
+            upstreamOrigin: 'https://api.clod.io',
+            upstreamRequestId: res.headers.get('x-request-id'),
+          };
+        }
+        const rawImg = new Uint8Array(await res.arrayBuffer());
+        const normalized = JSON.stringify({
+          created: Math.floor(runtime.now() / 1000),
+          model: candidate.model.id,
+          data: [{ b64_json: uint8ToBase64(rawImg) }],
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.clod.io',
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
       throw new MediaUpstreamError({
         status: 400,
         provider,
@@ -1295,6 +1378,74 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           contentType: res.headers.get('content-type') || 'audio/wav',
           upstreamOrigin: 'https://api.groq.com',
           upstreamRequestId: res.headers.get('x-groq-id') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'fish-audio') {
+        const endpoint = 'https://api.fish.audio/v1/tts';
+        const requestedFormat =
+          typeof parsed.response_format === 'string' && parsed.response_format.trim()
+            ? parsed.response_format.trim().toLowerCase()
+            : 'mp3';
+        const format =
+          requestedFormat === 'wav' || requestedFormat === 'pcm' || requestedFormat === 'opus'
+            ? requestedFormat
+            : 'mp3';
+        const fishBody: Record<string, unknown> = {
+          text: inputText,
+          format,
+          model: upstreamModelId,
+          ...(requestedVoice && requestedVoice !== 'default'
+            ? { reference_id: requestedVoice }
+            : {}),
+        };
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            model: upstreamModelId,
+            Accept: format === 'wav' ? 'audio/wav' : format === 'opus' ? 'audio/opus' : 'audio/mpeg',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(fishBody),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const fallbackCt =
+          format === 'wav' ? 'audio/wav' : format === 'opus' ? 'audio/opus' : 'audio/mpeg';
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || fallbackCt,
+          upstreamOrigin: 'https://api.fish.audio',
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'vaaya') {
+        const endpoint = 'https://vaaya.ai/api/llm/v1/audio/speech';
+        const responseFormat =
+          typeof parsed.response_format === 'string' && parsed.response_format.trim()
+            ? parsed.response_format.trim()
+            : 'mp3';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: upstreamModelId,
+            input: inputText,
+            voice: requestedVoice,
+            response_format: responseFormat,
+            ...(typeof parsed.speed === 'number' ? { speed: parsed.speed } : {}),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'audio/mpeg',
+          upstreamOrigin: 'https://vaaya.ai',
+          upstreamRequestId: res.headers.get('x-request-id'),
         };
       }
 
@@ -1615,6 +1766,46 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         };
       }
 
+      if (provider === 'vaaya') {
+        const outbound = new FormData();
+        const blobCopy = new Uint8Array(fileBytes.byteLength);
+        blobCopy.set(fileBytes);
+        outbound.append(
+          'file',
+          new Blob([blobCopy.buffer], { type: audioMimeType }),
+          audioFileName,
+        );
+        outbound.append('model', upstreamModelId);
+        if (language) outbound.append('language', language);
+        const responseFormat = formData.get('response_format');
+        if (typeof responseFormat === 'string' && responseFormat.trim()) {
+          outbound.append('response_format', responseFormat.trim());
+        }
+        const promptField = formData.get('prompt');
+        if (typeof promptField === 'string' && promptField.trim()) {
+          outbound.append('prompt', promptField.trim());
+        }
+        const res = await fetchWithTimeout(
+          runtime.fetchImpl,
+          'https://vaaya.ai/api/llm/v1/audio/transcriptions',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${candidate.apiKey}`,
+            },
+            body: outbound,
+            signal: c.req.raw.signal,
+          },
+        );
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://vaaya.ai',
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
       throw new MediaUpstreamError({
         status: 400,
         provider,
@@ -1799,11 +1990,17 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         };
       }
 
-      if (provider === 'openrouter' || provider === 'nvidia-nim' || provider === 'vaaya') {
-        const endpointMap: Record<'openrouter' | 'nvidia-nim' | 'vaaya', string> = {
+      if (
+        provider === 'openrouter' ||
+        provider === 'nvidia-nim' ||
+        provider === 'vaaya' ||
+        provider === 'gonka'
+      ) {
+        const endpointMap: Record<'openrouter' | 'nvidia-nim' | 'vaaya' | 'gonka', string> = {
           openrouter: 'https://openrouter.ai/api/v1/embeddings',
           'nvidia-nim': 'https://integrate.api.nvidia.com/v1/embeddings',
           vaaya: 'https://vaaya.ai/api/llm/v1/embeddings',
+          gonka: 'https://proxy.gonkabroker.com/v1/embeddings',
         };
         const endpoint = endpointMap[provider];
         const headers: Record<string, string> = {
@@ -2168,6 +2365,73 @@ mediaRoute.post('/v1/ocr', async (c) => {
         };
       }
 
+      if (provider === 'moondream' || provider === 'opentyphoon') {
+        const endpoint =
+          provider === 'moondream'
+            ? 'https://api.moondream.ai/v1/chat/completions'
+            : 'https://api.opentyphoon.ai/v1/chat/completions';
+        const ocrPrompt =
+          typeof parsed.prompt === 'string' && parsed.prompt.trim()
+            ? parsed.prompt.trim()
+            : 'Extract all text and tables from this image verbatim into clean Markdown.';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: upstreamModelId,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: ocrPrompt },
+                  { type: 'image_url', image_url: { url: imageUrl } },
+                ],
+              },
+            ],
+            max_tokens:
+              typeof parsed.max_tokens === 'number' && parsed.max_tokens > 0
+                ? Math.floor(parsed.max_tokens)
+                : 4096,
+            temperature: 0,
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as {
+          choices?: Array<{
+            message?: {
+              content?: string | Array<{ type?: string; text?: string }>;
+            };
+          }>;
+          text?: string;
+          answer?: string;
+          usage?: unknown;
+        };
+        const rawContent = json.choices?.[0]?.message?.content;
+        const text =
+          typeof rawContent === 'string'
+            ? rawContent
+            : Array.isArray(rawContent)
+              ? rawContent
+                  .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+                  .join('')
+              : (json.text ?? json.answer ?? '');
+        const normalized = JSON.stringify({
+          model: candidate.model.id,
+          text,
+          ...(json.usage !== undefined ? { usage: json.usage } : {}),
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: new URL(endpoint).origin,
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
       throw new MediaUpstreamError({
         status: 400,
         provider,
@@ -2302,6 +2566,37 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://ai.api.nvidia.com',
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'clod') {
+        const endpoint = 'https://api.clod.io/v1/videos/generations';
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: upstreamModelId,
+            prompt,
+            ...(parsed.image !== undefined ? { image: parsed.image } : {}),
+            ...(typeof parsed.duration === 'number' ? { duration: parsed.duration } : {}),
+            ...(typeof parsed.size === 'string' && parsed.size.trim()
+              ? { size: parsed.size.trim() }
+              : {}),
+            ...(typeof parsed.aspect_ratio === 'string' && parsed.aspect_ratio.trim()
+              ? { aspect_ratio: parsed.aspect_ratio.trim() }
+              : {}),
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.clod.io',
+          upstreamRequestId: res.headers.get('x-request-id'),
         };
       }
 

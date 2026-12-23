@@ -54,6 +54,12 @@ const QUICK_CHAIN_PRESETS: readonly {
     models: NEVER_STOP_CASCADE_IDS,
   },
   {
+    id: 'gpt6-frontier',
+    label: 'GPT-6.2 Sol → Gemini Helium → GLM-5.3',
+    slug: 'gpt6-frontier',
+    models: ['openai/gpt-6.2-sol', 'google/gemini-helium', 'z-ai/glm-5.3:free'],
+  },
+  {
     id: 'flagship-trio',
     label: 'Gemini Helium → Inkling 2 → Kimi K3.1',
     slug: 'helium-inkling-kimi',
@@ -503,6 +509,31 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                   <span dir="ltr" className="truncate text-xs font-semibold text-foreground">
                                     {entry.model.name}
                                   </span>
+                                  {(() => {
+                                    const hasZdr = entry.model.routes.some(
+                                      (r) => r.privacyPolicy === 'zdr',
+                                    );
+                                    const hasLogsNoTrain =
+                                      !hasZdr &&
+                                      entry.model.routes.some(
+                                        (r) => r.privacyPolicy === 'upstream-logs-no-train',
+                                      );
+                                    return (
+                                      <span
+                                        dir="ltr"
+                                        className={cn(
+                                          'shrink-0 font-mono text-[9.5px] font-medium',
+                                          hasZdr
+                                            ? 'text-verified'
+                                            : hasLogsNoTrain
+                                              ? 'text-secondary-foreground'
+                                              : 'text-degraded',
+                                        )}
+                                      >
+                                        {hasZdr ? 'ZDR' : hasLogsNoTrain ? 'Logs · No Train' : 'Non-ZDR'}
+                                      </span>
+                                    );
+                                  })()}
                                   <span
                                     dir="ltr"
                                     className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline"

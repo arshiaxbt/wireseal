@@ -55,11 +55,22 @@ export const QuotaSourceSchema = z.enum([
   'sandbox',
   'byok',
   'oauth-openrouter',
+  'oauth-bazaarlink',
+  'oauth-orcarouter',
+  'oauth-kilo',
+  'oauth-cloudflare',
+  'oauth-kado',
   'oauth-pollinations',
+  'zero-signup-cloud',
+  'playground-byok',
 ]);
 export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
 
-export const PrivacyPolicySchema = z.enum(['zdr', 'upstream-trains']);
+export const PrivacyPolicySchema = z.enum([
+  'zdr',
+  'upstream-logs-no-train',
+  'upstream-trains',
+]);
 export type PrivacyPolicy = z.infer<typeof PrivacyPolicySchema>;
 
 export const ToolCallSafetySchema = z.enum([

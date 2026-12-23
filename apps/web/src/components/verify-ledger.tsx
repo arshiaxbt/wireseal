@@ -486,9 +486,14 @@ export function VerifyLedger({
                         </span>
                       );
                     })()}
-                    {lookupState.receipt.zdrEnforced && (
+                    {lookupState.receipt.zdrEnforced ||
+                    lookupState.receipt.privacyPolicy === 'zdr' ? (
                       <span className="text-verified">ZDR</span>
-                    )}
+                    ) : lookupState.receipt.privacyPolicy === 'upstream-logs-no-train' ? (
+                      <span className="text-secondary-foreground">Logs · No Train</span>
+                    ) : lookupState.receipt.privacyPolicy === 'upstream-trains' ? (
+                      <span className="text-degraded">Non-ZDR / Trains</span>
+                    ) : null}
                   </div>
                 </div>
               </motion.div>
@@ -646,12 +651,32 @@ export function VerifyLedger({
                   <span className="font-mono text-xs text-muted-foreground">
                     {formatProviderShort(entry.activeProvider)}
                   </span>
-                  {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') && (
-                    <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
-                      <Shield className="size-2.5" />
-                      ZDR
-                    </span>
-                  )}
+                  {(() => {
+                    const hasZdr = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+                    const hasLogsNoTrain =
+                      !hasZdr &&
+                      entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
+                    if (hasZdr) {
+                      return (
+                        <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
+                          <Shield className="size-2.5" />
+                          ZDR
+                        </span>
+                      );
+                    }
+                    if (hasLogsNoTrain) {
+                      return (
+                        <span className="font-mono text-[10.5px] text-secondary-foreground">
+                          Logs · No Train
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="font-mono text-[10.5px] text-degraded">
+                        Non-ZDR / Trains
+                      </span>
+                    );
+                  })()}
                   <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                     {!entry.liveAvailable
                       ? 'Offline'

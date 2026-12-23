@@ -24,18 +24,30 @@ import {
   getDemoKeysStore,
   getVaultMasterKey,
   isLocalDemoAllowed,
+  parseStoredOAuthEnvelope,
   purgeUserCredentialCache,
   readRuntimeEnvVar,
+  serializeStoredOAuthEnvelope,
   upsertEncryptedCredential,
   type CredentialActor,
   type MaskedApiKeyRecord,
+  type RefreshableOAuthProvider,
   type StoredCredentialType,
+  type StoredOAuthEnvelope,
 } from './credentials-store';
 import {
+  isOAuthPkceProvider,
   readCookieFromHeader,
   sanitizeReturnModel,
   type OAuthPkceProvider,
 } from './oauth-pkce';
+
+export {
+  parseStoredOAuthEnvelope,
+  serializeStoredOAuthEnvelope,
+  type RefreshableOAuthProvider,
+  type StoredOAuthEnvelope,
+};
 
 export interface ExternalOAuthIdentity {
   readonly providerId: OAuthPkceProvider;
@@ -320,7 +332,7 @@ export async function verifyNewKeyRevealCookie(input: {
     return {
       key: parsed.key,
       model: sanitizeReturnModel(typeof parsed.model === 'string' ? parsed.model : null),
-      provider: parsed.provider === 'openrouter' ? parsed.provider : null,
+      provider: isOAuthPkceProvider(parsed.provider) ? parsed.provider : null,
     };
   } catch {
     return null;
@@ -384,6 +396,162 @@ export async function resolveOpenRouterIdentity(
   };
 }
 
+/**
+ * Safely extracts an unverified JWT `sub` claim solely as a deterministic external account handle.
+ * Never trusts `email_verified` or email assertions from unverified tokens.
+ */
+function extractUnverifiedJwtSubject(token: string): string | null {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const decoded = bytesToUtf8(base64UrlToBytes(parts[1]));
+    const payload = JSON.parse(decoded) as { readonly sub?: unknown };
+    if (typeof payload.sub === 'string' && payload.sub.trim().length > 0) {
+      return payload.sub.trim();
+    }
+  } catch {
+    // Non-JWT opaque token
+  }
+  return null;
+}
+
+/**
+ * Resolves a stable external identity from BazaarLink PKCE key exchange (`{ key, user_id }`).
+ */
+export async function resolveBazaarLinkIdentity(
+  exchangedKey: string,
+  exchangeUserId: unknown,
+): Promise<ExternalOAuthIdentity> {
+  const keyHashFallback = (await sha256Hex(exchangedKey)).slice(0, 24);
+  const externalId =
+    typeof exchangeUserId === 'string' && exchangeUserId.trim().length > 0
+      ? exchangeUserId.trim()
+      : null;
+  const stableId = (externalId ?? keyHashFallback).slice(0, 128);
+  const emailLocal = sanitizeSyntheticLocalPart(stableId, keyHashFallback);
+
+  return {
+    providerId: 'bazaarlink',
+    accountId: stableId,
+    name: 'BazaarLink User',
+    email: `bl_${emailLocal}@oauth.wireseal.dev`,
+    image: null,
+    emailVerified: false,
+    scope: null,
+  };
+}
+
+/**
+ * Resolves a stable external identity from OrcaRouter PKCE key exchange (`{ key, user_id? }`).
+ */
+export async function resolveOrcaRouterIdentity(
+  exchangedKey: string,
+  exchangeUserId: unknown,
+): Promise<ExternalOAuthIdentity> {
+  const keyHashFallback = (await sha256Hex(exchangedKey)).slice(0, 24);
+  const externalId =
+    typeof exchangeUserId === 'string' && exchangeUserId.trim().length > 0
+      ? exchangeUserId.trim()
+      : null;
+  const stableId = (externalId ?? keyHashFallback).slice(0, 128);
+  const emailLocal = sanitizeSyntheticLocalPart(stableId, keyHashFallback);
+
+  return {
+    providerId: 'orcarouter',
+    accountId: stableId,
+    name: 'OrcaRouter User',
+    email: `orca_${emailLocal}@oauth.wireseal.dev`,
+    image: null,
+    emailVerified: false,
+    scope: 'api',
+  };
+}
+
+/**
+ * Resolves a stable external identity from Kilo Gateway OAuth 2.1 CIMD token response.
+ */
+export async function resolveKiloIdentity(
+  accessToken: string,
+  refreshToken: string | null,
+  rawSubject?: unknown,
+): Promise<ExternalOAuthIdentity> {
+  const hashFallback = (await sha256Hex(refreshToken || accessToken)).slice(0, 24);
+  const externalId =
+    (typeof rawSubject === 'string' && rawSubject.trim().length > 0 ? rawSubject.trim() : null) ??
+    extractUnverifiedJwtSubject(accessToken);
+  const stableId = (externalId ?? hashFallback).slice(0, 128);
+  const emailLocal = sanitizeSyntheticLocalPart(stableId, hashFallback);
+
+  return {
+    providerId: 'kilo-gateway',
+    accountId: stableId,
+    name: 'Kilo Gateway User',
+    email: `kilo_${emailLocal}@oauth.wireseal.dev`,
+    image: null,
+    emailVerified: false,
+    scope: 'kilo-gateway:inference',
+  };
+}
+
+/**
+ * Resolves a stable external identity from Cloudflare OAuth 2.0 account discovery.
+ */
+export async function resolveCloudflareIdentity(
+  accountId: string,
+  accountName: string | null,
+  scope: string | null,
+): Promise<ExternalOAuthIdentity> {
+  const stableId = accountId.trim().toLowerCase().slice(0, 128);
+  const hashFallback = (await sha256Hex(stableId)).slice(0, 24);
+  const emailLocal = sanitizeSyntheticLocalPart(stableId, hashFallback);
+  const displayName = normalizeDisplayName(accountName) ?? 'Cloudflare User';
+
+  return {
+    providerId: 'cloudflare-workers-ai',
+    accountId: stableId,
+    name: displayName,
+    email: `cf_${emailLocal}@oauth.wireseal.dev`,
+    image: null,
+    emailVerified: false,
+    scope: scope ?? 'ai.read ai.write account.read offline_access',
+  };
+}
+
+/**
+ * Resolves a stable external identity from Kado OAuth 2.0 PKCE token exchange.
+ */
+export async function resolveKadoIdentity(
+  accessToken: string,
+  rawSubject?: unknown,
+  scope?: string | null,
+): Promise<ExternalOAuthIdentity> {
+  const hashFallback = (await sha256Hex(accessToken)).slice(0, 24);
+  const externalId =
+    (typeof rawSubject === 'string' && rawSubject.trim().length > 0 ? rawSubject.trim() : null) ??
+    extractUnverifiedJwtSubject(accessToken);
+  const stableId = (externalId ?? hashFallback).slice(0, 128);
+  const emailLocal = sanitizeSyntheticLocalPart(stableId, hashFallback);
+
+  return {
+    providerId: 'kado',
+    accountId: stableId,
+    name: 'Kado User',
+    email: `kado_${emailLocal}@oauth.wireseal.dev`,
+    image: null,
+    emailVerified: false,
+    scope: scope ?? 'llm:inference',
+  };
+}
+
+const PROVIDER_EMAIL_PREFIX: Readonly<Record<OAuthPkceProvider, string>> = {
+  openrouter: 'or',
+  bazaarlink: 'bl',
+  orcarouter: 'orca',
+  'kilo-gateway': 'kilo',
+  'cloudflare-workers-ai': 'cf',
+  kado: 'kado',
+};
+
 function extractClientIp(headers: Headers): string {
   const cfIp = headers.get('cf-connecting-ip')?.trim();
   if (cfIp) return cfIp;
@@ -394,7 +562,7 @@ function extractClientIp(headers: Headers): string {
 async function synthesizeScopedCollisionEmail(
   identity: ExternalOAuthIdentity,
 ): Promise<string> {
-  const prefix = 'or';
+  const prefix = PROVIDER_EMAIL_PREFIX[identity.providerId] ?? 'oauth';
   const hash = (
     await sha256Hex(`${identity.providerId}:${identity.accountId}:${randomId('', 8)}`)
   ).slice(0, 24);

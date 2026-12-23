@@ -28,6 +28,7 @@ import {
   formatModalitiesLabel,
   formatModelMaker,
   formatModelPrimaryAccessBadge,
+  formatPrivacyPolicyBadge,
   formatProviderShort,
 } from '@/lib/utils';
 
@@ -444,15 +445,25 @@ export function CompareDrawer({
                                 {formatModelPrimaryAccessBadge(entry.model)}
                               </div>
                               <div className="flex flex-wrap gap-1">
-                                {entry.model.routes.map((route) => (
-                                  <Badge
-                                    key={`${entry.model.id}-${route.provider}`}
-                                    variant={route.privacyPolicy === 'zdr' ? 'verified' : 'neutral'}
-                                    className="font-mono text-[10px]"
-                                  >
-                                    {formatProviderShort(route.provider)}
-                                  </Badge>
-                                ))}
+                                {entry.model.routes.map((route) => {
+                                  const privacyInfo = formatPrivacyPolicyBadge(route.privacyPolicy);
+                                  return (
+                                    <Badge
+                                      key={`${entry.model.id}-${route.provider}`}
+                                      variant={
+                                        route.privacyPolicy === 'zdr'
+                                          ? 'verified'
+                                          : route.privacyPolicy === 'upstream-logs-no-train'
+                                            ? 'neutral'
+                                            : 'degraded'
+                                      }
+                                      title={privacyInfo.detail}
+                                      className="font-mono text-[10px]"
+                                    >
+                                      {formatProviderShort(route.provider)}
+                                    </Badge>
+                                  );
+                                })}
                               </div>
                             </div>
 
@@ -784,7 +795,7 @@ function ParetoScatterPlot({
           />
         )}
 
-        {/* All 26 model dots in a single stable DOM order so toggling pin never unmounts focus */}
+        {/* All curated model dots in a single stable DOM order so toggling pin never unmounts focus */}
         {points.map((pt) => {
           const isHovered = hoveredId === pt.entry.model.id;
           return (

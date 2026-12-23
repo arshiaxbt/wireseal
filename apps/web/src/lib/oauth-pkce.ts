@@ -13,7 +13,22 @@ import {
 } from '@wireseal/shared';
 import { getVaultMasterKey } from './credentials-store';
 
-export type OAuthPkceProvider = 'openrouter';
+export const OAUTH_PKCE_PROVIDERS = [
+  'openrouter',
+  'bazaarlink',
+  'orcarouter',
+  'kilo-gateway',
+  'cloudflare-workers-ai',
+  'kado',
+] as const;
+
+export type OAuthPkceProvider = (typeof OAUTH_PKCE_PROVIDERS)[number];
+
+const OAUTH_PKCE_PROVIDER_SET = new Set<string>(OAUTH_PKCE_PROVIDERS);
+
+export function isOAuthPkceProvider(raw: unknown): raw is OAuthPkceProvider {
+  return typeof raw === 'string' && OAUTH_PKCE_PROVIDER_SET.has(raw);
+}
 
 export interface PkceMaterial {
   readonly codeVerifier: string;

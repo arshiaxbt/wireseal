@@ -2,7 +2,7 @@
 import type { UpstreamRoute } from '@wireseal/shared';
 import type { GatewayBindings } from '../../env.js';
 import { invokeGoogleGemini } from './google-gemini.js';
-import { invokeOpenAiCompat } from './openai-compat.js';
+import { invokeOpenAiCompat, type OpenAiCompatProviderId } from './openai-compat.js';
 import {
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -20,11 +20,58 @@ export interface DispatchUpstreamOptions {
   readonly env: GatewayBindings;
   /** Strictly user-owned OAuth PKCE or BYOK credential (NEVER an operator env secret). */
   readonly apiKey?: string;
+  /** Authenticated Wireseal user ID used strictly for opaque hashed safety identifiers (e.g. Kado). */
+  readonly userId?: string;
   /** Canonical model maximum output token ceiling used for safe upstream `max_tokens` clamping. */
   readonly maxOutputTokens?: number;
   readonly ttfbTimeoutMs?: number;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+}
+
+const OPENAI_COMPAT_BASE_URL_ENV_KEYS: Readonly<
+  Record<OpenAiCompatProviderId, keyof GatewayBindings>
+> = {
+  openrouter: 'OPENROUTER_BASE_URL',
+  'nvidia-nim': 'NVIDIA_NIM_BASE_URL',
+  groq: 'GROQ_BASE_URL',
+  'cloudflare-workers-ai': 'CLOUDFLARE_AI_BASE_URL',
+  'kilo-gateway': 'KILO_GATEWAY_BASE_URL',
+  requesty: 'REQUESTY_BASE_URL',
+  cohere: 'COHERE_BASE_URL',
+  vaaya: 'VAAYA_BASE_URL',
+  clod: 'CLOD_BASE_URL',
+  freeinference: 'FREEINFERENCE_BASE_URL',
+  orcarouter: 'ORCAROUTER_BASE_URL',
+  bazaarlink: 'BAZAARLINK_BASE_URL',
+  'nous-portal': 'NOUS_PORTAL_BASE_URL',
+  'amd-token-factory': 'AMD_TOKEN_FACTORY_BASE_URL',
+  modelscope: 'MODELSCOPE_BASE_URL',
+  coarena: 'COARENA_BASE_URL',
+  kado: 'KADO_BASE_URL',
+  aihorde: 'AIHORDE_BASE_URL',
+  blockrun: 'BLOCKRUN_BASE_URL',
+  munito: 'MUNITO_BASE_URL',
+  tokenrouter: 'TOKENROUTER_BASE_URL',
+  'dl-new': 'DL_NEW_BASE_URL',
+  kitani: 'KITANI_BASE_URL',
+  tokenharbor: 'TOKENHARBOR_BASE_URL',
+  zro: 'ZRO_BASE_URL',
+  waterfall: 'WATERFALL_BASE_URL',
+  llmtr: 'LLMTR_BASE_URL',
+  gonka: 'GONKA_BASE_URL',
+  runcrate: 'RUNCRATE_BASE_URL',
+  routeway: 'ROUTEWAY_BASE_URL',
+  merkium: 'MERKIUM_BASE_URL',
+  opentyphoon: 'OPENTYPHOON_BASE_URL',
+  plugsky: 'PLUGSKY_BASE_URL',
+  malibu: 'MALIBU_BASE_URL',
+  synap402: 'SYNAP402_BASE_URL',
+  moondream: 'MOONDREAM_BASE_URL',
+};
+
+function isOpenAiCompatProvider(provider: string): provider is OpenAiCompatProviderId {
+  return Object.prototype.hasOwnProperty.call(OPENAI_COMPAT_BASE_URL_ENV_KEYS, provider);
 }
 
 export async function dispatchToUpstream(
@@ -36,6 +83,7 @@ export async function dispatchToUpstream(
     request,
     env,
     apiKey,
+    userId,
     maxOutputTokens,
     ttfbTimeoutMs,
     fetchImpl,
@@ -43,7 +91,10 @@ export async function dispatchToUpstream(
   } = options;
 
   const userKey = apiKey?.trim();
-  if (!userKey) {
+  const isBlockRunKeyless =
+    route.provider === 'blockrun' && (!userKey || userKey.toLowerCase() === 'keyless');
+
+  if (!userKey && !isBlockRunKeyless) {
     throw new UpstreamHttpError({
       status: 401,
       message: `Provider "${route.provider}" requires a user-owned OAuth PKCE or BYOK credential.`,
@@ -52,272 +103,44 @@ export async function dispatchToUpstream(
     });
   }
 
-  const sharedCompatLimits = {
-    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
-  };
-
-  switch (route.provider) {
-    case 'google-ai-studio': {
-      return invokeGoogleGemini({
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        baseUrlOverride: env.GOOGLE_GEMINI_BASE_URL,
-        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'openrouter': {
-      return invokeOpenAiCompat({
-        provider: 'openrouter',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.OPENROUTER_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'nvidia-nim': {
-      return invokeOpenAiCompat({
-        provider: 'nvidia-nim',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.NVIDIA_NIM_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'groq': {
-      return invokeOpenAiCompat({
-        provider: 'groq',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.GROQ_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'cloudflare-workers-ai': {
-      return invokeOpenAiCompat({
-        provider: 'cloudflare-workers-ai',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.CLOUDFLARE_AI_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'kilo-gateway': {
-      return invokeOpenAiCompat({
-        provider: 'kilo-gateway',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.KILO_GATEWAY_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'requesty': {
-      return invokeOpenAiCompat({
-        provider: 'requesty',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.REQUESTY_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'cohere': {
-      return invokeOpenAiCompat({
-        provider: 'cohere',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.COHERE_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'vaaya': {
-      return invokeOpenAiCompat({
-        provider: 'vaaya',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.VAAYA_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'clod': {
-      return invokeOpenAiCompat({
-        provider: 'clod',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.CLOD_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'freeinference': {
-      return invokeOpenAiCompat({
-        provider: 'freeinference',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.FREEINFERENCE_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'orcarouter': {
-      return invokeOpenAiCompat({
-        provider: 'orcarouter',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.ORCAROUTER_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'bazaarlink': {
-      return invokeOpenAiCompat({
-        provider: 'bazaarlink',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.BAZAARLINK_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'nous-portal': {
-      return invokeOpenAiCompat({
-        provider: 'nous-portal',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.NOUS_PORTAL_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'amd-token-factory': {
-      return invokeOpenAiCompat({
-        provider: 'amd-token-factory',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.AMD_TOKEN_FACTORY_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    case 'modelscope': {
-      return invokeOpenAiCompat({
-        provider: 'modelscope',
-        upstreamModelId: route.upstreamModelId,
-        servedModelId,
-        request,
-        apiKey: userKey,
-        supportsLogprobs: route.supportsLogprobs,
-        baseUrlOverride: env.MODELSCOPE_BASE_URL,
-        ...sharedCompatLimits,
-        ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
-        fetchImpl,
-        nowMs,
-      });
-    }
-
-    default: {
-      throw new UpstreamHttpError({
-        status: 400,
-        message: `Provider "${route.provider}" does not serve chat completions; use its dedicated multimodal endpoint.`,
-        provider: route.provider,
-        code: 'provider_not_chat_compatible',
-      });
-    }
+  if (route.provider === 'google-ai-studio') {
+    return invokeGoogleGemini({
+      upstreamModelId: route.upstreamModelId,
+      servedModelId,
+      request,
+      apiKey: userKey!,
+      baseUrlOverride: env.GOOGLE_GEMINI_BASE_URL,
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+      fetchImpl,
+      nowMs,
+    });
   }
+
+  if (isOpenAiCompatProvider(route.provider)) {
+    const envKey = OPENAI_COMPAT_BASE_URL_ENV_KEYS[route.provider];
+    const rawOverride = env[envKey];
+    const baseUrlOverride = typeof rawOverride === 'string' ? rawOverride : undefined;
+    return invokeOpenAiCompat({
+      provider: route.provider,
+      upstreamModelId: route.upstreamModelId,
+      servedModelId,
+      request,
+      ...(userKey !== undefined ? { apiKey: userKey } : {}),
+      ...(userId ? { userId } : {}),
+      supportsLogprobs: route.supportsLogprobs,
+      baseUrlOverride,
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+      fetchImpl,
+      nowMs,
+    });
+  }
+
+  throw new UpstreamHttpError({
+    status: 400,
+    message: `Provider "${route.provider}" does not serve chat completions; use its dedicated multimodal endpoint.`,
+    provider: route.provider,
+    code: 'provider_not_chat_compatible',
+  });
 }

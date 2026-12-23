@@ -31,6 +31,7 @@ export type BrandKey =
   | 'elevenlabs'
   | 'cartesia'
   | 'inworld'
+  | 'fish-audio'
   | 'cloudflare'
   | 'perplexity'
   | 'langchain'
@@ -48,7 +49,32 @@ export type BrandKey =
   | 'orcarouter'
   | 'bazaarlink'
   | 'nous-portal'
-  | 'amd-token-factory';
+  | 'amd-token-factory'
+  | 'groq'
+  | 'requesty'
+  | 'kilo-gateway'
+  | 'modelscope'
+  | 'xiaomi'
+  | 'merkium'
+  | 'opentyphoon'
+  | 'coarena'
+  | 'kado'
+  | 'aihorde'
+  | 'blockrun'
+  | 'munito'
+  | 'tokenrouter'
+  | 'dl-new'
+  | 'kitani'
+  | 'tokenharbor'
+  | 'zro'
+  | 'waterfall'
+  | 'llmtr'
+  | 'gonka'
+  | 'runcrate'
+  | 'routeway'
+  | 'plugsky'
+  | 'malibu'
+  | 'synap402';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -65,12 +91,12 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
   openai: {
     key: 'openai',
     name: 'OpenAI',
-    tagline: 'Frontier Reasoning & Codex',
+    tagline: 'GPT-6 Frontier Reasoning & Codex',
   },
   google: {
     key: 'google',
     name: 'Google',
-    tagline: '1M Multimodal & Gemma',
+    tagline: '1M Multimodal & Gemma 4',
   },
   moonshotai: {
     key: 'moonshotai',
@@ -197,6 +223,11 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Inworld AI',
     tagline: 'Real-Time Character TTS & STT',
   },
+  'fish-audio': {
+    key: 'fish-audio',
+    name: 'Fish Audio',
+    tagline: 'S3 Pro Free Expressive TTS',
+  },
   cloudflare: {
     key: 'cloudflare',
     name: 'Cloudflare',
@@ -235,7 +266,7 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
   moondream: {
     key: 'moondream',
     name: 'Moondream',
-    tagline: 'Compact 9B Vision & Structured OCR',
+    tagline: 'HIPAA ZDR Vision & Structured OCR',
   },
   deepgram: {
     key: 'deepgram',
@@ -270,12 +301,12 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
   orcarouter: {
     key: 'orcarouter',
     name: 'OrcaRouter',
-    tagline: 'Multi-Model Free Daily Router',
+    tagline: '1-Click PKCE Multi-Model Free Router',
   },
   bazaarlink: {
     key: 'bazaarlink',
     name: 'BazaarLink',
-    tagline: 'Daily Weighted Frontier Pool',
+    tagline: '1-Click PKCE Daily Frontier Pool',
   },
   'nous-portal': {
     key: 'nous-portal',
@@ -286,6 +317,131 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     key: 'amd-token-factory',
     name: 'AMD Token Factory',
     tagline: 'Official ROCm ZDR Daily Points',
+  },
+  groq: {
+    key: 'groq',
+    name: 'Groq',
+    tagline: 'Ultra-Low-Latency LPU ZDR Inference',
+  },
+  requesty: {
+    key: 'requesty',
+    name: 'Requesty',
+    tagline: '200 RPD Multi-Model Free Router',
+  },
+  'kilo-gateway': {
+    key: 'kilo-gateway',
+    name: 'Kilo Gateway',
+    tagline: 'OAuth 2.1 CIMD · 18+ Free Models',
+  },
+  modelscope: {
+    key: 'modelscope',
+    name: 'ModelScope',
+    tagline: '2,000 RPD Regional Open-Weight Pool',
+  },
+  xiaomi: {
+    key: 'xiaomi',
+    name: 'Xiaomi MiMo',
+    tagline: 'MiMo V2.6 Flash Fast Reasoning',
+  },
+  merkium: {
+    key: 'merkium',
+    name: 'Merkium EU Lab',
+    tagline: 'Charon 1.2 (1M) & Neptune 1.1 ZDR',
+  },
+  opentyphoon: {
+    key: 'opentyphoon',
+    name: 'OpenTyphoon',
+    tagline: 'SCB 10X Typhoon v2.5 & OCR Lab',
+  },
+  coarena: {
+    key: 'coarena',
+    name: 'CoArena',
+    tagline: '4 Free GPT-6 Frontier Models',
+  },
+  kado: {
+    key: 'kado',
+    name: 'Kado',
+    tagline: '1,000 RPD Ad-Funded Free Pool',
+  },
+  aihorde: {
+    key: 'aihorde',
+    name: 'AI Horde',
+    tagline: 'Remote Volunteer Cloud GPUs',
+  },
+  blockrun: {
+    key: 'blockrun',
+    name: 'BlockRun',
+    tagline: 'HF0 / NVIDIA Remote Zero-Signup Pool',
+  },
+  munito: {
+    key: 'munito',
+    name: 'Munito',
+    tagline: 'Paris EU ZDR · 1M TPD Spare Capacity',
+  },
+  tokenrouter: {
+    key: 'tokenrouter',
+    name: 'TokenRouter',
+    tagline: 'PaleBlueDot Strict ZDR GPU Cloud',
+  },
+  'dl-new': {
+    key: 'dl-new',
+    name: 'DL.new',
+    tagline: '10M tok/wk DeepSeek V4.1 Flash',
+  },
+  kitani: {
+    key: 'kitani',
+    name: 'Kitani',
+    tagline: 'Bittensor SN132 · 200 RPD Pool',
+  },
+  tokenharbor: {
+    key: 'tokenharbor',
+    name: 'TokenHarbor',
+    tagline: '60 RPM · Rolling 7d Free Pool',
+  },
+  zro: {
+    key: 'zro',
+    name: 'Zro (MoonMath)',
+    tagline: 'Bare-Metal 256K Daily Pool',
+  },
+  waterfall: {
+    key: 'waterfall',
+    name: 'Waterfall',
+    tagline: '16 Recurring Free Community Models',
+  },
+  llmtr: {
+    key: 'llmtr',
+    name: 'LLMTR',
+    tagline: 'ISO 27001 · 14 Standing Free Models',
+  },
+  gonka: {
+    key: 'gonka',
+    name: 'Gonka Broker',
+    tagline: '1.2M tok/mo Decentralized Pool',
+  },
+  runcrate: {
+    key: 'runcrate',
+    name: 'Runcrate',
+    tagline: 'Weekly Recurring Free Workspace',
+  },
+  routeway: {
+    key: 'routeway',
+    name: 'Routeway',
+    tagline: '200 RPD Daily Free Router',
+  },
+  plugsky: {
+    key: 'plugsky',
+    name: 'Plugsky',
+    tagline: '30 RPM Permanent Free Plan',
+  },
+  malibu: {
+    key: 'malibu',
+    name: 'Malibu',
+    tagline: '1M TPD Community Silicon Pool',
+  },
+  synap402: {
+    key: 'synap402',
+    name: 'Synap402',
+    tagline: 'US Self-Hosted ZDR Free Pool',
   },
 };
 
@@ -381,6 +537,10 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
     fillRule: 'evenodd',
     d: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 3.2a6.8 6.8 0 1 1 0 13.6 6.8 6.8 0 0 1 0-13.6Zm0 3.3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z',
   },
+  'fish-audio': {
+    fillRule: 'evenodd',
+    d: 'M21.5 12c-3.1-4.1-7.1-6-11.1-5.4-1.7.3-3.1 1-4.3 2L2.5 6.3v11.4l3.6-2.3c1.2 1 2.6 1.7 4.3 2 4 .6 8-1.3 11.1-5.4Zm-6.2-1.4a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8Z',
+  },
   cloudflare: {
     d: 'M16.6 17.5H6.2a3.7 3.7 0 0 1-.4-7.38A5.2 5.2 0 0 1 15.8 8.7a4.3 4.3 0 0 1 5.7 4.05c0 2.62-2.18 4.75-4.9 4.75Zm2.2-7.15a2.1 2.1 0 0 0-2.05 1.65l-.35 1.4h4.2a1.75 1.75 0 0 0-1.8-3.05Z',
   },
@@ -448,6 +608,98 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   'amd-token-factory': {
     d: 'M4 4h16v16l-4.6-4.6V8.6H8.6L4 4Zm4.6 6.8L4 15.4V20h4.6l4.6-4.6h-4.6v-4.6Z',
   },
+  groq: {
+    d: 'M12 3a9 9 0 1 0 9 9v-1.2h-8.5v2.8h5.3A5.8 5.8 0 1 1 12 6.2c1.7 0 3.2.7 4.3 1.9l2.1-2.1A8.9 8.9 0 0 0 12 3Z',
+  },
+  requesty: {
+    fillRule: 'evenodd',
+    d: 'M5 5h8.5a4.5 4.5 0 0 1 2.2 8.4L19.5 19h-3.6l-3.3-5H8.2v5H5V5Zm3.2 2.8v3.6h5a1.8 1.8 0 1 0 0-3.6h-5Z',
+  },
+  'kilo-gateway': {
+    d: 'M5 4h3.2v6.9L15.1 4H19l-6.8 7.3L19.5 20h-4l-5.6-6.7-1.7 1.8V20H5V4Z',
+  },
+  modelscope: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 21 12l-9 9.5L3 12l9-9.5Zm0 4.3L7.2 12 12 17.2 16.8 12 12 6.8Zm0 2.7a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z',
+  },
+  xiaomi: {
+    fillRule: 'evenodd',
+    d: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm1.2 5v8h2.2v-5.8h3.4a1.1 1.1 0 0 1 1.1 1.1V16h2.2v-4.9A3.1 3.1 0 0 0 13 8H7.2Zm3.1 3.5V16h2.1v-4.5h-2.1Z',
+  },
+  merkium: {
+    fillRule: 'evenodd',
+    d: 'M3 19.5V4.5h3.2L12 12.6l5.8-8.1H21v15h-3V9.7L12 17.8 6 9.7v9.8H3Z',
+  },
+  opentyphoon: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5c4.7 0 8.5 3.2 9.3 7.6-1.5-2-3.9-3.2-6.6-3.2-3.6 0-6.5 2.4-7.1 5.6a5.1 5.1 0 0 0 4.4 2.5c1.7 0 3.1-.8 4-2.1-.6 3.5-3.6 6.1-7.3 6.1-3.4 0-6.2-2.2-7.1-5.3C2.4 7.3 6.7 2.5 12 2.5Zm0 7.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6Z',
+  },
+  coarena: {
+    fillRule: 'evenodd',
+    d: 'M9.5 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm0 2.6a4.9 4.9 0 1 1 0 9.8 4.9 4.9 0 0 1 0-9.8Zm5-2.6a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm0 2.6a4.9 4.9 0 1 1 0 9.8 4.9 4.9 0 0 1 0-9.8Z',
+  },
+  kado: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 21 12l-9 9.5L3 12l9-9.5Zm-1.2 4.3-4.6 4.8h4.6V6.8Zm2.4 0v4.8h4.6l-4.6-4.8Zm-7 6.8 4.6 4.8v-4.8H6.2Zm7 0v4.8l4.6-4.8h-4.6Z',
+  },
+  aihorde: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 16.5 5v5L12 12.5 7.5 10V5L12 2.5Zm-5.5 9L11 14v5l-4.5 2.5L2 19v-5l4.5-2.5Zm11 0L22 14v5l-4.5 2.5L13 19v-5l4.5-2.5Z',
+  },
+  blockrun: {
+    fillRule: 'evenodd',
+    d: 'M4 4h9v5.5H4V4Zm5 6.8h11v4.4H9v-4.4ZM4 16.4h12V20H4v-3.6Z',
+  },
+  munito: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 20 6v6.5c0 4.6-3.4 7.8-8 9-4.6-1.2-8-4.4-8-9V6l8-3.5Zm-4.2 5.9v7.4h2.1v-4.1l2.1 2.5 2.1-2.5v4.1h2.1V8.4h-2l-2.2 2.7-2.2-2.7h-2Z',
+  },
+  tokenrouter: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5a9.5 9.5 0 1 0 9.5 9.5A9.5 9.5 0 0 0 12 2.5Zm0 2.6a6.9 6.9 0 0 1 6.4 4.3H14a2.6 2.6 0 0 0-4 0H5.6A6.9 6.9 0 0 1 12 5.1Zm0 13.8a6.9 6.9 0 0 1-6.4-4.3H10a2.6 2.6 0 0 0 4 0h4.4a6.9 6.9 0 0 1-6.4 4.3Zm0-8.4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z',
+  },
+  'dl-new': {
+    d: 'M4 5h6.5a6.5 6.5 0 0 1 0 13H4V5Zm3.2 2.8v7.4h3.2a3.7 3.7 0 0 0 0-7.4H7.2ZM16.8 5H20v10.2h2.2V18h-5.4V5Z',
+  },
+  kitani: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 14.5 9l6.5 3-6.5 3-2.5 6.5L9.5 15 3 12l6.5-3L12 2.5Zm0 6.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
+  },
+  tokenharbor: {
+    fillRule: 'evenodd',
+    d: 'M10.8 3h2.4v3.2h3.5v2.3h-3.5v8.8a4.6 4.6 0 0 0 4.3-3.1l2.2.8a7 7 0 0 1-15.4 0l2.2-.8a4.6 4.6 0 0 0 4.3 3.1V8.5H7.3V6.2h3.5V3Z',
+  },
+  zro: {
+    fillRule: 'evenodd',
+    d: 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 2.8a6.2 6.2 0 0 1 3.7 1.2l-8.7 8.7a6.2 6.2 0 0 1 5-9.9Zm0 12.4a6.2 6.2 0 0 1-3.7-1.2l8.7-8.7a6.2 6.2 0 0 1-5 9.9Z',
+  },
+  waterfall: {
+    d: 'M3 5.5c3-1.4 6-1.4 9 0s6 1.4 9 0v2.8c-3 1.4-6 1.4-9 0s-6-1.4-9 0V5.5Zm0 5.1c3-1.4 6-1.4 9 0s6 1.4 9 0v2.8c-3 1.4-6 1.4-9 0s-6-1.4-9 0v-2.8Zm0 5.1c3-1.4 6-1.4 9 0s6 1.4 9 0v2.8c-3 1.4-6 1.4-9 0s-6-1.4-9 0v-2.8Z',
+  },
+  llmtr: {
+    d: 'M3.5 4.5h3.2v12h4.8v3h-8v-15Zm9.5 0h7.5v3H18v12h-3.2v-12H13v-3Z',
+  },
+  gonka: {
+    d: 'M13.5 2.5 5 13h6.2l-1.5 8.5L19 11h-6.2l.7-8.5Z',
+  },
+  runcrate: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 20.5 7.2v9.6L12 21.5 3.5 16.8V7.2L12 2.5Zm0 2.8L6.5 8.4l5.5 3.1 5.5-3.1L12 5.3ZM5.9 10.6v4.8l5 2.8v-4.8l-5-2.8Zm12.2 0-5 2.8v4.8l5-2.8v-4.8Z',
+  },
+  routeway: {
+    d: 'M4 5h4.5l4.2 5.5L16.8 5H20l-5.6 7 5.6 7h-3.2l-4.1-5.5L8.5 19H4l5.6-7L4 5Z',
+  },
+  plugsky: {
+    fillRule: 'evenodd',
+    d: 'M8 3h2.4v4.5H8V3Zm5.6 0H16v4.5h-2.4V3ZM5.5 8.5h13v3.8a6.5 6.5 0 0 1-5.3 6.4V21h-2.4v-2.3a6.5 6.5 0 0 1-5.3-6.4V8.5Zm2.5 2.3v1.5a4 4 0 0 0 8 0v-1.5H8Z',
+  },
+  malibu: {
+    d: 'M3 16.5C5.5 10 8 7.5 10.5 12c1.5 2.7 3 2.7 4.5 0 1.8-3.2 3.8-4.2 6-1.5v3.2c-1.5-1.5-2.6-1-3.8 1.2-2.4 4.3-5.8 4.3-8.2 0-1.3-2.3-2.5-1.4-4 2.6L3 16.5Z',
+  },
+  synap402: {
+    fillRule: 'evenodd',
+    d: 'M6 4.5a3 3 0 1 1 2.7 4.3l4.6 2.6a3 3 0 0 1 4.7-1.4 3 3 0 1 1-4.5 3.5l-4.6 2.6A3 3 0 1 1 6 13.5c.6 0 1.2.2 1.7.5l4.4-2.5-4.4-2.5c-.5.3-1.1.5-1.7.5a3 3 0 0 1 0-5Z',
+  },
 };
 
 export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): BrandKey {
@@ -455,6 +707,7 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
   const prefix = id.split('/')[0]?.toLowerCase() ?? '';
   switch (prefix) {
     case 'openai':
+    case 'gpt-6':
       return 'openai';
     case 'google':
       return 'google';
@@ -517,6 +770,7 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
     case 'baai':
       return 'baai';
     case 'vaaya':
+    case 'kokoro':
       return 'vaaya';
     case 'clod':
       return 'clod';
@@ -530,6 +784,60 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'nous-portal';
     case 'amd-token-factory':
       return 'amd-token-factory';
+    case 'groq':
+      return 'groq';
+    case 'requesty':
+      return 'requesty';
+    case 'kilo-gateway':
+      return 'kilo-gateway';
+    case 'modelscope':
+      return 'modelscope';
+    case 'xiaomi':
+    case 'mimo-2':
+      return 'xiaomi';
+    case 'merkium':
+      return 'merkium';
+    case 'opentyphoon':
+    case 'typhoon':
+      return 'opentyphoon';
+    case 'fish-audio':
+      return 'fish-audio';
+    case 'coarena':
+      return 'coarena';
+    case 'kado':
+      return 'kado';
+    case 'aihorde':
+      return 'aihorde';
+    case 'blockrun':
+      return 'blockrun';
+    case 'munito':
+      return 'munito';
+    case 'tokenrouter':
+      return 'tokenrouter';
+    case 'dl-new':
+      return 'dl-new';
+    case 'kitani':
+      return 'kitani';
+    case 'tokenharbor':
+      return 'tokenharbor';
+    case 'zro':
+      return 'zro';
+    case 'waterfall':
+      return 'waterfall';
+    case 'llmtr':
+      return 'llmtr';
+    case 'gonka':
+      return 'gonka';
+    case 'runcrate':
+      return 'runcrate';
+    case 'routeway':
+      return 'routeway';
+    case 'plugsky':
+      return 'plugsky';
+    case 'malibu':
+      return 'malibu';
+    case 'synap402':
+      return 'synap402';
     case 'black-forest-labs':
       return 'bfl';
     case 'elevenlabs':
@@ -539,6 +847,7 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
     case 'inworld':
       return 'inworld';
     case 'cloudflare':
+    case 'cloudflare-workers-ai':
       return 'cloudflare';
     case 'perplexity':
       return 'perplexity';

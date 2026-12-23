@@ -65,7 +65,11 @@ export {
 } from './lib/http.js';
 export type {
   WiresealEd25519PublicJwk,
+  WiresealLlmProviderId,
+  WiresealPrivacyPolicy,
+  WiresealProofTier,
   WiresealPublicJwks,
+  WiresealQuotaSource,
   WiresealVerifiedReceipt,
 } from './lib/public-types.js';
 export { TileFetcher } from './lib/merkle-tiles.js';

@@ -765,7 +765,12 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                                 <option value="">{t.keys.comboAutoProvider}</option>
                                 {(modelObj?.routes ?? []).map((r) => (
                                   <option key={r.provider} value={r.provider}>
-                                    {formatProviderShort(r.provider)}
+                                    {formatProviderShort(r.provider)}{' '}
+                                    {r.privacyPolicy === 'zdr'
+                                      ? '(ZDR)'
+                                      : r.privacyPolicy === 'upstream-logs-no-train'
+                                        ? '(Logs · No Train)'
+                                        : '(Non-ZDR)'}
                                   </option>
                                 ))}
                               </select>

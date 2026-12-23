@@ -16,6 +16,62 @@ export interface WiresealPublicJwks {
   readonly keys: readonly WiresealEd25519PublicJwk[];
 }
 
+export type WiresealProofTier = 'T1-Audited' | 'T2-Proven' | 'T3-Attested';
+
+export type WiresealQuotaSource =
+  | 'sandbox'
+  | 'byok'
+  | 'oauth-openrouter'
+  | 'oauth-bazaarlink'
+  | 'oauth-orcarouter'
+  | 'oauth-kilo'
+  | 'oauth-cloudflare'
+  | 'oauth-kado'
+  | 'oauth-pollinations'
+  | 'zero-signup-cloud'
+  | 'playground-byok';
+
+export type WiresealPrivacyPolicy = 'zdr' | 'upstream-logs-no-train' | 'upstream-trains';
+
+export type WiresealLlmProviderId =
+  | 'openrouter'
+  | 'google-ai-studio'
+  | 'nvidia-nim'
+  | 'groq'
+  | 'cloudflare-workers-ai'
+  | 'kilo-gateway'
+  | 'requesty'
+  | 'cohere'
+  | 'vaaya'
+  | 'clod'
+  | 'freeinference'
+  | 'orcarouter'
+  | 'bazaarlink'
+  | 'nous-portal'
+  | 'amd-token-factory'
+  | 'modelscope'
+  | 'coarena'
+  | 'kado'
+  | 'aihorde'
+  | 'blockrun'
+  | 'munito'
+  | 'tokenrouter'
+  | 'dl-new'
+  | 'kitani'
+  | 'tokenharbor'
+  | 'zro'
+  | 'waterfall'
+  | 'llmtr'
+  | 'gonka'
+  | 'runcrate'
+  | 'routeway'
+  | 'merkium'
+  | 'opentyphoon'
+  | 'plugsky'
+  | 'malibu'
+  | 'synap402'
+  | 'moondream';
+
 export interface WiresealVerifiedReceipt {
   readonly version: '1';
   readonly receiptId: string;
@@ -25,8 +81,8 @@ export interface WiresealVerifiedReceipt {
   readonly modelServed: string;
   readonly upstreamProvider: string;
   readonly upstreamRequestId: string | null;
-  readonly proofTier: string;
-  readonly quotaSource: string;
+  readonly proofTier: WiresealProofTier;
+  readonly quotaSource: WiresealQuotaSource;
   readonly stream: boolean;
   readonly requestSha256: string;
   readonly responseSha256: string;
@@ -40,7 +96,7 @@ export interface WiresealVerifiedReceipt {
   readonly silentSwapDetected?: boolean;
   readonly toolCallSafety?: string;
   readonly zdrEnforced?: boolean;
-  readonly privacyPolicy?: string;
+  readonly privacyPolicy?: WiresealPrivacyPolicy;
   readonly failoverCount?: number;
   readonly failoverReason?: string;
   readonly attemptedProviders?: readonly string[];

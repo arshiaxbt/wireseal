@@ -576,6 +576,7 @@ async function handleListLiveModelsTool(
           principal,
           env: c.env,
           nowMs,
+          fetchImpl: runtime.fetchImpl,
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
           runtimeResolver: runtime.resolveProviderCredential,
           runtimeListResolver: runtime.resolveUserCredentials,
@@ -893,6 +894,7 @@ async function handleCheckPoolHealthTool(
       principal,
       env: c.env,
       nowMs,
+      fetchImpl: runtime.fetchImpl,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       runtimeResolver: runtime.resolveProviderCredential,
       runtimeListResolver: runtime.resolveUserCredentials,
@@ -1045,6 +1047,7 @@ async function handleDelegateSubtaskTool(
       neverStop,
       principal: effectivePrincipal,
       env: c.env,
+      fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       complexityInput: {
         messages,

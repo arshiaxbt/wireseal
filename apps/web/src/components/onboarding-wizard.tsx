@@ -482,6 +482,48 @@ export function OnboardingWizard() {
                     <ArrowRight className="size-4 shrink-0" />
                   </a>
 
+                  <div className="grid gap-1.5 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          id: 'kilo-gateway',
+                          name: 'Kilo Gateway',
+                          meta: 'OAuth 2.1 · 18+ Free',
+                          href: `/api/oauth/kilo/start${zdrQuery}`,
+                        },
+                        {
+                          id: 'bazaarlink',
+                          name: 'BazaarLink',
+                          meta: 'PKCE · 60 Units/d',
+                          href: `/api/oauth/bazaarlink/start${zdrQuery}`,
+                        },
+                        {
+                          id: 'orcarouter',
+                          name: 'OrcaRouter',
+                          meta: 'PKCE · 50 RPD',
+                          href: `/api/oauth/orcarouter/start${zdrQuery}`,
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <a
+                        key={opt.id}
+                        href={opt.href}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-border-strong bg-surface px-3 py-2 text-start transition-colors hover:border-verified/60 hover:bg-surface-hover instrument-press"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 text-[11.5px] font-semibold text-foreground">
+                            <Zap className="size-3 shrink-0 text-verified" />
+                            <span className="truncate">{opt.name}</span>
+                          </div>
+                          <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
+                            {opt.meta}
+                          </div>
+                        </div>
+                        <ArrowRight className="size-3 shrink-0 text-muted-foreground" />
+                      </a>
+                    ))}
+                  </div>
+
                   <Link
                     href="/keys"
                     onClick={closeWizard}

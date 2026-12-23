@@ -28,6 +28,7 @@ import {
   cn,
   formatContextLength,
   formatModelMaker,
+  formatPrivacyPolicyBadge,
   formatProviderShort,
   isModelOAuthAccessible,
 } from '@/lib/utils';
@@ -86,6 +87,50 @@ function formatCompactLimitSummary(
       return 'Cartesia · 20K cr/mo (Monthly)';
     case 'inworld':
       return 'Inworld · 70m TTS / 400m STT (Monthly)';
+    case 'fish-audio':
+      return 'Fish Audio · Monthly Free TTS';
+    case 'coarena':
+      return 'CoArena · 4 Free GPT-6 Models';
+    case 'kado':
+      return 'Kado · 1,000 req/d (Ad-Funded)';
+    case 'aihorde':
+      return 'AI Horde · Remote GPUs (Zero Signup)';
+    case 'blockrun':
+      return 'BlockRun · Remote Pool (Zero Signup)';
+    case 'munito':
+      return 'Munito · Free BYOK ZDR';
+    case 'tokenrouter':
+      return 'TokenRouter · Free BYOK ZDR';
+    case 'dl-new':
+      return 'DL.new · 10M tok/wk';
+    case 'kitani':
+      return 'Kitani · Bittensor 200 req/d';
+    case 'tokenharbor':
+      return 'TokenHarbor · 60 RPM (7d Pool)';
+    case 'zro':
+      return 'Zro · Free Pool';
+    case 'waterfall':
+      return 'Waterfall · 16 Free Models';
+    case 'llmtr':
+      return 'LLMTR · 14 Free Models';
+    case 'gonka':
+      return 'Gonka · 1.2M tok/mo';
+    case 'runcrate':
+      return 'Runcrate · Weekly Free Pool';
+    case 'routeway':
+      return 'Routeway · 200 req/d';
+    case 'merkium':
+      return 'Merkium · Charon & Neptune ZDR';
+    case 'opentyphoon':
+      return 'OpenTyphoon · 200 RPM Lab';
+    case 'plugsky':
+      return 'Plugsky · Free Pool';
+    case 'malibu':
+      return 'Malibu · 1M tok/d';
+    case 'synap402':
+      return 'Synap402 · Free BYOK ZDR';
+    case 'moondream':
+      return 'Moondream · 5K req/d Vision/OCR';
     default:
       return primaryMeta
         ? `${provider} · ${reset}`
@@ -384,6 +429,9 @@ export function StatusRegistry() {
             {filteredModels.map((entry) => {
               const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
               const hasZdrRoute = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+              const hasLogsNoTrainRoute =
+                !hasZdrRoute &&
+                entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
               const brandKey = getModelBrandKey(entry.model);
               const limitLine = formatCompactLimitSummary(entry, primaryMeta);
               const routeCountExtra =
@@ -467,9 +515,13 @@ export function StatusRegistry() {
                         <Shield className="size-3 shrink-0" />
                         {t.common.zdr}
                       </span>
+                    ) : hasLogsNoTrainRoute ? (
+                      <span className="font-mono text-[11px] text-secondary-foreground">
+                        Logs · No Train
+                      </span>
                     ) : (
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        Standard
+                      <span className="font-mono text-[11px] text-degraded">
+                        Non-ZDR / Trains
                       </span>
                     )}
                   </td>
@@ -598,9 +650,23 @@ export function StatusRegistry() {
                               <span className="text-muted-foreground">
                                 {count} {t.status.modelsSuffix}
                               </span>
-                              {provider.privacyPolicy === 'zdr' && (
-                                <span className="text-verified">{t.common.zdr}</span>
-                              )}
+                              {(() => {
+                                const badge = formatPrivacyPolicyBadge(provider.privacyPolicy);
+                                return (
+                                  <span
+                                    title={badge.detail}
+                                    className={cn(
+                                      badge.tone === 'verified'
+                                        ? 'text-verified'
+                                        : badge.tone === 'neutral'
+                                          ? 'text-secondary-foreground'
+                                          : 'text-degraded',
+                                    )}
+                                  >
+                                    {badge.policy === 'zdr' ? t.common.zdr : badge.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                           <p dir="ltr" className="text-xs leading-snug text-muted-foreground">

@@ -371,9 +371,32 @@ export function QuotaCalculator({
                       {checked && <Check className="size-2.5" />}
                     </span>
                     <span className="truncate font-medium">{provider.shortName}</span>
-                    {provider.privacyPolicy === 'zdr' && (
+                    {provider.privacyPolicy === 'zdr' ? (
                       <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-verified">
                         ZDR
+                      </span>
+                    ) : provider.privacyPolicy === 'upstream-logs-no-train' ? (
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-secondary-foreground">
+                        Logs · No Train
+                      </span>
+                    ) : (
+                      <span dir="ltr" className="rounded bg-degraded/10 px-1 py-0.5 font-mono text-[9px] text-degraded">
+                        Non-ZDR
+                      </span>
+                    )}
+                    {provider.id === 'coarena' && (
+                      <span dir="ltr" className="rounded bg-verified-bg px-1 py-0.5 font-mono text-[9px] text-verified">
+                        GPT-6
+                      </span>
+                    )}
+                    {(provider.id === 'aihorde' || provider.id === 'blockrun') && (
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        Zero-Signup
+                      </span>
+                    )}
+                    {provider.complianceGate === 'ad-funded-non-zdr' && (
+                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        Ad-Funded
                       </span>
                     )}
                     {provider.complianceGate === 'harvard-research-logging' && (

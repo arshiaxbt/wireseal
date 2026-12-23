@@ -18,12 +18,15 @@ import {
   verifyInclusionProof,
   verifyReceipt,
   type ModelStatusRecord,
+  type PrivacyPolicy,
+  type QuotaSource,
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import {
   KV_CATALOG_LIVE_KEY,
   runBatchCompaction,
+  SYNCED_CATALOG_PROVIDER_IDS,
 } from '../cron/compactor.js';
 import { VerifierEntrypoint } from '../index.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
@@ -46,7 +49,9 @@ async function makeSignedV3Receipt(params: {
   readonly keyId: string;
   readonly modelId: string;
   readonly upstreamProvider?: string;
-  readonly quotaSource?: 'sandbox' | 'byok' | 'oauth-openrouter' | 'oauth-pollinations';
+  readonly quotaSource?: QuotaSource;
+  readonly privacyPolicy?: PrivacyPolicy;
+  readonly zdrEnforced?: boolean;
   readonly upstreamOrigin?: string;
   readonly upstreamModelRequested?: string;
   readonly upstreamModelReturned?: string;
@@ -59,6 +64,7 @@ async function makeSignedV3Receipt(params: {
 }): Promise<WiresealReceipt> {
   const reqHash = await sha256Hex(`req:${params.modelId}:${params.issuedAt}:${Math.random()}`);
   const resHash = await sha256Hex(`res:${params.modelId}:${params.issuedAt}:${Math.random()}`);
+  const privacyPolicy = params.privacyPolicy ?? 'zdr';
   return signReceipt(
     {
       version: '1',
@@ -83,8 +89,8 @@ async function makeSignedV3Receipt(params: {
       upstreamModelReturned: params.upstreamModelReturned ?? params.modelId,
       silentSwapDetected: params.silentSwapDetected ?? false,
       toolCallSafety: params.toolCallSafety ?? 'no-tools',
-      zdrEnforced: true,
-      privacyPolicy: 'zdr',
+      zdrEnforced: params.zdrEnforced ?? privacyPolicy === 'zdr',
+      privacyPolicy,
       failoverCount: 0,
       attemptedProviders: [params.upstreamProvider ?? 'openrouter'],
     },
@@ -244,7 +250,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(summary.treeSize).toBe(6);
     expect(summary.checkpointUpdated).toBe(true);
     expect(summary.checkpoint).not.toBeNull();
-    expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 38 curated models!
+    expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 46 V4.1 curated models!
     expect(summary.incidentsObserved).toBe(2); // silent-swap + forged-tool-blocked
     expect(summary.kvWrites).toBe(1);
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
@@ -647,9 +653,13 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       fetchFn: mockFetch,
     });
 
-    // Lightweight GET /models fetched across all 11 synced catalog providers (0 AI tokens, strictly 1 KV write, zero Pollinations calls!)
-    expect(fetchedUrls).toHaveLength(11);
+    // Lightweight GET /models fetched across all 27 synced catalog providers (0 AI tokens, strictly 1 KV write, zero Pollinations calls!)
+    expect(fetchedUrls).toHaveLength(SYNCED_CATALOG_PROVIDER_IDS.length);
+    expect(SYNCED_CATALOG_PROVIDER_IDS).toHaveLength(27);
     expect(fetchedUrls.some((u) => u.includes('pollinations'))).toBe(false);
+    expect(fetchedUrls.some((u) => u.includes('coarena.ai/api/v1/models'))).toBe(true);
+    expect(fetchedUrls.some((u) => u.includes('oai.aihorde.net/v1/models'))).toBe(true);
+    expect(fetchedUrls.some((u) => u.includes('blockrun.ai/api/v1/models'))).toBe(true);
     expect(summary.kvWrites).toBe(1);
     expect(kv.totalPuts()).toBe(1);
     expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(86400);
@@ -989,5 +999,191 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(httpResNoDsn.status).toBe(500);
     await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
     expect(sentryRequests).toHaveLength(2);
+  });
+
+  it('V4.1: compacts receipts across all 11 QuotaSources, upstream-logs-no-train policy, and 21 new providers safely even when public /models endpoints error/timeout', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const keyFixture = await createTestEd25519Fixture('wireseal-compactor-v41');
+    const nowMs = Date.parse('2026-12-23T12:00:00.000Z');
+    const nowIso = new Date(nowMs).toISOString();
+
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      GATEWAY_KV: kv,
+      TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    const v41Receipts: WiresealReceipt[] = await Promise.all([
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'openai/gpt-6.2-sol',
+        upstreamProvider: 'coarena',
+        upstreamOrigin: 'https://coarena.ai',
+        quotaSource: 'byok',
+        privacyPolicy: 'upstream-trains',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'deepseek/deepseek-v4.1-flash-1017',
+        upstreamProvider: 'kado',
+        upstreamOrigin: 'https://api.kado.so',
+        quotaSource: 'oauth-kado',
+        privacyPolicy: 'upstream-logs-no-train',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'qwen/qwen4-35b-a3b',
+        upstreamProvider: 'aihorde',
+        upstreamOrigin: 'https://oai.aihorde.net',
+        quotaSource: 'zero-signup-cloud',
+        privacyPolicy: 'upstream-logs-no-train',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'deepseek/deepseek-v4.1-flash-1214',
+        upstreamProvider: 'orcarouter',
+        upstreamOrigin: 'https://api.orcarouter.ai',
+        quotaSource: 'oauth-orcarouter',
+        privacyPolicy: 'upstream-trains',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'nvidia/nemotron-3.5-lightning:free',
+        upstreamProvider: 'bazaarlink',
+        upstreamOrigin: 'https://api.bazaarlink.ai',
+        quotaSource: 'oauth-bazaarlink',
+        privacyPolicy: 'upstream-trains',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'reflection/beam-contributor',
+        upstreamProvider: 'kilo-gateway',
+        upstreamOrigin: 'https://ai-gateway.kilo.ai',
+        quotaSource: 'oauth-kilo',
+        privacyPolicy: 'upstream-trains',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'qwen/qwen3.8-27b',
+        upstreamProvider: 'cloudflare-workers-ai',
+        upstreamOrigin: 'https://api.cloudflare.com',
+        quotaSource: 'oauth-cloudflare',
+        privacyPolicy: 'zdr',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'merkium/neptune-1.1',
+        upstreamProvider: 'merkium',
+        upstreamOrigin: 'https://chat.merkium.nl',
+        quotaSource: 'playground-byok',
+        privacyPolicy: 'zdr',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'z-ai/glm-5.3:free',
+        upstreamProvider: 'openrouter',
+        upstreamOrigin: 'https://openrouter.ai',
+        quotaSource: 'oauth-openrouter',
+        privacyPolicy: 'zdr',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'openai/gpt-oss-120b',
+        upstreamProvider: 'cloudflare-workers-ai',
+        upstreamOrigin: 'https://api.cloudflare.com',
+        quotaSource: 'sandbox',
+        privacyPolicy: 'zdr',
+        issuedAt: nowIso,
+      }),
+      makeSignedV3Receipt({
+        privateKey: keyFixture.privateKey,
+        keyId: keyFixture.keyId,
+        modelId: 'openai/gpt-6.2-astra',
+        upstreamProvider: 'pollinations-byop',
+        upstreamOrigin: 'https://gen.pollinations.ai',
+        quotaSource: 'oauth-pollinations',
+        privacyPolicy: 'upstream-trains',
+        issuedAt: nowIso,
+      }),
+    ]);
+
+    for (const r of v41Receipts) {
+      await store.putReceipt(r);
+    }
+
+    // Mix of live 200 responses, 503 errors, malformed JSON, and thrown network timeouts MUST be non-fatal!
+    const flakyFetch: typeof globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('coarena.ai')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: 'gpt-6-2-sol' }, { id: 'gpt-6-1-sol' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('oai.aihorde.net')) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      if (url.includes('blockrun.ai')) {
+        throw new Error('AbortError: timeout');
+      }
+      return new Response('not-json', { status: 200 });
+    };
+
+    const summary = await runBatchCompaction({
+      env,
+      store,
+      nowMs,
+      fetchFn: flakyFetch,
+    });
+
+    expect(summary.receiptsCompacted).toBe(11);
+    expect(summary.treeSize).toBe(11);
+    expect(summary.modelsPublished).toBe(46);
+    expect(summary.kvWrites).toBe(1);
+
+    const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const gpt62 = ModelStatusRecordSchema.parse(published['openai/gpt-6.2-sol']);
+    expect(gpt62.liveAvailable).toBe(true);
+    expect(gpt62.verificationState).toBe('traffic-observed');
+    expect(gpt62.activeProvider).toBe('coarena');
+
+    const kadoModel = ModelStatusRecordSchema.parse(published['deepseek/deepseek-v4.1-flash-1017']);
+    expect(kadoModel.verificationState).toBe('traffic-observed');
+    expect(kadoModel.passive.observedCalls24h).toBe(1);
+
+    const merkiumModel = ModelStatusRecordSchema.parse(published['merkium/neptune-1.1']);
+    expect(merkiumModel.activeProvider).toBe('merkium');
+    expect(merkiumModel.verificationState).toBe('traffic-observed');
+
+    for (const r of v41Receipts) {
+      const stored = await store.getReceipt(r.receiptId);
+      expect(stored).not.toBeNull();
+      expect(stored!.merkleIndex).not.toBeNull();
+      expect(await verifyReceipt(stored!, keyFixture.publicKey)).toBe(true);
+    }
   });
 });

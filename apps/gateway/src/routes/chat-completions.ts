@@ -180,6 +180,7 @@ const OpenAiChatCompletionsRequestSchema = z
     seed: z.number().int().nullable().optional(),
     response_format: z.unknown().optional(),
     user: z.string().nullable().optional(),
+    safety_identifier: z.string().min(1).max(256).nullable().optional(),
   })
   .passthrough();
 
@@ -436,6 +437,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   const normalizedTools = normalizeChatTools(reqData.tools);
   const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedTools);
 
+  const kadoWebSearch = c.req.header('x-kado-web-search')?.trim() || undefined;
+
   const normalizedRequest: NormalizedChatRequest = {
     model: reqData.model,
     messages: normalizedMessages,
@@ -454,6 +457,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     ...(reqData.seed != null ? { seed: reqData.seed } : {}),
     ...(reqData.response_format != null ? { response_format: reqData.response_format } : {}),
     ...(reqData.user != null ? { user: reqData.user } : {}),
+    ...(reqData.safety_identifier != null
+      ? { safety_identifier: reqData.safety_identifier }
+      : {}),
+    ...(kadoWebSearch ? { kado_web_search: kadoWebSearch } : {}),
   };
 
   const estimatedTokens = estimateTokens(rawBodyText, maxTokens);
@@ -471,6 +478,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       neverStop,
       principal: auth.principal,
       env: c.env,
+      fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       complexityInput: {
         messages: normalizedRequest.messages,

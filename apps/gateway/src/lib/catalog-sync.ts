@@ -18,6 +18,22 @@ export const FREEINFERENCE_MODELS_API_URL = 'https://freeinference.org/v1/models
 export const ORCAROUTER_MODELS_API_URL = 'https://api.orcarouter.ai/v1/models';
 export const BAZAARLINK_MODELS_API_URL = 'https://api.bazaarlink.ai/v1/models';
 export const NOUS_PORTAL_MODELS_API_URL = 'https://inference-api.nousresearch.com/v1/models';
+export const COARENA_MODELS_API_URL = 'https://coarena.ai/api/v1/models';
+export const KADO_MODELS_API_URL = 'https://api.kado.so/v1/models';
+export const AIHORDE_MODELS_API_URL = 'https://oai.aihorde.net/v1/models';
+export const BLOCKRUN_MODELS_API_URL = 'https://blockrun.ai/api/v1/models';
+export const MUNITO_MODELS_API_URL = 'https://api.munito.ai/inference/v1/models';
+export const KITANI_MODELS_API_URL = 'https://api.kitani.ai/v1/models';
+export const WATERFALL_MODELS_API_URL = 'https://api.getwaterfall.org/v1/models';
+export const LLMTR_MODELS_API_URL = 'https://llmtr.com/v1/models';
+export const GONKA_MODELS_API_URL = 'https://proxy.gonkabroker.com/v1/models';
+export const RUNCRATE_MODELS_API_URL = 'https://api.runcrate.ai/v1/models';
+export const ROUTEWAY_MODELS_API_URL = 'https://api.routeway.ai/v1/models';
+export const OPENTYPHOON_MODELS_API_URL = 'https://api.opentyphoon.ai/v1/models';
+export const PLUGSKY_MODELS_API_URL = 'https://api.plugsky.com/v1/models';
+export const MALIBU_MODELS_API_URL = 'https://api.malibu.tech/v1/models';
+export const SYNAP402_MODELS_API_URL = 'https://synap402.com/v1/models';
+export const MOONDREAM_MODELS_API_URL = 'https://api.moondream.ai/v1/models';
 
 /** Consolidated single KV key (<= 144 writes/day across ALL providers + OpenRouter quantization metadata). */
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
@@ -34,6 +50,22 @@ export const KV_FREEINFERENCE_SYNC_KEY = 'freeinference:free:live-ids:v1';
 export const KV_ORCAROUTER_SYNC_KEY = 'orcarouter:free:live-ids:v1';
 export const KV_BAZAARLINK_SYNC_KEY = 'bazaarlink:free:live-ids:v1';
 export const KV_NOUS_PORTAL_SYNC_KEY = 'nous-portal:free:live-ids:v1';
+export const KV_COARENA_SYNC_KEY = 'coarena:free:live-ids:v1';
+export const KV_KADO_SYNC_KEY = 'kado:free:live-ids:v1';
+export const KV_AIHORDE_SYNC_KEY = 'aihorde:free:live-ids:v1';
+export const KV_BLOCKRUN_SYNC_KEY = 'blockrun:free:live-ids:v1';
+export const KV_MUNITO_SYNC_KEY = 'munito:free:live-ids:v1';
+export const KV_KITANI_SYNC_KEY = 'kitani:free:live-ids:v1';
+export const KV_WATERFALL_SYNC_KEY = 'waterfall:free:live-ids:v1';
+export const KV_LLMTR_SYNC_KEY = 'llmtr:free:live-ids:v1';
+export const KV_GONKA_SYNC_KEY = 'gonka:free:live-ids:v1';
+export const KV_RUNCRATE_SYNC_KEY = 'runcrate:free:live-ids:v1';
+export const KV_ROUTEWAY_SYNC_KEY = 'routeway:free:live-ids:v1';
+export const KV_OPENTYPHOON_SYNC_KEY = 'opentyphoon:free:live-ids:v1';
+export const KV_PLUGSKY_SYNC_KEY = 'plugsky:free:live-ids:v1';
+export const KV_MALIBU_SYNC_KEY = 'malibu:free:live-ids:v1';
+export const KV_SYNAP402_SYNC_KEY = 'synap402:free:live-ids:v1';
+export const KV_MOONDREAM_SYNC_KEY = 'moondream:free:live-ids:v1';
 
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes logical freshness
 export const CATALOG_SYNC_KV_TTL_SECONDS = 86_400; // 24 hours KV TTL for true SWR
@@ -53,7 +85,23 @@ export type SyncedCatalogProviderId =
   | 'freeinference'
   | 'orcarouter'
   | 'bazaarlink'
-  | 'nous-portal';
+  | 'nous-portal'
+  | 'coarena'
+  | 'kado'
+  | 'aihorde'
+  | 'blockrun'
+  | 'munito'
+  | 'kitani'
+  | 'waterfall'
+  | 'llmtr'
+  | 'gonka'
+  | 'runcrate'
+  | 'routeway'
+  | 'opentyphoon'
+  | 'plugsky'
+  | 'malibu'
+  | 'synap402'
+  | 'moondream';
 
 export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] = [
   'openrouter',
@@ -67,6 +115,22 @@ export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] = [
   'orcarouter',
   'bazaarlink',
   'nous-portal',
+  'coarena',
+  'kado',
+  'aihorde',
+  'blockrun',
+  'munito',
+  'kitani',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
+  'moondream',
 ] as const;
 
 const SYNCED_CATALOG_PROVIDER_SET = new Set<string>(SYNCED_CATALOG_PROVIDERS);
@@ -643,6 +707,102 @@ const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSync
     resolveEndpoint: (env) => env.NOUS_PORTAL_MODELS_URL?.trim() || NOUS_PORTAL_MODELS_API_URL,
     extractIds: extractLiveOpenAiCompatFreeIds,
   },
+  coarena: {
+    provider: 'coarena',
+    legacyKvKey: KV_COARENA_SYNC_KEY,
+    resolveEndpoint: (env) => env.COARENA_MODELS_URL?.trim() || COARENA_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  kado: {
+    provider: 'kado',
+    legacyKvKey: KV_KADO_SYNC_KEY,
+    resolveEndpoint: (env) => env.KADO_MODELS_URL?.trim() || KADO_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  aihorde: {
+    provider: 'aihorde',
+    legacyKvKey: KV_AIHORDE_SYNC_KEY,
+    resolveEndpoint: (env) => env.AIHORDE_MODELS_URL?.trim() || AIHORDE_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  blockrun: {
+    provider: 'blockrun',
+    legacyKvKey: KV_BLOCKRUN_SYNC_KEY,
+    resolveEndpoint: (env) => env.BLOCKRUN_MODELS_URL?.trim() || BLOCKRUN_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  munito: {
+    provider: 'munito',
+    legacyKvKey: KV_MUNITO_SYNC_KEY,
+    resolveEndpoint: (env) => env.MUNITO_MODELS_URL?.trim() || MUNITO_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  kitani: {
+    provider: 'kitani',
+    legacyKvKey: KV_KITANI_SYNC_KEY,
+    resolveEndpoint: (env) => env.KITANI_MODELS_URL?.trim() || KITANI_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  waterfall: {
+    provider: 'waterfall',
+    legacyKvKey: KV_WATERFALL_SYNC_KEY,
+    resolveEndpoint: (env) => env.WATERFALL_MODELS_URL?.trim() || WATERFALL_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  llmtr: {
+    provider: 'llmtr',
+    legacyKvKey: KV_LLMTR_SYNC_KEY,
+    resolveEndpoint: (env) => env.LLMTR_MODELS_URL?.trim() || LLMTR_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  gonka: {
+    provider: 'gonka',
+    legacyKvKey: KV_GONKA_SYNC_KEY,
+    resolveEndpoint: (env) => env.GONKA_MODELS_URL?.trim() || GONKA_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  runcrate: {
+    provider: 'runcrate',
+    legacyKvKey: KV_RUNCRATE_SYNC_KEY,
+    resolveEndpoint: (env) => env.RUNCRATE_MODELS_URL?.trim() || RUNCRATE_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  routeway: {
+    provider: 'routeway',
+    legacyKvKey: KV_ROUTEWAY_SYNC_KEY,
+    resolveEndpoint: (env) => env.ROUTEWAY_MODELS_URL?.trim() || ROUTEWAY_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  opentyphoon: {
+    provider: 'opentyphoon',
+    legacyKvKey: KV_OPENTYPHOON_SYNC_KEY,
+    resolveEndpoint: (env) => env.OPENTYPHOON_MODELS_URL?.trim() || OPENTYPHOON_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  plugsky: {
+    provider: 'plugsky',
+    legacyKvKey: KV_PLUGSKY_SYNC_KEY,
+    resolveEndpoint: (env) => env.PLUGSKY_MODELS_URL?.trim() || PLUGSKY_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  malibu: {
+    provider: 'malibu',
+    legacyKvKey: KV_MALIBU_SYNC_KEY,
+    resolveEndpoint: (env) => env.MALIBU_MODELS_URL?.trim() || MALIBU_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  synap402: {
+    provider: 'synap402',
+    legacyKvKey: KV_SYNAP402_SYNC_KEY,
+    resolveEndpoint: (env) => env.SYNAP402_MODELS_URL?.trim() || SYNAP402_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  moondream: {
+    provider: 'moondream',
+    legacyKvKey: KV_MOONDREAM_SYNC_KEY,
+    resolveEndpoint: (env) => env.MOONDREAM_MODELS_URL?.trim() || MOONDREAM_MODELS_API_URL,
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
 };
 
 function buildMultiProviderResultFromSets(
@@ -765,9 +925,13 @@ async function fetchSingleProviderLive(
   const endpoint = spec.resolveEndpoint(options.env);
 
   try {
+    const reqHeaders: Record<string, string> = { Accept: 'application/json' };
+    if (provider === 'aihorde') {
+      reqHeaders['Client-Agent'] = 'wireseal:1.0:https://wireseal.dev';
+    }
     const response = await options.fetchImpl(endpoint, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: reqHeaders,
       signal: AbortSignal.timeout(CATALOG_SYNC_TIMEOUT_MS),
     });
 

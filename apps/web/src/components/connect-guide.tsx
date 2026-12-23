@@ -352,7 +352,7 @@ OpenAI API Key:            ${apiKey}
 Custom Model Name:         ${modelId}${
         zdrHeader
           ? `\n\n# ZDR-Only: Toggle "ZDR-Only" on your key in /keys so Cursor enforces no-training routes automatically.`
-          : `\n\n# Tip: Connect OpenRouter Free (1-click) or save your free recurring BYOK key\n# once in Wireseal /keys so Cursor requires zero extra headers.`
+          : `\n\n# Tip: Connect OpenRouter, Kilo, BazaarLink, or OrcaRouter (1-click OAuth) or save\n# your free recurring BYOK key once in Wireseal /keys so Cursor requires zero extra headers.`
       }`;
 
     case 'claude':
@@ -1324,7 +1324,7 @@ export function ConnectGuide() {
                         </div>
                       )}
                       <PickerGroup
-                        title={`1-Click OpenRouter Free (${pickerFiltered.elite.length})`}
+                        title={`1-Click OAuth Free (${pickerFiltered.elite.length})`}
                         entries={pickerFiltered.elite}
                         selectedId={selectedModelId}
                         onSelect={(id) => {
@@ -1547,13 +1547,13 @@ export function ConnectGuide() {
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           {unlockHint ? (
-            <span>
+            <span className="flex flex-wrap items-center gap-2">
               {directOAuth ? (
                 <a
                   href={directOAuth.startPath}
                   className="font-medium text-foreground underline underline-offset-4"
                 >
-                  {copy.connectFreeOneClick}
+                  {copy.connectFreeOneClick} ({directOAuth.providerName})
                 </a>
               ) : (
                 <Link
@@ -1563,6 +1563,29 @@ export function ConnectGuide() {
                   {copy.connectInKeys(formatProviderShort(unlockHint.primaryProvider))}
                 </Link>
               )}
+              {selectedEntry && (() => {
+                const hasZdr = selectedEntry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+                const hasLogsNoTrain =
+                  !hasZdr &&
+                  selectedEntry.model.routes.some(
+                    (r) => r.privacyPolicy === 'upstream-logs-no-train',
+                  );
+                return (
+                  <span
+                    dir="ltr"
+                    className={cn(
+                      'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
+                      hasZdr
+                        ? 'border-verified-border bg-verified-bg text-verified'
+                        : hasLogsNoTrain
+                          ? 'border-border bg-surface text-secondary-foreground'
+                          : 'border-degraded/45 bg-degraded/10 text-degraded',
+                    )}
+                  >
+                    {hasZdr ? 'ZDR' : hasLogsNoTrain ? 'Logs · No Train' : 'Non-ZDR / Trains'}
+                  </span>
+                );
+              })()}
             </span>
           ) : (
             <span>{copy.openAiSignedNote}</span>

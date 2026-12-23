@@ -17,7 +17,7 @@ import {
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
 import type { PassiveModelMetrics } from '@wireseal/shared';
-import type { WiresealReceipt } from '@wireseal/shared/headers';
+import type { QuotaSource, WiresealReceipt } from '@wireseal/shared/headers';
 import type {
   EnrichedModelEntry,
   SlimWiresealDirectoryPayload,
@@ -44,12 +44,30 @@ function deriveClientQuotaInfo(
 ): {
   readonly activeProvider: UpstreamProviderId;
   readonly quotaBadge: 'PKCE' | 'BYOK';
-  readonly quotaSource: 'oauth-openrouter' | 'byok';
+  readonly quotaSource: QuotaSource;
 } {
   const activeProvider: UpstreamProviderId =
     activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
   if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
+  }
+  if (activeProvider === 'bazaarlink') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-bazaarlink' };
+  }
+  if (activeProvider === 'orcarouter') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
+  }
+  if (activeProvider === 'kilo-gateway') {
+    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-kilo' };
+  }
+  if (activeProvider === 'cloudflare-workers-ai') {
+    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-cloudflare' };
+  }
+  if (activeProvider === 'kado') {
+    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-kado' };
+  }
+  if (activeProvider === 'aihorde' || activeProvider === 'blockrun') {
+    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
   }
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }

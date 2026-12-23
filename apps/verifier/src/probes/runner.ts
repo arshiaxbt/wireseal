@@ -19,6 +19,7 @@ import {
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
 import {
   createUpstreamInvoker,
+  getCallerProviderApiKey,
   isProviderConfigured,
   resolveQuotaSourceForProvider,
 } from '../lib/upstream-client.js';
@@ -97,8 +98,9 @@ export function selectProbeRoute(
 /**
  * Dynamically selects Track A (Logprob Tracking + API-TAIL) vs Track B (LLMmap +
  * Stability Gap + Needle Recall) from @wireseal/shared route capability metadata.
- * In the V4.0 38-LLM roster, logprob-capable routes (OpenRouter Track-A models and
- * ModelScope DeepSeek V4.1 Flash) run Track A; all other routes run Track B behavioral + stability probes.
+ * In the V4.1 46-LLM roster across 37 LLM providers, logprob-capable routes (OpenRouter
+ * Track-A models and ModelScope DeepSeek V4.1 Flash) run Track A; all other routes run
+ * Track B behavioral + stability probes.
  */
 export function resolveAdaptiveProbeTrack(
   model: WiresealModel,
@@ -387,7 +389,10 @@ export async function runModelProbe(
       upstreamProvider: route.provider,
       upstreamRequestId: representativeResponse?.upstreamRequestId ?? null,
       proofTier: 'T1-Audited',
-      quotaSource: resolveQuotaSourceForProvider(route.provider),
+      quotaSource: resolveQuotaSourceForProvider(
+        route.provider,
+        getCallerProviderApiKey(options.providerKeys, route.provider) ?? undefined,
+      ),
       stream: false,
       requestSha256,
       responseSha256,

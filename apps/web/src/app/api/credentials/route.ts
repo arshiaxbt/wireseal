@@ -5,31 +5,61 @@ import { z } from 'zod';
 import {
   MAX_CREDENTIALS_PER_USER,
   parseCloudflareByokCredential,
+  PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type ComplianceGate,
 } from '@wireseal/shared/models';
 import {
+  clearGatewayCredentialCooldown,
   deleteUserCredential,
+  discoverCloudflareAccountId,
   listUserCredentials,
   normalizeKeyLabel,
   readRuntimeEnvVar,
   resolveCredentialActor,
   upsertEncryptedCredential,
   type StoredCredentialSummary,
+  type StoredCredentialType,
 } from '@/lib/credentials-store';
-import { getCloudflareExecutionContext, getGatewayServiceBinding } from '@/lib/runtime-env';
 import { RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
 
-const SaveCredentialSchema = z.object({
-  provider: z.enum(UPSTREAM_PROVIDER_IDS),
-  keyLabel: z.string().trim().min(1).max(32).optional().default('primary'),
-  credentialType: z.enum(['oauth-openrouter', 'byok']).default('byok'),
-  apiKey: z.string().trim().min(6).max(512),
-  complianceAttested: z.boolean().default(false),
-  expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
-});
+export interface OAuthAvailability {
+  readonly openrouter: boolean;
+  readonly bazaarlink: boolean;
+  readonly orcarouter: boolean;
+  readonly kilo: boolean;
+  readonly cloudflare: boolean;
+  readonly kado: boolean;
+}
+
+const INPUT_CREDENTIAL_TYPES = [
+  'oauth-openrouter',
+  'oauth-bazaarlink',
+  'oauth-orcarouter',
+  'oauth-kilo',
+  'oauth-cloudflare',
+  'oauth-kado',
+  'zero-signup-cloud',
+  'byok',
+] as const;
+
+const SaveCredentialSchema = z
+  .object({
+    provider: z.enum(UPSTREAM_PROVIDER_IDS),
+    keyLabel: z.string().trim().min(1).max(32).optional().default('primary'),
+    credentialType: z.enum(INPUT_CREDENTIAL_TYPES).optional(),
+    apiKey: z.string().trim().min(4).max(2048).optional(),
+    secret: z.string().trim().min(4).max(2048).optional(),
+    complianceAttested: z.boolean().optional(),
+    complianceAccepted: z.boolean().optional(),
+    expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+  })
+  .refine((v) => Boolean(v.apiKey || v.secret), {
+    message: 'API key or secret is required.',
+    path: ['apiKey'],
+  });
 
 const DELETABLE_PROVIDER_IDS = [...UPSTREAM_PROVIDER_IDS, ...RETIRED_PROVIDER_IDS] as const;
 
@@ -37,6 +67,58 @@ const DeleteCredentialSchema = z.object({
   provider: z.enum(DELETABLE_PROVIDER_IDS),
   keyLabel: z.string().trim().min(1).max(32).optional(),
 });
+
+const COMPLIANCE_GATE_ERRORS: Readonly<Record<ComplianceGate, string>> = {
+  'google-geo':
+    'Google AI Studio BYOK requires acknowledging regional eligibility and Google free-tier training terms.',
+  'nim-non-commercial':
+    'NVIDIA NIM BYOK requires attesting to non-commercial development & prototyping use only.',
+  'cohere-non-commercial':
+    'Cohere Trial BYOK requires attesting to non-commercial evaluation & prototyping use only.',
+  'harvard-research-logging':
+    'Harvard FreeInference (SEAS MadSys Lab) requires acknowledging academic research prompt logging terms.',
+  'amd-rocm-optin':
+    'AMD Token Factory (ROCm) is an opt-in regional/SSO provider requiring AMD ROCm developer terms attestation.',
+  'modelscope-cn-kyc':
+    'ModelScope Inference is an opt-in regional CN provider requiring ModelScope/Alibaba account KYC attestation.',
+  'elevenlabs-non-commercial':
+    'ElevenLabs Free tier (10K credits/mo) requires attesting to non-commercial prototyping use.',
+  'cartesia-non-commercial':
+    'Cartesia Sonic Free tier (20K credits/mo) requires attesting to non-commercial development use.',
+  'data-sale-optin':
+    'CoArena Free (4 free GPT-6 models) requires acknowledging explicit dataset-licensing and prompt training opt-in terms (blocked when :zdr is active).',
+  'ad-funded-non-zdr':
+    'Kado Ad-Funded free tier (1,000 RPD) requires acknowledging ad-funded non-ZDR prompt logging terms (blocked when :zdr is active).',
+  'volunteer-gpu-non-zdr':
+    'AI Horde remote volunteer cloud GPUs require acknowledging non-ZDR volunteer worker processing (do not submit confidential or PII prompts; blocked when :zdr is active).',
+  'decentralized-miner-non-zdr':
+    'Decentralized miner/community GPU pools require acknowledging non-ZDR third-party node processing (blocked when :zdr is active).',
+  'prompt-archive-non-zdr':
+    'TokenHarbor Free tier requires acknowledging prompt archiving and training terms on :free routes (blocked when :zdr is active).',
+  'free-tier-non-zdr':
+    'Zro (MoonMath) free tier requires acknowledging non-ZDR free-tier prompt training terms (blocked when :zdr is active).',
+  'upstream-free-non-zdr':
+    'This free upstream pool requires acknowledging non-ZDR free-tier logging/training terms (blocked when :zdr is active).',
+  'research-data-non-zdr':
+    'OpenTyphoon (SCB 10X Research Lab) requires acknowledging research data logging and training terms (blocked when :zdr is active).',
+  'fish-non-commercial':
+    'Fish Audio Free TTS (8K credits/mo) requires attesting to non-commercial use and acknowledging non-ZDR logging terms.',
+};
+
+async function getOAuthAvailability(): Promise<OAuthAvailability> {
+  const [cfClientId, kadoClientId] = await Promise.all([
+    readRuntimeEnvVar('CLOUDFLARE_OAUTH_CLIENT_ID'),
+    readRuntimeEnvVar('KADO_OAUTH_CLIENT_ID'),
+  ]);
+  return {
+    openrouter: true,
+    bazaarlink: true,
+    orcarouter: true,
+    kilo: true,
+    cloudflare: Boolean(cfClientId),
+    kado: Boolean(kadoClientId),
+  };
+}
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
@@ -46,9 +128,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  const credentials = await listUserCredentials(actor);
+  const [credentials, oauthAvailability] = await Promise.all([
+    listUserCredentials(actor),
+    getOAuthAvailability(),
+  ]);
+
   return NextResponse.json(
-    { credentials },
+    { credentials, oauthAvailability },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 }
@@ -76,114 +162,68 @@ export async function POST(request: Request) {
     );
   }
 
-  const { provider, credentialType, complianceAttested } = parsed.data;
+  const { provider } = parsed.data;
   const keyLabel = normalizeKeyLabel(parsed.data.keyLabel);
-  const secretToStore = parsed.data.apiKey.trim();
+  const rawSecret = (parsed.data.apiKey ?? parsed.data.secret ?? '').trim();
+  const complianceAccepted = Boolean(parsed.data.complianceAttested || parsed.data.complianceAccepted);
   const expiresAt = parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
 
-  // Strictly validate Cloudflare Workers AI BYOK `<accountId>:<apiToken>` format (32-char lowercase hex accountId)
+  let secretToStore = rawSecret;
+  let effectiveCredentialType: StoredCredentialType = parsed.data.credentialType ?? 'byok';
+
+  // Zero-Signup Remote Cloud pools (`aihorde` anonymous `0000000000` or personal key; `blockrun` `keyless` or personal key)
+  if (provider === 'aihorde') {
+    if (
+      secretToStore === '0000000000' ||
+      parsed.data.credentialType === 'zero-signup-cloud' ||
+      !parsed.data.credentialType
+    ) {
+      effectiveCredentialType = 'zero-signup-cloud';
+    }
+  } else if (provider === 'blockrun') {
+    if (secretToStore.toLowerCase() === 'keyless') {
+      secretToStore = 'keyless';
+      effectiveCredentialType = 'zero-signup-cloud';
+    } else if (
+      parsed.data.credentialType === 'zero-signup-cloud' ||
+      !parsed.data.credentialType
+    ) {
+      effectiveCredentialType = 'zero-signup-cloud';
+    }
+  }
+
+  // Cloudflare Workers AI: auto-discover 32-hex accountId if user pasted a bare API token without `:`
   if (provider === 'cloudflare-workers-ai') {
+    if (!secretToStore.includes(':')) {
+      const discovered = await discoverCloudflareAccountId(secretToStore);
+      if (!discovered.ok) {
+        return NextResponse.json({ error: discovered.error }, { status: 400 });
+      }
+      secretToStore = `${discovered.accountId}:${secretToStore}`;
+    }
     if (!parseCloudflareByokCredential(secretToStore)) {
       return NextResponse.json(
         {
           error:
-            'Cloudflare Workers AI requires "<accountId>:<apiToken>" format where accountId is a 32-character lowercase hex string (e.g. 0123456789abcdef0123456789abcdef:your_api_token).',
+            'Cloudflare Workers AI requires a valid API Token (auto-discovers Account ID) or "<accountId>:<apiToken>" where accountId is a 32-character lowercase hex string.',
         },
         { status: 400 },
       );
     }
   }
 
-  // Enforce mandatory legal/compliance attestations across providers
-  let complianceGate: ComplianceGate | null = null;
-  if (provider === 'google-ai-studio') {
-    complianceGate = 'google-geo';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'Google AI Studio BYOK requires acknowledging regional eligibility and Google free-tier training terms.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'nvidia-nim') {
-    complianceGate = 'nim-non-commercial';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'NVIDIA NIM BYOK requires attesting to non-commercial development & prototyping use only.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'cohere') {
-    complianceGate = 'cohere-non-commercial';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'Cohere Trial BYOK requires attesting to non-commercial evaluation & prototyping use only.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'freeinference') {
-    complianceGate = 'harvard-research-logging';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'Harvard FreeInference (SEAS MadSys Lab) requires acknowledging academic research prompt logging terms.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'amd-token-factory') {
-    complianceGate = 'amd-rocm-optin';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'AMD Token Factory (ROCm) is an opt-in regional/SSO provider requiring AMD ROCm developer terms attestation.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'modelscope') {
-    complianceGate = 'modelscope-cn-kyc';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'ModelScope Inference is an opt-in regional CN provider requiring ModelScope/Alibaba account KYC attestation.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'elevenlabs') {
-    complianceGate = 'elevenlabs-non-commercial';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'ElevenLabs Free tier (10K credits/mo) requires attesting to non-commercial prototyping use.',
-        },
-        { status: 400 },
-      );
-    }
-  } else if (provider === 'cartesia') {
-    complianceGate = 'cartesia-non-commercial';
-    if (!complianceAttested) {
-      return NextResponse.json(
-        {
-          error:
-            'Cartesia Sonic Free tier (20K credits/mo) requires attesting to non-commercial development use.',
-        },
-        { status: 400 },
-      );
-    }
+  // Enforce mandatory legal/compliance attestations across all 41 V4.1 providers
+  const providerMeta = PROVIDER_METADATA[provider];
+  const complianceGate: ComplianceGate | null = providerMeta.complianceGate ?? null;
+  if (complianceGate && !complianceAccepted) {
+    return NextResponse.json(
+      {
+        error:
+          COMPLIANCE_GATE_ERRORS[complianceGate] ??
+          `${providerMeta.name} requires explicit compliance attestation before saving.`,
+      },
+      { status: 400 },
+    );
   }
 
   // Enforce per-user credential cap (updates to an existing provider:keyLabel slot are always allowed)
@@ -204,7 +244,7 @@ export async function POST(request: Request) {
     actor,
     provider,
     keyLabel,
-    credentialType,
+    credentialType: effectiveCredentialType,
     secret: secretToStore,
     complianceGate,
     expiresAt,
@@ -216,35 +256,7 @@ export async function POST(request: Request) {
 
   // Fire-and-forget clear any stale Gateway Durable Object 402/429 cooldown for this slot
   if (!actor.isDemo) {
-    try {
-      const [gateway, verifierSecret, internalSecret] = await Promise.all([
-        getGatewayServiceBinding(),
-        readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
-        readRuntimeEnvVar('WIRESEAL_INTERNAL_SECRET'),
-      ]);
-      const secret = verifierSecret || internalSecret;
-      if (gateway && secret) {
-        const clearPromise = gateway
-          .fetch('https://wireseal-gateway.internal/v1/account/cooldowns/clear', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Wireseal-Internal-Secret': secret,
-            },
-            body: JSON.stringify({ userId: actor.userId, provider, keyLabel }),
-            signal: AbortSignal.timeout(2_500),
-          })
-          .catch(() => undefined);
-        const cfCtx = await getCloudflareExecutionContext();
-        if (cfCtx) {
-          cfCtx.waitUntil(clearPromise);
-        } else {
-          void clearPromise;
-        }
-      }
-    } catch {
-      // Non-fatal fire-and-forget cooldown clear
-    }
+    await clearGatewayCredentialCooldown(actor.userId, provider, keyLabel);
   }
 
   return NextResponse.json(

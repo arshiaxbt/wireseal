@@ -7,6 +7,7 @@ import {
   generateReceiptId,
   InMemoryReceiptStore,
   MemoryReceiptStore,
+  QuotaSourceSchema,
   sha256Hex,
   signReceipt,
   tilePathFor,
@@ -748,6 +749,32 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     expect(merklized?.merkleIndex).toBe(0);
     expect(merklized?.merkleRoot).toBe(rootHash);
     expect(await verifyReceipt(merklized!, publicKey)).toBe(true);
+  });
+
+  it('persists, retrieves, and verifies all 11 V4.1 QuotaSource values and upstream-logs-no-train receipts losslessly', async () => {
+    const store = create();
+    const allSources = QuotaSourceSchema.options;
+    expect(allSources).toHaveLength(11);
+
+    for (const quotaSource of allSources) {
+      const { receipt, publicKey } = await makeSignedReceipt({
+        modelRequested: 'openai/gpt-6.2-sol',
+        modelServed: 'openai/gpt-6.2-sol',
+        upstreamProvider: quotaSource === 'zero-signup-cloud' ? 'aihorde' : 'coarena',
+        upstreamOrigin:
+          quotaSource === 'zero-signup-cloud' ? 'https://oai.aihorde.net' : 'https://coarena.ai',
+        quotaSource,
+        zdrEnforced: false,
+        privacyPolicy: 'upstream-logs-no-train',
+      });
+
+      await store.putReceipt(receipt, 3600);
+      const loaded = await store.getReceipt(receipt.receiptId);
+      expect(loaded).toEqual(receipt);
+      expect(loaded?.quotaSource).toBe(quotaSource);
+      expect(loaded?.privacyPolicy).toBe('upstream-logs-no-train');
+      expect(await verifyReceipt(loaded!, publicKey)).toBe(true);
+    }
   });
 });
 

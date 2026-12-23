@@ -10,7 +10,7 @@
 
 <p>
   <strong>Free AI APIs. Cryptographically sealed.</strong><br />
-  Open-source OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway across 19 truly $0.00 recurring zero-card providers (83 verified 2026 models) — with Ed25519 receipts, C2SP Merkle logs, Anti-StealC tool firewall, inline auto-switch chains, Zero-Key Local Mode (Chrome AI / Ollama / LM Studio), and 0% BYOK markup.
+  Open-source OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway across 41 truly $0.00 recurring zero-card providers (94 verified 2026 models) — with 1-Click OAuth (OpenRouter, Kilo Gateway, BazaarLink, OrcaRouter), Ed25519 receipts, C2SP Merkle logs, Anti-StealC tool firewall, inline auto-switch chains, and 0% BYOK markup.
 </p>
 
 <p>
@@ -45,13 +45,13 @@
 </picture>
 
 > [!NOTE]
-> **Status (`v4.0`):** Actively maintained and live at [wireseal.dev](https://wireseal.dev) (`https://api.wireseal.dev/v1`). 100% truly `$0.00` recurring free tiers — zero credit cards, zero finite starter-credit traps, `0%` BYOK markup, and `0` operator inference spend.
+> **Status (`v4.1`):** Actively maintained and live at [wireseal.dev](https://wireseal.dev) (`https://api.wireseal.dev/v1`). 100% truly `$0.00` recurring free tiers across **41 zero-card providers** (`94` verified 2026 models) — with 1-Click OAuth PKCE/CIMD, zero credit cards, zero finite starter-credit traps, `0%` BYOK markup, and `0` operator inference spend.
 
 ---
 
 ## Quickstart
 
-Issue a free `wsl_live_` key in 1 click at [wireseal.dev/keys](https://wireseal.dev/keys) (OpenRouter Free OAuth PKCE — works at `$0` budget — or any of 18 free recurring BYOK providers, or test instantly with zero keys in [wireseal.dev/playground](https://wireseal.dev/playground) via Chrome Built-in AI / local Ollama / LM Studio), then route with **Never-Stop Mode** (`wireseal/never-stop` or `<model>:never-stop`) or wire up Claude Code directly:
+Issue a free `wsl_live_` key in 1 click at [wireseal.dev/keys](https://wireseal.dev/keys) via **1-Click OAuth** (**OpenRouter Free**, **Kilo Gateway**, **BazaarLink**, **OrcaRouter**), zero-signup remote cloud pools (**AI Horde**, **BlockRun**), or any of 35+ free recurring BYOK pools (including ZDR & opt-in Data-for-Inference providers like **CoArena** with 4 free GPT-6 models), then route with **Never-Stop Mode** (`wireseal/never-stop` or `<model>:never-stop`) or wire up Claude Code directly:
 
 ```bash
 # 1. OpenAI-compatible request with Never-Stop Mode (automatic 402/429 cross-provider failover)
@@ -103,7 +103,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 | RFC 6962 / C2SP Merkle log (`tlog-tiles`) | **Yes** (15m compactor) | No | No | No |
 | Offline verifier CLI (`0` runtime deps) | **Yes** (`Apache-2.0`) | No | No | No |
 | Anti-StealC tool-call firewall + fail-closed `:zdr` | **Yes** (built-in) | No | Plugin / EE | No |
-| Multi-key BYOK vault rotation (`AES-256-GCM`) | **Up to 60 slots** | Limited | Manual | Manual |
+| Multi-key BYOK vault rotation (`AES-256-GCM`) | **Up to 100 slots** | Limited | Manual | Manual |
 | BYOK markup / overage fee | **`0%` forever** | `5%` overage | `0%` (self-host) | `0%` (self-host) |
 | Edge runtime on Cloudflare Free + Neon Free | **Yes** (`$0/mo`, ~`48K req/d`) | SaaS only | VPS / Docker | VPS / Docker |
 
@@ -124,36 +124,22 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 - **Inline Auto-Switch Model Chains & Custom Combos:** Pass comma-separated fallback chains directly in `model` (e.g. `google/gemini-helium,z-ai/glm-5.3:free,thinkingmachines/inkling-2-small`) or save up to `10` reusable `wireseal/combo/<slug>` chains (`8` steps each) in [wireseal.dev/keys](https://wireseal.dev/keys). On `HTTP 402` or `429`, Wireseal applies a temporary cooldown and fails over transparently — while single-model requests enforce strict **Zero-Silent-Fallback** (`429`/`503`) unless `:never-stop` or `:fallback` is explicitly enabled.
 - **Per-Response Ed25519 Receipts & C2SP Merkle Log:** Every reply emits a canonical Ed25519 signature (`X-Wireseal-Signature` on sync responses, signed receipt metadata on streams) binding requested model, served model, upstream provider, token counts, latency, and SHA-256 request/response digests. Persisted digests compact every 15 minutes into an RFC 6962 `tlog-tiles` Merkle log, verifiable offline via `npx wireseal-verify` or [wireseal.dev/verify](https://wireseal.dev/verify) with zero prompt storage.
 - **Anti-StealC Tool-Call Firewall & Fail-Closed `:zdr`:** Validates emitted agent tool calls against caller-declared JSON schemas to block undeclared or prompt-injected invocations, blocks SSRF egress, and enforces fail-closed Zero-Data-Retention (`HTTP 422`) whenever `:zdr` or `X-Wireseal-Zdr-Only: true` is active.
-- **Universal OpenAI, Anthropic, Responses, MCP, Decision & 8 Multimodal Endpoints:** One `wsl_live_` key routes **83 live-verified strictly-2026 truly `$0.00` recurring free models** (`38` LLMs + `45` Multimodal & Decision, including **14 Calibrated Decision models**) across OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic Messages (`/v1/messages` for Claude Code), Streamable HTTP MCP (`/mcp`), Calibrated Decisions (`/v1/decisions`), Image (`/v1/images/generations`), Audio TTS/STT (`/v1/audio/speech`, `/v1/audio/transcriptions`), Embeddings (`/v1/embeddings`), Rerank (`/v1/rerank`), OCR (`/v1/ocr`), 3D (`/v1/3d/generations`), and Video (`/v1/videos/generations`).
-- **Zero-Key Local Playground (`$0.00` Forever):** Run models directly in the browser via Chrome Built-in AI (`window.LanguageModel`) or connect straight from your browser to local **Ollama** (`127.0.0.1:11434/v1`) or **LM Studio** (`127.0.0.1:1234/v1`) with zero API keys and zero server proxying.
-- **Multi-Key BYOK Vault Rotation (`0%` Markup Forever):** Store up to `60` AES-256-GCM encrypted credentials across `19` truly `$0.00` recurring zero-card providers with round-robin cooldown rotation, decrypting only in Worker RAM per request — or bypass vault storage completely via the stateless `X-Provider-Key` header.
+- **Universal OpenAI, Anthropic, Responses, MCP, Decision & 8 Multimodal Endpoints:** One `wsl_live_` key routes **94 live-verified strictly-2026 truly `$0.00` recurring free models** (`46` LLMs — including 4 free GPT-6 models via opt-in CoArena — + `48` Multimodal & Decision, including **14 Calibrated Decision models**) across OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic Messages (`/v1/messages` for Claude Code), Streamable HTTP MCP (`/mcp`), Calibrated Decisions (`/v1/decisions`), Image (`/v1/images/generations`), Audio TTS/STT (`/v1/audio/speech`, `/v1/audio/transcriptions`), Embeddings (`/v1/embeddings`), Rerank (`/v1/rerank`), OCR (`/v1/ocr`), 3D (`/v1/3d/generations`), and Video (`/v1/videos/generations`).
+- **1-Click OAuth & Multi-Key BYOK Vault Rotation (`0%` Markup Forever):** Connect in 1 click via OAuth PKCE/CIMD (**OpenRouter**, **Kilo Gateway** with atomic rotating refresh, **BazaarLink**, **OrcaRouter**, plus env-ready **Cloudflare** & **Kado**), enable zero-signup remote cloud pools (**AI Horde**, **BlockRun**), or store up to `100` AES-256-GCM encrypted credentials across `41` truly `$0.00` recurring zero-card providers with round-robin cooldown rotation, decrypting only in Worker RAM per request — or bypass vault storage completely via the stateless `X-Provider-Key` header.
 
 <details>
-<summary><strong>Supported truly $0.00 recurring zero-card providers &amp; virtual routes (19 providers)</strong></summary>
+<summary><strong>Supported truly $0.00 recurring zero-card providers &amp; virtual routes (41 providers)</strong></summary>
 
 <br />
 
-| Provider | Auth Mode | Free-Tier Highlights (Recurring Hard Stop) |
+| Group | Providers | Auth &amp; Privacy Highlights |
 | :--- | :--- | :--- |
-| **OpenRouter Free** | 1-Click OAuth PKCE / BYOK | Curated `:free` flagship, embeddings & decisions (`20 RPM / 50–1,000 RPD`, works at `$0` budget, ZDR) |
-| **Google AI Studio** | Free API Key (BYOK) | Gemini Helium/4/3.8/3.6/3.5, Gemma 4, TTS, `gemini-transcribe-1`, `gemini-embedding-2` & Decisions (Midnight PT) |
-| **NVIDIA NIM** | Free Developer Key (BYOK) | `Inkling-2`, `Kimi K3.1 Pro`, `Laguna XS 2.1`, Nemotron 3/3.5, FLUX.3 Klein, `TRELLIS` 3D, Cosmos & OCR |
-| **Groq** | Free API Key (BYOK) | Ultra-low-latency LPU inference (`qwen3.8-27b`), `whisper-large-v3-turbo` STT & `Orpheus` TTS (ZDR) |
-| **Cloudflare Workers AI** | User BYOK (`accountId:token`) | `10,000 Neurons/day` ZDR hard stop: `FLUX.2 [dev]`/Klein, Deepgram `Nova-3`/`Aura-2`, `Moondream 3.1`, `Clef` & `Clairic` Decisions |
-| **Kilo Gateway** | Free API Key (BYOK) | Curated `$0.00` coding & reasoning endpoints (`isFree: true`, ZDR) |
-| **Requesty** | Free API Key (BYOK) | EU-hosted `$0` fallback pool (`20 RPM / 200 RPD`, resets `00:00 UTC`) |
-| **Cohere Trial** | Free Trial Key (BYOK) | `Command A+`, `North Mini Code 1.0`, `Embed v5.0` & `Rerank v5.0` (`1,000 req/mo` recurring, non-commercial) |
-| **Vaaya** | Free API Key (BYOK) | `DeepSeek V4.1 Flash`, `Gemma 4 26B` & `Qwen3 Embedding 8B` (`30 RPM / 200K TPD` + `1M` embed, ZDR, `18:30 UTC`) |
-| **Clod** | Free API Key (BYOK) | `Gemma 4 31B` daily pool (`50 RPD / 200K TPD`, ZDR, email-only, `00:00 UTC`) |
-| **FreeInference** *(opt-in)* | Free API Key (BYOK) | Harvard SEAS MadSys Lab 1M-context daily pool (`Qwen4 35B`, `DeepSeek V4.1 Flash`, `GLM-5.3 Flash`; academic logging disclosure) |
-| **OrcaRouter** | Free API Key (BYOK) | `DeepSeek V4.1 Flash 1214` & `GLM-5.3 Flash` (`10 RPM / 50 RPD`, `00:00 UTC`) |
-| **BazaarLink** | Free API Key (BYOK) | `DeepSeek V4.1 Flash`, `Nemotron 3.5 Lightning` & `Beam` (`10 RPM / 60 units/day`, `00:00 UTC`) |
-| **Nous Portal** | Free API Key (BYOK) | `Solar Mini 4.5` fast pool (`~50 RPM / 500K TPM`, Rolling 24h, ZDR opt-out) |
-| **AMD Token Factory** *(opt-in)* | Free API Key (BYOK) | AMD ROCm daily points (`Hy4-Flash`, `DeepSeek V4.1 Flash 1214`, `Qwen4 35B`, `GLM-5.3 Flash`, `Gemma 4 31B`, ZDR, `00:00 CST`) |
-| **ModelScope** *(opt-in)* | Free Token (BYOK) | `2,000 req/day` (`500/model/day`) for `DeepSeek V4 Pro`, `Qwen3.5 397B`, `MiniMax M3` & `Kimi K3.1 Pro` |
-| **ElevenLabs** | Free API Key (BYOK) | `eleven_v3` TTS & `Scribe v3` STT (`10K credits/mo` recurring, non-commercial) |
-| **Cartesia** | Free API Key (BYOK) | `Sonic 3.6` TTS & `Ink 2` STT (`20K credits/mo` recurring, non-commercial) |
-| **Inworld AI** | Free Basic Key (BYOK) | `Inworld TTS-2` real-time conversational speech (`70 min/mo` TTS recurring) |
+| **1-Click OAuth (Zero Key Paste)** | **OpenRouter Free**, **Kilo Gateway** *(OAuth 2.1 CIMD + Auto-Refresh)*, **BazaarLink**, **OrcaRouter**, **Cloudflare Workers AI** *(OAuth ready + Auto-AccountID)*, **Kado** *(OAuth ready, Ad-Funded `1K RPD`)* | Connect with 1 click; `$0` recurring hard-stop tiers |
+| **Zero-Signup Remote Cloud** | **AI Horde** *(remote volunteer GPUs)*, **BlockRun** *(HF0 / NVIDIA Inception)* | 1-click enable without external signup; non-ZDR (auto-blocked by `:zdr`) |
+| **ZDR &amp; Core Free BYOK** | **Google AI Studio**, **NVIDIA NIM**, **Groq**, **Requesty**, **Cohere Trial**, **Vaaya** *(+ Kokoro TTS &amp; Whisper STT)*, **CLōD** *(+ daily Image &amp; Video)*, **Nous Portal**, **Munito** *(YC EU ZDR `1M TPD`)*, **TokenRouter** *(PaleBlueDot ZDR)*, **Merkium** *(EU ZDR `30 RPM`)*, **Synap402** *(US ZDR)*, **Moondream** *(HIPAA ZDR `$5/mo`)* | Recurring daily/monthly hard stops; zero credit card |
+| **Opt-In Non-ZDR &amp; Data-for-Inference** | **CoArena** *(YC — 4 Free GPT-6 models)*, **DL.new** *(`10M tok/wk`)*, **Kitani** *(Bittensor `200 RPD`)*, **TokenHarbor** *(`60 RPM`)*, **Zro** *(MoonMath)*, **Waterfall** *(`16` free models)*, **LLMTR** *(`14` free models)*, **Gonka Broker** *(`1.2M/mo`)*, **Runcrate** *(weekly)*, **Routeway** *(`200 RPD`)*, **OpenTyphoon** *(`200 RPM`)*, **Plugsky**, **Malibu** *(`1M TPD`)*, **FreeInference** *(Harvard `1M` ctx)* | Explicit compliance disclosure; fail-closed `HTTP 422` when `:zdr` is active |
+| **Opt-In Regional Pools** | **AMD Token Factory** *(ROCm ZDR)*, **ModelScope** *(`2,000 RPD`)* | Regional compliance disclosure required |
+| **Recurring Audio Media** | **ElevenLabs** *(`10K cr/mo`)*, **Cartesia** *(`20K cr/mo`)*, **Inworld AI** *(`70 min/mo`)*, **Fish Audio** *(`8K cr/mo` `s3-pro-free`)* | Monthly recurring TTS/STT; zero credit card |
 
 **Virtual routes & modifiers:** `wireseal/never-stop`, `wireseal/auto`, `wireseal/auto-code`, `wireseal/flagship`, `wireseal/subagent`, `wireseal/reasoning`, `wireseal/coding`, `wireseal/vision`, `wireseal/fast`, `wireseal/decision`, `wireseal/image`, `wireseal/tts`, `wireseal/stt`, `wireseal/embed`, `wireseal/rerank`, `wireseal/3d`, `wireseal/ocr`, `wireseal/combo/<slug>`, plus `:never-stop`, `:zdr`, `:fast`, and `:fallback` (and request header `X-Wireseal-Never-Stop: true` / response header `X-Wireseal-Never-Stop-Active: true`). See the live catalog at [wireseal.dev/llms-full.txt](https://wireseal.dev/llms-full.txt).
 
@@ -166,7 +152,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 ```mermaid
 flowchart LR
     Client["Client / Agent<br/>Claude Code · Cursor · SDK"] -->|"OpenAI / Anthropic / MCP"| Gateway["Wireseal Gateway<br/>Hono Worker · DO Limiter<br/>Anti-StealC · Ed25519"]
-    Gateway -->|"User BYOK / PKCE<br/>0% Markup"| Upstreams["19 Zero-Card $0 Providers · 83 Models<br/>LLMs · Decision · Image · Audio · 3D · RAG"]
+    Gateway -->|"User BYOK / PKCE<br/>0% Markup"| Upstreams["41 Zero-Card $0 Providers · 94 Models<br/>LLMs · GPT-6 · Decision · Image · Audio · 3D · RAG"]
     Gateway -->|"Receipts + Telemetry"| Store["D1 + Neon Postgres<br/>C2SP tlog-tiles"]
     Verifier["Wireseal Verifier<br/>15m Merkle Compactor"] <-->|"RPC"| Store
     Gateway <-->|"Service Binding"| Verifier
@@ -178,7 +164,7 @@ flowchart LR
 
 ## Self-Hosting
 
-The cost-hardened `v4.0` stack runs on **Cloudflare Workers Free + Neon Postgres Free (`$0/mo` up to ~`48K req/day`)**.
+The cost-hardened `v4.1` stack runs on **Cloudflare Workers Free + Neon Postgres Free (`$0/mo` up to ~`48K req/day`)**.
 
 **Prerequisites:** `Node >= 20`, `pnpm 12.x`.
 

@@ -41,7 +41,9 @@ import {
   formatContextLength,
   formatModalitiesLabel,
   formatModelPrimaryAccessBadge,
+  formatPrivacyPolicyBadge,
   formatProviderShort,
+  getModelDirectOAuthStart,
   getPublicApiBaseUrl,
   getPublicAppUrl,
 } from '@/lib/utils';
@@ -213,9 +215,14 @@ function buildModelFaqs(
     const { model } = resolved;
     const ctx = formatContextLength(model.contextLength);
     const maxOut = formatContextLength(model.maxOutputTokens);
-    const accessSummary =
-      model.accessMode === 'openrouter-free'
-        ? '1-click OpenRouter Free OAuth 2.1 PKCE (zero credit card, zero phone, $0.00 recurring)'
+    const directOAuth = getModelDirectOAuthStart(model);
+    const hasZeroSignup = model.routes.some(
+      (r) => r.provider === 'aihorde' || r.provider === 'blockrun',
+    );
+    const accessSummary = directOAuth
+      ? `1-click ${directOAuth.providerName} OAuth (zero credit card, $0.00 recurring)`
+      : hasZeroSignup
+        ? `1-click zero-signup remote cloud (${providerNames}) or your own zero-card BYOK key in /keys`
         : `your own zero-card free recurring BYOK API key (${providerNames}) encrypted in the Wireseal AES-256-GCM vault or passed statelessly via X-Provider-Key`;
 
     const limitsSummary = providerDetails
@@ -531,6 +538,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
   const brandKey = getModelBrandKey(model.id);
   const brandMeta = BRAND_META[brandKey];
   const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
+  const modelPrivacyInfo = formatPrivacyPolicyBadge(model.privacyPolicy);
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
@@ -636,8 +644,8 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 ? 'Zero Data Retention'
                 : hasZdrRoute
                   ? 'ZDR Route Available'
-                  : 'Upstream Trains',
-            detail: hasZdrRoute ? 'Supports fail-closed :zdr' : 'Free-tier logging policy',
+                  : modelPrivacyInfo.label,
+            detail: hasZdrRoute ? 'Supports fail-closed :zdr' : modelPrivacyInfo.detail,
             accent: hasZdrRoute ? 'verified' : 'muted',
           },
         ]
@@ -682,8 +690,8 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 ? 'Zero Data Retention'
                 : hasZdrRoute
                   ? 'ZDR Route Available'
-                  : 'Upstream Trains',
-            detail: hasZdrRoute ? 'Supports fail-closed :zdr' : 'Free-tier logging policy',
+                  : modelPrivacyInfo.label,
+            detail: hasZdrRoute ? 'Supports fail-closed :zdr' : modelPrivacyInfo.detail,
             accent: hasZdrRoute ? 'verified' : 'muted',
           },
           {
@@ -757,9 +765,13 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                     <ShieldCheck className="size-3" aria-hidden="true" />
                     <span>ZDR</span>
                   </span>
+                ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
+                  <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
+                    Logs · No Train
+                  </span>
                 ) : (
-                  <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    Upstream Trains
+                  <span className="rounded border border-degraded-border bg-degraded-bg px-1.5 py-0.5 text-[10px] font-medium text-degraded">
+                    Non-ZDR / Trains
                   </span>
                 )}
               </div>
@@ -991,9 +1003,13 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                         <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                           ZDR
                         </span>
+                      ) : route.privacyPolicy === 'upstream-logs-no-train' ? (
+                        <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
+                          Logs · No Train
+                        </span>
                       ) : (
-                        <span className="font-mono text-[10px] text-muted-foreground">
-                          Upstream Trains
+                        <span className="inline-flex items-center gap-1 rounded border border-degraded-border bg-degraded-bg px-1.5 py-0.5 font-mono text-[10px] text-degraded">
+                          Non-ZDR / Trains
                         </span>
                       )}
                     </td>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   parseCloudflareByokCredential,
+  sha256Hex,
   type LlmUpstreamProviderId,
 } from '@wireseal/shared';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
@@ -45,6 +46,25 @@ const STREAM_OPTIONS_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'nous-portal',
   'amd-token-factory',
   'modelscope',
+  'coarena',
+  'kado',
+  'blockrun',
+  'munito',
+  'tokenrouter',
+  'dl-new',
+  'kitani',
+  'tokenharbor',
+  'zro',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'merkium',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
 ]);
 
 /** Providers that accept `reasoning_effort` across reasoning-capable models. */
@@ -68,6 +88,27 @@ const STRICT_TOOL_REJECTING_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'nous-portal',
   'amd-token-factory',
   'modelscope',
+  'coarena',
+  'kado',
+  'aihorde',
+  'blockrun',
+  'munito',
+  'tokenrouter',
+  'dl-new',
+  'kitani',
+  'tokenharbor',
+  'zro',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'merkium',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
+  'moondream',
 ]);
 
 /** Strict providers that reject `seed` and `user` request parameters. */
@@ -82,6 +123,27 @@ const SEED_USER_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'nous-portal',
   'amd-token-factory',
   'modelscope',
+  'coarena',
+  'kado',
+  'aihorde',
+  'blockrun',
+  'munito',
+  'tokenrouter',
+  'dl-new',
+  'kitani',
+  'tokenharbor',
+  'zro',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'merkium',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
+  'moondream',
 ]);
 
 /** Providers that reject `response_format: { type: 'json_schema', ... }` and require `json_object`. */
@@ -96,6 +158,27 @@ const JSON_SCHEMA_DOWNGRADE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'nous-portal',
   'amd-token-factory',
   'modelscope',
+  'coarena',
+  'kado',
+  'aihorde',
+  'blockrun',
+  'munito',
+  'tokenrouter',
+  'dl-new',
+  'kitani',
+  'tokenharbor',
+  'zro',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'merkium',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
+  'moondream',
 ]);
 
 /** Providers that reject `assistant.content: null` even when `tool_calls` is present. */
@@ -110,9 +193,33 @@ const COERCE_NULL_ASSISTANT_CONTENT_PROVIDERS = new Set<OpenAiCompatProviderId>(
   'nous-portal',
   'amd-token-factory',
   'modelscope',
+  'coarena',
+  'kado',
+  'aihorde',
+  'blockrun',
+  'munito',
+  'tokenrouter',
+  'dl-new',
+  'kitani',
+  'tokenharbor',
+  'zro',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'merkium',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
+  'moondream',
 ]);
 
 const CLOUDFLARE_DEFAULT_MAX_TOKENS = 4096;
+const AIHORDE_MIN_MAX_TOKENS = 16;
+const AIHORDE_DEFAULT_MAX_TOKENS = 512;
+export const AIHORDE_CLIENT_AGENT = 'wireseal:1.0:https://wireseal.dev';
 
 export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 15_000;
 export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 25_000;
@@ -133,6 +240,27 @@ const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   'nous-portal': 'https://inference-api.nousresearch.com/v1/chat/completions',
   'amd-token-factory': 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
   modelscope: 'https://api-inference.modelscope.cn/v1/chat/completions',
+  coarena: 'https://coarena.ai/api/v1/chat/completions',
+  kado: 'https://api.kado.so/v1/chat/completions',
+  aihorde: 'https://oai.aihorde.net/v1/chat/completions',
+  blockrun: 'https://blockrun.ai/api/v1/chat/completions',
+  munito: 'https://api.munito.ai/inference/v1/chat/completions',
+  tokenrouter: 'https://api.tokenrouter.com/v1/chat/completions',
+  'dl-new': 'https://api.dl.new/v1/chat/completions',
+  kitani: 'https://api.kitani.ai/v1/chat/completions',
+  tokenharbor: 'https://tokenharbor.ai/v1/chat/completions',
+  zro: 'https://zro.moonmath.ai/v1/chat/completions',
+  waterfall: 'https://api.getwaterfall.org/v1/chat/completions',
+  llmtr: 'https://llmtr.com/v1/chat/completions',
+  gonka: 'https://proxy.gonkabroker.com/v1/chat/completions',
+  runcrate: 'https://api.runcrate.ai/v1/chat/completions',
+  routeway: 'https://api.routeway.ai/v1/chat/completions',
+  merkium: 'https://chat.merkium.nl/api/v1/chat/completions',
+  opentyphoon: 'https://api.opentyphoon.ai/v1/chat/completions',
+  plugsky: 'https://api.plugsky.com/v1/chat/completions',
+  malibu: 'https://api.malibu.tech/v1/chat/completions',
+  synap402: 'https://synap402.com/v1/chat/completions',
+  moondream: 'https://api.moondream.ai/v1/chat/completions',
 };
 
 const BALANCE_EXHAUSTED_TEXT_REGEX =
@@ -307,6 +435,8 @@ export interface InvokeOpenAiCompatOptions {
   readonly servedModelId: string;
   readonly request: NormalizedChatRequest;
   readonly apiKey?: string;
+  /** Authenticated Wireseal user ID used strictly for opaque hashed safety identifiers (e.g. Kado). */
+  readonly userId?: string;
   /** Strictly controls whether `logprobs`/`top_logprobs` may be forwarded upstream. */
   readonly supportsLogprobs?: boolean;
   /** Canonical model maximum output tokens ceiling used for safe `max_tokens` clamping. */
@@ -454,6 +584,14 @@ function resolveEffectiveMaxTokens(options: {
       return Math.max(1, effectiveModelCap !== undefined ? Math.min(requested, effectiveModelCap) : requested);
     }
     return Math.min(CLOUDFLARE_DEFAULT_MAX_TOKENS, effectiveModelCap ?? CLOUDFLARE_DEFAULT_MAX_TOKENS);
+  }
+
+  // CRITICAL LIVE GOTCHA: AI Horde rejects max_tokens < 16 with HTTP 400 UnsupportedChatParameter.
+  // Always enforce max_tokens = Math.max(16, max_tokens ?? 512) (capped by model ceiling when above 16).
+  if (options.provider === 'aihorde') {
+    const base = requested ?? AIHORDE_DEFAULT_MAX_TOKENS;
+    const capped = effectiveModelCap !== undefined ? Math.min(base, effectiveModelCap) : base;
+    return Math.max(AIHORDE_MIN_MAX_TOKENS, capped);
   }
 
   if (requested !== undefined) {
@@ -673,9 +811,12 @@ function buildPayload(
 export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
 ): Promise<UpstreamInvocationResult> {
-  const trimmedKey = options.apiKey?.trim();
+  const trimmedKey = options.apiKey?.trim() ?? '';
+  const isKeylessBlockRun =
+    options.provider === 'blockrun' &&
+    (trimmedKey.length === 0 || trimmedKey.toLowerCase() === 'keyless');
 
-  if (!trimmedKey) {
+  if (!trimmedKey && !isKeylessBlockRun) {
     throw new UpstreamHttpError({
       status: 401,
       message: `Missing user-owned API credential for provider "${options.provider}". Wireseal never uses operator API keys.`,
@@ -706,6 +847,7 @@ export async function invokeOpenAiCompat(
 
   const upstreamOrigin = extractUrlOrigin(endpoint);
   const scrubSecrets = (text: string): string => {
+    if (isKeylessBlockRun) return text;
     let sanitized = scrubSecretFromText(text, trimmedKey);
     if (effectiveBearerToken !== trimmedKey) {
       sanitized = scrubSecretFromText(sanitized, effectiveBearerToken);
@@ -716,12 +858,20 @@ export async function invokeOpenAiCompat(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: options.request.stream ? 'text/event-stream' : 'application/json',
-    Authorization: `Bearer ${effectiveBearerToken}`,
   };
+
+  if (!isKeylessBlockRun) {
+    headers.Authorization = `Bearer ${effectiveBearerToken}`;
+  }
 
   if (options.provider === 'openrouter') {
     headers['HTTP-Referer'] = 'https://wireseal.dev';
     headers['X-Title'] = 'Wireseal Gateway';
+  } else if (options.provider === 'aihorde') {
+    headers['Client-Agent'] = AIHORDE_CLIENT_AGENT;
+  } else if (options.provider === 'kado') {
+    const webSearchPreference = options.request.kado_web_search?.trim();
+    headers['x-kado-web-search'] = webSearchPreference || 'off';
   }
 
   const ttfbTimeoutMs =
@@ -779,6 +929,20 @@ export async function invokeOpenAiCompat(
     options.provider,
     options.maxOutputTokens,
   );
+
+  // Kado requires an opaque `safety_identifier` for workspace `kado_live_*` keys.
+  // Preserve explicit caller `safety_identifier` when supplied; otherwise derive a deterministic
+  // SHA-256 opaque handle from `userId` or `request.user` so no raw user identity leaks upstream.
+  if (options.provider === 'kado') {
+    const explicitSafetyId = options.request.safety_identifier?.trim();
+    if (explicitSafetyId) {
+      payload.safety_identifier = explicitSafetyId;
+    } else {
+      const seed = options.userId?.trim() || options.request.user?.trim() || 'anonymous';
+      const digest = await sha256Hex(`wireseal:kado:safety:${seed}`);
+      payload.safety_identifier = `ws_${digest.slice(0, 32)}`;
+    }
+  }
 
   const response = await executeUpstreamPost(payload);
 

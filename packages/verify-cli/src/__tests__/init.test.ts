@@ -478,7 +478,7 @@ describe('wireseal init', () => {
     };
     expect(chainParsed.neverStop).toBe(true);
     expect(chainParsed.model).toBe(
-      'google/gemini-helium,moonshotai/kimi-k3.1-pro,cohere/command-a-plus-05-2026,deepseek/deepseek-v4.1-flash-1017',
+      'google/gemini-helium,openai/gpt-6.2-sol,moonshotai/kimi-k3.1-pro,thinkingmachines/inkling-2-small',
     );
     expect(chainParsed.files[0]?.content).toContain(`OPENAI_MODEL=${chainParsed.model}`);
     expect(chainParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=true');

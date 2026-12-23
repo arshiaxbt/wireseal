@@ -11,10 +11,12 @@ import {
   generateEd25519KeyPair,
   generateReceiptId,
   hashLeaf,
+  QuotaSourceSchema,
   sha256Hex,
   signCheckpoint,
   signReceipt,
   tilePathFor,
+  type QuotaSource,
   type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import { runCli } from '../cli.js';
@@ -655,6 +657,113 @@ describe('wireseal-verify receipt', () => {
       expect(parsed.signatureValid).toBe(true);
       expect(parsed.silentFallbackDetected).toBe(false);
       expect(parsed.merkle.checked).toBe(true);
+      expect(parsed.merkle.inclusionValid).toBe(true);
+      expect(parsed.merkle.checkpointValid).toBe(true);
+    }
+  });
+
+  it('verifies signed receipts & C2SP Merkle inclusion proofs across all 11 V4.1 QuotaSource values and upstream-logs-no-train policy', async () => {
+    const keyPair = await generateEd25519KeyPair(true);
+    const kid = 'wireseal-v41-key';
+    const jwks = buildJwks([await exportPublicJwk(keyPair.publicKey, kid)]);
+
+    const allQuotaSources: readonly QuotaSource[] = QuotaSourceSchema.options;
+    expect(allQuotaSources).toHaveLength(11);
+
+    const payloads: WiresealReceiptPayload[] = await Promise.all(
+      allQuotaSources.map(async (quotaSource, idx) => ({
+        version: '1' as const,
+        receiptId: generateReceiptId(),
+        issuedAt: `2026-12-23T12:${String(idx).padStart(2, '0')}:00.000Z`,
+        keyId: kid,
+        modelRequested:
+          quotaSource === 'zero-signup-cloud'
+            ? 'qwen/qwen4-35b-a3b'
+            : quotaSource === 'oauth-kado'
+              ? 'deepseek/deepseek-v4.1-flash-1017'
+              : 'openai/gpt-6.2-sol',
+        modelServed:
+          quotaSource === 'zero-signup-cloud'
+            ? 'qwen/qwen4-35b-a3b'
+            : quotaSource === 'oauth-kado'
+              ? 'deepseek/deepseek-v4.1-flash-1017'
+              : 'openai/gpt-6.2-sol',
+        upstreamProvider:
+          quotaSource === 'zero-signup-cloud'
+            ? 'aihorde'
+            : quotaSource === 'oauth-kado'
+              ? 'kado'
+              : 'coarena',
+        upstreamRequestId: `v41-req-${idx}`,
+        proofTier: 'T1-Audited' as const,
+        quotaSource,
+        stream: false,
+        requestSha256: await sha256Hex(`v41-req-${quotaSource}`),
+        responseSha256: await sha256Hex(`v41-res-${quotaSource}`),
+        promptTokens: 12,
+        completionTokens: 16,
+        ttftMs: 45,
+        latencyMs: 120,
+        zdrEnforced: false,
+        privacyPolicy:
+          quotaSource === 'zero-signup-cloud' || quotaSource === 'oauth-kado'
+            ? ('upstream-logs-no-train' as const)
+            : ('upstream-trains' as const),
+      })),
+    );
+
+    const signedReceipts = await Promise.all(
+      payloads.map((p) => signReceipt(p, keyPair.privateKey)),
+    );
+    const leaves = await Promise.all(payloads.map((p) => hashLeaf(canonicalReceiptPayload(p))));
+    const root = await computeMerkleRoot(leaves);
+    const checkpoint = await signCheckpoint(
+      { origin: 'wireseal.dev/transparency/v1', treeSize: leaves.length, rootHash: root },
+      keyPair.privateKey,
+      kid,
+    );
+
+    for (let i = 0; i < signedReceipts.length; i++) {
+      const receipt = signedReceipts[i]!;
+      const proof = await buildInclusionProof(leaves, i);
+      const mockFetch: FetchLike = async (input) => {
+        const url = String(input);
+        if (url.endsWith('/.well-known/wireseal-jwks.json')) {
+          return new Response(JSON.stringify(jwks), { status: 200 });
+        }
+        if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+          return new Response(
+            JSON.stringify({
+              receipt: { ...receipt, merkleIndex: i, merkleRoot: bytesToBase64(root) },
+              merkleProof: {
+                index: i,
+                treeSize: leaves.length,
+                hashes: proof.map((h) => bytesToBase64(h)),
+                leafHash: bytesToBase64(leaves[i]!),
+              },
+              checkpoint: checkpoint.note,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      };
+
+      const { out, io } = captureCli();
+      const exitCode = await runCli(
+        ['receipt', receipt.receiptId, '--api', 'https://api.wireseal.dev', '--json'],
+        { ...io, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+      );
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(out.join('\n')) as {
+        ok: boolean;
+        signatureValid: boolean;
+        receipt: { quotaSource: string; privacyPolicy: string };
+        merkle: { inclusionValid: boolean; checkpointValid: boolean };
+      };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.signatureValid).toBe(true);
+      expect(parsed.receipt.quotaSource).toBe(allQuotaSources[i]);
       expect(parsed.merkle.inclusionValid).toBe(true);
       expect(parsed.merkle.checkpointValid).toBe(true);
     }

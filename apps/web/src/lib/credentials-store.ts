@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   bytesToBase64Url,
+  CLOUDFLARE_ACCOUNT_ID_REGEX,
   decryptSecret,
   encryptSecret,
   generateAesGcmMasterKeyBase64,
@@ -81,7 +82,178 @@ export async function clearGatewayCredentialCooldown(
   }
 }
 
-export type StoredCredentialType = 'oauth-openrouter' | 'oauth-pollinations' | 'byok';
+export type StoredCredentialType =
+  | 'oauth-openrouter'
+  | 'oauth-bazaarlink'
+  | 'oauth-orcarouter'
+  | 'oauth-kilo'
+  | 'oauth-cloudflare'
+  | 'oauth-kado'
+  | 'oauth-pollinations'
+  | 'zero-signup-cloud'
+  | 'byok';
+
+export type RefreshableOAuthProvider = 'kilo-gateway' | 'cloudflare-workers-ai' | 'kado';
+
+/**
+ * AES-256-GCM encrypted JSON credential envelope stored in `user_provider_credentials.ciphertext`
+ * for rotating-refresh OAuth providers (`kilo-gateway`, `cloudflare-workers-ai`, `kado`).
+ * Matches `apps/gateway/src/lib/auth.ts` byte-for-byte with `"__wiresealOAuth":1` serialized first.
+ */
+export interface StoredOAuthEnvelope {
+  readonly __wiresealOAuth: 1;
+  readonly provider: RefreshableOAuthProvider;
+  readonly accessToken: string;
+  readonly refreshToken?: string | null;
+  readonly expiresAtMs: number;
+  readonly clientId?: string;
+  readonly resource?: string;
+  readonly scope?: string;
+  readonly accountId?: string;
+}
+
+export function serializeStoredOAuthEnvelope(envelope: StoredOAuthEnvelope): string {
+  const ordered: Record<string, unknown> = {
+    __wiresealOAuth: 1,
+    provider: envelope.provider,
+    accessToken: envelope.accessToken,
+    refreshToken: envelope.refreshToken ?? null,
+    expiresAtMs: envelope.expiresAtMs,
+  };
+  if (envelope.clientId) ordered.clientId = envelope.clientId;
+  if (envelope.resource) ordered.resource = envelope.resource;
+  if (envelope.scope) ordered.scope = envelope.scope;
+  if (envelope.accountId) ordered.accountId = envelope.accountId;
+  return JSON.stringify(ordered);
+}
+
+export function parseStoredOAuthEnvelope(raw: string): StoredOAuthEnvelope | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{"__wiresealOAuth":1')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Partial<StoredOAuthEnvelope>;
+    if (
+      parsed.__wiresealOAuth !== 1 ||
+      (parsed.provider !== 'kilo-gateway' &&
+        parsed.provider !== 'cloudflare-workers-ai' &&
+        parsed.provider !== 'kado') ||
+      typeof parsed.accessToken !== 'string' ||
+      !parsed.accessToken.trim() ||
+      typeof parsed.expiresAtMs !== 'number' ||
+      !Number.isFinite(parsed.expiresAtMs)
+    ) {
+      return null;
+    }
+    return {
+      __wiresealOAuth: 1,
+      provider: parsed.provider,
+      accessToken: parsed.accessToken.trim(),
+      refreshToken:
+        typeof parsed.refreshToken === 'string' && parsed.refreshToken.trim().length > 0
+          ? parsed.refreshToken.trim()
+          : null,
+      expiresAtMs: parsed.expiresAtMs,
+      ...(typeof parsed.clientId === 'string' && parsed.clientId.trim()
+        ? { clientId: parsed.clientId.trim() }
+        : {}),
+      ...(typeof parsed.resource === 'string' && parsed.resource.trim()
+        ? { resource: parsed.resource.trim() }
+        : {}),
+      ...(typeof parsed.scope === 'string' && parsed.scope.trim()
+        ? { scope: parsed.scope.trim() }
+        : {}),
+      ...(typeof parsed.accountId === 'string' && parsed.accountId.trim()
+        ? { accountId: parsed.accountId.trim() }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function extractUsableSecretFromDecrypted(raw: string): string {
+  const envelope = parseStoredOAuthEnvelope(raw);
+  if (!envelope) return raw.trim();
+  if (envelope.provider === 'cloudflare-workers-ai' && envelope.accountId) {
+    return `${envelope.accountId}:${envelope.accessToken}`;
+  }
+  return envelope.accessToken;
+}
+
+export type CloudflareAccountDiscoveryResult =
+  | { readonly ok: true; readonly accountId: string; readonly accountName: string | null }
+  | { readonly ok: false; readonly status: number; readonly error: string };
+
+/**
+ * Auto-discovers the first valid 32-hex Cloudflare Account ID for an API token or OAuth access token
+ * via `GET https://api.cloudflare.com/client/v4/accounts`. Validates `accountId` strictly against
+ * `CLOUDFLARE_ACCOUNT_ID_REGEX` (`^[a-f0-9]{32}$`) for SSRF safety.
+ */
+export async function discoverCloudflareAccountId(
+  apiToken: string,
+  timeoutMs = 5_000,
+): Promise<CloudflareAccountDiscoveryResult> {
+  const trimmedToken = apiToken.trim();
+  if (!trimmedToken || trimmedToken.length < 8) {
+    return { ok: false, status: 400, error: 'Invalid Cloudflare API token.' };
+  }
+  try {
+    const res = await fetch('https://api.cloudflare.com/client/v4/accounts?per_page=10', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${trimmedToken}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        status: res.status,
+        error:
+          'Cloudflare token rejected or missing Account:Read permission for auto-discovery. Grant Account:Read or paste "<accountId>:<apiToken>".',
+      };
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: `Cloudflare account discovery failed (HTTP ${res.status}). You can also paste "<accountId>:<apiToken>" directly.`,
+      };
+    }
+    const json = (await res.json()) as {
+      readonly result?: ReadonlyArray<{ readonly id?: unknown; readonly name?: unknown }>;
+    };
+    const accounts = Array.isArray(json.result) ? json.result : [];
+    for (const acct of accounts) {
+      if (typeof acct?.id === 'string') {
+        const candidate = acct.id.trim().toLowerCase();
+        if (CLOUDFLARE_ACCOUNT_ID_REGEX.test(candidate)) {
+          const accountName =
+            typeof acct.name === 'string' && acct.name.trim().length > 0
+              ? acct.name.trim().slice(0, 80)
+              : null;
+          return { ok: true, accountId: candidate, accountName };
+        }
+      }
+    }
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'No Cloudflare account found for this token. Ensure Account:Read is enabled or paste "<accountId>:<apiToken>" directly.',
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error:
+        'Cloudflare account discovery timed out or failed. Paste "<accountId>:<apiToken>" directly or retry.',
+    };
+  }
+}
 
 export interface StoredCredentialSummary {
   readonly id: string;
@@ -310,10 +482,44 @@ export async function resolveCredentialActor(
   return null;
 }
 
-function normalizeCredentialType(raw: string): StoredCredentialType {
-  if (raw === 'oauth-openrouter') return 'oauth-openrouter';
-  if (raw === 'oauth-pollinations') return 'oauth-pollinations';
-  return 'byok';
+export function normalizeCredentialType(raw: string): StoredCredentialType {
+  switch (raw) {
+    case 'oauth-openrouter':
+    case 'oauth-bazaarlink':
+    case 'oauth-orcarouter':
+    case 'oauth-kilo':
+    case 'oauth-cloudflare':
+    case 'oauth-kado':
+    case 'oauth-pollinations':
+    case 'zero-signup-cloud':
+    case 'byok':
+      return raw;
+    default:
+      return 'byok';
+  }
+}
+
+export function mapCredentialTypeToQuotaSource(credentialType: string): QuotaSource {
+  switch (credentialType) {
+    case 'oauth-openrouter':
+      return 'oauth-openrouter';
+    case 'oauth-bazaarlink':
+      return 'oauth-bazaarlink';
+    case 'oauth-orcarouter':
+      return 'oauth-orcarouter';
+    case 'oauth-kilo':
+      return 'oauth-kilo';
+    case 'oauth-cloudflare':
+      return 'oauth-cloudflare';
+    case 'oauth-kado':
+      return 'oauth-kado';
+    case 'oauth-pollinations':
+      return 'oauth-pollinations';
+    case 'zero-signup-cloud':
+      return 'zero-signup-cloud';
+    default:
+      return 'byok';
+  }
 }
 
 export async function listUserCredentials(
@@ -400,10 +606,25 @@ export async function upsertEncryptedCredential(
       ? `${input.actor.userId}:${input.provider}`
       : `${input.actor.userId}:${input.provider}:${keyLabel}`;
   const envelope = await encryptSecret(input.secret, masterKey, aad);
-  const keyHint =
-    input.secret.length >= 12
-      ? `${input.secret.slice(0, 6)}...${input.secret.slice(-4)}`
-      : `${input.secret.slice(0, 3)}••••`;
+  const oauthEnvelope = parseStoredOAuthEnvelope(input.secret);
+  let keyHint: string;
+  if (oauthEnvelope) {
+    if (oauthEnvelope.provider === 'cloudflare-workers-ai' && oauthEnvelope.accountId) {
+      keyHint = `cf:${oauthEnvelope.accountId.slice(0, 6)}...${oauthEnvelope.accountId.slice(-4)}`;
+    } else if (oauthEnvelope.accessToken.length >= 12) {
+      keyHint = `oauth:${oauthEnvelope.accessToken.slice(0, 4)}...${oauthEnvelope.accessToken.slice(-4)}`;
+    } else {
+      keyHint = `oauth:${oauthEnvelope.provider}`;
+    }
+  } else if (input.provider === 'aihorde' && input.secret === '0000000000') {
+    keyHint = '0000000000 (anonymous)';
+  } else if (input.provider === 'blockrun' && input.secret.toLowerCase() === 'keyless') {
+    keyHint = 'keyless (free pool)';
+  } else if (input.secret.length >= 12) {
+    keyHint = `${input.secret.slice(0, 6)}...${input.secret.slice(-4)}`;
+  } else {
+    keyHint = `${input.secret.slice(0, 3)}••••`;
+  }
   const now = new Date();
   const expiresAtDate = input.expiresAt ?? null;
   const randomIdBytes = new Uint8Array(new ArrayBuffer(12));
@@ -617,17 +838,13 @@ export async function decryptUserProviderCredentialForModel(
       }
 
       if (decrypted?.trim()) {
-        const quotaSource: QuotaSource =
-          row.credentialType === 'oauth-openrouter'
-            ? 'oauth-openrouter'
-            : row.credentialType === 'oauth-pollinations'
-              ? 'oauth-pollinations'
-              : 'byok';
+        const usableSecret = extractUsableSecretFromDecrypted(decrypted);
+        if (!usableSecret) continue;
         return {
           provider: route.provider,
           keyLabel: label,
-          apiKey: decrypted.trim(),
-          quotaSource,
+          apiKey: usableSecret,
+          quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
         };
       }
     }

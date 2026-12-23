@@ -158,26 +158,39 @@ function GetKeyModalDialog({
     [model.routes, activeVaultProviders],
   );
 
-  // Direct OAuth options strictly scoped to providers that ACTUALLY serve this model
+  // Direct OAuth options strictly scoped to zero-registration providers that ACTUALLY serve this model
   const servingOAuthProviders = React.useMemo(() => {
     const seen = new Set<string>();
     const zdrSuffix = modalZdrOnly ? '&zdr=1' : '';
+    const encoded = encodeURIComponent(model.id);
     const list: Array<{
-      readonly provider: 'openrouter';
+      readonly provider: 'openrouter' | 'kilo-gateway' | 'bazaarlink' | 'orcarouter';
       readonly shortName: string;
       readonly label: string;
       readonly startPath: string;
     }> = [];
+    const OAUTH_META: Readonly<
+      Record<
+        'openrouter' | 'kilo-gateway' | 'bazaarlink' | 'orcarouter',
+        { readonly shortName: string; readonly pathPrefix: string }
+      >
+    > = {
+      openrouter: { shortName: 'OpenRouter', pathPrefix: '/api/oauth/openrouter/start' },
+      'kilo-gateway': { shortName: 'Kilo Gateway', pathPrefix: '/api/oauth/kilo/start' },
+      bazaarlink: { shortName: 'BazaarLink', pathPrefix: '/api/oauth/bazaarlink/start' },
+      orcarouter: { shortName: 'OrcaRouter', pathPrefix: '/api/oauth/orcarouter/start' },
+    };
     const sorted = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sorted) {
-      if (route.provider === 'openrouter' && !seen.has(route.provider)) {
-        seen.add(route.provider);
-        const encoded = encodeURIComponent(model.id);
+      if (route.provider in OAUTH_META && !seen.has(route.provider)) {
+        const key = route.provider as keyof typeof OAUTH_META;
+        const meta = OAUTH_META[key];
+        seen.add(key);
         list.push({
-          provider: 'openrouter',
-          shortName: 'OpenRouter',
-          label: 'Continue Free via OpenRouter (1-Click)',
-          startPath: `/api/oauth/openrouter/start?model=${encoded}${zdrSuffix}`,
+          provider: key,
+          shortName: meta.shortName,
+          label: `Continue Free via ${meta.shortName} (1-Click)`,
+          startPath: `${meta.pathPrefix}?model=${encoded}${zdrSuffix}`,
         });
       }
     }
@@ -589,12 +602,29 @@ function GetKeyModalDialog({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
-              <span className="flex items-center gap-1.5 font-medium text-foreground">
-                <Shield className="size-3 shrink-0 text-verified" />
-                {model.routes.some((r) => r.privacyPolicy === 'zdr')
-                  ? 'ZDR No-Training Route'
-                  : 'Upstream Free Tier'}
-              </span>
+              {(() => {
+                const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                const hasLogsNoTrain =
+                  !hasZdr && model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
+                return (
+                  <span
+                    className={
+                      hasZdr
+                        ? 'flex items-center gap-1.5 font-medium text-verified'
+                        : hasLogsNoTrain
+                          ? 'flex items-center gap-1.5 font-medium text-secondary-foreground'
+                          : 'flex items-center gap-1.5 font-medium text-degraded'
+                    }
+                  >
+                    <Shield className="size-3 shrink-0" />
+                    {hasZdr
+                      ? 'ZDR No-Training Route'
+                      : hasLogsNoTrain
+                        ? 'Logs · No Train Route'
+                        : 'Non-ZDR / Trains'}
+                  </span>
+                );
+              })()}
               <span className="font-mono text-[10.5px]">
                 {model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')} · Reset:{' '}
                 {model.resetSchedule}

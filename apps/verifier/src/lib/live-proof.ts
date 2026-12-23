@@ -232,9 +232,11 @@ export async function executeLiveProof(
     : model.category === 'reasoning'
       ? 256
       : 64;
-  const effectiveMaxTokens = useSingleTokenAnchor
+  const rawEffectiveMaxTokens = useSingleTokenAnchor
     ? 1
     : Math.min(512, Math.max(1, parsed.maxTokens ?? defaultMaxTokens));
+  const effectiveMaxTokens =
+    route.provider === 'aihorde' ? Math.max(16, rawEffectiveMaxTokens) : rawEffectiveMaxTokens;
 
   // Compute deterministic nonce-bound challenge digest (ZERO plaintext ever persisted!)
   const promptSha256 = await sha256Hex(effectivePrompt);
@@ -312,7 +314,8 @@ export async function executeLiveProof(
       upstreamProvider: route.provider,
       upstreamRequestId: response.upstreamRequestId,
       proofTier: 'T1-Audited',
-      quotaSource: resolveQuotaSourceForProvider(route.provider),
+      quotaSource:
+        parsed.quotaSource ?? resolveQuotaSourceForProvider(route.provider, providerApiKey),
       stream: false,
       requestSha256,
       responseSha256,

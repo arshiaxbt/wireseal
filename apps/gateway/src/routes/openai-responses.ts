@@ -167,6 +167,7 @@ const OpenAiResponsesRequestSchema = z
       .optional(),
     stream: z.boolean().nullable().optional().default(false),
     user: z.string().nullable().optional(),
+    safety_identifier: z.string().min(1).max(256).nullable().optional(),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
     parallel_tool_calls: z.boolean().nullable().optional(),
     store: z.boolean().nullable().optional(),
@@ -513,6 +514,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(responseFormat ? { response_format: responseFormat } : {}),
     ...(req.user ? { user: req.user } : {}),
+    ...(req.safety_identifier ? { safety_identifier: req.safety_identifier } : {}),
   };
 }
 
@@ -1173,7 +1175,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       'Wireseal Gateway is stateless and does not persist prior response state for previous_response_id. Pass the full conversation history in the `input` array instead.',
     );
   }
-  const normalizedRequest = responsesToNormalizedChatRequest(reqData);
+  const kadoWebSearch = c.req.header('x-kado-web-search')?.trim() || undefined;
+  const baseNormalizedRequest = responsesToNormalizedChatRequest(reqData);
+  const normalizedRequest = kadoWebSearch
+    ? { ...baseNormalizedRequest, kado_web_search: kadoWebSearch }
+    : baseNormalizedRequest;
   const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedRequest.tools);
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
@@ -1194,6 +1200,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       neverStop,
       principal: auth.principal,
       env: c.env,
+      fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       complexityInput: {
         messages: normalizedRequest.messages,

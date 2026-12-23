@@ -22,9 +22,9 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V4.0 Public Multimodal Gateway, MCP & Authenticity API',
-      version: '4.0.0',
-      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
+      title: 'Wireseal V4.1 Public Multimodal Gateway, MCP & Authenticity API',
+      version: '4.1.0',
+      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway), Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
       contact: { url: appUrl },
     },
     servers: [
@@ -85,7 +85,16 @@ export async function GET() {
           description: 'User-owned credential pool that fulfilled the request.',
           schema: {
             type: 'string',
-            enum: ['oauth-openrouter', 'byok'],
+            enum: [
+              'oauth-openrouter',
+              'oauth-bazaarlink',
+              'oauth-orcarouter',
+              'oauth-kilo',
+              'oauth-cloudflare',
+              'oauth-kado',
+              'zero-signup-cloud',
+              'byok',
+            ],
           },
         },
         [WIRESEAL_HEADERS.SIGNATURE]: {
@@ -541,7 +550,8 @@ export async function GET() {
       },
       '/v1/audio/speech': {
         post: {
-          summary: 'OpenAI-compatible 2026 TTS & zero-shot voice cloning with Ed25519 receipt',
+          summary:
+            'OpenAI-compatible 2026 TTS (ElevenLabs v3, Cartesia Sonic 3.6, Gemini 3.8 Flash TTS, Fish Audio S3 Pro Free, Inworld TTS-2, Vaaya Kokoro 82M, Aura-2, Orpheus) with Ed25519 receipt',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Binary audio/mpeg or audio/wav sealed with Ed25519 headers.' } },
         },
@@ -571,7 +581,7 @@ export async function GET() {
       },
       '/v1/ocr': {
         post: {
-          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1)',
+          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1, Typhoon OCR v1.5)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'OCR text/layout JSON sealed with Ed25519 headers.' } },
         },
@@ -595,6 +605,14 @@ export async function GET() {
           summary: 'Latest C2SP signed-note Merkle transparency log checkpoint',
           responses: {
             '200': { description: 'C2SP tlog-checkpoint signed note.' },
+          },
+        },
+      },
+      '/oauth/kilo-client.json': {
+        get: {
+          summary: 'OAuth 2.1 Client ID Metadata Document (CIMD) for zero-registration Kilo Gateway connect',
+          responses: {
+            '200': { description: 'OAuth 2.1 public client metadata JSON.' },
           },
         },
       },

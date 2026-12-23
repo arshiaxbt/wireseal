@@ -479,6 +479,15 @@ export function formatReceiptResult(
         ),
       );
     }
+    if (r.privacyPolicy) {
+      lines.push(
+        formatKvLine(
+          s,
+          'Privacy Policy',
+          r.privacyPolicy === 'zdr' ? s.emerald(r.privacyPolicy) : s.amber(r.privacyPolicy),
+        ),
+      );
+    }
     lines.push(formatKvLine(s, 'Proof Tier', `${r.proofTier} (${r.quotaSource})`));
     lines.push(formatKvLine(s, 'Request SHA-256', s.dim(r.requestSha256)));
     lines.push(formatKvLine(s, 'Response SHA-256', s.dim(r.responseSha256)));

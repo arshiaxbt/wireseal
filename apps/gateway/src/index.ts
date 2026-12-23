@@ -55,6 +55,7 @@ const DEFAULT_ALLOWED_CORS_HEADERS = [
   'X-Wireseal-Provider',
   'X-Wireseal-Provider-Auth',
   'X-Wireseal-Live-Proof',
+  'X-Kado-Web-Search',
 ];
 
 export function createGatewayApp(options: CreateGatewayAppOptions = {}) {

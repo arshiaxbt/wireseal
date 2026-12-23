@@ -19,6 +19,7 @@ interface SimRouteNode {
   readonly id: string;
   readonly providerLabel: string;
   readonly isZdr: boolean;
+  readonly privacyPolicy: UpstreamRoute['privacyPolicy'];
   readonly priority: number;
 }
 
@@ -30,6 +31,7 @@ function deriveRouteNodes(entry: EnrichedModelEntry): readonly SimRouteNode[] {
     id: route.provider,
     providerLabel: formatProviderShort(route.provider),
     isZdr: route.privacyPolicy === 'zdr',
+    privacyPolicy: route.privacyPolicy,
     priority: route.priority,
   }));
 }
@@ -325,7 +327,9 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
             const subLabel = isTripped
               ? '429 TRIPPED'
               : isZdrRejected
-                ? 'BLOCKED (TRAINS)'
+                ? node.privacyPolicy === 'upstream-logs-no-train'
+                  ? 'BLOCKED (LOGS)'
+                  : 'BLOCKED (TRAINS)'
                 : isActive
                   ? node.isZdr
                     ? 'ACTIVE · ZDR'

@@ -124,7 +124,7 @@ const MAX_PINNED = 8;
 const MAX_COMPARE_COLUMNS = 3;
 
 const REDUNDANT_BRAND_PREFIX_RE =
-  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid|Thinking Machines|Poolside|Moondream|Deepgram|Canopy Labs|BAAI|StepFun|Black Forest Labs|ElevenLabs|Cartesia|Inworld|Cloudflare|Perplexity|LangChain|Respan|Ant Digital)\s+/i;
+  /^(OpenAI|Google|Meta|xAI|NVIDIA|DeepSeek|Mistral|Qwen|MiniMax|Upstage|Cohere|Microsoft|Tencent|ScaleDown|Liquid|Thinking Machines|Poolside|Moondream|Deepgram|Canopy Labs|BAAI|StepFun|Black Forest Labs|ElevenLabs|Cartesia|Inworld|Cloudflare|Perplexity|LangChain|Respan|Ant Digital|Xiaomi|Merkium|OpenTyphoon|Fish Audio|Vaaya)\s+/i;
 
 function splitBrandPrefix(name: string): { readonly prefix: string | null; readonly rest: string } {
   const match = REDUNDANT_BRAND_PREFIX_RE.exec(name);
@@ -542,7 +542,7 @@ export function BeamSplitModels() {
     }).sort((a, b) => a.popularityRank - b.popularityRank);
   }, [category, searchQuery, zdrOnly]);
 
-  // Inline cross-tab search across ALL 45 Decision & Multimodal models when searching on LLM/All tabs
+  // Inline cross-tab search across ALL 48 Decision & Multimodal models when searching on LLM/All tabs
   const inlineMediaMatches = React.useMemo(() => {
     if (isMediaTab(category)) return [];
     const q = searchQuery.trim().toLowerCase();
@@ -1267,7 +1267,34 @@ export function BeamSplitModels() {
                     }}
                     className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5"
                   >
-                    <div className="text-muted-foreground">{t.home.autoFailoverPools}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-muted-foreground">{t.home.autoFailoverPools}</span>
+                      {(() => {
+                        const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                        const hasLogsNoTrain =
+                          !hasZdr &&
+                          model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
+                        return (
+                          <span
+                            dir="ltr"
+                            className={cn(
+                              'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
+                              hasZdr
+                                ? 'border-verified-border bg-verified-bg text-verified'
+                                : hasLogsNoTrain
+                                  ? 'border-border bg-surface text-secondary-foreground'
+                                  : 'border-degraded/45 bg-degraded/10 text-degraded',
+                            )}
+                          >
+                            {hasZdr
+                              ? 'ZDR'
+                              : hasLogsNoTrain
+                                ? 'Logs · No Train'
+                                : 'Non-ZDR / Trains'}
+                          </span>
+                        );
+                      })()}
+                    </div>
                     <div className="font-medium text-foreground">
                       {uniquePools.join('  →  ')}
                     </div>
@@ -1707,8 +1734,41 @@ export function BeamSplitModels() {
                     }}
                     className="min-w-0 space-y-1.5 lg:border-l lg:border-border/70 lg:pl-6"
                   >
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      {t.home.zeroCardPools} · {media.releasedAt}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-muted-foreground">
+                      <span>
+                        {t.home.zeroCardPools} · {media.releasedAt}
+                      </span>
+                      {(() => {
+                        const hasZdr = media.routes.some(
+                          (r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr',
+                        );
+                        const hasLogsNoTrain =
+                          !hasZdr &&
+                          media.routes.some(
+                            (r) =>
+                              PROVIDER_METADATA[r.provider]?.privacyPolicy ===
+                              'upstream-logs-no-train',
+                          );
+                        return (
+                          <span
+                            dir="ltr"
+                            className={cn(
+                              'rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium',
+                              hasZdr
+                                ? 'border-verified-border bg-verified-bg text-verified'
+                                : hasLogsNoTrain
+                                  ? 'border-border bg-surface text-secondary-foreground'
+                                  : 'border-degraded/45 bg-degraded/10 text-degraded',
+                            )}
+                          >
+                            {hasZdr
+                              ? 'ZDR'
+                              : hasLogsNoTrain
+                                ? 'Logs · No Train'
+                                : 'Non-ZDR / Trains'}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="text-xs font-medium text-foreground">
                       {uniqueProviders.join(' → ')}
@@ -2464,7 +2524,7 @@ export function BeamSplitModels() {
               );
             })}
 
-            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 38 LLM models) */}
+            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 46 LLM models) */}
             {isDefaultUnfilteredView && extraModels.length > 0 && (
               <div className="flex justify-center pt-2">
                 <button

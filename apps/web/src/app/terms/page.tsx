@@ -90,24 +90,36 @@ export default function TermsPage() {
           </p>
           <ul className="max-w-[70ch] list-disc space-y-1 ps-5 text-xs leading-relaxed text-secondary-foreground">
             <li>
-              <strong className="font-medium text-foreground">Google AI Studio:</strong> Free
-              tier regional availability and prompt review policies.
+              <strong className="font-medium text-foreground">1-Click OAuth Providers (OpenRouter, Kilo Gateway, BazaarLink, OrcaRouter, Cloudflare, Kado):</strong>{' '}
+              OAuth tokens and rotating refresh credentials are encrypted with AES-256-GCM and stay
+              subject to each provider&apos;s recurring free-tier quotas and acceptable-use policies.
             </li>
             <li>
-              <strong className="font-medium text-foreground">NVIDIA NIM:</strong> Trial credits
-              are restricted to non-commercial development, research, and prototyping.
+              <strong className="font-medium text-foreground">Zero-Signup Remote Cloud Pools (AI Horde, BlockRun):</strong>{' '}
+              Remote volunteer/community cloud GPUs are non-ZDR; do not submit confidential or PII
+              prompts. Both are automatically blocked (<code className="font-mono text-foreground">HTTP 422</code>) when{' '}
+              <code className="font-mono text-foreground">:zdr</code> is active.
             </li>
             <li>
-              <strong className="font-medium text-foreground">Harvard FreeInference:</strong>{' '}
-              Academic research logging terms (do not submit confidential or PII data).
+              <strong className="font-medium text-foreground">Non-ZDR, Data-for-Inference &amp; Ad-Funded Pools (CoArena, Kado, TokenHarbor, Zro, Kitani, Gonka, Malibu, OpenTyphoon &amp; others):</strong>{' '}
+              Explicitly disclosed non-ZDR free tiers may log, archive, license, or use prompts for
+              research, ads, or training under their respective terms. Each requires explicit opt-in
+              and is strictly excluded under <code className="font-mono text-foreground">:zdr</code>.
             </li>
             <li>
-              <strong className="font-medium text-foreground">AMD Token Factory &amp; ModelScope:</strong>{' '}
-              Opt-in regional/SSO developer terms and KYC eligibility where applicable.
+              <strong className="font-medium text-foreground">Google AI Studio &amp; Harvard FreeInference:</strong>{' '}
+              Free-tier regional availability, prompt review, and academic research logging policies.
             </li>
             <li>
-              <strong className="font-medium text-foreground">OpenRouter, Groq, Cloudflare, Kilo, Vaaya, CLōD &amp; others:</strong>{' '}
-              Recurring free-tier quotas, acceptable-use policies, and non-commercial limits (Cohere Trial, ElevenLabs, Cartesia) where applicable.
+              <strong className="font-medium text-foreground">Non-Commercial &amp; Regional Opt-In Tiers:</strong>{' '}
+              NVIDIA NIM, Cohere Trial, ElevenLabs, Cartesia, and Fish Audio free tiers are
+              restricted to non-commercial development/prototyping; AMD Token Factory and ModelScope
+              require regional/SSO or KYC eligibility where applicable.
+            </li>
+            <li>
+              <strong className="font-medium text-foreground">ZDR Cloud Pools (Groq, Cloudflare Workers AI, Vaaya, CLōD, Nous Portal, Munito, TokenRouter, Merkium, Synap402, Moondream):</strong>{' '}
+              Zero-training free developer tiers subject to each provider&apos;s published hard-stop
+              daily or monthly limits.
             </li>
           </ul>
         </section>

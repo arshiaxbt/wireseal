@@ -441,17 +441,38 @@ const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = 
   'google-ai-studio': 3,
   vaaya: 4,
   clod: 5,
-  freeinference: 6,
-  orcarouter: 7,
-  bazaarlink: 8,
-  'nous-portal': 9,
-  openrouter: 10,
-  'kilo-gateway': 11,
-  requesty: 12,
-  'nvidia-nim': 13,
-  cohere: 14,
-  'amd-token-factory': 15,
-  modelscope: 16,
+  kado: 6,
+  munito: 7,
+  tokenrouter: 8,
+  merkium: 9,
+  opentyphoon: 10,
+  synap402: 11,
+  moondream: 12,
+  freeinference: 13,
+  orcarouter: 14,
+  bazaarlink: 15,
+  'nous-portal': 16,
+  openrouter: 17,
+  'kilo-gateway': 18,
+  requesty: 19,
+  'nvidia-nim': 20,
+  cohere: 21,
+  coarena: 22,
+  'dl-new': 23,
+  runcrate: 24,
+  tokenharbor: 25,
+  zro: 26,
+  plugsky: 27,
+  routeway: 28,
+  waterfall: 29,
+  llmtr: 30,
+  blockrun: 31,
+  kitani: 32,
+  gonka: 33,
+  malibu: 34,
+  'amd-token-factory': 35,
+  modelscope: 36,
+  aihorde: 37,
 };
 
 const TRIVIAL_BOOST_MODELS = new Set<string>([
@@ -906,6 +927,7 @@ export async function planRouteExecution(options: {
   readonly neverStop?: boolean;
   readonly principal: AuthenticatedPrincipal;
   readonly env: GatewayBindings;
+  readonly fetchImpl?: typeof globalThis.fetch;
   readonly nowMs?: number;
   readonly complexityInput?: PromptComplexityInput;
   readonly quotaInput?: Omit<AcquireQuotaInput, 'modelId'> & { readonly modelId?: string };
@@ -1014,6 +1036,7 @@ export async function planRouteExecution(options: {
       principal: options.principal,
       env: options.env,
       nowMs,
+      fetchImpl: options.fetchImpl,
       defaultStatelessProvider,
       skipVaultLookup,
       onBackgroundWrite: options.onBackgroundWrite,
@@ -1432,7 +1455,7 @@ export async function planRouteExecution(options: {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
-          message: `No Zero-Data-Retention (ZDR) route is currently connected or available for "${alias.id}". Connect a ZDR provider (OpenRouter, Groq, Cloudflare Workers AI, Vaaya, CLōD, or Nous Portal).`,
+          message: `No Zero-Data-Retention (ZDR) route is currently connected or available for "${alias.id}". Connect a ZDR provider (OpenRouter, Groq, Cloudflare Workers AI, Vaaya, CLōD, Nous Portal, Munito, TokenRouter, Merkium, or Synap402).`,
         });
       }
       if (anySkippedCooldown) {
@@ -1784,6 +1807,7 @@ export async function executeRoutedInference(options: {
         },
         env,
         apiKey: candidate.apiKey,
+        ...(userId ? { userId } : {}),
         ttfbTimeoutMs: candidateTtfbTimeoutMs,
         fetchImpl,
         nowMs: nowMs + queuedMs,

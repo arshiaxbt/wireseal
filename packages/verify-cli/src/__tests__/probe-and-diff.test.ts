@@ -697,15 +697,19 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
     }
   });
 
-  it('supports all 16 V4.0 LLM --provider options with verified endpoints, model ID mapping, Cloudflare BYOK split, and logprobs suppression', async () => {
+  it('supports all 37 V4.1 LLM --provider options with verified endpoints, model ID mapping, Cloudflare BYOK split, aihorde Client-Agent/clamp, blockrun keyless, kado safety_identifier, and logprobs suppression', async () => {
     const gw = await createMockGatewayServer();
     const cfAccountId = '0123456789abcdef0123456789abcdef';
     const officialCalls: Array<{
       url: string;
       model: string;
       hasLogprobs: boolean;
+      maxTokens: number | null;
       auth: string | null;
       googKey: string | null;
+      clientAgent: string | null;
+      kadoWebSearch: string | null;
+      safetyIdentifier: unknown;
     }> = [];
 
     const expectedEndpoints = new Set([
@@ -724,6 +728,27 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       'https://inference-api.nousresearch.com/v1/chat/completions',
       'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
       'https://api-inference.modelscope.cn/v1/chat/completions',
+      'https://coarena.ai/api/v1/chat/completions',
+      'https://api.kado.so/v1/chat/completions',
+      'https://oai.aihorde.net/v1/chat/completions',
+      'https://blockrun.ai/api/v1/chat/completions',
+      'https://api.munito.ai/inference/v1/chat/completions',
+      'https://api.tokenrouter.com/v1/chat/completions',
+      'https://api.dl.new/v1/chat/completions',
+      'https://api.kitani.ai/v1/chat/completions',
+      'https://tokenharbor.ai/v1/chat/completions',
+      'https://zro.moonmath.ai/v1/chat/completions',
+      'https://api.getwaterfall.org/v1/chat/completions',
+      'https://llmtr.com/v1/chat/completions',
+      'https://proxy.gonkabroker.com/v1/chat/completions',
+      'https://api.runcrate.ai/v1/chat/completions',
+      'https://api.routeway.ai/v1/chat/completions',
+      'https://chat.merkium.nl/api/v1/chat/completions',
+      'https://api.opentyphoon.ai/v1/chat/completions',
+      'https://api.plugsky.com/v1/chat/completions',
+      'https://api.malibu.tech/v1/chat/completions',
+      'https://synap402.com/v1/chat/completions',
+      'https://api.moondream.ai/v1/chat/completions',
     ]);
 
     const mockFetch: FetchLike = async (input, init) => {
@@ -749,8 +774,12 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
           url,
           model: 'gemini-helium',
           hasLogprobs: false,
+          maxTokens: null,
           auth: headers['authorization'] ?? null,
           googKey: headers['x-goog-api-key'] ?? null,
+          clientAgent: headers['client-agent'] ?? null,
+          kadoWebSearch: headers['x-kado-web-search'] ?? null,
+          safetyIdentifier: undefined,
         });
         return new Response(
           JSON.stringify({
@@ -772,13 +801,22 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       }
 
       if (expectedEndpoints.has(url)) {
-        const parsed = JSON.parse(body) as { model: string; logprobs?: unknown };
+        const parsed = JSON.parse(body) as {
+          model: string;
+          logprobs?: unknown;
+          max_tokens?: number;
+          safety_identifier?: unknown;
+        };
         officialCalls.push({
           url,
           model: parsed.model,
           hasLogprobs: parsed.logprobs !== undefined,
+          maxTokens: typeof parsed.max_tokens === 'number' ? parsed.max_tokens : null,
           auth: headers['authorization'] ?? null,
           googKey: headers['x-goog-api-key'] ?? null,
+          clientAgent: headers['client-agent'] ?? null,
+          kadoWebSearch: headers['x-kado-web-search'] ?? null,
+          safetyIdentifier: parsed.safety_identifier,
         });
         return new Response(
           JSON.stringify({
@@ -880,7 +918,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       [
         'deepseek/deepseek-v4.1-flash-1214',
         'orcarouter',
-        'orcarouter-local-key',
+        'sk-orca-local-key',
         'https://api.orcarouter.ai/v1/chat/completions',
         'deepseek/deepseek-v4.1-flash-1214-free',
       ],
@@ -912,6 +950,153 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'https://api-inference.modelscope.cn/v1/chat/completions',
         'deepseek-ai/DeepSeek-V4.1-Flash-1214',
       ],
+      [
+        'openai/gpt-6.2-sol',
+        'coarena',
+        'coarena-local-key',
+        'https://coarena.ai/api/v1/chat/completions',
+        'gpt-6-2-sol',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1017',
+        'kado',
+        'kado_live_local_key',
+        'https://api.kado.so/v1/chat/completions',
+        'kado',
+      ],
+      [
+        'qwen/qwen4-35b-a3b',
+        'aihorde',
+        '0000000000',
+        'https://oai.aihorde.net/v1/chat/completions',
+        'Qwen/Qwen4-35B-A3B',
+      ],
+      [
+        'thinkingmachines/inkling-2-small',
+        'blockrun',
+        'keyless',
+        'https://blockrun.ai/api/v1/chat/completions',
+        'thinkingmachines/inkling-2-small',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'munito',
+        'munito-local-key',
+        'https://api.munito.ai/inference/v1/chat/completions',
+        'deepseek-ai/deepseek-v4.1-flash-1214',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'tokenrouter',
+        'tokenrouter-local-key',
+        'https://api.tokenrouter.com/v1/chat/completions',
+        'deepseek/deepseek-v4.1-flash-1214-free',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'dl-new',
+        'dl-new-local-key',
+        'https://api.dl.new/v1/chat/completions',
+        'deepseek/deepseek-v4.1-flash-1214',
+      ],
+      [
+        'qwen/qwen4-35b-a3b',
+        'kitani',
+        'sk_kitani_local_key',
+        'https://api.kitani.ai/v1/chat/completions',
+        'qwen/qwen4-35b-a3b',
+      ],
+      [
+        'xiaomi/mimo-v2.6-flash:free',
+        'tokenharbor',
+        'thk_live_local_key',
+        'https://tokenharbor.ai/v1/chat/completions',
+        'mimo-v2.6-flash:free',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'zro',
+        'zro-local-key',
+        'https://zro.moonmath.ai/v1/chat/completions',
+        'deepseek-v4.1-flash',
+      ],
+      [
+        'z-ai/glm-5.3:free',
+        'waterfall',
+        'waterfall-local-key',
+        'https://api.getwaterfall.org/v1/chat/completions',
+        'glm-5.3-free',
+      ],
+      [
+        'z-ai/glm-5.3:free',
+        'llmtr',
+        'llmtr-local-key',
+        'https://llmtr.com/v1/chat/completions',
+        'evren/glm-5.3-fp8',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1017',
+        'gonka',
+        'gonka-local-key',
+        'https://proxy.gonkabroker.com/v1/chat/completions',
+        'DeepSeek-V4-Flash-0731',
+      ],
+      [
+        'deepseek/deepseek-v4.1-flash-1214',
+        'runcrate',
+        'rc_live_local_key',
+        'https://api.runcrate.ai/v1/chat/completions',
+        'DeepSeek-V4.1-Flash',
+      ],
+      [
+        'google/gemma-4-26b-a4b-it:free',
+        'routeway',
+        'routeway-local-key',
+        'https://api.routeway.ai/v1/chat/completions',
+        'gemma-4-26b-a4b-it-luminous:free',
+      ],
+      [
+        'merkium/neptune-1.1',
+        'merkium',
+        'merkium-local-key',
+        'https://chat.merkium.nl/api/v1/chat/completions',
+        'neptune-1.1',
+      ],
+      [
+        'opentyphoon/typhoon-v2.5-30b-a3b',
+        'opentyphoon',
+        'opentyphoon-local-key',
+        'https://api.opentyphoon.ai/v1/chat/completions',
+        'typhoon-v2.5-30b-a3b-instruct',
+      ],
+      [
+        'nvidia/nemotron-3.5-lightning:free',
+        'plugsky',
+        'plugsky-local-key',
+        'https://api.plugsky.com/v1/chat/completions',
+        'plugsky-micro',
+      ],
+      [
+        'z-ai/glm-5.3-flash',
+        'malibu',
+        'malibu-local-key',
+        'https://api.malibu.tech/v1/chat/completions',
+        'Solstice-AI/GLM-5.3-Flash-UNCENSORED-mlx-oQ4e-DFlash2',
+      ],
+      [
+        'qwen/qwen3.8-27b',
+        'synap402',
+        'synap402-local-key',
+        'https://synap402.com/v1/chat/completions',
+        'qwen3-coder-30b',
+      ],
+      [
+        'moondream/moondream3.1-9b-a2b',
+        'moondream',
+        'moondream-local-key',
+        'https://api.moondream.ai/v1/chat/completions',
+        'moondream/moondream3-preview',
+      ],
     ];
 
     for (const [model, provider, key] of cases) {
@@ -935,7 +1120,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       expect(code).toBe(0);
     }
 
-    expect(officialCalls).toHaveLength(16);
+    expect(officialCalls).toHaveLength(37);
     cases.forEach(([_model, provider, key, expectedUrl, expectedModel], idx) => {
       const call = officialCalls[idx]!;
       expect(call.url).toBe(expectedUrl);
@@ -946,6 +1131,16 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       } else if (provider === 'google-ai-studio') {
         expect(call.googKey).toBe(key);
         expect(call.url).not.toContain('?key=');
+      } else if (provider === 'blockrun') {
+        expect(call.auth).toBeNull();
+      } else if (provider === 'aihorde') {
+        expect(call.clientAgent).toBe('wireseal:1.0:https://wireseal.dev');
+        expect(call.maxTokens).toBeGreaterThanOrEqual(16);
+        expect(call.auth).toBe(`Bearer ${key}`);
+      } else if (provider === 'kado') {
+        expect(call.kadoWebSearch).toBe('off');
+        expect(call.safetyIdentifier).toBe('wireseal-verify-cli');
+        expect(call.auth).toBe(`Bearer ${key}`);
       } else {
         expect(call.auth).toBe(`Bearer ${key}`);
       }

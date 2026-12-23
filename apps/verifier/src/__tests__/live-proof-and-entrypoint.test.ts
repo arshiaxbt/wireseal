@@ -11,9 +11,11 @@ import {
   ModelStatusRecordSchema,
   sha256Hex,
   signReceipt,
+  UPSTREAM_PROVIDER_IDS,
   verifyCheckpoint,
   verifyInclusionProof,
   verifyReceipt,
+  type QuotaSource,
   type WiresealJwks,
 } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
@@ -396,12 +398,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(res.receipt.privacyPolicy).toBe('upstream-trains');
   });
 
-  it('supports all 16 V4.0 LLM providers in upstream-client (including 7 new $0.00 endpoints), maps quotaSource cleanly, and forwards logprobs ONLY on logprob-capable providers', async () => {
+  it('supports all 37 V4.1 LLM providers in upstream-client (incl. 21 new $0.00 endpoints, aihorde clamp/Client-Agent, blockrun keyless, kado safety_identifier), maps all QuotaSources cleanly, and forwards logprobs ONLY on logprob-capable providers', async () => {
     const seen: Array<{
       provider: string;
       url: string;
       auth: string | null;
       googKey: string | null;
+      clientAgent: string | null;
+      kadoWebSearch: string | null;
       body: Record<string, unknown>;
     }> = [];
     const mockFetch = async (input: string | URL, init?: RequestInit) => {
@@ -413,6 +417,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         url,
         auth: headers.get('authorization'),
         googKey: headers.get('x-goog-api-key'),
+        clientAgent: headers.get('client-agent'),
+        kadoWebSearch: headers.get('x-kado-web-search'),
         body,
       });
       if (url.includes('generativelanguage.googleapis.com')) {
@@ -460,11 +466,32 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       vaaya: 'vaaya_sk_test',
       clod: 'clod-test-key',
       freeinference: 'freeinference-test-key',
-      orcarouter: 'orcarouter-test-key',
+      orcarouter: 'sk-orca-test-key',
       bazaarlink: 'sk-bl-test-key',
       'nous-portal': 'nous-test-key',
       'amd-token-factory': 'rc-amd-test-key',
       modelscope: 'ms-test-key',
+      coarena: 'coarena-test-key',
+      kado: 'kado_live_test_key',
+      aihorde: '0000000000',
+      blockrun: 'keyless',
+      munito: 'munito-test-key',
+      tokenrouter: 'tokenrouter-test-key',
+      'dl-new': 'dl-new-test-key',
+      kitani: 'sk_kitani_test_key',
+      tokenharbor: 'thk_live_test_key',
+      zro: 'zro-test-key',
+      waterfall: 'waterfall-test-key',
+      llmtr: 'llmtr-test-key',
+      gonka: 'gonka-test-key',
+      runcrate: 'rc_live_test_key',
+      routeway: 'routeway-test-key',
+      merkium: 'merkium-test-key',
+      opentyphoon: 'opentyphoon-test-key',
+      plugsky: 'plugsky-test-key',
+      malibu: 'malibu-test-key',
+      synap402: 'synap402-test-key',
+      moondream: 'moondream-test-key',
     });
 
     const providerCases: Array<{
@@ -472,7 +499,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       readonly model: string;
       readonly expectedUrl: string;
       readonly expectLogprobs: boolean;
-      readonly expectedQuotaSource: 'oauth-openrouter' | 'byok';
+      readonly expectedQuotaSource: QuotaSource;
+      readonly maxTokens?: number;
     }> = [
       {
         provider: 'openrouter',
@@ -507,14 +535,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         model: '@cf/qwen/qwen3.8-27b',
         expectedUrl: `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions`,
         expectLogprobs: false,
-        expectedQuotaSource: 'byok',
+        expectedQuotaSource: 'oauth-cloudflare',
       },
       {
         provider: 'kilo-gateway',
         model: 'reflection/beam-contributor',
         expectedUrl: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'byok',
+        expectedQuotaSource: 'oauth-kilo',
       },
       {
         provider: 'requesty',
@@ -556,14 +584,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         model: 'deepseek/deepseek-v4.1-flash-1214-free',
         expectedUrl: 'https://api.orcarouter.ai/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'byok',
+        expectedQuotaSource: 'oauth-orcarouter',
       },
       {
         provider: 'bazaarlink',
         model: 'nvidia/nemotron-3.5-lightning-free:free',
         expectedUrl: 'https://api.bazaarlink.ai/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'byok',
+        expectedQuotaSource: 'oauth-bazaarlink',
       },
       {
         provider: 'nous-portal',
@@ -586,9 +614,164 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         expectLogprobs: true,
         expectedQuotaSource: 'byok',
       },
+      {
+        provider: 'coarena',
+        model: 'gpt-6-2-sol',
+        expectedUrl: 'https://coarena.ai/api/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'kado',
+        model: 'kado',
+        expectedUrl: 'https://api.kado.so/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'oauth-kado',
+      },
+      {
+        provider: 'aihorde',
+        model: 'Qwen/Qwen4-35B-A3B',
+        expectedUrl: 'https://oai.aihorde.net/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'zero-signup-cloud',
+        maxTokens: 4, // Must clamp up to 16 on aihorde!
+      },
+      {
+        provider: 'blockrun',
+        model: 'thinkingmachines/inkling-2-small',
+        expectedUrl: 'https://blockrun.ai/api/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'zero-signup-cloud',
+      },
+      {
+        provider: 'munito',
+        model: 'deepseek-ai/deepseek-v4.1-flash-1214',
+        expectedUrl: 'https://api.munito.ai/inference/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'tokenrouter',
+        model: 'deepseek/deepseek-v4.1-flash-1214-free',
+        expectedUrl: 'https://api.tokenrouter.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'dl-new',
+        model: 'deepseek/deepseek-v4.1-flash-1214',
+        expectedUrl: 'https://api.dl.new/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'kitani',
+        model: 'qwen/qwen4-35b-a3b',
+        expectedUrl: 'https://api.kitani.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'tokenharbor',
+        model: 'mimo-v2.6-flash:free',
+        expectedUrl: 'https://tokenharbor.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'zro',
+        model: 'deepseek-v4.1-flash',
+        expectedUrl: 'https://zro.moonmath.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'waterfall',
+        model: 'glm-5.3-free',
+        expectedUrl: 'https://api.getwaterfall.org/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'llmtr',
+        model: 'evren/glm-5.3-fp8',
+        expectedUrl: 'https://llmtr.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'gonka',
+        model: 'DeepSeek-V4-Flash-0731',
+        expectedUrl: 'https://proxy.gonkabroker.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'runcrate',
+        model: 'DeepSeek-V4.1-Flash',
+        expectedUrl: 'https://api.runcrate.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'routeway',
+        model: 'gemma-4-26b-a4b-it-luminous:free',
+        expectedUrl: 'https://api.routeway.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'merkium',
+        model: 'neptune-1.1',
+        expectedUrl: 'https://chat.merkium.nl/api/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'opentyphoon',
+        model: 'typhoon-v2.5-30b-a3b-instruct',
+        expectedUrl: 'https://api.opentyphoon.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'plugsky',
+        model: 'plugsky-micro',
+        expectedUrl: 'https://api.plugsky.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'malibu',
+        model: 'Solstice-AI/GLM-5.3-Flash-UNCENSORED-mlx-oQ4e-DFlash2',
+        expectedUrl: 'https://api.malibu.tech/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'synap402',
+        model: 'qwen3-coder-30b',
+        expectedUrl: 'https://synap402.com/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'moondream',
+        model: 'moondream/moondream3-preview',
+        expectedUrl: 'https://api.moondream.ai/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
     ];
 
+    expect(providerCases).toHaveLength(37);
     expect(providerCases.map((c) => c.provider)).toEqual([...LLM_PROVIDER_IDS]);
+
+    // Personal non-sentinel keys on aihorde / blockrun cleanly map to 'byok', while anonymous/keyless map to 'zero-signup-cloud'
+    expect(resolveQuotaSourceForProvider('aihorde', '0000000000')).toBe('zero-signup-cloud');
+    expect(resolveQuotaSourceForProvider('aihorde', 'personal-horde-key-xyz')).toBe('byok');
+    expect(resolveQuotaSourceForProvider('blockrun', 'keyless')).toBe('zero-signup-cloud');
+    expect(resolveQuotaSourceForProvider('blockrun', 'br-personal-key-xyz')).toBe('byok');
 
     for (const c of providerCases) {
       expect(resolveQuotaSourceForProvider(c.provider)).toBe(c.expectedQuotaSource);
@@ -596,7 +779,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         provider: c.provider,
         upstreamModelId: c.model,
         messages: [{ role: 'user', content: 'hi' }],
-        maxTokens: 16,
+        maxTokens: c.maxTokens ?? 16,
         logprobs: true,
         topLogprobs: 5,
       });
@@ -614,10 +797,22 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       }
       if (c.provider === 'cloudflare-workers-ai') {
         expect(call.auth).toBe('Bearer cf_token_secret_123');
-      }
-      if (c.provider === 'google-ai-studio') {
+      } else if (c.provider === 'google-ai-studio') {
         expect(call.googKey).toBe('AIzaTestHeliumKey');
         expect(call.url).not.toContain('key=');
+      } else if (c.provider === 'blockrun') {
+        // Keyless BlockRun MUST omit Authorization header completely!
+        expect(call.auth).toBeNull();
+      } else if (c.provider === 'aihorde') {
+        expect(call.body['max_tokens']).toBe(16);
+        expect(call.clientAgent).toBe('wireseal:1.0:https://wireseal.dev');
+        expect(call.auth).toBe('Bearer 0000000000');
+      } else if (c.provider === 'kado') {
+        expect(call.kadoWebSearch).toBe('off');
+        expect(call.body['safety_identifier']).toBe('wireseal-verifier');
+        expect(call.auth).toBe('Bearer kado_live_test_key');
+      } else {
+        expect(call.auth).toMatch(/^Bearer /);
       }
     });
   });
@@ -1096,9 +1291,10 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(await verifyReceipt(unmerklized[0]!.receipt, keyFixture.publicKey)).toBe(true);
   });
 
-  it('resolves valid routes and adaptive probe tracks across all 38 V4.0 LLMs and runs Track-B canaries for frontier models cleanly', async () => {
-    expect(ALL_MODELS).toHaveLength(38);
-    expect(LLM_PROVIDER_IDS).toHaveLength(16);
+  it('resolves valid routes and adaptive probe tracks across all 46 V4.1 LLMs (41 providers), handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
+    expect(ALL_MODELS).toHaveLength(46);
+    expect(LLM_PROVIDER_IDS).toHaveLength(37);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
 
     const allProviderKeys = Object.fromEntries(LLM_PROVIDER_IDS.map((p) => [p, `key_${p}`]));
     for (const model of ALL_MODELS) {
@@ -1111,15 +1307,19 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       expect(['track-a-logprob', 'track-b-behavioral']).toContain(track);
     }
 
-    const keyFixture = await createTestEd25519Fixture('wireseal-v4-canary');
+    const keyFixture = await createTestEd25519Fixture('wireseal-v41-canary');
+    const { d1, store } = createTestD1ReceiptStore();
     const env: VerifierEnv = {
       ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
       WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
       WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
     };
 
     const frontierCanaries = [
       'google/gemini-helium',
+      'openai/gpt-6.2-sol',
       'z-ai/glm-5.3:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
       'nvidia/nemotron-3.5-lightning:free',
@@ -1128,6 +1328,9 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       'cohere/command-a-plus-05-2026',
       'deepseek/deepseek-v4.1-flash-1214',
       'qwen/qwen3.8-27b',
+      'xiaomi/mimo-v2.6-flash:free',
+      'merkium/neptune-1.1',
+      'opentyphoon/typhoon-v2.5-30b-a3b',
     ] as const;
 
     const passTrackBInvoker: UpstreamInvoker = {
@@ -1167,6 +1370,61 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       expect(exec.silentFallbackDetected).toBe(false);
       expect(await verifyReceipt(exec.receipt, keyFixture.publicKey)).toBe(true);
     }
+
+    // Verify live-proof with upstream-logs-no-train (aihorde zero-signup-cloud w/ maxTokens clamp >= 16)
+    // and blockrun keyless + kado oauth-kado + playground-byok override
+    const capturedLiveReqs: UpstreamCompletionRequest[] = [];
+    const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
+    entrypoint.configureDependenciesForTest({
+      store,
+      invoker: {
+        async invoke(req) {
+          capturedLiveReqs.push(req);
+          return makeMockResponse({ text: 'V4.1 live ok', modelServed: req.upstreamModelId });
+        },
+      },
+    });
+
+    const hordeProof = await entrypoint.runLiveProof({
+      modelId: 'qwen/qwen4-35b-a3b',
+      prompt: 'Reply ok',
+      nonce: 'aihorde-nonce-1234',
+      upstreamOverride: 'aihorde',
+      providerApiKey: '0000000000',
+      maxTokens: 4,
+    });
+    expect(hordeProof.passed).toBe(true);
+    expect(capturedLiveReqs[0]?.maxTokens).toBe(16);
+    expect(hordeProof.receipt.quotaSource).toBe('zero-signup-cloud');
+    expect(hordeProof.receipt.privacyPolicy).toBe('upstream-logs-no-train');
+    expect(hordeProof.receipt.zdrEnforced).toBe(false);
+    expect(await verifyReceipt(hordeProof.receipt, keyFixture.publicKey)).toBe(true);
+
+    const kadoProof = await entrypoint.runLiveProof({
+      modelId: 'deepseek/deepseek-v4.1-flash-1017',
+      prompt: 'Reply ok',
+      nonce: 'kado-nonce-123456',
+      upstreamOverride: 'kado',
+      providerApiKey: 'kado_live_test_token',
+    });
+    expect(kadoProof.passed).toBe(true);
+    expect(kadoProof.receipt.quotaSource).toBe('oauth-kado');
+    expect(kadoProof.receipt.privacyPolicy).toBe('upstream-logs-no-train');
+    expect(kadoProof.receipt.zdrEnforced).toBe(false);
+    expect(await verifyReceipt(kadoProof.receipt, keyFixture.publicKey)).toBe(true);
+
+    const playgroundProof = await entrypoint.runLiveProof({
+      modelId: 'openai/gpt-6.2-sol',
+      prompt: 'Reply ok',
+      nonce: 'coarena-playground-01',
+      upstreamOverride: 'coarena',
+      providerApiKey: 'coarena-playground-key',
+      quotaSource: 'playground-byok',
+    });
+    expect(playgroundProof.passed).toBe(true);
+    expect(playgroundProof.receipt.quotaSource).toBe('playground-byok');
+    expect(playgroundProof.receipt.upstreamProvider).toBe('coarena');
+    expect(await verifyReceipt(playgroundProof.receipt, keyFixture.publicKey)).toBe(true);
   });
 
   it('accepts PEM-armored Ed25519 private keys and aligns default keyId & C2SP origin with apps/gateway', async () => {

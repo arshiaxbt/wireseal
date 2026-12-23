@@ -5,14 +5,18 @@ import { z } from 'zod';
 import {
   decryptSecret,
   parseCloudflareByokCredential,
+  PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
 import {
+  discoverCloudflareAccountId,
+  extractUsableSecretFromDecrypted,
   getVaultMasterKey,
   normalizeKeyLabel,
+  parseStoredOAuthEnvelope,
   readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
@@ -20,11 +24,12 @@ import {
 const TestCredentialSchema = z
   .object({
     provider: z.enum(UPSTREAM_PROVIDER_IDS),
-    apiKey: z.string().trim().min(4).max(512).optional(),
+    apiKey: z.string().trim().min(4).max(2048).optional(),
+    secret: z.string().trim().min(4).max(2048).optional(),
     keyLabel: z.string().trim().min(1).max(32).optional(),
   })
-  .refine((v) => Boolean(v.apiKey || v.keyLabel), {
-    message: 'Provider and either apiKey or keyLabel are required.',
+  .refine((v) => Boolean(v.apiKey || v.secret || v.keyLabel), {
+    message: 'Provider and either apiKey, secret, or keyLabel are required.',
   });
 
 interface TestKeyResult {
@@ -54,7 +59,6 @@ function checkCredentialTestRateLimit(userId: string): {
   const now = Date.now();
   const cutoff = now - TEST_RATE_LIMIT_WINDOW_MS;
 
-  // Periodic light pruning to prevent unbounded growth in long-lived isolates
   if (store.size > 500) {
     for (const [key, timestamps] of store.entries()) {
       const fresh = timestamps.filter((ts) => ts > cutoff);
@@ -66,7 +70,10 @@ function checkCredentialTestRateLimit(userId: string): {
   const recent = (store.get(userId) ?? []).filter((ts) => ts > cutoff);
   if (recent.length >= TEST_RATE_LIMIT_MAX) {
     const oldest = recent[0] ?? now;
-    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + TEST_RATE_LIMIT_WINDOW_MS - now) / 1000));
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldest + TEST_RATE_LIMIT_WINDOW_MS - now) / 1000),
+    );
     store.set(userId, recent);
     return { allowed: false, retryAfterSeconds };
   }
@@ -76,11 +83,57 @@ function checkCredentialTestRateLimit(userId: string): {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
+async function probeBearerModelsEndpoint(input: {
+  readonly url: string;
+  readonly apiKey: string;
+  readonly providerLabel: string;
+  readonly successDetail: string;
+  readonly signal: AbortSignal;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+  readonly omitAuth?: boolean;
+}): Promise<TestKeyResult> {
+  const reqHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...input.extraHeaders,
+  };
+  if (!input.omitAuth && input.apiKey) {
+    reqHeaders.Authorization = `Bearer ${input.apiKey}`;
+  }
+
+  const res = await fetch(input.url, {
+    method: 'GET',
+    headers: reqHeaders,
+    signal: input.signal,
+  });
+
+  if (res.status === 200) {
+    return { valid: true, detail: input.successDetail };
+  }
+  if (res.status === 429) {
+    return {
+      valid: true,
+      warning: 'rate_limited',
+      detail: `${input.providerLabel} authenticated (rate limited — HTTP 429).`,
+    };
+  }
+  if (res.status === 401 || res.status === 403) {
+    return {
+      valid: false,
+      error: `Invalid ${input.providerLabel} API key (HTTP ${res.status}).`,
+    };
+  }
+  return {
+    valid: false,
+    error: `${input.providerLabel} check failed (HTTP ${res.status}).`,
+  };
+}
+
 /**
- * Auth-enforcing live key validation across all 19 V4.0 zero-card recurring providers:
- * - Zero fake 200s on unauthenticated public `/models` endpoints.
+ * Auth-enforcing live key validation across ALL 41 V4.1 zero-card recurring providers:
  * - `HTTP 429` on probes is treated as `{ valid: true, warning: 'rate_limited' }`.
  * - Google AI Studio strictly uses `x-goog-api-key` header (NEVER `?key=` in URL).
+ * - Cloudflare Workers AI auto-discovers `accountId` when a bare API token (no `:`) is tested.
+ * - AI Horde sends `Client-Agent` header; BlockRun omits `Authorization` when `'keyless'`.
  */
 async function probeProviderCredential(
   provider: UpstreamProviderId,
@@ -154,13 +207,10 @@ async function probeProviderCredential(
     }
 
     case 'google-ai-studio': {
-      // Strictly header-only x-goog-api-key (NEVER ?key= in URL!)
       const url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
       const res = await fetch(url, {
         method: 'GET',
-        headers: {
-          'x-goog-api-key': apiKey,
-        },
+        headers: { 'x-goog-api-key': apiKey },
         signal,
       });
       if (res.status === 200) {
@@ -179,29 +229,14 @@ async function probeProviderCredential(
       return { valid: false, error: `Google AI Studio check failed (HTTP ${res.status}).` };
     }
 
-    case 'groq': {
-      const res = await fetch('https://api.groq.com/openai/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'groq':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.groq.com/openai/v1/models',
+        apiKey,
+        providerLabel: 'Groq',
+        successDetail: 'Groq Free API key verified (0 tokens used).',
         signal,
       });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Groq Free API key verified (0 tokens used).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Groq key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Groq API key (HTTP 401).' };
-      }
-      return { valid: false, error: `Groq check failed (HTTP ${res.status}).` };
-    }
 
     case 'kilo-gateway': {
       const candidateModels = [
@@ -252,28 +287,45 @@ async function probeProviderCredential(
     }
 
     case 'cloudflare-workers-ai': {
-      const parsedCf = parseCloudflareByokCredential(apiKey);
-      if (!parsedCf) {
-        return {
-          valid: false,
-          error:
-            'Cloudflare Workers AI requires "<accountId>:<apiToken>" where accountId is a 32-char lowercase hex string.',
-        };
+      let effectiveAccountId: string;
+      let effectiveToken: string;
+      let autoDiscovered = false;
+
+      if (!apiKey.includes(':')) {
+        const discovered = await discoverCloudflareAccountId(apiKey, VALIDATION_TIMEOUT_MS);
+        if (!discovered.ok) {
+          return { valid: false, error: discovered.error };
+        }
+        effectiveAccountId = discovered.accountId;
+        effectiveToken = apiKey.trim();
+        autoDiscovered = true;
+      } else {
+        const parsedCf = parseCloudflareByokCredential(apiKey);
+        if (!parsedCf) {
+          return {
+            valid: false,
+            error:
+              'Cloudflare Workers AI requires a valid API Token or "<accountId>:<apiToken>" where accountId is a 32-char lowercase hex string.',
+          };
+        }
+        effectiveAccountId = parsedCf.accountId;
+        effectiveToken = parsedCf.apiToken;
       }
+
       const res = await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${parsedCf.accountId}/ai/models/search?per_page=1`,
+        `https://api.cloudflare.com/client/v4/accounts/${effectiveAccountId}/ai/models/search?per_page=1`,
         {
           method: 'GET',
-          headers: {
-            Authorization: `Bearer ${parsedCf.apiToken}`,
-          },
+          headers: { Authorization: `Bearer ${effectiveToken}` },
           signal,
         },
       );
       if (res.status === 200) {
         return {
           valid: true,
-          detail: 'Cloudflare Workers AI BYOK token verified (10,000 Neurons/day ZDR).',
+          detail: autoDiscovered
+            ? `Cloudflare Workers AI token verified (Account ID ${effectiveAccountId.slice(0, 8)}… auto-discovered · 10K Neurons/day ZDR).`
+            : 'Cloudflare Workers AI BYOK token verified (10,000 Neurons/day ZDR).',
         };
       }
       if (res.status === 429) {
@@ -325,182 +377,68 @@ async function probeProviderCredential(
       return { valid: false, error: `Requesty check failed (HTTP ${res.status}).` };
     }
 
-    case 'cohere': {
-      const res = await fetch('https://api.cohere.com/v1/models?page_size=1', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'cohere':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.cohere.com/v1/models?page_size=1',
+        apiKey,
+        providerLabel: 'Cohere',
+        successDetail: 'Cohere Trial API key verified (0 tokens used · Command A+ & North Code ready).',
         signal,
       });
-      if (res.status === 200) {
-        return {
-          valid: true,
-          detail: 'Cohere Trial API key verified (0 tokens used · Command A+ & North Code ready).',
-        };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Cohere Trial key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Cohere API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `Cohere check failed (HTTP ${res.status}).` };
-    }
 
-    case 'vaaya': {
-      const res = await fetch('https://vaaya.ai/api/llm/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'vaaya':
+      return probeBearerModelsEndpoint({
+        url: 'https://vaaya.ai/api/llm/v1/models',
+        apiKey,
+        providerLabel: 'Vaaya AI',
+        successDetail: 'Vaaya AI Free key verified (30 RPM · 200K TPD ZDR).',
         signal,
       });
-      if (res.status === 200) {
-        return { valid: true, detail: 'Vaaya AI Free key verified (30 RPM · 200K TPD ZDR).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Vaaya AI key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Vaaya AI API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `Vaaya AI check failed (HTTP ${res.status}).` };
-    }
 
-    case 'clod': {
-      const res = await fetch('https://api.clod.io/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'clod':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.clod.io/v1/models',
+        apiKey,
+        providerLabel: 'CLōD',
+        successDetail: 'CLōD Free API key verified (50 RPD · 200K TPD ZDR).',
         signal,
       });
-      if (res.status === 200) {
-        return { valid: true, detail: 'CLōD Free API key verified (50 RPD · 200K TPD ZDR).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'CLōD key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid CLōD API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `CLōD check failed (HTTP ${res.status}).` };
-    }
 
-    case 'freeinference': {
-      const res = await fetch('https://freeinference.org/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'freeinference':
+      return probeBearerModelsEndpoint({
+        url: 'https://freeinference.org/v1/models',
+        apiKey,
+        providerLabel: 'Harvard FreeInference',
+        successDetail: 'Harvard FreeInference key verified (1M-ctx flagship daily quota).',
         signal,
       });
-      if (res.status === 200) {
-        return {
-          valid: true,
-          detail: 'Harvard FreeInference key verified (1M-ctx flagship daily quota).',
-        };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Harvard FreeInference key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Harvard FreeInference API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `Harvard FreeInference check failed (HTTP ${res.status}).` };
-    }
 
-    case 'orcarouter': {
-      const res = await fetch('https://api.orcarouter.ai/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'orcarouter':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.orcarouter.ai/v1/models',
+        apiKey,
+        providerLabel: 'OrcaRouter',
+        successDetail: 'OrcaRouter Free key verified (10 RPM · 50 RPD).',
         signal,
       });
-      if (res.status === 200) {
-        return { valid: true, detail: 'OrcaRouter Free key verified (10 RPM · 50 RPD).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'OrcaRouter key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid OrcaRouter API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `OrcaRouter check failed (HTTP ${res.status}).` };
-    }
 
-    case 'bazaarlink': {
-      const res = await fetch('https://api.bazaarlink.ai/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'bazaarlink':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.bazaarlink.ai/v1/models',
+        apiKey,
+        providerLabel: 'BazaarLink',
+        successDetail: 'BazaarLink Free key verified (10 RPM · 60 units/day).',
         signal,
       });
-      if (res.status === 200) {
-        return { valid: true, detail: 'BazaarLink Free key verified (10 RPM · 60 units/day).' };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'BazaarLink key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid BazaarLink API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `BazaarLink check failed (HTTP ${res.status}).` };
-    }
 
-    case 'nous-portal': {
-      const res = await fetch('https://inference-api.nousresearch.com/v1/models', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
+    case 'nous-portal':
+      return probeBearerModelsEndpoint({
+        url: 'https://inference-api.nousresearch.com/v1/models',
+        apiKey,
+        providerLabel: 'Nous Research Portal',
+        successDetail: 'Nous Research Portal key verified (~50 RPM · 500K TPM ZDR).',
         signal,
       });
-      if (res.status === 200) {
-        return {
-          valid: true,
-          detail: 'Nous Research Portal key verified (~50 RPM · 500K TPM ZDR).',
-        };
-      }
-      if (res.status === 429) {
-        return {
-          valid: true,
-          warning: 'rate_limited',
-          detail: 'Nous Research Portal key authenticated (rate limited — HTTP 429).',
-        };
-      }
-      if (res.status === 401 || res.status === 403) {
-        return { valid: false, error: 'Invalid Nous Research Portal API key (HTTP 401/403).' };
-      }
-      return { valid: false, error: `Nous Portal check failed (HTTP ${res.status}).` };
-    }
 
     case 'amd-token-factory': {
       const res = await fetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
@@ -565,6 +503,204 @@ async function probeProviderCredential(
       return { valid: false, error: `ModelScope check failed (HTTP ${res.status}).` };
     }
 
+    case 'coarena':
+      return probeBearerModelsEndpoint({
+        url: 'https://coarena.ai/api/v1/models',
+        apiKey,
+        providerLabel: 'CoArena',
+        successDetail: 'CoArena endpoint reachable & key accepted (4 free GPT-6 models).',
+        signal,
+      });
+
+    case 'kado':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.kado.so/v1/models',
+        apiKey,
+        providerLabel: 'Kado',
+        successDetail: 'Kado Ad-Funded key verified (60 RPM · 1,000 RPD · 2M TPD).',
+        signal,
+      });
+
+    case 'aihorde':
+      return probeBearerModelsEndpoint({
+        url: 'https://oai.aihorde.net/v1/models',
+        apiKey,
+        providerLabel: 'AI Horde',
+        successDetail:
+          apiKey === '0000000000'
+            ? 'AI Horde remote volunteer GPU pool reachable (anonymous zero-signup key).'
+            : 'AI Horde remote volunteer GPU key verified.',
+        signal,
+        extraHeaders: { 'Client-Agent': 'wireseal:1.0:https://wireseal.dev' },
+      });
+
+    case 'blockrun': {
+      const isKeyless = apiKey.toLowerCase() === 'keyless';
+      return probeBearerModelsEndpoint({
+        url: 'https://blockrun.ai/api/v1/models',
+        apiKey,
+        providerLabel: 'BlockRun',
+        successDetail: isKeyless
+          ? 'BlockRun zero-signup remote cloud pool reachable (keyless · 10 RPM / 100 RPH).'
+          : 'BlockRun API key verified.',
+        signal,
+        omitAuth: isKeyless,
+      });
+    }
+
+    case 'munito':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.munito.ai/inference/v1/models',
+        apiKey,
+        providerLabel: 'Munito EU ZDR',
+        successDetail: 'Munito EU ZDR key verified (1M TPD DeepSeek V4.1 Flash).',
+        signal,
+      });
+
+    case 'tokenrouter':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.tokenrouter.com/v1/models',
+        apiKey,
+        providerLabel: 'TokenRouter',
+        successDetail: 'TokenRouter (PaleBlueDot ZDR) API key verified.',
+        signal,
+      });
+
+    case 'dl-new':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.dl.new/v1/models',
+        apiKey,
+        providerLabel: 'DL.new',
+        successDetail: 'DL.new Free API key verified (10M tokens/week).',
+        signal,
+      });
+
+    case 'kitani':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.kitani.ai/v1/models',
+        apiKey,
+        providerLabel: 'Kitani',
+        successDetail: 'Kitani (Bittensor SN132) API key verified (20 RPM · 200 RPD).',
+        signal,
+      });
+
+    case 'tokenharbor':
+      return probeBearerModelsEndpoint({
+        url: 'https://tokenharbor.ai/v1/models',
+        apiKey,
+        providerLabel: 'TokenHarbor',
+        successDetail: 'TokenHarbor Free API key verified (60 RPM · 7-day rolling pool).',
+        signal,
+      });
+
+    case 'zro':
+      return probeBearerModelsEndpoint({
+        url: 'https://zro.moonmath.ai/v1/models',
+        apiKey,
+        providerLabel: 'Zro (MoonMath)',
+        successDetail: 'Zro (MoonMath) API key verified (256K-ctx bare-metal free tier).',
+        signal,
+      });
+
+    case 'waterfall':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.getwaterfall.org/v1/models',
+        apiKey,
+        providerLabel: 'Waterfall',
+        successDetail: 'Waterfall Free API key verified (16 recurring -free models).',
+        signal,
+      });
+
+    case 'llmtr':
+      return probeBearerModelsEndpoint({
+        url: 'https://llmtr.com/v1/models',
+        apiKey,
+        providerLabel: 'LLMTR',
+        successDetail: 'LLMTR Free API key verified (14 standing $0 models).',
+        signal,
+      });
+
+    case 'gonka':
+      return probeBearerModelsEndpoint({
+        url: 'https://proxy.gonkabroker.com/v1/models',
+        apiKey,
+        providerLabel: 'Gonka Broker',
+        successDetail: 'Gonka Broker API key verified (1.2M chat tok/mo).',
+        signal,
+      });
+
+    case 'runcrate':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.runcrate.ai/v1/models',
+        apiKey,
+        providerLabel: 'Runcrate',
+        successDetail: 'Runcrate Free API key verified (weekly recurring free workspace).',
+        signal,
+      });
+
+    case 'routeway':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.routeway.ai/v1/models',
+        apiKey,
+        providerLabel: 'Routeway',
+        successDetail: 'Routeway Free API key verified (200 RPD across :free models).',
+        signal,
+      });
+
+    case 'merkium':
+      return probeBearerModelsEndpoint({
+        url: 'https://chat.merkium.nl/api/v1/models',
+        apiKey,
+        providerLabel: 'Merkium EU Lab',
+        successDetail: 'Merkium EU Lab key verified (30 RPM ZDR · Charon 1.2 & Neptune 1.1).',
+        signal,
+      });
+
+    case 'opentyphoon':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.opentyphoon.ai/v1/models',
+        apiKey,
+        providerLabel: 'OpenTyphoon',
+        successDetail: 'OpenTyphoon (SCB 10X) API key verified (200 RPM · Typhoon v2.5 & OCR).',
+        signal,
+      });
+
+    case 'plugsky':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.plugsky.com/v1/models',
+        apiKey,
+        providerLabel: 'Plugsky',
+        successDetail: 'Plugsky Free API key verified (30 RPM · permanent $0 plan).',
+        signal,
+      });
+
+    case 'malibu':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.malibu.tech/v1/models',
+        apiKey,
+        providerLabel: 'Malibu',
+        successDetail: 'Malibu Community Pool API key verified (1M TPD).',
+        signal,
+      });
+
+    case 'synap402':
+      return probeBearerModelsEndpoint({
+        url: 'https://synap402.com/v1/models',
+        apiKey,
+        providerLabel: 'Synap402',
+        successDetail: 'Synap402 US ZDR API key verified (10 RPM ZDR).',
+        signal,
+      });
+
+    case 'moondream':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.moondream.ai/v1/models',
+        apiKey,
+        providerLabel: 'Moondream',
+        successDetail: 'Moondream (M87 Labs) HIPAA ZDR API key verified ($5/mo recurring).',
+        signal,
+      });
+
     case 'elevenlabs': {
       const res = await fetch('https://api.elevenlabs.io/v1/user', {
         method: 'GET',
@@ -572,10 +708,17 @@ async function probeProviderCredential(
         signal,
       });
       if (res.status === 200) {
-        return { valid: true, detail: 'ElevenLabs API key authenticated live (10K credits/mo free tier).' };
+        return {
+          valid: true,
+          detail: 'ElevenLabs API key authenticated live (10K credits/mo free tier).',
+        };
       }
       if (res.status === 429) {
-        return { valid: true, warning: 'rate_limited', detail: 'ElevenLabs key authenticated (rate limited — HTTP 429).' };
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'ElevenLabs key authenticated (rate limited — HTTP 429).',
+        };
       }
       if (res.status === 401 || res.status === 403) {
         return { valid: false, error: 'Invalid ElevenLabs API key (HTTP 401/403).' };
@@ -593,10 +736,17 @@ async function probeProviderCredential(
         signal,
       });
       if (res.status === 200) {
-        return { valid: true, detail: 'Cartesia Sonic 3.6 key authenticated live (20K credits/mo free tier).' };
+        return {
+          valid: true,
+          detail: 'Cartesia Sonic 3.6 key authenticated live (20K credits/mo free tier).',
+        };
       }
       if (res.status === 429) {
-        return { valid: true, warning: 'rate_limited', detail: 'Cartesia key authenticated (rate limited — HTTP 429).' };
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Cartesia key authenticated (rate limited — HTTP 429).',
+        };
       }
       if (res.status === 401 || res.status === 403) {
         return { valid: false, error: 'Invalid Cartesia API key (HTTP 401/403).' };
@@ -614,12 +764,73 @@ async function probeProviderCredential(
         return { valid: true, detail: 'Inworld TTS-2 Basic API key authenticated live.' };
       }
       if (res.status === 429) {
-        return { valid: true, warning: 'rate_limited', detail: 'Inworld key authenticated (rate limited — HTTP 429).' };
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Inworld key authenticated (rate limited — HTTP 429).',
+        };
       }
       if (res.status === 401 || res.status === 403) {
         return { valid: false, error: 'Invalid Inworld Basic API key (HTTP 401/403).' };
       }
       return { valid: false, error: `Inworld check failed (HTTP ${res.status}).` };
+    }
+
+    case 'fish-audio': {
+      const walletRes = await fetch('https://api.fish.audio/wallet/self/api-credit', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: 'application/json',
+        },
+        signal,
+      });
+      if (walletRes.status === 200) {
+        return {
+          valid: true,
+          detail: 'Fish Audio API key authenticated live (8K credits/mo free TTS).',
+        };
+      }
+      if (walletRes.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'Fish Audio key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (walletRes.status === 401 || walletRes.status === 403) {
+        return { valid: false, error: 'Invalid Fish Audio API key (HTTP 401/403).' };
+      }
+      if (walletRes.status === 404 || walletRes.status === 405) {
+        const ttsRes = await fetch('https://api.fish.audio/v1/tts', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            model: 's3-pro-free',
+          },
+          body: JSON.stringify({ text: 'ok', format: 'mp3' }),
+          signal,
+        });
+        if (ttsRes.status === 200) {
+          return {
+            valid: true,
+            detail: 'Fish Audio S3 Pro Free key authenticated live.',
+          };
+        }
+        if (ttsRes.status === 429) {
+          return {
+            valid: true,
+            warning: 'rate_limited',
+            detail: 'Fish Audio key authenticated (rate limited — HTTP 429).',
+          };
+        }
+        if (ttsRes.status === 401 || ttsRes.status === 403) {
+          return { valid: false, error: 'Invalid Fish Audio API key (HTTP 401/403).' };
+        }
+        return { valid: false, error: `Fish Audio check failed (HTTP ${ttsRes.status}).` };
+      }
+      return { valid: false, error: `Fish Audio check failed (HTTP ${walletRes.status}).` };
     }
   }
 }
@@ -665,7 +876,7 @@ export async function POST(request: Request) {
   }
 
   const { provider } = parsed.data;
-  let apiKey = parsed.data.apiKey?.trim() ?? '';
+  let apiKey = (parsed.data.apiKey ?? parsed.data.secret ?? '').trim();
 
   // Support testing a saved encrypted vault credential strictly in server RAM (never returned to client)
   if (!apiKey && parsed.data.keyLabel) {
@@ -727,21 +938,49 @@ export async function POST(request: Request) {
       authTag: row.authTag,
     };
 
+    let decryptedRaw: string;
     try {
-      apiKey = await decryptSecret(
+      decryptedRaw = await decryptSecret(
         envelope,
         masterKey,
         label === 'primary' ? `${actor.userId}:${provider}` : `${actor.userId}:${provider}:${label}`,
       );
     } catch {
       try {
-        apiKey = await decryptSecret(envelope, masterKey, `${actor.userId}:${provider}`);
+        decryptedRaw = await decryptSecret(envelope, masterKey, `${actor.userId}:${provider}`);
       } catch {
         return NextResponse.json(
           { valid: false, error: 'Failed to decrypt stored credential.' },
           { status: 200, headers: { 'Cache-Control': 'no-store' } },
         );
       }
+    }
+
+    const oauthEnvelope = parseStoredOAuthEnvelope(decryptedRaw);
+    if (oauthEnvelope) {
+      if (Date.now() >= oauthEnvelope.expiresAtMs - 60_000) {
+        if (oauthEnvelope.refreshToken) {
+          return NextResponse.json(
+            {
+              valid: true,
+              latencyMs: 1,
+              detail: `${PROVIDER_METADATA[provider].name} OAuth session connected (Gateway auto-refreshes token on next request).`,
+            },
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return NextResponse.json(
+          {
+            valid: false,
+            latencyMs: 1,
+            error: 'Stored OAuth token has expired. Reconnect to renew.',
+          },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      apiKey = extractUsableSecretFromDecrypted(decryptedRaw);
+    } else {
+      apiKey = decryptedRaw.trim();
     }
   }
 
@@ -752,12 +991,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { ...result, latencyMs },
       {
-        status:
-          result.valid
-            ? 200
-            : provider === 'cloudflare-workers-ai' && !parseCloudflareByokCredential(apiKey)
-              ? 400
-              : 200,
+        status: 200,
         headers: { 'Cache-Control': 'no-store' },
       },
     );

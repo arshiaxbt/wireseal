@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   encryptSecret,
+  LLM_PROVIDER_IDS,
   UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
-  type LlmUpstreamProviderId,
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
@@ -26,24 +26,7 @@ import {
   seedApiKeyInKv,
 } from './helpers.js';
 
-const ALL_16_LLM_PROVIDERS: readonly LlmUpstreamProviderId[] = [
-  'openrouter',
-  'google-ai-studio',
-  'nvidia-nim',
-  'groq',
-  'cloudflare-workers-ai',
-  'kilo-gateway',
-  'requesty',
-  'cohere',
-  'vaaya',
-  'clod',
-  'freeinference',
-  'orcarouter',
-  'bazaarlink',
-  'nous-portal',
-  'amd-token-factory',
-  'modelscope',
-];
+const ALL_37_LLM_PROVIDERS = LLM_PROVIDER_IDS;
 
 describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quota Coverage', () => {
   beforeEach(() => {
@@ -210,13 +193,13 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     expect(seenUrls).toEqual(['https://vaaya.ai/api/llm/v1/chat/completions']);
   });
 
-  it('defines quota rate/window defaults for all 16 V4.0 LLM providers and aligns with @wireseal/shared 19-provider roster', () => {
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(19);
-    expect(ALL_16_LLM_PROVIDERS).toHaveLength(16);
+  it('defines quota rate/window defaults for all 37 V4.1 LLM providers and aligns with @wireseal/shared 41-provider roster', () => {
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
+    expect(ALL_37_LLM_PROVIDERS).toHaveLength(37);
     expect(Object.keys(PROVIDER_RATE_WINDOW_DEFAULTS).sort()).toEqual(
-      [...ALL_16_LLM_PROVIDERS].sort(),
+      [...ALL_37_LLM_PROVIDERS].sort(),
     );
-    for (const provider of ALL_16_LLM_PROVIDERS) {
+    for (const provider of ALL_37_LLM_PROVIDERS) {
       const cfg = PROVIDER_RATE_WINDOW_DEFAULTS[provider];
       expect(cfg.rpm, provider).toBeGreaterThan(0);
       expect(cfg.rpd, provider).toBeGreaterThan(0);

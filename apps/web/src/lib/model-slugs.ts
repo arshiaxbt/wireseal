@@ -33,7 +33,7 @@ export function modelIdToSlugSegments(modelId: string): string[] {
 
 /**
  * Returns the canonical portal path for any Wireseal LLM or Multimodal/Decision model.
- * Guaranteed colon-free and collision-free across all 83 catalog models.
+ * Guaranteed colon-free and collision-free across all 94 catalog models.
  */
 export function getModelPageHref(modelId: string): string {
   const segments = modelIdToSlugSegments(modelId);
@@ -139,7 +139,7 @@ const ALL_CANONICAL_MODEL_PATHS: readonly CanonicalModelPathEntry[] = [
 ];
 
 /**
- * Returns canonical URL entries for every model in the Wireseal catalog (38 LLMs + 45 Media/Decision).
+ * Returns canonical URL entries for every model in the Wireseal catalog (46 LLMs + 48 Media/Decision = 94 total).
  * Used by `sitemap.ts` and `llms*.txt`.
  */
 export function getAllCanonicalModelPaths(): ReadonlyArray<CanonicalModelPathEntry> {

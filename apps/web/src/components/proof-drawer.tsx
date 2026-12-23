@@ -35,6 +35,7 @@ import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useI18n } from '@/lib/i18n/context';
 import {
   cn,
+  formatPrivacyPolicyBadge,
   formatProviderName,
   formatProviderShort,
   formatRelativeTime,
@@ -322,8 +323,10 @@ export function ProofDrawer() {
 
                   {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') ? (
                     <span className="text-verified">ZDR</span>
+                  ) : entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train') ? (
+                    <span className="text-secondary-foreground">Logs · No Train</span>
                   ) : (
-                    <span className="text-degraded">Upstream Trains</span>
+                    <span className="text-degraded">Non-ZDR / Trains</span>
                   )}
                 </div>
 
@@ -564,7 +567,7 @@ export function ProofDrawer() {
                         )}
                         <ReceiptRow
                           label="Privacy & Failover"
-                          value={`${receipt.zdrEnforced ? 'ZDR-Only' : receipt.privacyPolicy ?? 'Standard'} · ${receipt.failoverCount ?? 0} failover${(receipt.failoverCount ?? 0) === 1 ? '' : 's'}${
+                          value={`${receipt.zdrEnforced ? 'ZDR-Only' : receipt.privacyPolicy ? formatPrivacyPolicyBadge(receipt.privacyPolicy).label : 'Standard'} · ${receipt.failoverCount ?? 0} failover${(receipt.failoverCount ?? 0) === 1 ? '' : 's'}${
                             receipt.attemptedProviders && receipt.attemptedProviders.length > 0
                               ? ` (${receipt.attemptedProviders.map(formatProviderShort).join(' → ')})`
                               : ''

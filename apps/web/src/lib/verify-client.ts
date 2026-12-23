@@ -55,14 +55,30 @@ export const ALLOWED_RECEIPT_CORE_KEYS: ReadonlySet<string> = new Set<string>([
 const ALLOWED_ROUTE_TIERS = new Set(['trivial', 'standard', 'frontier']);
 
 const ALLOWED_PROOF_TIERS = new Set(['T1-Audited', 'T2-Proven', 'T3-Attested']);
-const ALLOWED_QUOTA_SOURCES = new Set(['sandbox', 'byok', 'oauth-openrouter', 'oauth-pollinations']);
+export const ALLOWED_QUOTA_SOURCES: ReadonlySet<string> = new Set([
+  'sandbox',
+  'byok',
+  'oauth-openrouter',
+  'oauth-bazaarlink',
+  'oauth-orcarouter',
+  'oauth-kilo',
+  'oauth-cloudflare',
+  'oauth-kado',
+  'oauth-pollinations',
+  'zero-signup-cloud',
+  'playground-byok',
+]);
 const ALLOWED_TOOL_SAFETY = new Set([
   'no-tools',
   'schema-valid',
   'malformed-json',
   'blocked-undeclared',
 ]);
-const ALLOWED_PRIVACY = new Set(['zdr', 'upstream-trains']);
+export const ALLOWED_PRIVACY_POLICIES: ReadonlySet<string> = new Set([
+  'zdr',
+  'upstream-logs-no-train',
+  'upstream-trains',
+]);
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -305,7 +321,7 @@ function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload 
   if (obj.zdrEnforced !== undefined && typeof obj.zdrEnforced !== 'boolean') return false;
   if (
     obj.privacyPolicy !== undefined &&
-    (typeof obj.privacyPolicy !== 'string' || !ALLOWED_PRIVACY.has(obj.privacyPolicy))
+    (typeof obj.privacyPolicy !== 'string' || !ALLOWED_PRIVACY_POLICIES.has(obj.privacyPolicy))
   ) {
     return false;
   }

@@ -10,6 +10,7 @@ import {
   isValidReceiptModelMatch,
   logprobsToDistribution,
   parseCloudflareByokCredential,
+  resolveMediaModelOrAlias,
   resolveModelOrAlias,
   sha256Hex,
 } from '@wireseal/shared';
@@ -48,6 +49,27 @@ export const SUPPORTED_DIFF_PROVIDERS = [
   'nous-portal',
   'amd-token-factory',
   'modelscope',
+  'coarena',
+  'kado',
+  'aihorde',
+  'blockrun',
+  'munito',
+  'tokenrouter',
+  'dl-new',
+  'kitani',
+  'tokenharbor',
+  'zro',
+  'waterfall',
+  'llmtr',
+  'gonka',
+  'runcrate',
+  'routeway',
+  'merkium',
+  'opentyphoon',
+  'plugsky',
+  'malibu',
+  'synap402',
+  'moondream',
   'openai',
   'deepseek',
 ] as const;
@@ -135,10 +157,17 @@ function assertNoByokLeakToWireseal(
 }
 
 function resolveOfficialModelId(provider: DiffProvider, model: string): string {
+  const providerKey = provider === 'google' ? 'google-ai-studio' : provider;
   const resolved = resolveModelOrAlias(model);
   if (resolved) {
-    const providerKey = provider === 'google' ? 'google-ai-studio' : provider;
     const matchedRoute = resolved.model.routes.find((r) => r.provider === providerKey);
+    if (matchedRoute) {
+      return matchedRoute.upstreamModelId;
+    }
+  }
+  const mediaResolved = resolveMediaModelOrAlias(model);
+  if (mediaResolved) {
+    const matchedRoute = mediaResolved.model.routes.find((r) => r.provider === providerKey);
     if (matchedRoute) {
       return matchedRoute.upstreamModelId;
     }
@@ -190,6 +219,48 @@ function getOfficialEndpoint(
       return 'https://developer.amd.com.cn/radeon/api/v1/chat/completions';
     case 'modelscope':
       return 'https://api-inference.modelscope.cn/v1/chat/completions';
+    case 'coarena':
+      return 'https://coarena.ai/api/v1/chat/completions';
+    case 'kado':
+      return 'https://api.kado.so/v1/chat/completions';
+    case 'aihorde':
+      return 'https://oai.aihorde.net/v1/chat/completions';
+    case 'blockrun':
+      return 'https://blockrun.ai/api/v1/chat/completions';
+    case 'munito':
+      return 'https://api.munito.ai/inference/v1/chat/completions';
+    case 'tokenrouter':
+      return 'https://api.tokenrouter.com/v1/chat/completions';
+    case 'dl-new':
+      return 'https://api.dl.new/v1/chat/completions';
+    case 'kitani':
+      return 'https://api.kitani.ai/v1/chat/completions';
+    case 'tokenharbor':
+      return 'https://tokenharbor.ai/v1/chat/completions';
+    case 'zro':
+      return 'https://zro.moonmath.ai/v1/chat/completions';
+    case 'waterfall':
+      return 'https://api.getwaterfall.org/v1/chat/completions';
+    case 'llmtr':
+      return 'https://llmtr.com/v1/chat/completions';
+    case 'gonka':
+      return 'https://proxy.gonkabroker.com/v1/chat/completions';
+    case 'runcrate':
+      return 'https://api.runcrate.ai/v1/chat/completions';
+    case 'routeway':
+      return 'https://api.routeway.ai/v1/chat/completions';
+    case 'merkium':
+      return 'https://chat.merkium.nl/api/v1/chat/completions';
+    case 'opentyphoon':
+      return 'https://api.opentyphoon.ai/v1/chat/completions';
+    case 'plugsky':
+      return 'https://api.plugsky.com/v1/chat/completions';
+    case 'malibu':
+      return 'https://api.malibu.tech/v1/chat/completions';
+    case 'synap402':
+      return 'https://synap402.com/v1/chat/completions';
+    case 'moondream':
+      return 'https://api.moondream.ai/v1/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':
@@ -330,14 +401,19 @@ async function callOfficialUpstream(
     };
   }
 
-  // OpenAI-compatible upstream (all 15 non-Google V4.0 LLM providers + openai/deepseek)
+  // OpenAI-compatible upstream (all 36 non-Google V4.1 LLM providers + openai/deepseek)
+  const effectiveMaxTokens =
+    provider === 'aihorde' ? Math.max(16, promptCase.maxTokens) : promptCase.maxTokens;
   const payload: Record<string, unknown> = {
     model: officialModel,
     messages: promptCase.messages,
-    max_tokens: promptCase.maxTokens,
+    max_tokens: effectiveMaxTokens,
     temperature: promptCase.temperature,
     stream: false,
   };
+  if (provider === 'kado') {
+    payload['safety_identifier'] = 'wireseal-verify-cli';
+  }
   if (promptCase.tools) {
     payload['tools'] = promptCase.tools;
     payload['tool_choice'] = 'auto';
@@ -348,13 +424,24 @@ async function callOfficialUpstream(
     payload['top_logprobs'] = 5;
   }
 
+  const omitAuthorization =
+    provider === 'blockrun' && effectiveBearerToken.trim().toLowerCase() === 'keyless';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (!omitAuthorization) {
+    headers['Authorization'] = `Bearer ${effectiveBearerToken}`;
+  }
+  if (provider === 'aihorde') {
+    headers['Client-Agent'] = 'wireseal:1.0:https://wireseal.dev';
+  } else if (provider === 'kado') {
+    headers['x-kado-web-search'] = 'off';
+  }
+
   const startedAt = performance.now();
   const res = await fetchFn(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${effectiveBearerToken}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
   const latencyMs = Math.round(performance.now() - startedAt);

@@ -79,6 +79,8 @@ export interface NormalizedChatRequest {
   readonly seed?: number;
   readonly response_format?: unknown;
   readonly user?: string;
+  readonly safety_identifier?: string;
+  readonly kado_web_search?: string;
 }
 
 export interface OpenAiUsage {

@@ -7,6 +7,8 @@ import {
   exportPublicJwk,
   generateEd25519KeyPair,
   hashLeaf,
+  PrivacyPolicySchema,
+  QuotaSourceSchema,
   signCheckpoint,
   signReceipt,
   WiresealReceiptPayloadSchema,
@@ -16,6 +18,8 @@ import {
   type WiresealReceiptPayload,
 } from '@wireseal/shared';
 import {
+  ALLOWED_PRIVACY_POLICIES,
+  ALLOWED_QUOTA_SOURCES,
   ALLOWED_RECEIPT_CORE_KEYS,
   resetClientJwksCacheForTests,
   verifyReceiptInBrowser,
@@ -80,11 +84,101 @@ describe('Browser Ed25519 receipt & C2SP Merkle verification (verify-client)', (
     resetClientJwksCacheForTests();
   });
 
-  it('keeps ALLOWED_RECEIPT_CORE_KEYS in exact 1:1 schema parity with WiresealReceiptPayloadSchema', () => {
+  it('keeps ALLOWED_RECEIPT_CORE_KEYS, ALLOWED_QUOTA_SOURCES, and ALLOWED_PRIVACY_POLICIES in exact 1:1 schema parity with @wireseal/shared', () => {
     const clientKeys = Array.from(ALLOWED_RECEIPT_CORE_KEYS).sort();
     const sharedKeys = Object.keys(WiresealReceiptPayloadSchema.shape).sort();
     expect(clientKeys).toEqual(sharedKeys);
     expect(ALLOWED_RECEIPT_CORE_KEYS.has('neverStopActive')).toBe(true);
+
+    const clientQuotaSources = Array.from(ALLOWED_QUOTA_SOURCES).sort();
+    const sharedQuotaSources = [...QuotaSourceSchema.options].sort();
+    expect(clientQuotaSources).toEqual(sharedQuotaSources);
+    expect(ALLOWED_QUOTA_SOURCES.has('oauth-pollinations')).toBe(true);
+    expect(ALLOWED_QUOTA_SOURCES.has('sandbox')).toBe(true);
+    expect(ALLOWED_QUOTA_SOURCES.has('oauth-kilo')).toBe(true);
+    expect(ALLOWED_QUOTA_SOURCES.has('zero-signup-cloud')).toBe(true);
+
+    const clientPrivacy = Array.from(ALLOWED_PRIVACY_POLICIES).sort();
+    const sharedPrivacy = [...PrivacyPolicySchema.options].sort();
+    expect(clientPrivacy).toEqual(sharedPrivacy);
+    expect(ALLOWED_PRIVACY_POLICIES.has('upstream-logs-no-train')).toBe(true);
+  });
+
+  it('verifies V4.1 signed receipts using oauth-kilo, zero-signup-cloud, and upstream-logs-no-train', async () => {
+    const kp = await generateEd25519KeyPair(true);
+    const jwk = await exportPublicJwk(kp.publicKey, 'wireseal-v41-test-v1');
+    const jwks: WiresealJwks = { keys: [jwk] };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(jwks), { status: 200 })),
+    );
+
+    const kiloPayload: WiresealReceiptPayload = {
+      version: '1',
+      receiptId: 'rcpt_V41KiloOAuthVerify1',
+      issuedAt: '2026-12-23T12:20:00.000Z',
+      keyId: jwk.kid,
+      modelRequested: 'prime-intellect/intellect-4:free',
+      modelServed: 'prime-intellect/intellect-4:free',
+      upstreamProvider: 'kilo-gateway',
+      upstreamRequestId: 'req_kilo_01',
+      proofTier: 'T1-Audited',
+      quotaSource: 'oauth-kilo',
+      stream: false,
+      requestSha256: '3'.repeat(64),
+      responseSha256: '4'.repeat(64),
+      promptTokens: 32,
+      completionTokens: 64,
+      ttftMs: 180,
+      latencyMs: 540,
+      upstreamOrigin: 'https://ai-gateway.kilo.ai',
+      upstreamModelRequested: 'prime-intellect/intellect-4:free',
+      upstreamModelReturned: 'prime-intellect/intellect-4:free',
+      silentSwapDetected: false,
+      toolCallSafety: 'no-tools',
+      zdrEnforced: false,
+      privacyPolicy: 'upstream-trains',
+      failoverCount: 0,
+      attemptedProviders: ['kilo-gateway'],
+    };
+
+    const zeroSignupPayload: WiresealReceiptPayload = {
+      version: '1',
+      receiptId: 'rcpt_V41ZeroSignupCloud1',
+      issuedAt: '2026-12-23T12:21:00.000Z',
+      keyId: jwk.kid,
+      modelRequested: 'deepseek/deepseek-v4.1-flash',
+      modelServed: 'deepseek/deepseek-v4.1-flash',
+      upstreamProvider: 'aihorde',
+      upstreamRequestId: 'req_horde_01',
+      proofTier: 'T2-Proven',
+      quotaSource: 'zero-signup-cloud',
+      stream: false,
+      requestSha256: '5'.repeat(64),
+      responseSha256: '6'.repeat(64),
+      promptTokens: 18,
+      completionTokens: 42,
+      ttftMs: 390,
+      latencyMs: 910,
+      upstreamOrigin: 'https://oai.aihorde.net',
+      upstreamModelRequested: 'deepseek/deepseek-v4.1-flash',
+      upstreamModelReturned: 'deepseek/deepseek-v4.1-flash',
+      silentSwapDetected: false,
+      toolCallSafety: 'no-tools',
+      zdrEnforced: false,
+      privacyPolicy: 'upstream-logs-no-train',
+      failoverCount: 0,
+      attemptedProviders: ['aihorde'],
+    };
+
+    const kiloReceipt = await signReceipt(kiloPayload, kp.privateKey);
+    const zeroSignupReceipt = await signReceipt(zeroSignupPayload, kp.privateKey);
+
+    const kiloRes = await verifyReceiptInBrowser(kiloReceipt, jwks);
+    expect(kiloRes.ok).toBe(true);
+
+    const hordeRes = await verifyReceiptInBrowser(zeroSignupReceipt, jwks);
+    expect(hordeRes.ok).toBe(true);
   });
 
   it('verifies the real production GPT-6.2 Astra receipt with BOTH native WebCrypto AND simulated NotSupportedError fallback', async () => {

@@ -4,6 +4,7 @@ import {
   constantTimeEqual,
   decryptSecret,
   detectProviderFromKeyPrefix,
+  encryptSecret,
   sha256Hex,
   UPSTREAM_PROVIDER_IDS,
   utf8ToBytes,
@@ -23,6 +24,34 @@ import {
   type UserCredentialsListResolver,
 } from '../env.js';
 
+export type StatelessProviderAuth =
+  | 'byok'
+  | 'oauth-openrouter'
+  | 'oauth-bazaarlink'
+  | 'oauth-orcarouter'
+  | 'oauth-kilo'
+  | 'oauth-cloudflare'
+  | 'oauth-kado'
+  | 'zero-signup-cloud';
+
+export type RefreshableOAuthProviderId = 'kilo-gateway' | 'cloudflare-workers-ai' | 'kado';
+
+/**
+ * AES-256-GCM encrypted JSON credential envelope stored inside the existing
+ * `user_provider_credentials` (`ciphertext` / `iv` / `auth_tag`) columns with zero DB migration.
+ */
+export interface StoredOAuthEnvelope {
+  readonly __wiresealOAuth: 1;
+  readonly provider: RefreshableOAuthProviderId;
+  readonly accessToken: string;
+  readonly refreshToken?: string | null;
+  readonly expiresAtMs: number;
+  readonly clientId?: string;
+  readonly resource?: string;
+  readonly scope?: string;
+  readonly accountId?: string;
+}
+
 export interface AuthenticatedPrincipal {
   readonly userId: string;
   readonly apiKeyId: string | null;
@@ -33,7 +62,7 @@ export interface AuthenticatedPrincipal {
   readonly rateLimitRpd?: number;
   readonly rateLimitTpd?: number;
   readonly statelessProviderKey?: string;
-  readonly statelessProviderAuth?: 'byok' | 'oauth-openrouter';
+  readonly statelessProviderAuth?: StatelessProviderAuth;
   readonly preferredProvider?: UpstreamProviderId;
 }
 
@@ -72,6 +101,14 @@ const API_KEY_USAGE_MAX_BUFFER_ENTRIES = 1024;
 
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_DEV_DUMMY_PASS_TOKEN = '1x00000000000000000000AA';
+
+export const KILO_OAUTH_TOKEN_URL = 'https://uts.kiloapps.io/token';
+export const CLOUDFLARE_OAUTH_TOKEN_URL = 'https://dash.cloudflare.com/oauth2/token';
+export const KADO_OAUTH_TOKEN_URL = 'https://api.kado.so/oauth/token';
+const KILO_OAUTH_DEFAULT_SCOPE = 'kilo-gateway:inference';
+const KILO_OAUTH_DEFAULT_RESOURCE = 'https://ai-gateway.kilo.ai';
+export const OAUTH_REFRESH_SKEW_MS = 60_000;
+const OAUTH_REFRESH_TIMEOUT_MS = 10_000;
 
 /**
  * Strictly ciphertext-only AES-256-GCM envelope shape stored in KV `creds:v1:${userId}`
@@ -114,6 +151,8 @@ interface PendingApiKeyUsageEntry {
 const apiKeyIsolateCache = new Map<string, IsolateApiKeyEntry>();
 const encryptedCredsIsolateCache = new Map<string, IsolateEncryptedCredsEntry>();
 const pendingApiKeyUsage = new Map<string, PendingApiKeyUsageEntry>();
+/** In-isolate single-flight refresh map keyed by `${userId}:${provider}:${keyLabel}` to protect single-use rotating refresh tokens (e.g. Kilo). */
+const inFlightOAuthRefreshes = new Map<string, Promise<StoredOAuthEnvelope | null>>();
 
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
   if (map.has(key)) {
@@ -155,6 +194,7 @@ export function resetAuthCachesForTests(): void {
   apiKeyIsolateCache.clear();
   encryptedCredsIsolateCache.clear();
   pendingApiKeyUsage.clear();
+  inFlightOAuthRefreshes.clear();
 }
 
 function extractBearerToken(authHeader: string | undefined): string | null {
@@ -474,13 +514,21 @@ function parsePreferredProvider(headers: Headers): UpstreamProviderId | undefine
 function parseStatelessProviderAuth(
   headers: Headers,
   providerKey: string | undefined,
-): 'byok' | 'oauth-openrouter' | undefined {
+): StatelessProviderAuth | undefined {
   if (!providerKey) return undefined;
   const explicit = headers.get('x-wireseal-provider-auth')?.trim().toLowerCase();
-  if (explicit === 'oauth-openrouter') {
-    return 'oauth-openrouter';
+  switch (explicit) {
+    case 'oauth-openrouter':
+    case 'oauth-bazaarlink':
+    case 'oauth-orcarouter':
+    case 'oauth-kilo':
+    case 'oauth-cloudflare':
+    case 'oauth-kado':
+    case 'zero-signup-cloud':
+      return explicit;
+    default:
+      return 'byok';
   }
-  return 'byok';
 }
 
 export function parseHeaderZdrOnly(headers: Headers): boolean {
@@ -703,8 +751,371 @@ function isCredentialExpired(expiresAt: string | Date | null | undefined, nowMs:
   return Number.isFinite(expMs) && expMs <= nowMs;
 }
 
-function mapCredentialTypeToQuotaSource(credentialType: string): QuotaSource {
-  if (credentialType === 'oauth-openrouter') return 'oauth-openrouter';
+export function mapCredentialTypeToQuotaSource(credentialType: string): QuotaSource {
+  switch (credentialType.trim().toLowerCase()) {
+    case 'oauth-openrouter':
+    case 'oauth_openrouter':
+      return 'oauth-openrouter';
+    case 'oauth-bazaarlink':
+    case 'oauth_bazaarlink':
+      return 'oauth-bazaarlink';
+    case 'oauth-orcarouter':
+    case 'oauth_orcarouter':
+      return 'oauth-orcarouter';
+    case 'oauth-kilo':
+    case 'oauth_kilo':
+      return 'oauth-kilo';
+    case 'oauth-cloudflare':
+    case 'oauth_cloudflare':
+      return 'oauth-cloudflare';
+    case 'oauth-kado':
+    case 'oauth_kado':
+      return 'oauth-kado';
+    case 'zero-signup-cloud':
+    case 'zero_signup_cloud':
+      return 'zero-signup-cloud';
+    case 'oauth-pollinations':
+    case 'oauth_pollinations':
+      return 'oauth-pollinations';
+    default:
+      return 'byok';
+  }
+}
+
+function isRefreshableOAuthProvider(provider: string): provider is RefreshableOAuthProviderId {
+  return (
+    provider === 'kilo-gateway' ||
+    provider === 'cloudflare-workers-ai' ||
+    provider === 'kado'
+  );
+}
+
+export function parseStoredOAuthEnvelope(plaintext: string): StoredOAuthEnvelope | null {
+  const trimmed = plaintext.trim();
+  if (!trimmed.startsWith('{') || !trimmed.includes('"__wiresealOAuth"')) {
+    return null;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.__wiresealOAuth !== 1) {
+    return null;
+  }
+  if (typeof obj.provider !== 'string' || !isRefreshableOAuthProvider(obj.provider)) {
+    return null;
+  }
+  if (typeof obj.accessToken !== 'string' || !obj.accessToken.trim()) {
+    return null;
+  }
+  if (typeof obj.expiresAtMs !== 'number' || !Number.isFinite(obj.expiresAtMs)) {
+    return null;
+  }
+  const refreshToken =
+    typeof obj.refreshToken === 'string' && obj.refreshToken.trim().length > 0
+      ? obj.refreshToken.trim()
+      : null;
+
+  return {
+    __wiresealOAuth: 1,
+    provider: obj.provider,
+    accessToken: obj.accessToken.trim(),
+    refreshToken,
+    expiresAtMs: obj.expiresAtMs,
+    ...(typeof obj.clientId === 'string' && obj.clientId.trim()
+      ? { clientId: obj.clientId.trim() }
+      : {}),
+    ...(typeof obj.resource === 'string' && obj.resource.trim()
+      ? { resource: obj.resource.trim() }
+      : {}),
+    ...(typeof obj.scope === 'string' && obj.scope.trim() ? { scope: obj.scope.trim() } : {}),
+    ...(typeof obj.accountId === 'string' && obj.accountId.trim()
+      ? { accountId: obj.accountId.trim() }
+      : {}),
+  };
+}
+
+function formatOAuthEnvelopeApiKey(envelope: StoredOAuthEnvelope): string {
+  if (envelope.provider === 'cloudflare-workers-ai' && envelope.accountId?.trim()) {
+    return `${envelope.accountId.trim()}:${envelope.accessToken.trim()}`;
+  }
+  return envelope.accessToken.trim();
+}
+
+interface RawOAuthRefreshResponse {
+  readonly access_token?: unknown;
+  readonly refresh_token?: unknown;
+  readonly expires_in?: unknown;
+  readonly scope?: unknown;
+  readonly issued_tokens?: ReadonlyArray<{
+    readonly scope?: unknown;
+    readonly access_token?: unknown;
+    readonly expires_in?: unknown;
+  }>;
+}
+
+async function performOAuthTokenRefresh(options: {
+  readonly userId: string;
+  readonly keyLabel: string;
+  readonly envelope: StoredOAuthEnvelope;
+  readonly rowExpiresAt: string | null;
+  readonly aad: string;
+  readonly masterKey: string;
+  readonly env: GatewayBindings;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly nowMs: number;
+}): Promise<StoredOAuthEnvelope | null> {
+  const { userId, keyLabel, envelope, rowExpiresAt, aad, masterKey, env, fetchImpl, nowMs } =
+    options;
+  const refreshToken = envelope.refreshToken?.trim();
+  if (!refreshToken) {
+    return null;
+  }
+
+  let tokenUrl: string;
+  const form = new URLSearchParams();
+  form.set('grant_type', 'refresh_token');
+  form.set('refresh_token', refreshToken);
+
+  if (envelope.provider === 'kilo-gateway') {
+    tokenUrl = env.KILO_OAUTH_TOKEN_URL?.trim() || KILO_OAUTH_TOKEN_URL;
+    if (envelope.clientId?.trim()) {
+      form.set('client_id', envelope.clientId.trim());
+    }
+    form.set('scope', envelope.scope?.trim() || KILO_OAUTH_DEFAULT_SCOPE);
+    form.set('resource', envelope.resource?.trim() || KILO_OAUTH_DEFAULT_RESOURCE);
+  } else if (envelope.provider === 'cloudflare-workers-ai') {
+    tokenUrl = env.CLOUDFLARE_OAUTH_TOKEN_URL?.trim() || CLOUDFLARE_OAUTH_TOKEN_URL;
+    if (envelope.clientId?.trim()) {
+      form.set('client_id', envelope.clientId.trim());
+    }
+    if (env.CLOUDFLARE_OAUTH_CLIENT_SECRET?.trim()) {
+      form.set('client_secret', env.CLOUDFLARE_OAUTH_CLIENT_SECRET.trim());
+    }
+    if (envelope.scope?.trim()) {
+      form.set('scope', envelope.scope.trim());
+    }
+  } else {
+    tokenUrl = env.KADO_OAUTH_TOKEN_URL?.trim() || KADO_OAUTH_TOKEN_URL;
+    if (envelope.clientId?.trim()) {
+      form.set('client_id', envelope.clientId.trim());
+    }
+    if (env.KADO_OAUTH_CLIENT_SECRET?.trim()) {
+      form.set('client_secret', env.KADO_OAUTH_CLIENT_SECRET.trim());
+    }
+    if (envelope.scope?.trim()) {
+      form.set('scope', envelope.scope.trim());
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetchImpl(tokenUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+
+  if (!res.ok) {
+    return null;
+  }
+
+  let json: RawOAuthRefreshResponse;
+  try {
+    json = (await res.json()) as RawOAuthRefreshResponse;
+  } catch {
+    return null;
+  }
+
+  let newAccessToken = '';
+  let expiresInSec = 3600;
+
+  if (envelope.provider === 'kilo-gateway') {
+    const preferredScope = envelope.scope?.trim() || KILO_OAUTH_DEFAULT_SCOPE;
+    const issued = Array.isArray(json.issued_tokens)
+      ? (json.issued_tokens.find(
+          (t) =>
+            t &&
+            typeof t === 'object' &&
+            t.scope === KILO_OAUTH_DEFAULT_SCOPE &&
+            typeof t.access_token === 'string' &&
+            t.access_token.trim().length > 0,
+        ) ??
+        json.issued_tokens.find(
+          (t) =>
+            t &&
+            typeof t === 'object' &&
+            t.scope === preferredScope &&
+            typeof t.access_token === 'string' &&
+            t.access_token.trim().length > 0,
+        ))
+      : undefined;
+    if (typeof issued?.access_token === 'string' && issued.access_token.trim().length > 0) {
+      newAccessToken = issued.access_token.trim();
+    } else if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
+      newAccessToken = json.access_token.trim();
+    }
+    if (
+      typeof issued?.expires_in === 'number' &&
+      Number.isFinite(issued.expires_in) &&
+      issued.expires_in > 0
+    ) {
+      expiresInSec = issued.expires_in;
+    } else if (
+      typeof json.expires_in === 'number' &&
+      Number.isFinite(json.expires_in) &&
+      json.expires_in > 0
+    ) {
+      expiresInSec = json.expires_in;
+    }
+  } else {
+    if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
+      newAccessToken = json.access_token.trim();
+    }
+    if (
+      typeof json.expires_in === 'number' &&
+      Number.isFinite(json.expires_in) &&
+      json.expires_in > 0
+    ) {
+      expiresInSec = json.expires_in;
+    }
+  }
+
+  if (!newAccessToken) {
+    return null;
+  }
+
+  // Keep existing refreshToken if omitted by provider (e.g. Cloudflare); atomically rotate when returned (e.g. Kilo).
+  const rotatedRefreshToken =
+    typeof json.refresh_token === 'string' && json.refresh_token.trim().length > 0
+      ? json.refresh_token.trim()
+      : refreshToken;
+
+  const refreshedEnvelope: StoredOAuthEnvelope = {
+    __wiresealOAuth: 1,
+    provider: envelope.provider,
+    accessToken: newAccessToken,
+    refreshToken: rotatedRefreshToken,
+    expiresAtMs: nowMs + Math.round(expiresInSec * 1000),
+    ...(envelope.clientId ? { clientId: envelope.clientId } : {}),
+    ...(envelope.resource ? { resource: envelope.resource } : {}),
+    ...(typeof json.scope === 'string' && json.scope.trim()
+      ? { scope: json.scope.trim() }
+      : envelope.scope
+        ? { scope: envelope.scope }
+        : {}),
+    ...(envelope.accountId ? { accountId: envelope.accountId } : {}),
+  };
+
+  // Atomically re-encrypt and persist the rotated envelope BEFORE returning so single-use refresh tokens are never lost!
+  const reEncrypted = await encryptSecret(JSON.stringify(refreshedEnvelope), masterKey, aad);
+  const db = openPostgresDb(env);
+  const sqlClient = getSqlClientFromDb(db);
+  if (sqlClient) {
+    const updatedAtDate = new Date(nowMs);
+    const nextExpiresAtDate = rowExpiresAt ? new Date(refreshedEnvelope.expiresAtMs) : null;
+    await sqlClient`UPDATE user_provider_credentials SET ciphertext = ${reEncrypted.ciphertext}, iv = ${reEncrypted.iv}, auth_tag = ${reEncrypted.authTag}, expires_at = ${nextExpiresAtDate}, updated_at = ${updatedAtDate} WHERE user_id = ${userId} AND provider = ${envelope.provider} AND key_label = ${keyLabel}`;
+  }
+
+  // Invalidate isolate RAM cache and KV `creds:v1:<userId>` so subsequent requests read the freshly rotated ciphertext.
+  invalidateEncryptedCredsIsolateCache(userId);
+  if (env.GATEWAY_KV) {
+    await env.GATEWAY_KV.delete(`${KV_ENCRYPTED_CREDS_PREFIX}${userId}`).catch(() => {
+      // Non-fatal KV invalidation error
+    });
+  }
+
+  return refreshedEnvelope;
+}
+
+async function resolveOAuthEnvelopeToken(options: {
+  readonly userId: string;
+  readonly keyLabel: string;
+  readonly envelope: StoredOAuthEnvelope;
+  readonly rowExpiresAt: string | null;
+  readonly aad: string;
+  readonly masterKey: string;
+  readonly env: GatewayBindings;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly nowMs: number;
+}): Promise<string | null> {
+  const { userId, keyLabel, envelope, nowMs } = options;
+
+  if (nowMs < envelope.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
+    return formatOAuthEnvelopeApiKey(envelope);
+  }
+
+  if (!envelope.refreshToken?.trim()) {
+    return nowMs < envelope.expiresAtMs ? formatOAuthEnvelopeApiKey(envelope) : null;
+  }
+
+  const flightKey = `${userId}:${envelope.provider}:${keyLabel}`;
+  let refreshPromise = inFlightOAuthRefreshes.get(flightKey);
+  if (!refreshPromise) {
+    const created = performOAuthTokenRefresh(options).finally(() => {
+      if (inFlightOAuthRefreshes.get(flightKey) === created) {
+        inFlightOAuthRefreshes.delete(flightKey);
+      }
+    });
+    inFlightOAuthRefreshes.set(flightKey, created);
+    refreshPromise = created;
+  }
+
+  const refreshed = await refreshPromise;
+  if (refreshed) {
+    return formatOAuthEnvelopeApiKey(refreshed);
+  }
+
+  // If refresh transiently failed within the 60s skew window before hard expiry, allow the still-valid access token.
+  if (nowMs < envelope.expiresAtMs) {
+    return formatOAuthEnvelopeApiKey(envelope);
+  }
+  return null;
+}
+
+function resolveStatelessQuotaSource(
+  targetProvider: UpstreamProviderId,
+  statelessProviderKey: string,
+  statelessProviderAuth: StatelessProviderAuth | undefined,
+): QuotaSource {
+  if (statelessProviderAuth === 'oauth-openrouter' && targetProvider === 'openrouter') {
+    return 'oauth-openrouter';
+  }
+  if (statelessProviderAuth === 'oauth-bazaarlink' && targetProvider === 'bazaarlink') {
+    return 'oauth-bazaarlink';
+  }
+  if (statelessProviderAuth === 'oauth-orcarouter' && targetProvider === 'orcarouter') {
+    return 'oauth-orcarouter';
+  }
+  if (statelessProviderAuth === 'oauth-kilo' && targetProvider === 'kilo-gateway') {
+    return 'oauth-kilo';
+  }
+  if (statelessProviderAuth === 'oauth-cloudflare' && targetProvider === 'cloudflare-workers-ai') {
+    return 'oauth-cloudflare';
+  }
+  if (statelessProviderAuth === 'oauth-kado' && targetProvider === 'kado') {
+    return 'oauth-kado';
+  }
+  if (
+    statelessProviderAuth === 'zero-signup-cloud' ||
+    (targetProvider === 'blockrun' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
+    (targetProvider === 'aihorde' && statelessProviderKey.trim() === '0000000000')
+  ) {
+    return 'zero-signup-cloud';
+  }
   return 'byok';
 }
 
@@ -732,16 +1143,19 @@ function normalizeEntries(
 }
 
 /**
- * Loads ALL user provider credentials across all 19 approved zero-card providers,
- * including multiple labeled keys per provider (`keyLabel`) for OmniRoute multi-key rotation.
- * Automatically excludes expired credentials (`expiresAt <= nowMs`) and silently skips any
- * legacy/retired provider rows (e.g. `pollinations-byop`, `sambanova`, `z-ai`, `tripo3d`,
+ * Loads ALL user provider credentials across all 41 approved zero-card providers,
+ * including multiple labeled keys per provider (`keyLabel`) for OmniRoute multi-key rotation,
+ * and transparently decrypts + single-flight refreshes rotating OAuth envelopes (`kilo-gateway`,
+ * `cloudflare-workers-ai`, `kado`).
+ * Automatically excludes expired non-refreshable credentials (`expiresAt <= nowMs`) and silently
+ * skips any legacy/retired provider rows (e.g. `pollinations-byop`, `sambanova`, `z-ai`, `tripo3d`,
  * `assemblyai`, `jina`) so existing users never hit HTTP 500.
  */
 export async function resolveAllUserProviderCredentials(options: {
   readonly principal: AuthenticatedPrincipal;
   readonly env: GatewayBindings;
   readonly nowMs?: number;
+  readonly fetchImpl?: typeof globalThis.fetch;
   readonly defaultStatelessProvider?: UpstreamProviderId;
   readonly skipVaultLookup?: boolean;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
@@ -758,6 +1172,8 @@ export async function resolveAllUserProviderCredentials(options: {
     runtimeListResolver,
   } = options;
   const nowMs = options.nowMs ?? Date.now();
+  const fetchImpl: typeof globalThis.fetch =
+    options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const byProvider = new Map<UpstreamProviderId, ResolvedProviderCredential[]>();
 
   const pushUnique = (cred: ResolvedProviderCredential) => {
@@ -776,10 +1192,11 @@ export async function resolveAllUserProviderCredentials(options: {
       defaultStatelessProvider;
 
     if (targetProvider && VALID_PROVIDERS.has(targetProvider)) {
-      const quotaSource: QuotaSource =
-        principal.statelessProviderAuth === 'oauth-openrouter' && targetProvider === 'openrouter'
-          ? 'oauth-openrouter'
-          : 'byok';
+      const quotaSource = resolveStatelessQuotaSource(
+        targetProvider,
+        principal.statelessProviderKey,
+        principal.statelessProviderAuth,
+      );
       pushUnique({
         provider: targetProvider,
         keyLabel: 'stateless',
@@ -930,13 +1347,17 @@ export async function resolveAllUserProviderCredentials(options: {
 
     if (encryptedRows && encryptedRows.length > 0) {
       const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
-      const eligibleRows = encryptedRows.filter(
-        (row) =>
-          row &&
-          typeof row.provider === 'string' &&
-          VALID_PROVIDERS.has(row.provider) &&
-          !isCredentialExpired(row.expiresAt, nowMs),
-      );
+      const eligibleRows = encryptedRows.filter((row) => {
+        if (!row || typeof row.provider !== 'string' || !VALID_PROVIDERS.has(row.provider)) {
+          return false;
+        }
+        // Refreshable OAuth providers may store a short-lived access-token expiresAt on the DB row
+        // alongside a rotating refreshToken inside the encrypted StoredOAuthEnvelope; defer expiry check until after decrypt!
+        if (isRefreshableOAuthProvider(row.provider)) {
+          return true;
+        }
+        return !isCredentialExpired(row.expiresAt, nowMs);
+      });
 
       // Parallelize AES-256-GCM decryption across all user credentials (uses cached CryptoKey in @wireseal/shared!)
       const decryptedList = await Promise.all(
@@ -951,25 +1372,53 @@ export async function resolveAllUserProviderCredentials(options: {
           };
 
           let decrypted: string | null = null;
+          let matchedAad = `${principal.userId}:${provider}`;
           try {
-            decrypted = await decryptSecret(envelope, masterKey, `${principal.userId}:${provider}`);
+            decrypted = await decryptSecret(envelope, masterKey, matchedAad);
           } catch {
             try {
-              decrypted = await decryptSecret(
-                envelope,
-                masterKey,
-                `${principal.userId}:${provider}:${keyLabel}`,
-              );
+              matchedAad = `${principal.userId}:${provider}:${keyLabel}`;
+              decrypted = await decryptSecret(envelope, masterKey, matchedAad);
             } catch {
               decrypted = null;
             }
           }
 
           if (!decrypted?.trim()) return null;
+          const trimmedPlaintext = decrypted.trim();
+
+          const oauthEnvelope = parseStoredOAuthEnvelope(trimmedPlaintext);
+          if (oauthEnvelope) {
+            const effectiveToken = await resolveOAuthEnvelopeToken({
+              userId: principal.userId,
+              keyLabel,
+              envelope: oauthEnvelope,
+              rowExpiresAt: row.expiresAt,
+              aad: matchedAad,
+              masterKey,
+              env,
+              fetchImpl,
+              nowMs,
+            });
+            if (!effectiveToken) return null;
+            return {
+              provider,
+              keyLabel,
+              apiKey: effectiveToken,
+              quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+              expiresAt: null,
+            };
+          }
+
+          // Non-envelope credential on a refreshable provider still obeys row.expiresAt
+          if (isCredentialExpired(row.expiresAt, nowMs)) {
+            return null;
+          }
+
           return {
             provider,
             keyLabel,
-            apiKey: decrypted.trim(),
+            apiKey: trimmedPlaintext,
             quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
             expiresAt: row.expiresAt,
           };
@@ -994,6 +1443,7 @@ export async function resolveUserProviderCredential(options: {
   readonly principal: AuthenticatedPrincipal;
   readonly provider: UpstreamProviderId;
   readonly env: GatewayBindings;
+  readonly fetchImpl?: typeof globalThis.fetch;
   readonly defaultStatelessProvider?: UpstreamProviderId;
   readonly runtimeResolver?: ProviderCredentialResolver;
   readonly runtimeListResolver?: UserCredentialsListResolver;
@@ -1003,6 +1453,7 @@ export async function resolveUserProviderCredential(options: {
     principal: options.principal,
     env: options.env,
     nowMs: options.nowMs,
+    fetchImpl: options.fetchImpl,
     defaultStatelessProvider: options.defaultStatelessProvider,
     runtimeResolver: options.runtimeResolver,
     runtimeListResolver: options.runtimeListResolver,

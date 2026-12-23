@@ -894,7 +894,7 @@ export function formatInitResult(result: InitResult, noColor?: boolean): string 
       'ZDR Mode',
       result.zdrOnly
         ? s.emerald(`ON${result.inGitRepo ? ' (git repo detected)' : ''}`)
-        : s.amber('OFF (allows upstream-trains routes)'),
+        : s.amber('OFF (allows non-ZDR / upstream-trains routes)'),
     ),
   );
   lines.push(

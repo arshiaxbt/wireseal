@@ -14,8 +14,8 @@ export interface ProviderRateWindowDefault {
 }
 
 /**
- * Per-provider conservative rate/window defaults across all 16 recurring `$0.00` LLM providers
- * (derived from live-verified V4.0 zero-card free tiers).
+ * Per-provider conservative rate/window defaults across all 37 recurring `$0.00` LLM/Multi providers
+ * (derived from live-verified V4.1 zero-card free tiers).
  */
 export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   Record<LlmUpstreamProviderId, ProviderRateWindowDefault>
@@ -36,6 +36,27 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   'nous-portal': { rpm: 50, rpd: 200, defaultCooldownSeconds: 30 },
   'amd-token-factory': { rpm: 25, rpd: 300, defaultCooldownSeconds: 45 },
   modelscope: { rpm: 30, rpd: 2000, defaultCooldownSeconds: 45 },
+  coarena: { rpm: 30, rpd: 150, defaultCooldownSeconds: 45 },
+  kado: { rpm: 60, rpd: 1000, defaultCooldownSeconds: 30 },
+  aihorde: { rpm: 90, rpd: 400, defaultCooldownSeconds: 30 },
+  blockrun: { rpm: 10, rpd: 240, defaultCooldownSeconds: 45 },
+  munito: { rpm: 3, rpd: 200, defaultCooldownSeconds: 60 },
+  tokenrouter: { rpm: 20, rpd: 150, defaultCooldownSeconds: 45 },
+  'dl-new': { rpm: 20, rpd: 250, defaultCooldownSeconds: 45 },
+  kitani: { rpm: 20, rpd: 200, defaultCooldownSeconds: 45 },
+  tokenharbor: { rpm: 60, rpd: 300, defaultCooldownSeconds: 30 },
+  zro: { rpm: 15, rpd: 100, defaultCooldownSeconds: 45 },
+  waterfall: { rpm: 15, rpd: 150, defaultCooldownSeconds: 45 },
+  llmtr: { rpm: 15, rpd: 150, defaultCooldownSeconds: 45 },
+  gonka: { rpm: 10, rpd: 60, defaultCooldownSeconds: 45 },
+  runcrate: { rpm: 20, rpd: 120, defaultCooldownSeconds: 45 },
+  routeway: { rpm: 10, rpd: 200, defaultCooldownSeconds: 45 },
+  merkium: { rpm: 30, rpd: 250, defaultCooldownSeconds: 30 },
+  opentyphoon: { rpm: 200, rpd: 500, defaultCooldownSeconds: 30 },
+  plugsky: { rpm: 30, rpd: 200, defaultCooldownSeconds: 45 },
+  malibu: { rpm: 20, rpd: 250, defaultCooldownSeconds: 45 },
+  synap402: { rpm: 10, rpd: 30, defaultCooldownSeconds: 45 },
+  moondream: { rpm: 60, rpd: 150, defaultCooldownSeconds: 30 },
 };
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
@@ -223,7 +244,13 @@ function isUserOwnedQuotaSource(quotaSource: QuotaSource): boolean {
   return (
     quotaSource === 'byok' ||
     quotaSource === 'oauth-openrouter' ||
-    quotaSource === 'oauth-pollinations'
+    quotaSource === 'oauth-bazaarlink' ||
+    quotaSource === 'oauth-orcarouter' ||
+    quotaSource === 'oauth-kilo' ||
+    quotaSource === 'oauth-cloudflare' ||
+    quotaSource === 'oauth-kado' ||
+    quotaSource === 'oauth-pollinations' ||
+    quotaSource === 'zero-signup-cloud'
   );
 }
 

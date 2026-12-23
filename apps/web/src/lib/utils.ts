@@ -7,6 +7,7 @@ import {
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
+import type { PrivacyPolicy } from '@wireseal/shared/headers';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -94,7 +95,7 @@ export function formatProviderShort(provider: string): string {
   return meta ? meta.shortName : provider;
 }
 
-export function formatModelMaker(model: WiresealModel): string {
+export function formatModelMaker(model: Pick<WiresealModel, 'id'>): string {
   const prefix = model.id.split('/')[0]?.toLowerCase() ?? '';
   switch (prefix) {
     case 'prime-intellect':
@@ -107,6 +108,54 @@ export function formatModelMaker(model: WiresealModel): string {
       return 'Google';
     case 'openai':
       return 'OpenAI';
+    case 'xiaomi':
+      return 'Xiaomi';
+    case 'merkium':
+      return 'Merkium';
+    case 'opentyphoon':
+      return 'OpenTyphoon';
+    case 'fish-audio':
+      return 'Fish Audio';
+    case 'vaaya':
+      return 'Vaaya AI';
+    case 'kokoro':
+      return 'Kokoro';
+    case 'coarena':
+      return 'CoArena';
+    case 'kado':
+      return 'Kado';
+    case 'aihorde':
+      return 'AI Horde';
+    case 'blockrun':
+      return 'BlockRun';
+    case 'munito':
+      return 'Munito';
+    case 'tokenrouter':
+      return 'TokenRouter';
+    case 'dl-new':
+      return 'DL.new';
+    case 'kitani':
+      return 'Kitani';
+    case 'tokenharbor':
+      return 'TokenHarbor';
+    case 'zro':
+      return 'Zro';
+    case 'waterfall':
+      return 'Waterfall';
+    case 'llmtr':
+      return 'LLMTR';
+    case 'gonka':
+      return 'Gonka';
+    case 'runcrate':
+      return 'Runcrate';
+    case 'routeway':
+      return 'Routeway';
+    case 'plugsky':
+      return 'Plugsky';
+    case 'malibu':
+      return 'Malibu';
+    case 'synap402':
+      return 'Synap402';
     case 'x-ai':
       return 'xAI';
     case 'mistralai':
@@ -177,6 +226,43 @@ export function formatModelMaker(model: WiresealModel): string {
   }
 }
 
+export interface PrivacyPolicyBadgeInfo {
+  readonly policy: PrivacyPolicy;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly detail: string;
+  readonly tone: 'verified' | 'neutral' | 'warning';
+}
+
+export function formatPrivacyPolicyBadge(policy: PrivacyPolicy): PrivacyPolicyBadgeInfo {
+  switch (policy) {
+    case 'zdr':
+      return {
+        policy: 'zdr',
+        label: 'Zero Data Retention',
+        shortLabel: 'ZDR',
+        detail: 'Supports fail-closed :zdr (zero training & zero retention)',
+        tone: 'verified',
+      };
+    case 'upstream-logs-no-train':
+      return {
+        policy: 'upstream-logs-no-train',
+        label: 'Logs · No Train',
+        shortLabel: 'Logs · No Train',
+        detail: 'Upstream logs prompts without training (auto-blocked by :zdr)',
+        tone: 'neutral',
+      };
+    case 'upstream-trains':
+      return {
+        policy: 'upstream-trains',
+        label: 'Non-ZDR / Trains',
+        shortLabel: 'Trains / Logs',
+        detail: 'Upstream free tier may log or train on prompts (auto-blocked by :zdr)',
+        tone: 'warning',
+      };
+  }
+}
+
 export function formatModalitiesLabel(model: WiresealModel): string {
   const mods = model.inputModalities;
   if (mods.includes('audio') && mods.includes('video') && mods.includes('image')) {
@@ -219,6 +305,15 @@ export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
   return 'Free BYOK';
 }
 
+export type ZeroRegOAuthProvider = 'openrouter' | 'kilo-gateway' | 'bazaarlink' | 'orcarouter';
+
+const ZERO_REG_OAUTH_PROVIDER_SET = new Set<UpstreamProviderId>([
+  'openrouter',
+  'kilo-gateway',
+  'bazaarlink',
+  'orcarouter',
+]);
+
 /**
  * Concise micro-tag for rows in the curated model list (`OAuth`, `OAuth · BYOK`, or primary provider short name).
  */
@@ -229,7 +324,7 @@ export function formatModelRowTag(model: WiresealModel): {
   if (model.accessMode === 'openrouter-free') {
     return { label: 'OAuth', isOAuth: true };
   }
-  if (model.routes.some((r) => r.provider === 'openrouter')) {
+  if (model.routes.some((r) => ZERO_REG_OAUTH_PROVIDER_SET.has(r.provider))) {
     return { label: 'OAuth · BYOK', isOAuth: true };
   }
   const primary = model.routes[0]?.provider;
@@ -240,38 +335,54 @@ export function formatModelRowTag(model: WiresealModel): {
 }
 
 export interface DirectOAuthRouteInfo {
-  readonly provider: 'openrouter';
+  readonly provider: ZeroRegOAuthProvider;
   readonly providerName: string;
   readonly ctaLabel: string;
   readonly startPath: string;
 }
 
-function buildDirectOAuthRouteInfo(encodedModel: string): DirectOAuthRouteInfo {
+const ZERO_REG_OAUTH_ROUTES: Readonly<
+  Record<
+    ZeroRegOAuthProvider,
+    { readonly providerName: string; readonly pathPrefix: string }
+  >
+> = {
+  openrouter: { providerName: 'OpenRouter', pathPrefix: '/api/oauth/openrouter/start' },
+  'kilo-gateway': { providerName: 'Kilo Gateway', pathPrefix: '/api/oauth/kilo/start' },
+  bazaarlink: { providerName: 'BazaarLink', pathPrefix: '/api/oauth/bazaarlink/start' },
+  orcarouter: { providerName: 'OrcaRouter', pathPrefix: '/api/oauth/orcarouter/start' },
+};
+
+function buildDirectOAuthRouteInfo(
+  provider: ZeroRegOAuthProvider,
+  encodedModel: string,
+): DirectOAuthRouteInfo {
+  const meta = ZERO_REG_OAUTH_ROUTES[provider];
   return {
-    provider: 'openrouter',
-    providerName: 'OpenRouter',
-    ctaLabel: 'Get Free API Key (1-Click via OpenRouter)',
-    startPath: `/api/oauth/openrouter/start?model=${encodedModel}`,
+    provider,
+    providerName: meta.providerName,
+    ctaLabel: `Get Free API Key (1-Click via ${meta.providerName})`,
+    startPath: `${meta.pathPrefix}?model=${encodedModel}`,
   };
 }
 
 /**
- * Resolves the primary 1-click OAuth start route for a model when available.
+ * Resolves the primary zero-registration 1-click OAuth start route for a model when available.
  * Precedence:
  * 1. `model.accessMode === 'openrouter-free'` -> OpenRouter 1-Click
- * 2. Highest-priority direct OAuth route (`openrouter`) sorted by `priority`
+ * 2. Highest-priority zero-reg OAuth route (`openrouter`, `kilo-gateway`, `bazaarlink`, `orcarouter`) sorted by `priority`
  */
 export function getModelDirectOAuthStart(model: WiresealModel): DirectOAuthRouteInfo | null {
   const encodedModel = encodeURIComponent(model.id);
 
   if (model.accessMode === 'openrouter-free') {
-    return buildDirectOAuthRouteInfo(encodedModel);
+    return buildDirectOAuthRouteInfo('openrouter', encodedModel);
   }
 
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
   for (const route of sortedRoutes) {
-    if (route.provider === 'openrouter') {
-      return buildDirectOAuthRouteInfo(encodedModel);
+    if (ZERO_REG_OAUTH_PROVIDER_SET.has(route.provider)) {
+      return buildDirectOAuthRouteInfo(route.provider as ZeroRegOAuthProvider, encodedModel);
     }
   }
 
@@ -326,7 +437,7 @@ export function formatModelUnlockHint(model: WiresealModel): {
 export function isModelOAuthAccessible(model: WiresealModel): boolean {
   return (
     model.accessMode === 'openrouter-free' ||
-    model.routes.some((r) => r.provider === 'openrouter')
+    model.routes.some((r) => ZERO_REG_OAUTH_PROVIDER_SET.has(r.provider))
   );
 }
 

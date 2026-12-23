@@ -37,7 +37,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 export type { MaskedApiKeyRecord };
 
 const ECHOED_API_KEY_PATTERN =
-  /\b(?:sk-or-v1-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{8,}|kilo_(?:pat|bot)_[A-Za-z0-9_-]{8,}|rqsty-[A-Za-z0-9_-]{8,}|vaaya_sk_[A-Za-z0-9_-]{8,}|sk-bl-[A-Za-z0-9_-]{8,}|rc-[A-Za-z0-9_-]{8,}|ms-[A-Za-z0-9_-]{8,}|sk_car_[A-Za-z0-9_-]{8,}|wsl_live_[A-Za-z0-9_-]{8,})\b/g;
+  /\b(?:sk-or-v1-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{8,}|kilo_(?:pat|bot)_[A-Za-z0-9_-]{8,}|rqsty-[A-Za-z0-9_-]{8,}|vaaya_sk_[A-Za-z0-9_-]{8,}|sk-bl-[A-Za-z0-9_-]{8,}|sk-orca-[A-Za-z0-9_-]{8,}|sk-fish-[A-Za-z0-9_-]{8,}|kado_(?:live|eu)_[A-Za-z0-9_-]{8,}|thk_live_[A-Za-z0-9_-]{8,}|rc_live_[A-Za-z0-9_-]{8,}|sk_kitani_[A-Za-z0-9_-]{8,}|rc-[A-Za-z0-9_-]{8,}|ms-[A-Za-z0-9_-]{8,}|sk_car_[A-Za-z0-9_-]{8,}|wsl_live_[A-Za-z0-9_-]{8,})\b/g;
 
 function scrubSecretFromText(
   text: string,

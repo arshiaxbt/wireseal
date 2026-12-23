@@ -73,6 +73,22 @@ export interface VerifierEnv {
   readonly ORCAROUTER_MODELS_URL?: string;
   readonly BAZAARLINK_MODELS_URL?: string;
   readonly NOUS_PORTAL_MODELS_URL?: string;
+  readonly COARENA_MODELS_URL?: string;
+  readonly KADO_MODELS_URL?: string;
+  readonly AIHORDE_MODELS_URL?: string;
+  readonly BLOCKRUN_MODELS_URL?: string;
+  readonly MUNITO_MODELS_URL?: string;
+  readonly KITANI_MODELS_URL?: string;
+  readonly WATERFALL_MODELS_URL?: string;
+  readonly LLMTR_MODELS_URL?: string;
+  readonly GONKA_MODELS_URL?: string;
+  readonly RUNCRATE_MODELS_URL?: string;
+  readonly ROUTEWAY_MODELS_URL?: string;
+  readonly OPENTYPHOON_MODELS_URL?: string;
+  readonly PLUGSKY_MODELS_URL?: string;
+  readonly MALIBU_MODELS_URL?: string;
+  readonly SYNAP402_MODELS_URL?: string;
+  readonly MOONDREAM_MODELS_URL?: string;
 }
 
 export type CallerProviderKeys = Partial<Record<UpstreamProviderId, string>>;
@@ -274,6 +290,18 @@ export interface PublishProbeOutcome {
   readonly githubMirrored: boolean;
 }
 
+const ActiveLiveProofQuotaSourceSchema = z.enum([
+  'byok',
+  'oauth-openrouter',
+  'oauth-bazaarlink',
+  'oauth-orcarouter',
+  'oauth-kilo',
+  'oauth-cloudflare',
+  'oauth-kado',
+  'zero-signup-cloud',
+  'playground-byok',
+]);
+
 export const LiveProofRequestSchema = z
   .object({
     modelId: z.string().trim().min(1).max(200),
@@ -287,6 +315,8 @@ export const LiveProofRequestSchema = z
     upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
     /** Caller-owned RAM-only provider key (required at runtime; NEVER stored, logged, or operator-owned). */
     providerApiKey: z.string().trim().min(1).max(512).optional(),
+    /** Optional active quotaSource attestation override (retired sources rejected on new probes). */
+    quotaSource: ActiveLiveProofQuotaSourceSchema.optional(),
     /** Minimal-token probe cap bounded to 1..512 tokens (Track A anchor stays 1; Track B reasoning models default to 256). */
     maxTokens: z.number().int().min(1).max(512).optional(),
     /** When true (or default on Track B tool-capable models without a custom prompt), runs strict tool-call JSON fidelity check. */

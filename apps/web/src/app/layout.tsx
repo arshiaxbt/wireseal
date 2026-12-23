@@ -71,7 +71,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const providerCount = PROVIDER_LIST.length;
 
   const defaultTitle = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${totalModels} Models`;
-  const description = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${totalModels} verified 2026 models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Media/Decision) across ${providerCount} zero-card providers.`;
+  const description = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${totalModels} verified 2026 models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Media/Decision), ${providerCount} zero-card providers & 1-Click OAuth.`;
 
   return {
     metadataBase: new URL(canonicalBase),
@@ -138,7 +138,7 @@ export async function generateMetadata(): Promise<Metadata> {
       siteName: 'Wireseal',
       locale: 'en_US',
       title: defaultTitle,
-      description: `Unified OpenAI, Anthropic, Responses & MCP gateway across ${providerCount} zero-card providers (${totalModels} verified LLMs, Image, Audio, Decision, 3D & RAG models) with Ed25519 receipts, C2SP Merkle logs & 0% BYOK markup.`,
+      description: `Unified OpenAI, Anthropic, Responses & MCP gateway across ${providerCount} zero-card providers (${totalModels} verified LLMs, Image, Audio, Decision, 3D & RAG models) with 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway), Ed25519 receipts, C2SP Merkle logs & 0% BYOK markup.`,
       images: [
         {
           url: '/og-image.png',
@@ -206,12 +206,12 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         applicationCategory: 'DeveloperApplication',
         applicationSubCategory: 'WebApplication',
         operatingSystem: 'Web, Linux, macOS, Windows',
-        softwareVersion: '4.0',
+        softwareVersion: '4.1',
         url: appUrl,
         image: `${appUrl}/og-image.png`,
         license: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',
         isAccessibleForFree: true,
-        description: `Open-source 100% truly $0.00 recurring OpenAI, Anthropic, Responses, MCP, Decision (/v1/decisions), and multimodal AI API gateway serving ${totalModels} live-verified 2026 free models (${llmCount} LLMs and ${mediaCount} Multimodal & Decision models, including ${decisionCount} calibrated Decision models) across ${providerCount} zero-card recurring providers with Ed25519 receipts, RFC 6962 C2SP Merkle logs, Anti-StealC tool firewall, and 0% BYOK markup.`,
+        description: `Open-source 100% truly $0.00 recurring OpenAI, Anthropic, Responses, MCP, Decision (/v1/decisions), and multimodal AI API gateway serving ${totalModels} live-verified 2026 free models (${llmCount} LLMs and ${mediaCount} Multimodal & Decision models, including ${decisionCount} calibrated Decision models) across ${providerCount} zero-card recurring providers with 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway), Ed25519 receipts, RFC 6962 C2SP Merkle logs, Anti-StealC tool firewall, and 0% BYOK markup.`,
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -225,7 +225,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
           'Per-response Ed25519 cryptographic receipts and 15-minute RFC 6962 C2SP tlog-tiles Merkle log',
           'Inline comma-separated auto-switch model chains and saved wireseal/combo/<slug> presets with 402/429 failover',
           'Anti-StealC tool-call JSON schema firewall and fail-closed :zdr Zero-Data-Retention routing',
-          `AES-256-GCM multi-key BYOK vault rotation (up to ${MAX_CREDENTIALS_PER_USER} slots across ${providerCount} truly $0.00 recurring providers) with 0% BYOK markup forever`,
+          `1-Click OAuth (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter) + AES-256-GCM multi-key BYOK vault rotation (up to ${MAX_CREDENTIALS_PER_USER} slots across ${providerCount} truly $0.00 recurring providers) with 0% BYOK markup forever`,
           'Zero-dependency Apache-2.0 offline verifier CLI (npx wireseal-verify)',
         ],
       },

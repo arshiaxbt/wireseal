@@ -198,10 +198,14 @@ export const messagesRoute = new Hono<AppEnv>()
 
     const anthropicReq = validated.data;
     const { effectiveModel, mappedFrom } = mapAnthropicRequestedModel(anthropicReq.model);
-    const openAiReq = anthropicToOpenAiRequest({
+    const kadoWebSearch = c.req.header('x-kado-web-search')?.trim() || undefined;
+    const translatedOpenAiReq = anthropicToOpenAiRequest({
       ...anthropicReq,
       model: effectiveModel,
     });
+    const openAiReq = kadoWebSearch
+      ? { ...translatedOpenAiReq, kado_web_search: kadoWebSearch }
+      : translatedOpenAiReq;
     const declaredTools = extractDeclaredToolNamesFromAnthropic(anthropicReq.tools ?? undefined);
     const allowFallback =
       c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
@@ -227,6 +231,7 @@ export const messagesRoute = new Hono<AppEnv>()
         neverStop,
         principal: auth.principal,
         env: c.env,
+        fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
         complexityInput: {
           messages: openAiReq.messages,

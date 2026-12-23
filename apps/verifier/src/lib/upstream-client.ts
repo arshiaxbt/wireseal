@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   parseCloudflareByokCredential,
+  type LlmUpstreamProviderId,
   type QuotaSource,
   type UpstreamProviderId,
 } from '@wireseal/shared';
@@ -20,7 +21,9 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-const OPENAI_COMPAT_ENDPOINTS: Partial<Record<UpstreamProviderId, string>> = {
+const OPENAI_COMPAT_ENDPOINTS: Readonly<
+  Record<Exclude<LlmUpstreamProviderId, 'google-ai-studio'>, string>
+> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   'nvidia-nim': 'https://integrate.api.nvidia.com/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
@@ -36,15 +39,72 @@ const OPENAI_COMPAT_ENDPOINTS: Partial<Record<UpstreamProviderId, string>> = {
   'nous-portal': 'https://inference-api.nousresearch.com/v1/chat/completions',
   'amd-token-factory': 'https://developer.amd.com.cn/radeon/api/v1/chat/completions',
   modelscope: 'https://api-inference.modelscope.cn/v1/chat/completions',
+  coarena: 'https://coarena.ai/api/v1/chat/completions',
+  kado: 'https://api.kado.so/v1/chat/completions',
+  aihorde: 'https://oai.aihorde.net/v1/chat/completions',
+  blockrun: 'https://blockrun.ai/api/v1/chat/completions',
+  munito: 'https://api.munito.ai/inference/v1/chat/completions',
+  tokenrouter: 'https://api.tokenrouter.com/v1/chat/completions',
+  'dl-new': 'https://api.dl.new/v1/chat/completions',
+  kitani: 'https://api.kitani.ai/v1/chat/completions',
+  tokenharbor: 'https://tokenharbor.ai/v1/chat/completions',
+  zro: 'https://zro.moonmath.ai/v1/chat/completions',
+  waterfall: 'https://api.getwaterfall.org/v1/chat/completions',
+  llmtr: 'https://llmtr.com/v1/chat/completions',
+  gonka: 'https://proxy.gonkabroker.com/v1/chat/completions',
+  runcrate: 'https://api.runcrate.ai/v1/chat/completions',
+  routeway: 'https://api.routeway.ai/v1/chat/completions',
+  merkium: 'https://chat.merkium.nl/api/v1/chat/completions',
+  opentyphoon: 'https://api.opentyphoon.ai/v1/chat/completions',
+  plugsky: 'https://api.plugsky.com/v1/chat/completions',
+  malibu: 'https://api.malibu.tech/v1/chat/completions',
+  synap402: 'https://synap402.com/v1/chat/completions',
+  moondream: 'https://api.moondream.ai/v1/chat/completions',
 };
 
+const AIHORDE_CLIENT_AGENT = 'wireseal:1.0:https://wireseal.dev';
+const AIHORDE_MIN_MAX_TOKENS = 16;
+
 /**
- * Maps any active V4.0 upstream provider to its signed receipt `QuotaSource`.
- * Note: `'oauth-pollinations'` remains valid in `QuotaSourceSchema` strictly for
- * verifying historical compacted C2SP Merkle receipts and is never issued for new probes.
+ * Maps any active V4.1 upstream provider (plus optional caller credential hint) to its
+ * signed receipt `QuotaSource`:
+ * - 6 OAuth-enabled providers map to their dedicated OAuth sources (`oauth-openrouter`,
+ *   `oauth-bazaarlink`, `oauth-orcarouter`, `oauth-kilo`, `oauth-cloudflare`, `oauth-kado`).
+ * - Zero-signup remote cloud pools (`aihorde` anonymous `0000000000`, `blockrun` `keyless`)
+ *   map to `'zero-signup-cloud'` (falling back to `'byok'` when a personal key is supplied).
+ * - Remaining recurring Free BYOK providers map to `'byok'`.
+ * - Historical `'oauth-pollinations'` & `'sandbox'` remain valid in `QuotaSourceSchema`
+ *   strictly for verifying historical compacted C2SP Merkle receipts and are never issued
+ *   for new probes.
  */
-export function resolveQuotaSourceForProvider(provider: UpstreamProviderId): QuotaSource {
-  return provider === 'openrouter' ? 'oauth-openrouter' : 'byok';
+export function resolveQuotaSourceForProvider(
+  provider: UpstreamProviderId,
+  apiKey?: string,
+): QuotaSource {
+  switch (provider) {
+    case 'openrouter':
+      return 'oauth-openrouter';
+    case 'bazaarlink':
+      return 'oauth-bazaarlink';
+    case 'orcarouter':
+      return 'oauth-orcarouter';
+    case 'kilo-gateway':
+      return 'oauth-kilo';
+    case 'cloudflare-workers-ai':
+      return 'oauth-cloudflare';
+    case 'kado':
+      return 'oauth-kado';
+    case 'aihorde': {
+      const trimmed = apiKey?.trim();
+      return !trimmed || trimmed === '0000000000' ? 'zero-signup-cloud' : 'byok';
+    }
+    case 'blockrun': {
+      const trimmed = apiKey?.trim().toLowerCase();
+      return !trimmed || trimmed === 'keyless' ? 'zero-signup-cloud' : 'byok';
+    }
+    default:
+      return 'byok';
+  }
 }
 
 const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter', 'modelscope']);
@@ -295,7 +355,7 @@ async function invokeOpenAiCompatible(
   const baseEndpoint =
     request.provider === 'google-ai-studio'
       ? undefined
-      : OPENAI_COMPAT_ENDPOINTS[request.provider];
+      : (OPENAI_COMPAT_ENDPOINTS as Partial<Record<UpstreamProviderId, string>>)[request.provider];
   if (!baseEndpoint) {
     throw new Error(`Unsupported OpenAI-compatible provider: ${request.provider}`);
   }
@@ -320,6 +380,17 @@ async function invokeOpenAiCompatible(
     effectiveBearerToken = parsedCf.apiToken;
   }
 
+  const omitAuthorizationHeader =
+    request.provider === 'blockrun' && effectiveBearerToken.toLowerCase() === 'keyless';
+  const isAnonymousZeroSignupSentinel =
+    omitAuthorizationHeader ||
+    (request.provider === 'aihorde' && effectiveBearerToken === '0000000000');
+
+  const effectiveMaxTokens =
+    request.provider === 'aihorde'
+      ? Math.max(AIHORDE_MIN_MAX_TOKENS, request.maxTokens)
+      : request.maxTokens;
+
   const bodyObj: Record<string, unknown> = {
     model: request.upstreamModelId,
     messages: request.messages.map((m) => ({
@@ -329,9 +400,13 @@ async function invokeOpenAiCompatible(
       ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
       ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
     })),
-    max_tokens: request.maxTokens,
+    max_tokens: effectiveMaxTokens,
     stream: false,
   };
+
+  if (request.provider === 'kado') {
+    bodyObj.safety_identifier = 'wireseal-verifier';
+  }
 
   if (request.temperature !== undefined) {
     bodyObj.temperature = request.temperature;
@@ -361,11 +436,17 @@ async function invokeOpenAiCompatible(
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
-    authorization: `Bearer ${effectiveBearerToken}`,
   };
+  if (!omitAuthorizationHeader) {
+    headers.authorization = `Bearer ${effectiveBearerToken}`;
+  }
   if (request.provider === 'openrouter') {
     headers['http-referer'] = 'https://wireseal.dev';
     headers['x-title'] = 'Wireseal Authenticity Verifier';
+  } else if (request.provider === 'aihorde') {
+    headers['Client-Agent'] = AIHORDE_CLIENT_AGENT;
+  } else if (request.provider === 'kado') {
+    headers['x-kado-web-search'] = 'off';
   }
 
   const startedAt = Date.now();
@@ -382,10 +463,12 @@ async function invokeOpenAiCompatible(
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const rawResponseBody = await response.text();
     if (!response.ok) {
-      const safeBody = scrubSecretFromText(
-        scrubSecretFromText(rawResponseBody, apiKey),
-        effectiveBearerToken,
-      ).slice(0, 240);
+      const safeBody = isAnonymousZeroSignupSentinel
+        ? rawResponseBody.slice(0, 240)
+        : scrubSecretFromText(
+            scrubSecretFromText(rawResponseBody, apiKey),
+            effectiveBearerToken,
+          ).slice(0, 240);
       throw new Error(`Upstream ${request.provider} HTTP ${response.status}: ${safeBody}`);
     }
 

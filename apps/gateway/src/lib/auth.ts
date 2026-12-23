@@ -89,14 +89,16 @@ const KV_API_KEY_PREFIX = 'apikey:sha256:';
 export const API_KEY_KV_CACHE_TTL_SECONDS = 3600;
 export const API_KEY_ISOLATE_TTL_MS = 15_000;
 const API_KEY_ISOLATE_MAX_ENTRIES = 512;
+export const INVALID_API_KEY_ISOLATE_TTL_MS = 30_000;
+const INVALID_API_KEY_ISOLATE_MAX_ENTRIES = 512;
 
 export const KV_ENCRYPTED_CREDS_PREFIX = 'creds:v1:';
 export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 3600;
 export const ENCRYPTED_CREDS_ISOLATE_TTL_MS = 30_000;
 const ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES = 256;
 
-export const API_KEY_USAGE_FLUSH_INTERVAL_MS = 30 * 60 * 1000;
-export const API_KEY_USAGE_FLUSH_BATCH_THRESHOLD = 250;
+export const API_KEY_USAGE_FLUSH_INTERVAL_MS = 60 * 1000;
+export const API_KEY_USAGE_FLUSH_BATCH_THRESHOLD = 10;
 const API_KEY_USAGE_MAX_BUFFER_ENTRIES = 1024;
 
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -149,8 +151,10 @@ interface PendingApiKeyUsageEntry {
 }
 
 const apiKeyIsolateCache = new Map<string, IsolateApiKeyEntry>();
+const invalidApiKeyIsolateCache = new Map<string, number>();
 const encryptedCredsIsolateCache = new Map<string, IsolateEncryptedCredsEntry>();
 const pendingApiKeyUsage = new Map<string, PendingApiKeyUsageEntry>();
+const lastFlushedApiKeyUsageAt = new Map<string, number>();
 /** In-isolate single-flight refresh map keyed by `${userId}:${provider}:${keyLabel}` to protect single-use rotating refresh tokens (e.g. Kilo). */
 const inFlightOAuthRefreshes = new Map<string, Promise<StoredOAuthEnvelope | null>>();
 
@@ -169,9 +173,15 @@ function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: 
 export function invalidateApiKeyIsolateCache(keyHash?: string): void {
   if (keyHash) {
     apiKeyIsolateCache.delete(keyHash);
+    invalidApiKeyIsolateCache.delete(keyHash);
   } else {
     apiKeyIsolateCache.clear();
+    invalidApiKeyIsolateCache.clear();
   }
+}
+
+export function getInvalidApiKeyIsolateCacheSizeForTests(): number {
+  return invalidApiKeyIsolateCache.size;
 }
 
 export function invalidateEncryptedCredsIsolateCache(userId?: string): void {
@@ -184,6 +194,7 @@ export function invalidateEncryptedCredsIsolateCache(userId?: string): void {
 
 export function resetApiKeyUsageBufferForTests(): void {
   pendingApiKeyUsage.clear();
+  lastFlushedApiKeyUsageAt.clear();
 }
 
 export function getPendingApiKeyUsageCountForTests(apiKeyId: string): number {
@@ -192,8 +203,10 @@ export function getPendingApiKeyUsageCountForTests(apiKeyId: string): number {
 
 export function resetAuthCachesForTests(): void {
   apiKeyIsolateCache.clear();
+  invalidApiKeyIsolateCache.clear();
   encryptedCredsIsolateCache.clear();
   pendingApiKeyUsage.clear();
+  lastFlushedApiKeyUsageAt.clear();
   inFlightOAuthRefreshes.clear();
 }
 
@@ -262,32 +275,45 @@ function openPostgresDb(env: GatewayBindings) {
   return null;
 }
 
+type PostgresApiKeyLookupResult =
+  | { readonly status: 'found'; readonly record: CachedApiKeyRecord }
+  | { readonly status: 'not_found' }
+  | { readonly status: 'unavailable' }
+  | { readonly status: 'error' };
+
 async function lookupApiKeyInPostgres(
   env: GatewayBindings,
   keyHash: string,
-): Promise<CachedApiKeyRecord | null> {
+): Promise<PostgresApiKeyLookupResult> {
   const db = openPostgresDb(env);
-  if (!db) {
-    return null;
+  if (!db || typeof db.query?.apikey?.findFirst !== 'function') {
+    return { status: 'unavailable' };
   }
 
-  const row = await db.query.apikey.findFirst({
-    where: (table, { eq }) => eq(table.key, keyHash),
-  });
+  try {
+    const row = await db.query.apikey.findFirst({
+      where: (table, { eq }) => eq(table.key, keyHash),
+    });
 
-  if (!row) {
-    return null;
+    if (!row) {
+      return { status: 'not_found' };
+    }
+
+    return {
+      status: 'found',
+      record: {
+        id: row.id,
+        userId: row.userId,
+        enabled: row.enabled,
+        revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
+        expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+        rateLimitMax: row.rateLimitMax ?? null,
+        zdrOnly: isApiKeyZdrOnly(row.metadata),
+      },
+    };
+  } catch {
+    return { status: 'error' };
   }
-
-  return {
-    id: row.id,
-    userId: row.userId,
-    enabled: row.enabled,
-    revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
-    expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-    rateLimitMax: row.rateLimitMax ?? null,
-    zdrOnly: isApiKeyZdrOnly(row.metadata),
-  };
 }
 
 type TaggedSqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
@@ -362,6 +388,12 @@ export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<num
     try {
       const lastDate = new Date(entry.lastRequestMs);
       await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+      setBoundedMapEntry(
+        lastFlushedApiKeyUsageAt,
+        entry.apiKeyId,
+        entry.lastRequestMs,
+        API_KEY_USAGE_MAX_BUFFER_ENTRIES,
+      );
       flushed++;
     } catch {
       restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
@@ -371,12 +403,14 @@ export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<num
 }
 
 /**
- * Debounced/batched API key usage tracker inside `ctx.waitUntil(...)`:
+ * Debounced/batched API key usage tracker executed inside `safeWaitUntil(...)`:
  * - Fires `options.onApiKeyUsed(...)` immediately on every call.
- * - Accumulates `request_count` deltas in a bounded isolate Map (max 1024 keys) so Neon
- *   Postgres can scale to zero instead of waking on every request.
- * - Flushes to Neon ONLY when `delta >= API_KEY_USAGE_FLUSH_BATCH_THRESHOLD` (250),
- *   `nowMs - firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS` (30m), or an entry is evicted.
+ * - Immediately flushes on the VERY FIRST call for an `apiKeyId` in an isolate (or once
+ *   `API_KEY_USAGE_FLUSH_INTERVAL_MS` (60s) has elapsed since its last flush) so low-traffic
+ *   Cloudflare Worker isolates never lose `request_count` / `last_request` on recycle/redeploy.
+ * - Accumulates subsequent burst `request_count` deltas in a bounded isolate Map (max 1024 keys)
+ *   and flushes to Neon when `delta >= API_KEY_USAGE_FLUSH_BATCH_THRESHOLD` (10),
+ *   `nowMs - firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS` (60s), or an entry is evicted.
  */
 export async function incrementApiKeyUsageAsync(options: {
   readonly env: GatewayBindings;
@@ -400,6 +434,14 @@ export async function incrementApiKeyUsageAsync(options: {
   }
 
   let entry = pendingApiKeyUsage.get(options.apiKeyId);
+  const hadPendingEntry = entry !== undefined;
+  const lastFlushedAtMs = lastFlushedApiKeyUsageAt.get(options.apiKeyId);
+  const shouldImmediateFlushFirstHit =
+    !hadPendingEntry &&
+    (lastFlushedAtMs === undefined ||
+      (options.nowMs >= lastFlushedAtMs &&
+        options.nowMs - lastFlushedAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS));
+
   let evictedToFlush: PendingApiKeyUsageEntry | null = null;
   if (entry) {
     entry.delta += 1;
@@ -431,6 +473,17 @@ export async function incrementApiKeyUsageAsync(options: {
     pendingApiKeyUsage.set(options.apiKeyId, entry);
   }
 
+  if (shouldImmediateFlushFirstHit) {
+    // Anchor synchronously before any await so concurrent first-hit requests batch cleanly
+    // instead of firing duplicate immediate Neon UPDATEs.
+    setBoundedMapEntry(
+      lastFlushedApiKeyUsageAt,
+      options.apiKeyId,
+      options.nowMs,
+      API_KEY_USAGE_MAX_BUFFER_ENTRIES,
+    );
+  }
+
   if (evictedToFlush) {
     // Best-effort flush of evicted entry; drop safely on error.
     await flushApiKeyUsageEntryToNeon(options.env, evictedToFlush);
@@ -446,12 +499,18 @@ export async function incrementApiKeyUsageAsync(options: {
     options.nowMs >= entry.firstPendingAtMs &&
     options.nowMs - entry.firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS;
 
-  if (!reachedBatchThreshold && !reachedTimeInterval) {
+  if (!shouldImmediateFlushFirstHit && !reachedBatchThreshold && !reachedTimeInterval) {
     return;
   }
 
   const snapshot: PendingApiKeyUsageEntry = { ...entry };
   pendingApiKeyUsage.delete(options.apiKeyId);
+  setBoundedMapEntry(
+    lastFlushedApiKeyUsageAt,
+    options.apiKeyId,
+    options.nowMs,
+    API_KEY_USAGE_MAX_BUFFER_ENTRIES,
+  );
 
   const outcome = await flushApiKeyUsageEntryToNeon(options.env, snapshot);
   if (outcome === 'failed') {
@@ -613,24 +672,61 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
         apiKeyIsolateCache.delete(keyHash);
       }
 
+      const negativeCachedAtMs = invalidApiKeyIsolateCache.get(keyHash);
+      if (
+        negativeCachedAtMs !== undefined &&
+        nowMs >= negativeCachedAtMs &&
+        nowMs - negativeCachedAtMs < INVALID_API_KEY_ISOLATE_TTL_MS
+      ) {
+        return {
+          ok: false,
+          status: 401,
+          code: 'invalid_api_key',
+          message: 'Invalid, expired, or revoked Wireseal API key.',
+        };
+      }
+      if (negativeCachedAtMs !== undefined) {
+        invalidApiKeyIsolateCache.delete(keyHash);
+      }
+
       if (env.GATEWAY_KV) {
         record = await env.GATEWAY_KV.get<CachedApiKeyRecord>(kvKey, 'json');
       }
 
       if (!record) {
-        record = await lookupApiKeyInPostgres(env, keyHash);
-        // Populate read-mostly KV cache ONLY on cold miss (never write on cache hits!)
-        if (record && isApiKeyRecordActive(record, nowMs) && env.GATEWAY_KV) {
-          safeWaitUntil(
-            c,
-            env.GATEWAY_KV.put(kvKey, JSON.stringify(record), {
-              expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
-            }),
+        const pgResult = await lookupApiKeyInPostgres(env, keyHash);
+        if (pgResult.status === 'error') {
+          // Transient DB outage: NEVER poison invalidApiKeyIsolateCache!
+          return {
+            ok: false,
+            status: 503,
+            code: 'auth_backend_unavailable',
+            message: 'Authentication backend temporarily unavailable. Please retry shortly.',
+          };
+        }
+        if (pgResult.status === 'not_found') {
+          setBoundedMapEntry(
+            invalidApiKeyIsolateCache,
+            keyHash,
+            nowMs,
+            INVALID_API_KEY_ISOLATE_MAX_ENTRIES,
           );
+        } else if (pgResult.status === 'found') {
+          record = pgResult.record;
+          // Populate read-mostly KV cache ONLY on cold miss (never write on cache hits!)
+          if (isApiKeyRecordActive(record, nowMs) && env.GATEWAY_KV) {
+            safeWaitUntil(
+              c,
+              env.GATEWAY_KV.put(kvKey, JSON.stringify(record), {
+                expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
+              }),
+            );
+          }
         }
       }
 
       if (record && isApiKeyRecordActive(record, nowMs)) {
+        invalidApiKeyIsolateCache.delete(keyHash);
         setBoundedMapEntry(
           apiKeyIsolateCache,
           keyHash,

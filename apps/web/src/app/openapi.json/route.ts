@@ -22,8 +22,8 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V4.1 Public Multimodal Gateway, MCP & Authenticity API',
-      version: '4.1.0',
+      title: 'Wireseal V4.2 Public Multimodal Gateway, MCP & Authenticity API',
+      version: '4.2.0',
       description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway), Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode (wireseal/never-stop, :never-stop, X-Wireseal-Never-Stop), and HTTP 402/429 failover.`,
       contact: { url: appUrl },
     },

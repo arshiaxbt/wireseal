@@ -15,7 +15,7 @@ import {
 } from '@/lib/oauth-pkce';
 
 const CLOUDFLARE_AUTHORIZE_URL = 'https://dash.cloudflare.com/oauth2/auth';
-const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account.read offline_access';
+const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account-settings.read offline_access';
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);

@@ -3,6 +3,7 @@ import { createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
   ELITE_MODELS,
+  IncidentRecordSchema,
   ModelStatusRecordSchema,
   OPTIONAL_BYOK_MODELS,
   PROVIDER_LIST,
@@ -37,6 +38,9 @@ import { getPublicApiBaseUrl } from './utils';
 
 const KV_MODELS_STATUS_KEY = 'models:status:latest';
 const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
+const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 600;
+const QUARANTINE_PG_TIMEOUT_MS = 400;
 
 const DIRECTORY_FRESH_TTL_MS = 20_000;
 const DIRECTORY_STALE_TTL_MS = 120_000;
@@ -449,7 +453,35 @@ async function fetchGatewayStatusFallback(): Promise<Record<string, ModelStatusR
   }
 }
 
-async function fetchQuarantineIncidentsFromPostgres(limit: number): Promise<IncidentRecord[]> {
+export function parseQuarantineIncidentsCache(rawJson: string | null): IncidentRecord[] | null {
+  if (rawJson === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { readonly incidents?: unknown }).incidents)
+        ? (parsed as { readonly incidents: readonly unknown[] }).incidents
+        : null;
+    if (!rawList) return null;
+    const valid: IncidentRecord[] = [];
+    for (const item of rawList) {
+      const checked = IncidentRecordSchema.safeParse(item);
+      if (checked.success) {
+        valid.push(checked.data);
+      }
+    }
+    return valid;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchQuarantineIncidentsFromPostgres(
+  limit: number,
+  timeoutMs = QUARANTINE_PG_TIMEOUT_MS,
+): Promise<IncidentRecord[]> {
   try {
     const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
     if (!databaseUrl) {
@@ -460,12 +492,12 @@ async function fetchQuarantineIncidentsFromPostgres(limit: number): Promise<Inci
       limit,
       orderBy: (table, { desc }) => [desc(table.createdAt)],
     });
-    // Bound optional Neon cold-wake latency so `/` SSR TTFB never stalls waiting on quarantine enrichment
+    // Bound optional Neon cold-wake latency strictly (400ms) so `/` SSR TTFB never stalls
     let timerId: ReturnType<typeof setTimeout> | undefined;
     const rows = await Promise.race([
       queryPromise,
       new Promise<null>((resolve) => {
-        timerId = setTimeout(() => resolve(null), 900);
+        timerId = setTimeout(() => resolve(null), timeoutMs);
       }),
     ]).finally(() => {
       if (timerId !== undefined) clearTimeout(timerId);
@@ -487,6 +519,44 @@ async function fetchQuarantineIncidentsFromPostgres(limit: number): Promise<Inci
     // Non-fatal: D1 incidents still served cleanly
     return [];
   }
+}
+
+/**
+ * KV-first quarantine incident loader (-500ms to -900ms TTFB win across all SSR pages):
+ * - Reads `quarantine:incidents:v1` from `GATEWAY_KV` FIRST (<5ms). When cached (even `[]`),
+ *   returns immediately and NEVER wakes Neon Postgres.
+ * - On KV cache miss (`null`), queries Neon Postgres ONCE with a strict 400ms timeout and seeds
+ *   the result (even `[]`) into `GATEWAY_KV` (`expirationTtl: 600`) for all isolates.
+ */
+export async function loadQuarantineIncidents(
+  cfEnv: WiresealCloudflareEnv | null,
+  limit = 50,
+): Promise<IncidentRecord[]> {
+  const kv = cfEnv?.GATEWAY_KV;
+  if (kv) {
+    const rawKv = await kv.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null);
+    const cached = parseQuarantineIncidentsCache(rawKv);
+    if (cached !== null) {
+      return cached.slice(0, limit);
+    }
+
+    const incidents = await fetchQuarantineIncidentsFromPostgres(limit, QUARANTINE_PG_TIMEOUT_MS);
+    const kvWrite = kv
+      .put(KV_QUARANTINE_INCIDENTS_KEY, JSON.stringify(incidents), {
+        expirationTtl: KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
+      })
+      .catch(() => undefined);
+
+    const ctx = await getCloudflareExecutionContext();
+    if (ctx) {
+      ctx.waitUntil(kvWrite);
+    } else {
+      await kvWrite;
+    }
+    return incidents;
+  }
+
+  return fetchQuarantineIncidentsFromPostgres(limit, QUARANTINE_PG_TIMEOUT_MS);
 }
 
 function mergeIncidents(
@@ -555,7 +625,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
           .getHourlyMetrics24h(since24hIso)
           .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
       : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
-    fetchQuarantineIncidentsFromPostgres(50),
+    loadQuarantineIncidents(cfEnv, 50),
   ]);
 
   let source: WiresealDirectoryPayload['source'] = 'static-catalog';
@@ -820,6 +890,13 @@ function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
 
   globalThis.__wiresealDirectoryInFlight = refreshPromise;
   return refreshPromise;
+}
+
+export function resetWiresealDirectoryCacheForTests(): void {
+  globalThis.__wiresealDirectoryCache = undefined;
+  globalThis.__wiresealDirectoryInFlight = undefined;
+  globalThis.__wiresealJwksCache = undefined;
+  globalThis.__wiresealJwksInFlight = undefined;
 }
 
 /**

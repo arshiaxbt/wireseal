@@ -19,7 +19,7 @@ import {
 } from '@/lib/oauth-session';
 
 const CLOUDFLARE_TOKEN_URL = 'https://dash.cloudflare.com/oauth2/token';
-const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account.read offline_access';
+const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account-settings.read offline_access';
 const DEFAULT_TOKEN_TTL_SECONDS = 3600;
 
 export async function GET(request: Request) {

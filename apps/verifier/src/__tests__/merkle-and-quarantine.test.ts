@@ -20,6 +20,7 @@ import {
   verifyReceipt,
 } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
+import { KV_QUARANTINE_INCIDENTS_KEY } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
 import type { FetchLike } from '../lib/upstream-client.js';
 import {
@@ -549,10 +550,11 @@ describe('Auto-Quarantine Circuit Breaker & Staggered Cron Scheduler', () => {
     expect(summary.probesExecuted).toBe(0); // 100% Zero-Operator-AI-Spend!
     expect(summary.receiptsCompacted).toBe(2);
     expect(summary.treeSize).toBe(2);
-    // Crucial KV Free 1k/day cap invariant: strictly 1 consolidated KV write to models:status:latest!
+    // Crucial KV Free 1k/day cap invariant: 1 write to models:status:latest + 1 seed write to quarantine:incidents:v1!
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
     expect(kv.putCounts.get(KV_VERIFIER_STATE_KEY)).toBeUndefined();
-    expect(summary.kvWrites).toBe(1);
+    expect(summary.kvWrites).toBe(2);
 
     // Insert an already-expired receipt into D1 directly and trigger daily `0 3 * * *` cleanup
     await d1

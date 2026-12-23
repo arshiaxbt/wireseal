@@ -48,10 +48,26 @@ export function resetStatusRouteCacheForTests(): void {
   incidentsIsolateCache.clear();
 }
 
+const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
+
 async function fetchQuarantineIncidentsFromPostgres(
   env: AppEnv['Bindings'],
   limit: number,
 ): Promise<IncidentRecord[]> {
+  if (env.GATEWAY_KV) {
+    try {
+      const cached = await env.GATEWAY_KV.get<IncidentRecord[]>(
+        KV_QUARANTINE_INCIDENTS_KEY,
+        'json',
+      );
+      if (Array.isArray(cached)) {
+        return cached.slice(0, limit);
+      }
+    } catch {
+      // Non-fatal: fall through to Neon Postgres
+    }
+  }
+
   const db = env.NEON_HD?.connectionString
     ? createHyperdriveDb(env.NEON_HD.connectionString, { maxConnections: 1 })
     : env.DATABASE_URL

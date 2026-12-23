@@ -25,6 +25,8 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   KV_CATALOG_LIVE_KEY,
+  KV_QUARANTINE_INCIDENTS_KEY,
+  KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
   runBatchCompaction,
   SYNCED_CATALOG_PROVIDER_IDS,
 } from '../cron/compactor.js';
@@ -252,9 +254,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(summary.checkpoint).not.toBeNull();
     expect(summary.modelsPublished).toBe(ALL_MODELS.length); // All 46 V4.1 curated models!
     expect(summary.incidentsObserved).toBe(2); // silent-swap + forged-tool-blocked
-    expect(summary.kvWrites).toBe(1);
+    expect(summary.kvWrites).toBe(2);
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
-    expect(kv.totalPuts()).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
+    expect(kv.totalPuts()).toBe(2);
 
     // 4. Confirm zero un-merklized receipts remain & every live receipt (including historical oauth-pollinations) now has merkleIndex + merkleRoot
     expect(await store.listUnmerklizedReceipts(500)).toHaveLength(0);
@@ -660,8 +663,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(fetchedUrls.some((u) => u.includes('coarena.ai/api/v1/models'))).toBe(true);
     expect(fetchedUrls.some((u) => u.includes('oai.aihorde.net/v1/models'))).toBe(true);
     expect(fetchedUrls.some((u) => u.includes('blockrun.ai/api/v1/models'))).toBe(true);
-    expect(summary.kvWrites).toBe(1);
-    expect(kv.totalPuts()).toBe(1);
+    expect(summary.kvWrites).toBe(2);
+    expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
+    expect(kv.totalPuts()).toBe(2);
     expect(kv.lastPutOptions.get(KV_MODELS_STATUS_KEY)?.expirationTtl).toBe(86400);
 
     // Batched getReceiptsByIds used instead of sequential getReceipt calls!
@@ -762,8 +767,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       nowMs,
     });
 
-    expect(summary.kvWrites).toBe(1);
-    expect(kv.totalPuts()).toBe(1);
+    expect(summary.kvWrites).toBe(2);
+    expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
+    expect(kv.totalPuts()).toBe(2);
 
     const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
     const glmRecord = ModelStatusRecordSchema.parse(published['z-ai/glm-5.3:free']);
@@ -958,7 +965,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       environment: string;
       tags: Record<string, string>;
     };
-    expect(scheduledEvent.release).toBe('3.4.0');
+    expect(scheduledEvent.release).toBe('4.2.0');
     expect(scheduledEvent.environment).toBe('staging');
     expect(scheduledEvent.tags.service).toBe('wireseal-verifier');
     expect(scheduledEvent.tags.trigger).toBe('scheduled');
@@ -978,7 +985,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       release: string;
       tags: Record<string, string>;
     };
-    expect(httpEvent.release).toBe('3.4.0');
+    expect(httpEvent.release).toBe('4.2.0');
     expect(httpEvent.tags.service).toBe('wireseal-verifier');
     expect(httpEvent.tags.path).toBe('/internal/compact');
     expect(httpEvent.tags.method).toBe('POST');
@@ -1163,7 +1170,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(summary.receiptsCompacted).toBe(11);
     expect(summary.treeSize).toBe(11);
     expect(summary.modelsPublished).toBe(46);
-    expect(summary.kvWrites).toBe(1);
+    expect(summary.kvWrites).toBe(2);
+    expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
 
     const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
     const gpt62 = ModelStatusRecordSchema.parse(published['openai/gpt-6.2-sol']);
@@ -1185,5 +1194,105 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       expect(stored!.merkleIndex).not.toBeNull();
       expect(await verifyReceipt(stored!, keyFixture.publicKey)).toBe(true);
     }
+  });
+
+  it('V4.2: publishes quarantine:incidents:v1 to GATEWAY_KV (TTL 3600s) only when missing or changed and preserves cached incidents on Neon outage', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const keyFixture = await createTestEd25519Fixture('wireseal-v42-quarantine-kv');
+    const nowMs = Date.parse('2026-12-23T12:00:00.000Z');
+    const nowIso = new Date(nowMs).toISOString();
+
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        syncedAt: nowIso,
+        providers: {
+          openrouter: {
+            source: 'live-fetch',
+            syncedAt: nowIso,
+            ids: ['google/gemma-4-31b-it:free'],
+          },
+        },
+      }),
+    );
+    kv.putCounts.clear();
+
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      GATEWAY_KV: kv,
+      TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    // 1. Cold compaction with unbound Neon writes compact "[]" under quarantine:incidents:v1 (TTL 3600)
+    const run1 = await runBatchCompaction({ env, store, nowMs });
+    expect(run1.kvWrites).toBe(2);
+    expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
+    expect(await kv.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe('[]');
+    expect(kv.lastPutOptions.get(KV_QUARANTINE_INCIDENTS_KEY)?.expirationTtl).toBe(
+      KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
+    );
+    expect(KV_QUARANTINE_INCIDENTS_TTL_SECONDS).toBe(3600);
+
+    // 2. Subsequent compaction with unchanged empty incidents SKIPS writing quarantine:incidents:v1 (strictly 1 KV write!)
+    kv.putCounts.clear();
+    const run2 = await runBatchCompaction({ env, store, nowMs: nowMs + 15 * 60 * 1000 });
+    expect(run2.kvWrites).toBe(1);
+    expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBeUndefined();
+
+    // 3. When active quarantine incidents arrive, publishes compact JSON immediately under quarantine:incidents:v1
+    const activeIncidents = [
+      {
+        id: 'inc_quarantine_q1',
+        type: 'drift-quarantine' as const,
+        modelId: 'z-ai/glm-5.3:free',
+        provider: 'openrouter',
+        receiptId: 'rcpt_quarantine_trigger_001',
+        detail: '[quarantined] Auto-quarantined after 2 consecutive authenticity failures',
+        createdAt: '2026-12-23T12:20:00.000Z',
+      },
+    ];
+    kv.putCounts.clear();
+    const run3 = await runBatchCompaction({
+      env,
+      store,
+      nowMs: nowMs + 30 * 60 * 1000,
+      quarantineIncidentsLoader: async () => activeIncidents,
+    });
+    expect(run3.kvWrites).toBe(2);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
+    expect(JSON.parse((await kv.get(KV_QUARANTINE_INCIDENTS_KEY))!)).toEqual(activeIncidents);
+    expect(kv.lastPutOptions.get(KV_QUARANTINE_INCIDENTS_KEY)?.expirationTtl).toBe(3600);
+
+    // 4. Repeat compaction with identical active incidents skips KV write cleanly
+    kv.putCounts.clear();
+    const run4 = await runBatchCompaction({
+      env,
+      store,
+      nowMs: nowMs + 45 * 60 * 1000,
+      quarantineIncidentsLoader: async () => activeIncidents,
+    });
+    expect(run4.kvWrites).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBeUndefined();
+
+    // 5. Transient Neon error preserves existing KV incidents instead of overwriting with "[]"
+    kv.putCounts.clear();
+    const run5 = await runBatchCompaction({
+      env,
+      store,
+      nowMs: nowMs + 60 * 60 * 1000,
+      quarantineIncidentsLoader: async () => {
+        throw new Error('Neon cold-wake timeout');
+      },
+    });
+    expect(run5.kvWrites).toBe(1);
+    expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBeUndefined();
+    expect(JSON.parse((await kv.get(KV_QUARANTINE_INCIDENTS_KEY))!)).toEqual(activeIncidents);
   });
 });

@@ -109,10 +109,7 @@ export const apikey = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [
-    index('idx_apikey_user_id').on(table.userId),
-    uniqueIndex('idx_apikey_key_hash').on(table.key),
-  ],
+  (table) => [index('idx_apikey_user_id').on(table.userId)],
 );
 
 /**

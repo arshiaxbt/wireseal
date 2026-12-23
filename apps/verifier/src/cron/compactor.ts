@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createReceiptStore } from '@wireseal/db';
+import { createHyperdriveDb, createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
   computeTrustScore,
@@ -8,6 +8,7 @@ import {
   QuantizationSummarySchema,
   UPSTREAM_PROVIDER_IDS,
   type HourlyMetricBucket,
+  type IncidentRecord,
   type ModelStatusRecord,
   type QuantizationSummary,
   type ReceiptStore,
@@ -28,9 +29,12 @@ import {
 import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.js';
 
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
+export const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 3600;
 export const KV_MODELS_STATUS_TTL_SECONDS = 86400; // 24 hours (freshness enforced via root updatedAt)
 export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
+const QUARANTINE_INCIDENTS_LIMIT = 50;
 
 const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
 const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
@@ -108,6 +112,8 @@ export interface RunBatchCompactionOptions {
   readonly nowMs?: number;
   /** Optional explicit set of receipt IDs known to be active cryptographic challenge receipts. */
   readonly challengeReceiptIds?: ReadonlySet<string>;
+  /** Optional loader override for quarantine incidents (defaults to Neon Postgres when bound, else `[]`). */
+  readonly quarantineIncidentsLoader?: (limit: number) => Promise<readonly IncidentRecord[]>;
 }
 
 interface ParsedProviderCatalogEntry {
@@ -766,6 +772,51 @@ function applyHonestStalenessToChallengeScore(
   });
 }
 
+async function loadQuarantineIncidentsForCompaction(
+  options: RunBatchCompactionOptions,
+): Promise<
+  { readonly ok: true; readonly incidents: readonly IncidentRecord[] } | { readonly ok: false }
+> {
+  if (options.quarantineIncidentsLoader) {
+    try {
+      const incidents = await options.quarantineIncidentsLoader(QUARANTINE_INCIDENTS_LIMIT);
+      return { ok: true, incidents: incidents.slice(0, QUARANTINE_INCIDENTS_LIMIT) };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  const db = options.env.NEON_HD?.connectionString
+    ? createHyperdriveDb(options.env.NEON_HD.connectionString, { maxConnections: 1 })
+    : options.env.DATABASE_URL
+      ? createNeonHttpDb(options.env.DATABASE_URL)
+      : null;
+
+  if (!db || typeof db.query?.modelQuarantineEvents?.findMany !== 'function') {
+    return { ok: true, incidents: [] };
+  }
+
+  try {
+    const rows = await db.query.modelQuarantineEvents.findMany({
+      limit: QUARANTINE_INCIDENTS_LIMIT,
+      orderBy: (table, { desc }) => [desc(table.createdAt)],
+    });
+
+    const incidents: IncidentRecord[] = rows.map((row) => ({
+      id: `inc_quarantine_${row.id}`,
+      type: 'drift-quarantine' as const,
+      modelId: row.modelId,
+      provider: row.upstreamProvider,
+      ...(row.triggerReceiptId ? { receiptId: row.triggerReceiptId } : {}),
+      detail: `[${row.action}] ${row.reason}`,
+      createdAt: row.createdAt.toISOString(),
+    }));
+    return { ok: true, incidents };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /**
  * Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry Publisher.
  *
@@ -853,7 +904,14 @@ export async function runBatchCompaction(
   //    in ONE single-pass D1 scan (`getCompactionWindowSummary24h`) when supported (~67% fewer D1 rows read),
   //    with graceful fallback only for custom test mocks that do not implement `getCompactionWindowSummary24h`.
   const since24hIso = new Date(nowMs - DAY_MS).toISOString();
-  const [windowSummary, incidents, existingRecords, rawCatalogJson] = await Promise.all([
+  const [
+    windowSummary,
+    incidents,
+    existingRecords,
+    rawCatalogJson,
+    existingQuarantineJson,
+    quarantineResult,
+  ] = await Promise.all([
     typeof store.getCompactionWindowSummary24h === 'function'
       ? store.getCompactionWindowSummary24h(since24hIso)
       : Promise.all([
@@ -874,6 +932,15 @@ export async function runBatchCompaction(
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
+    options.env.GATEWAY_KV
+      ? options.env.GATEWAY_KV.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    options.env.GATEWAY_KV
+      ? loadQuarantineIncidentsForCompaction(options)
+      : Promise.resolve<{ readonly ok: true; readonly incidents: readonly IncidentRecord[] }>({
+          ok: true,
+          incidents: [],
+        }),
   ]);
 
   const { passiveByModel, hourlyByModel } = windowSummary;
@@ -1084,19 +1151,40 @@ export async function runBatchCompaction(
     stateCounts[verificationState]++;
   }
 
-  // 6. Write ONE consolidated KV key `models:status:latest` with root `updatedAt` ISO timestamp
-  //    and 24h `expirationTtl: 86400` (freshness enforced via root `updatedAt` so staging doesn't vanish abruptly)!
+  // 6. Write consolidated `models:status:latest` (24h TTL) AND publish `quarantine:incidents:v1`
+  //    (1h TTL, written ONLY when missing or changed to preserve KV free-tier write budget so
+  //    `apps/web` RootLayout can skip cold Neon Postgres wakeups completely!).
   let kvWrites = 0;
   if (options.env.GATEWAY_KV) {
     const payload = {
       updatedAt: startedAt,
       ...records,
     };
-    await options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(payload), {
-      expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
-      metadata: { updatedAt: startedAt },
-    });
+    const kvPuts: Promise<void>[] = [
+      options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(payload), {
+        expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
+        metadata: { updatedAt: startedAt },
+      }),
+    ];
     kvWrites = 1;
+
+    const nextQuarantineJson = quarantineResult.ok
+      ? JSON.stringify(quarantineResult.incidents)
+      : existingQuarantineJson === null
+        ? '[]'
+        : null;
+
+    if (nextQuarantineJson !== null && existingQuarantineJson !== nextQuarantineJson) {
+      kvPuts.push(
+        options.env.GATEWAY_KV.put(KV_QUARANTINE_INCIDENTS_KEY, nextQuarantineJson, {
+          expirationTtl: KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
+          metadata: { updatedAt: startedAt },
+        }),
+      );
+      kvWrites += 1;
+    }
+
+    await Promise.all(kvPuts);
   }
 
   return {

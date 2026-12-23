@@ -103,7 +103,7 @@ describe('V3.3 Wave 2 Backend Hardening: Sentry Error Reporting & Piggyback Comp
       exception: { values: Array<{ value: string }> };
     };
     expect(eventPayload.environment).toBe('staging');
-    expect(eventPayload.release).toBe('3.5.0');
+    expect(eventPayload.release).toBe('4.2.0');
     expect(eventPayload.tags.service).toBe('wireseal-gateway');
     expect(eventPayload.tags.path).toBe('/__test/boom');
     expect(eventPayload.tags.method).toBe('GET');

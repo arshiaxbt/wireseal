@@ -1141,6 +1141,11 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
     expect(getTableName(modelProbeRuns)).toBe('model_probe_runs');
     expect(getTableName(modelQuarantineEvents)).toBe('model_quarantine_events');
     expect(apikey.prefix.default).toBe('wsl_live_');
+    expect(apikey.key.isUnique).toBe(true);
+    const apikeyConfig = getTableConfig(apikey);
+    const apikeyIndexNames = apikeyConfig.indexes.map((idx) => idx.config.name);
+    expect(apikeyIndexNames).toContain('idx_apikey_user_id');
+    expect(apikeyIndexNames).not.toContain('idx_apikey_key_hash');
     expect(MemoryReceiptStore).toBe(InMemoryReceiptStore);
 
     // Better Auth apikey.metadata ZDR helpers

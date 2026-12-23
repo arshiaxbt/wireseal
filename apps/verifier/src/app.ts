@@ -86,14 +86,18 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
   const app = new Hono<VerifierAppEnv>();
 
   app.get('/health', (c) =>
-    c.json({
-      ok: true,
-      service: 'wireseal-verifier',
-      version: '3.4.0',
-      environment: c.env.ENVIRONMENT ?? 'dev',
-      driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
-      tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
-    }),
+    c.json(
+      {
+        ok: true,
+        service: 'wireseal-verifier',
+        version: '4.2.0',
+        environment: c.env.ENVIRONMENT ?? 'dev',
+        driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
+        tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
+      },
+      200,
+      { 'Cache-Control': 'no-store' },
+    ),
   );
 
   const handleJwks = async (c: Context<VerifierAppEnv>) => {
@@ -273,7 +277,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
         {
           service: 'wireseal-verifier',
           environment: c.env?.ENVIRONMENT ?? 'dev',
-          release: '3.4.0',
+          release: '4.2.0',
           route: c.req.path,
           tags: {
             path: c.req.path,

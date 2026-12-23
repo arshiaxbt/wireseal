@@ -95,6 +95,22 @@ export type StoredCredentialType =
 
 export type RefreshableOAuthProvider = 'kilo-gateway' | 'cloudflare-workers-ai' | 'kado';
 
+const KILO_OAUTH_TOKEN_URL = 'https://uts.kiloapps.io/token';
+const CLOUDFLARE_OAUTH_TOKEN_URL = 'https://dash.cloudflare.com/oauth2/token';
+const KADO_OAUTH_TOKEN_URL = 'https://api.kado.so/oauth/token';
+const KILO_OAUTH_DEFAULT_SCOPE = 'kilo-gateway:inference';
+const KILO_OAUTH_DEFAULT_RESOURCE = 'https://ai-gateway.kilo.ai';
+export const OAUTH_REFRESH_SKEW_MS = 60_000;
+const OAUTH_REFRESH_TIMEOUT_MS = 10_000;
+
+function isRefreshableOAuthProvider(provider: string): provider is RefreshableOAuthProvider {
+  return (
+    provider === 'kilo-gateway' ||
+    provider === 'cloudflare-workers-ai' ||
+    provider === 'kado'
+  );
+}
+
 /**
  * AES-256-GCM encrypted JSON credential envelope stored in `user_provider_credentials.ciphertext`
  * for rotating-refresh OAuth providers (`kilo-gateway`, `cloudflare-workers-ai`, `kado`).
@@ -129,57 +145,254 @@ export function serializeStoredOAuthEnvelope(envelope: StoredOAuthEnvelope): str
 
 export function parseStoredOAuthEnvelope(raw: string): StoredOAuthEnvelope | null {
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('{"__wiresealOAuth":1')) {
+  if (
+    !trimmed.startsWith('{') ||
+    !trimmed.endsWith('}') ||
+    !trimmed.includes('"__wiresealOAuth"')
+  ) {
     return null;
   }
+  let parsedRaw: unknown;
   try {
-    const parsed = JSON.parse(trimmed) as Partial<StoredOAuthEnvelope>;
-    if (
-      parsed.__wiresealOAuth !== 1 ||
-      (parsed.provider !== 'kilo-gateway' &&
-        parsed.provider !== 'cloudflare-workers-ai' &&
-        parsed.provider !== 'kado') ||
-      typeof parsed.accessToken !== 'string' ||
-      !parsed.accessToken.trim() ||
-      typeof parsed.expiresAtMs !== 'number' ||
-      !Number.isFinite(parsed.expiresAtMs)
-    ) {
-      return null;
-    }
-    return {
-      __wiresealOAuth: 1,
-      provider: parsed.provider,
-      accessToken: parsed.accessToken.trim(),
-      refreshToken:
-        typeof parsed.refreshToken === 'string' && parsed.refreshToken.trim().length > 0
-          ? parsed.refreshToken.trim()
-          : null,
-      expiresAtMs: parsed.expiresAtMs,
-      ...(typeof parsed.clientId === 'string' && parsed.clientId.trim()
-        ? { clientId: parsed.clientId.trim() }
-        : {}),
-      ...(typeof parsed.resource === 'string' && parsed.resource.trim()
-        ? { resource: parsed.resource.trim() }
-        : {}),
-      ...(typeof parsed.scope === 'string' && parsed.scope.trim()
-        ? { scope: parsed.scope.trim() }
-        : {}),
-      ...(typeof parsed.accountId === 'string' && parsed.accountId.trim()
-        ? { accountId: parsed.accountId.trim() }
-        : {}),
-    };
+    parsedRaw = JSON.parse(trimmed);
   } catch {
     return null;
   }
+  if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+    return null;
+  }
+  const parsed = parsedRaw as Partial<StoredOAuthEnvelope>;
+  if (
+    parsed.__wiresealOAuth !== 1 ||
+    typeof parsed.provider !== 'string' ||
+    !isRefreshableOAuthProvider(parsed.provider) ||
+    typeof parsed.accessToken !== 'string' ||
+    !parsed.accessToken.trim() ||
+    typeof parsed.expiresAtMs !== 'number' ||
+    !Number.isFinite(parsed.expiresAtMs)
+  ) {
+    return null;
+  }
+  return {
+    __wiresealOAuth: 1,
+    provider: parsed.provider,
+    accessToken: parsed.accessToken.trim(),
+    refreshToken:
+      typeof parsed.refreshToken === 'string' && parsed.refreshToken.trim().length > 0
+        ? parsed.refreshToken.trim()
+        : null,
+    expiresAtMs: parsed.expiresAtMs,
+    ...(typeof parsed.clientId === 'string' && parsed.clientId.trim()
+      ? { clientId: parsed.clientId.trim() }
+      : {}),
+    ...(typeof parsed.resource === 'string' && parsed.resource.trim()
+      ? { resource: parsed.resource.trim() }
+      : {}),
+    ...(typeof parsed.scope === 'string' && parsed.scope.trim()
+      ? { scope: parsed.scope.trim() }
+      : {}),
+    ...(typeof parsed.accountId === 'string' && parsed.accountId.trim()
+      ? { accountId: parsed.accountId.trim() }
+      : {}),
+  };
+}
+
+export function formatOAuthEnvelopeSecret(envelope: StoredOAuthEnvelope): string {
+  if (envelope.provider === 'cloudflare-workers-ai' && envelope.accountId) {
+    return `${envelope.accountId}:${envelope.accessToken}`;
+  }
+  return envelope.accessToken;
 }
 
 export function extractUsableSecretFromDecrypted(raw: string): string {
   const envelope = parseStoredOAuthEnvelope(raw);
   if (!envelope) return raw.trim();
-  if (envelope.provider === 'cloudflare-workers-ai' && envelope.accountId) {
-    return `${envelope.accountId}:${envelope.accessToken}`;
+  return formatOAuthEnvelopeSecret(envelope);
+}
+
+interface RawOAuthRefreshResponse {
+  readonly access_token?: unknown;
+  readonly refresh_token?: unknown;
+  readonly expires_in?: unknown;
+  readonly scope?: unknown;
+  readonly issued_tokens?: ReadonlyArray<{
+    readonly scope?: unknown;
+    readonly access_token?: unknown;
+    readonly expires_in?: unknown;
+  }>;
+}
+
+/**
+ * Refreshes an expired or near-expiry rotating OAuth envelope (`kilo-gateway`,
+ * `cloudflare-workers-ai`, `kado`) against the provider's token endpoint.
+ * Preserves existing `refreshToken` when omitted by the upstream (e.g. Cloudflare)
+ * and captures rotated `refresh_token` values (e.g. Kilo Gateway).
+ */
+export async function refreshStoredOAuthEnvelope(options: {
+  readonly envelope: StoredOAuthEnvelope;
+  readonly fetchImpl?: typeof globalThis.fetch;
+  readonly nowMs?: number;
+}): Promise<StoredOAuthEnvelope | null> {
+  const { envelope } = options;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const nowMs = options.nowMs ?? Date.now();
+  const refreshToken = envelope.refreshToken?.trim();
+  if (!refreshToken) {
+    return null;
   }
-  return envelope.accessToken;
+
+  let tokenUrl: string;
+  const form = new URLSearchParams();
+  form.set('grant_type', 'refresh_token');
+  form.set('refresh_token', refreshToken);
+
+  if (envelope.provider === 'kilo-gateway') {
+    tokenUrl = (await readRuntimeEnvVar('KILO_OAUTH_TOKEN_URL')) || KILO_OAUTH_TOKEN_URL;
+    if (envelope.clientId?.trim()) {
+      form.set('client_id', envelope.clientId.trim());
+    }
+    form.set('scope', envelope.scope?.trim() || KILO_OAUTH_DEFAULT_SCOPE);
+    form.set('resource', envelope.resource?.trim() || KILO_OAUTH_DEFAULT_RESOURCE);
+  } else if (envelope.provider === 'cloudflare-workers-ai') {
+    const [envTokenUrl, envClientId, envClientSecret] = await Promise.all([
+      readRuntimeEnvVar('CLOUDFLARE_OAUTH_TOKEN_URL'),
+      readRuntimeEnvVar('CLOUDFLARE_OAUTH_CLIENT_ID'),
+      readRuntimeEnvVar('CLOUDFLARE_OAUTH_CLIENT_SECRET'),
+    ]);
+    tokenUrl = envTokenUrl || CLOUDFLARE_OAUTH_TOKEN_URL;
+    const effectiveClientId = envelope.clientId?.trim() || envClientId;
+    if (effectiveClientId) {
+      form.set('client_id', effectiveClientId);
+    }
+    if (envClientSecret) {
+      form.set('client_secret', envClientSecret);
+    }
+    if (envelope.scope?.trim()) {
+      form.set('scope', envelope.scope.trim());
+    }
+  } else {
+    const [envTokenUrl, envClientId, envClientSecret] = await Promise.all([
+      readRuntimeEnvVar('KADO_OAUTH_TOKEN_URL'),
+      readRuntimeEnvVar('KADO_OAUTH_CLIENT_ID'),
+      readRuntimeEnvVar('KADO_OAUTH_CLIENT_SECRET'),
+    ]);
+    tokenUrl = envTokenUrl || KADO_OAUTH_TOKEN_URL;
+    const effectiveClientId = envelope.clientId?.trim() || envClientId;
+    if (effectiveClientId) {
+      form.set('client_id', effectiveClientId);
+    }
+    if (envClientSecret) {
+      form.set('client_secret', envClientSecret);
+    }
+    if (envelope.scope?.trim()) {
+      form.set('scope', envelope.scope.trim());
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetchImpl(tokenUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+
+  if (!res.ok) {
+    return null;
+  }
+
+  let json: RawOAuthRefreshResponse;
+  try {
+    json = (await res.json()) as RawOAuthRefreshResponse;
+  } catch {
+    return null;
+  }
+
+  let newAccessToken = '';
+  let expiresInSec = 3600;
+
+  if (envelope.provider === 'kilo-gateway') {
+    const preferredScope = envelope.scope?.trim() || KILO_OAUTH_DEFAULT_SCOPE;
+    const issued = Array.isArray(json.issued_tokens)
+      ? (json.issued_tokens.find(
+          (t) =>
+            t &&
+            typeof t === 'object' &&
+            t.scope === KILO_OAUTH_DEFAULT_SCOPE &&
+            typeof t.access_token === 'string' &&
+            t.access_token.trim().length > 0,
+        ) ??
+        json.issued_tokens.find(
+          (t) =>
+            t &&
+            typeof t === 'object' &&
+            t.scope === preferredScope &&
+            typeof t.access_token === 'string' &&
+            t.access_token.trim().length > 0,
+        ))
+      : undefined;
+    if (typeof issued?.access_token === 'string' && issued.access_token.trim().length > 0) {
+      newAccessToken = issued.access_token.trim();
+    } else if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
+      newAccessToken = json.access_token.trim();
+    }
+    if (
+      typeof issued?.expires_in === 'number' &&
+      Number.isFinite(issued.expires_in) &&
+      issued.expires_in > 0
+    ) {
+      expiresInSec = issued.expires_in;
+    } else if (
+      typeof json.expires_in === 'number' &&
+      Number.isFinite(json.expires_in) &&
+      json.expires_in > 0
+    ) {
+      expiresInSec = json.expires_in;
+    }
+  } else {
+    if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
+      newAccessToken = json.access_token.trim();
+    }
+    if (
+      typeof json.expires_in === 'number' &&
+      Number.isFinite(json.expires_in) &&
+      json.expires_in > 0
+    ) {
+      expiresInSec = json.expires_in;
+    }
+  }
+
+  if (!newAccessToken) {
+    return null;
+  }
+
+  const rotatedRefreshToken =
+    typeof json.refresh_token === 'string' && json.refresh_token.trim().length > 0
+      ? json.refresh_token.trim()
+      : refreshToken;
+
+  return {
+    __wiresealOAuth: 1,
+    provider: envelope.provider,
+    accessToken: newAccessToken,
+    refreshToken: rotatedRefreshToken,
+    expiresAtMs: nowMs + Math.round(expiresInSec * 1000),
+    ...(envelope.clientId ? { clientId: envelope.clientId } : {}),
+    ...(envelope.resource ? { resource: envelope.resource } : {}),
+    ...(typeof json.scope === 'string' && json.scope.trim()
+      ? { scope: json.scope.trim() }
+      : envelope.scope
+        ? { scope: envelope.scope }
+        : {}),
+    ...(envelope.accountId ? { accountId: envelope.accountId } : {}),
+  };
 }
 
 export type CloudflareAccountDiscoveryResult =
@@ -290,6 +503,40 @@ declare global {
   var __wiresealDemoCredentials: Map<string, StoredCredentialSummary[]> | undefined;
   var __wiresealDemoKeys: Map<string, MaskedApiKeyRecord[]> | undefined;
   var __wiresealFallbackMasterKey: Promise<string> | undefined;
+  var __wiresealInFlightOAuthRefreshes: Map<string, Promise<StoredOAuthEnvelope | null>> | undefined;
+}
+
+function getInFlightOAuthRefreshes(): Map<string, Promise<StoredOAuthEnvelope | null>> {
+  if (!globalThis.__wiresealInFlightOAuthRefreshes) {
+    globalThis.__wiresealInFlightOAuthRefreshes = new Map();
+  }
+  return globalThis.__wiresealInFlightOAuthRefreshes;
+}
+
+function computeCredentialKeyHint(
+  provider: string,
+  secret: string,
+  oauthEnvelope: StoredOAuthEnvelope | null,
+): string {
+  if (oauthEnvelope) {
+    if (oauthEnvelope.provider === 'cloudflare-workers-ai' && oauthEnvelope.accountId) {
+      return `cf:${oauthEnvelope.accountId.slice(0, 6)}...${oauthEnvelope.accountId.slice(-4)}`;
+    }
+    if (oauthEnvelope.accessToken.length >= 12) {
+      return `oauth:${oauthEnvelope.accessToken.slice(0, 4)}...${oauthEnvelope.accessToken.slice(-4)}`;
+    }
+    return `oauth:${oauthEnvelope.provider}`;
+  }
+  if (provider === 'aihorde' && secret === '0000000000') {
+    return '0000000000 (anonymous)';
+  }
+  if (provider === 'blockrun' && secret.toLowerCase() === 'keyless') {
+    return 'keyless (free pool)';
+  }
+  if (secret.length >= 12) {
+    return `${secret.slice(0, 6)}...${secret.slice(-4)}`;
+  }
+  return `${secret.slice(0, 3)}••••`;
 }
 
 export function getDemoCredsStore(): Map<string, StoredCredentialSummary[]> {
@@ -607,24 +854,7 @@ export async function upsertEncryptedCredential(
       : `${input.actor.userId}:${input.provider}:${keyLabel}`;
   const envelope = await encryptSecret(input.secret, masterKey, aad);
   const oauthEnvelope = parseStoredOAuthEnvelope(input.secret);
-  let keyHint: string;
-  if (oauthEnvelope) {
-    if (oauthEnvelope.provider === 'cloudflare-workers-ai' && oauthEnvelope.accountId) {
-      keyHint = `cf:${oauthEnvelope.accountId.slice(0, 6)}...${oauthEnvelope.accountId.slice(-4)}`;
-    } else if (oauthEnvelope.accessToken.length >= 12) {
-      keyHint = `oauth:${oauthEnvelope.accessToken.slice(0, 4)}...${oauthEnvelope.accessToken.slice(-4)}`;
-    } else {
-      keyHint = `oauth:${oauthEnvelope.provider}`;
-    }
-  } else if (input.provider === 'aihorde' && input.secret === '0000000000') {
-    keyHint = '0000000000 (anonymous)';
-  } else if (input.provider === 'blockrun' && input.secret.toLowerCase() === 'keyless') {
-    keyHint = 'keyless (free pool)';
-  } else if (input.secret.length >= 12) {
-    keyHint = `${input.secret.slice(0, 6)}...${input.secret.slice(-4)}`;
-  } else {
-    keyHint = `${input.secret.slice(0, 3)}••••`;
-  }
+  const keyHint = computeCredentialKeyHint(input.provider, input.secret, oauthEnvelope);
   const now = new Date();
   const expiresAtDate = input.expiresAt ?? null;
   const randomIdBytes = new Uint8Array(new ArrayBuffer(12));
@@ -803,6 +1033,9 @@ export async function decryptUserProviderCredentialForModel(
     const matchingRows = rows
       .filter((r) => {
         if (r.provider !== route.provider || !VALID_PROVIDER_SET.has(r.provider)) return false;
+        // Refreshable OAuth providers may store an access-token expiresAt alongside a rotating
+        // refreshToken inside the encrypted StoredOAuthEnvelope; defer expiry check until after decrypt.
+        if (isRefreshableOAuthProvider(r.provider)) return true;
         if (r.expiresAt && r.expiresAt.getTime() <= nowMs) return false;
         return true;
       })
@@ -823,22 +1056,94 @@ export async function decryptUserProviderCredentialForModel(
       };
 
       let decrypted: string | null = null;
+      let matchedAad = `${actor.userId}:${route.provider}`;
       try {
-        decrypted = await decryptSecret(envelope, masterKey, `${actor.userId}:${route.provider}`);
+        decrypted = await decryptSecret(envelope, masterKey, matchedAad);
       } catch {
         try {
-          decrypted = await decryptSecret(
-            envelope,
-            masterKey,
-            `${actor.userId}:${route.provider}:${label}`,
-          );
+          matchedAad = `${actor.userId}:${route.provider}:${label}`;
+          decrypted = await decryptSecret(envelope, masterKey, matchedAad);
         } catch {
           decrypted = null;
         }
       }
 
-      if (decrypted?.trim()) {
-        const usableSecret = extractUsableSecretFromDecrypted(decrypted);
+      if (!decrypted?.trim()) continue;
+      const trimmedPlaintext = decrypted.trim();
+      const oauthEnvelope = parseStoredOAuthEnvelope(trimmedPlaintext);
+
+      if (oauthEnvelope) {
+        const currentNowMs = Date.now();
+        let usableSecret: string | null = null;
+
+        if (currentNowMs < oauthEnvelope.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
+          usableSecret = formatOAuthEnvelopeSecret(oauthEnvelope);
+        } else if (oauthEnvelope.refreshToken) {
+          const inFlightMap = getInFlightOAuthRefreshes();
+          const flightKey = `${actor.userId}:${oauthEnvelope.provider}:${label}`;
+          let refreshPromise = inFlightMap.get(flightKey);
+          if (!refreshPromise) {
+            const created = (async (): Promise<StoredOAuthEnvelope | null> => {
+              const refreshed = await refreshStoredOAuthEnvelope({
+                envelope: oauthEnvelope,
+                nowMs: Date.now(),
+              });
+              if (!refreshed) return null;
+
+              // Atomically persist the rotated refresh token into Neon DB and purge Gateway KV cache
+              // BEFORE returning so single-use refresh tokens (e.g. Kilo) are never lost!
+              const serialized = serializeStoredOAuthEnvelope(refreshed);
+              const reEncrypted = await encryptSecret(serialized, masterKey, matchedAad);
+              const updatedKeyHint = computeCredentialKeyHint(
+                refreshed.provider,
+                serialized,
+                refreshed,
+              );
+              await db
+                .update(userProviderCredentials)
+                .set({
+                  ciphertext: reEncrypted.ciphertext,
+                  iv: reEncrypted.iv,
+                  authTag: reEncrypted.authTag,
+                  keyHint: updatedKeyHint,
+                  expiresAt: row.expiresAt ? new Date(refreshed.expiresAtMs) : null,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(userProviderCredentials.userId, actor.userId),
+                    eq(userProviderCredentials.provider, oauthEnvelope.provider),
+                    eq(userProviderCredentials.keyLabel, row.keyLabel),
+                  ),
+                );
+              await purgeUserCredentialCache(actor.userId);
+              return refreshed;
+            })().finally(() => {
+              if (inFlightMap.get(flightKey) === created) {
+                inFlightMap.delete(flightKey);
+              }
+            });
+            inFlightMap.set(flightKey, created);
+            refreshPromise = created;
+          }
+
+          let refreshedEnvelope: StoredOAuthEnvelope | null = null;
+          try {
+            refreshedEnvelope = await refreshPromise;
+          } catch {
+            refreshedEnvelope = null;
+          }
+
+          if (refreshedEnvelope) {
+            usableSecret = formatOAuthEnvelopeSecret(refreshedEnvelope);
+          } else if (Date.now() < oauthEnvelope.expiresAtMs) {
+            // Transient refresh failure inside the 60s skew window while token is still valid
+            usableSecret = formatOAuthEnvelopeSecret(oauthEnvelope);
+          }
+        } else if (currentNowMs < oauthEnvelope.expiresAtMs) {
+          usableSecret = formatOAuthEnvelopeSecret(oauthEnvelope);
+        }
+
         if (!usableSecret) continue;
         return {
           provider: route.provider,
@@ -847,6 +1152,18 @@ export async function decryptUserProviderCredentialForModel(
           quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
         };
       }
+
+      // Non-envelope credential on a refreshable provider still obeys row.expiresAt
+      if (row.expiresAt && row.expiresAt.getTime() <= nowMs) {
+        continue;
+      }
+
+      return {
+        provider: route.provider,
+        keyLabel: label,
+        apiKey: trimmedPlaintext,
+        quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+      };
     }
   }
 

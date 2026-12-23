@@ -21,7 +21,7 @@ import {
   type StoredCredentialSummary,
   type StoredCredentialType,
 } from '@/lib/credentials-store';
-import { RETIRED_PROVIDER_IDS } from '@/lib/utils';
+import { isRetiredProvider, RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
 
@@ -122,9 +122,32 @@ async function getOAuthAvailability(): Promise<OAuthAvailability> {
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
+  const optional = requestUrl.searchParams.get('optional') === '1';
   const reqHeaders = await headers();
+
+  // Fast-path anonymous /models check: avoid waking Neon Postgres or logging a 401 in browser DevTools
+  if (optional) {
+    const cookieHeader = reqHeaders.get('cookie') ?? '';
+    const hasAuthCookie =
+      cookieHeader.includes('session_token') ||
+      cookieHeader.includes('better-auth') ||
+      cookieHeader.includes('wireseal');
+    if (!hasAuthCookie) {
+      return NextResponse.json(
+        { authenticated: false, credentials: [] },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
+  }
+
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
+    if (optional) {
+      return NextResponse.json(
+        { authenticated: false, credentials: [] },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
@@ -134,7 +157,7 @@ export async function GET(request: Request) {
   ]);
 
   return NextResponse.json(
-    { credentials, oauthAvailability },
+    { authenticated: true, credentials, oauthAvailability },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 }
@@ -226,12 +249,15 @@ export async function POST(request: Request) {
     );
   }
 
-  // Enforce per-user credential cap (updates to an existing provider:keyLabel slot are always allowed)
+  // Enforce per-user credential cap across active (non-retired) providers only
+  // so retired legacy rows never consume a user's active slot quota.
+  // Updates to an existing provider:keyLabel slot are always allowed.
   const existingCredentials = await listUserCredentials(actor);
-  const isUpdatingExistingSlot = existingCredentials.some(
+  const activeCredentials = existingCredentials.filter((row) => !isRetiredProvider(row.provider));
+  const isUpdatingExistingSlot = activeCredentials.some(
     (c) => c.provider === provider && c.keyLabel === keyLabel,
   );
-  if (!isUpdatingExistingSlot && existingCredentials.length >= MAX_CREDENTIALS_PER_USER) {
+  if (!isUpdatingExistingSlot && activeCredentials.length >= MAX_CREDENTIALS_PER_USER) {
     return NextResponse.json(
       {
         error: `Maximum of ${MAX_CREDENTIALS_PER_USER} stored provider credentials per account reached. Remove an unused key slot before adding another.`,

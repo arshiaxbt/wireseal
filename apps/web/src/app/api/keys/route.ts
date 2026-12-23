@@ -86,6 +86,7 @@ const DeleteKeySchema = z.object({
 });
 
 const MAX_ACTIVE_KEYS_PER_USER = 25;
+const DEFAULT_USER_API_KEY_RPM = 120;
 
 const DEFAULT_PING_MAX_TOKENS = 512;
 const RETRY_PING_MAX_TOKENS = 1024;
@@ -348,7 +349,7 @@ export async function POST(request: Request) {
               enabled: true,
               revokedAt: null,
               expiresAt: expiresAt.toISOString(),
-              rateLimitMax: 60,
+              rateLimitMax: DEFAULT_USER_API_KEY_RPM,
               zdrOnly,
             }),
             { expirationTtl: 60 },
@@ -371,7 +372,7 @@ export async function POST(request: Request) {
             enabled: true,
             rateLimitEnabled: true,
             rateLimitTimeWindow: 60_000,
-            rateLimitMax: 60,
+            rateLimitMax: DEFAULT_USER_API_KEY_RPM,
             requestCount: 0,
             expiresAt,
             metadata: zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null,
@@ -590,7 +591,7 @@ export async function POST(request: Request) {
       enabled: true,
       rateLimitEnabled: true,
       rateLimitTimeWindow: 60_000,
-      rateLimitMax: 60,
+      rateLimitMax: DEFAULT_USER_API_KEY_RPM,
       requestCount: 0,
       metadata: serializedMetadata,
       createdAt: now,

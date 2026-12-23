@@ -79,6 +79,8 @@ const NEW_KEY_COOKIE_TTL_MS = NEW_KEY_COOKIE_TTL_SECONDS * 1000;
 const HOST_NEW_KEY_COOKIE_NAME = '__Host-wireseal_new_key';
 const LOCAL_NEW_KEY_COOKIE_NAME = 'wireseal_new_key';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+export const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account-settings.read offline_access';
+const DEFAULT_USER_API_KEY_RPM = 120;
 
 function randomId(prefix: string, bytesLength = 16): string {
   const buf = new Uint8Array(new ArrayBuffer(bytesLength));
@@ -513,7 +515,7 @@ export async function resolveCloudflareIdentity(
     email: `cf_${emailLocal}@oauth.wireseal.dev`,
     image: null,
     emailVerified: false,
-    scope: scope ?? 'ai.read ai.write account.read offline_access',
+    scope: scope ?? CLOUDFLARE_OAUTH_SCOPE,
   };
 }
 
@@ -858,7 +860,7 @@ async function maybeAutoMintFirstApiKey(
       enabled: true,
       rateLimitEnabled: true,
       rateLimitTimeWindow: 60_000,
-      rateLimitMax: 60,
+      rateLimitMax: DEFAULT_USER_API_KEY_RPM,
       requestCount: 0,
       metadata: serializedMetadata,
       createdAt: now,

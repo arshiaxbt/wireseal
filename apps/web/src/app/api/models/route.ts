@@ -5,9 +5,39 @@ import {
   getEdgeCache,
   putEdgeCacheAsync,
 } from '@/lib/edge-cache';
-import { getWiresealDirectoryData } from '@/lib/wireseal-data';
+import {
+  getWiresealDirectoryData,
+  type EnrichedModelEntry,
+} from '@/lib/wireseal-data';
 
 const MODELS_CACHE_CONTROL = 'public, max-age=15, s-maxage=30, stale-while-revalidate=60';
+
+/**
+ * Compact tier summary for `eliteModels` / `optionalByokModels` so `/api/models` preserves
+ * backward-compatible array length & ID/name/status fields without serializing the full
+ * `EnrichedModelEntry` (routes, benchmarks, hourly24h, latestReceipt) a second time.
+ */
+function toCompactTierEntry(entry: EnrichedModelEntry) {
+  return {
+    id: entry.id,
+    modelId: entry.modelId,
+    model: {
+      id: entry.model.id,
+      name: entry.model.name,
+      category: entry.model.category,
+      accessMode: entry.model.accessMode,
+      isFlagship: entry.model.isFlagship,
+      popularityRank: entry.model.popularityRank,
+    },
+    activeProvider: entry.activeProvider,
+    quotaBadge: entry.quotaBadge,
+    quotaSource: entry.quotaSource,
+    liveAvailable: entry.liveAvailable,
+    verificationState: entry.verificationState,
+    latestReceiptId: entry.latestReceiptId,
+    latestReceiptAt: entry.latestReceiptAt,
+  };
+}
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -34,37 +64,62 @@ export async function GET(request: Request) {
   }
 
   const data = await getWiresealDirectoryData();
+  const isUnfiltered = !category && !accessMode && !provider && !flagship && !q;
 
-  const models =
-    !category && !accessMode && !provider && !flagship && !q
-      ? data.models
-      : data.models.filter((entry) => {
-          if (category && entry.model.category !== category) return false;
-          if (accessMode && entry.model.accessMode !== accessMode) return false;
-          if (flagship === 'true' && !entry.model.isFlagship) return false;
-          if (provider && !entry.model.routes.some((r) => r.provider === provider)) return false;
-          if (q) {
-            const hit =
-              entry.model.id.toLowerCase().includes(q) ||
-              entry.model.name.toLowerCase().includes(q) ||
-              entry.model.bestFor.toLowerCase().includes(q) ||
-              entry.model.routes.some((r) => r.provider.toLowerCase().includes(q));
-            if (!hit) return false;
-          }
-          return true;
-        });
+  const models = isUnfiltered
+    ? data.models
+    : data.models.filter((entry) => {
+        if (category && entry.model.category !== category) return false;
+        if (accessMode && entry.model.accessMode !== accessMode) return false;
+        if (flagship === 'true' && !entry.model.isFlagship) return false;
+        if (provider && !entry.model.routes.some((r) => r.provider === provider)) return false;
+        if (q) {
+          const hit =
+            entry.model.id.toLowerCase().includes(q) ||
+            entry.model.name.toLowerCase().includes(q) ||
+            entry.model.bestFor.toLowerCase().includes(q) ||
+            entry.model.routes.some((r) => r.provider.toLowerCase().includes(q));
+          if (!hit) return false;
+        }
+        return true;
+      });
 
-  const filteredIds = new Set(models.map((m) => m.model.id));
-  const payload =
-    models === data.models
-      ? data
-      : {
-          ...data,
-          models,
-          eliteModels: data.eliteModels.filter((m) => filteredIds.has(m.model.id)),
-          optionalByokModels: data.optionalByokModels.filter((m) => filteredIds.has(m.model.id)),
-          recentReceipts: [],
-        };
+  const filteredIds = isUnfiltered ? null : new Set(models.map((m) => m.model.id));
+  const eliteSource = filteredIds
+    ? data.eliteModels.filter((m) => filteredIds.has(m.model.id))
+    : data.eliteModels;
+  const optionalByokSource = filteredIds
+    ? data.optionalByokModels.filter((m) => filteredIds.has(m.model.id))
+    : data.optionalByokModels;
+
+  // Deduplicate `recentReceipts` against receipts already embedded in `models[].latestReceipt`
+  // so signed receipts are never serialized twice in the same `/api/models` payload.
+  const embeddedReceiptIds = new Set<string>();
+  for (const entry of models) {
+    if (entry.latestReceipt?.receiptId) {
+      embeddedReceiptIds.add(entry.latestReceipt.receiptId);
+    }
+  }
+  const deduplicatedRecentReceipts = isUnfiltered
+    ? data.recentReceipts.filter((receipt) => !embeddedReceiptIds.has(receipt.receiptId))
+    : [];
+
+  const payload = {
+    source: data.source,
+    generatedAt: data.generatedAt,
+    keyId: data.keyId,
+    jwks: data.jwks,
+    checkpoint: data.checkpoint,
+    models,
+    eliteModels: eliteSource.map(toCompactTierEntry),
+    optionalByokModels: optionalByokSource.map(toCompactTierEntry),
+    eliteModelIds: eliteSource.map((m) => m.id),
+    optionalByokModelIds: optionalByokSource.map((m) => m.id),
+    providers: data.providers,
+    aliases: data.aliases,
+    incidents: data.incidents,
+    recentReceipts: deduplicatedRecentReceipts,
+  };
 
   const response = NextResponse.json(payload, {
     headers: {

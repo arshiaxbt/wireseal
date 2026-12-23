@@ -69,7 +69,7 @@ import {
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_SERVER_NAME = 'wireseal-gateway';
-export const MCP_SERVER_VERSION = '3.5.0';
+export const MCP_SERVER_VERSION = '4.2.0';
 
 const DEFAULT_WEB_ORIGIN = 'https://wireseal.dev';
 const DEFAULT_STAGING_WEB_ORIGIN = 'https://staging.wireseal.dev';

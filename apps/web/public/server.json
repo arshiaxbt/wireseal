@@ -3,7 +3,7 @@
   "name": "dev.wireseal/gateway",
   "title": "Wireseal Verified Free AI Gateway",
   "description": "Access 94 verified $0.00 recurring free AI models across 41 zero-card providers with 1-Click OAuth, Never-Stop failover, and Ed25519 receipts.",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "websiteUrl": "https://wireseal.dev",
   "repository": {
     "url": "https://github.com/arshiaxbt/wireseal",
@@ -19,7 +19,7 @@
     {
       "registryType": "npm",
       "identifier": "wireseal-verify",
-      "version": "3.5.0",
+      "version": "3.4.0",
       "transport": {
         "type": "stdio"
       },

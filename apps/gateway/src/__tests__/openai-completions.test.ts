@@ -21,13 +21,12 @@ import {
   extractLiveOpenAiCompatFreeIds,
   extractLiveOpenRouterFreeIds,
   fetchLiveMultiProviderCatalogSync,
-  fetchLiveOpenRouterFreeIds,
+  fetchLiveProviderCatalogIds,
   KV_CATALOG_LIVE_KEY,
   KV_OPENROUTER_FREE_SYNC_KEY,
   OPENROUTER_MODELS_API_URL,
   resetCatalogSyncCacheForTests,
-  resetOpenRouterSyncCacheForTests,
-} from '../lib/openrouter-sync.js';
+} from '../lib/catalog-sync.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
@@ -50,7 +49,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
   beforeEach(() => {
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
-    resetOpenRouterSyncCacheForTests();
+    resetCatalogSyncCacheForTests();
     resetModelStatusCacheForTests();
     resetAuthCachesForTests();
     resetStatusRouteCacheForTests();
@@ -353,7 +352,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     // Network failure MUST NOT throw and MUST fall back gracefully to catalog metadata
     resetCatalogSyncCacheForTests();
     const kv = new MockKVNamespace();
-    const fallback = await fetchLiveOpenRouterFreeIds({
+    const fallback = await fetchLiveProviderCatalogIds('openrouter', {
       env: createBaseTestEnv({ GATEWAY_KV: kv }),
       fetchImpl: async () => {
         throw new Error('ECONNREFUSED');
@@ -369,8 +368,8 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       syncedAt: '2026-12-21T00:00:00.000Z',
       fetchedAtMs: 1_766_275_200_000,
     });
-    resetOpenRouterSyncCacheForTests();
-    const kvHit = await fetchLiveOpenRouterFreeIds({
+    resetCatalogSyncCacheForTests();
+    const kvHit = await fetchLiveProviderCatalogIds('openrouter', {
       env: createBaseTestEnv({ GATEWAY_KV: kv }),
       fetchImpl: async () => {
         throw new Error('should not call network on KV cache hit');

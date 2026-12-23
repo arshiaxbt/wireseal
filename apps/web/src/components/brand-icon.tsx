@@ -863,7 +863,7 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
   }
 }
 
-export function BrandSvgGlyph({
+function BrandSvgGlyph({
   brandKey,
   fill = 'currentColor',
 }: {

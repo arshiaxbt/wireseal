@@ -25,6 +25,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Search,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -33,6 +34,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ALL_MODELS,
   detectProviderFromKeyPrefix,
   MAX_CREDENTIALS_PER_USER,
   MEDIA_ONLY_PROVIDER_IDS,
@@ -43,19 +45,21 @@ import {
   type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
 import type { PrivacyPolicy, WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
 import { useWireseal } from './app-providers';
 import { AnimatedNumber } from './animated-number';
-import { BrandIcon, type BrandKey } from './brand-icon';
+import { BrandIcon, getModelBrandKey, type BrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
 import { ComboBuilder } from './combo-builder';
 import { TurnstileWidget } from './turnstile-widget';
+import { EN_KEYS_UI } from './keys-console-locales/en';
+import type { ComplianceItem, KeysUiStrings } from './keys-console-locales/types';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -490,953 +494,78 @@ function ProviderMark({
   return <BrandIcon brandKey={PROVIDER_BRAND_KEY_MAP[providerId]} size={size} className={className} />;
 }
 
-interface ComplianceItem {
-  readonly title: string;
-  readonly body: string;
-  readonly checkbox: string;
+const keysUiLocaleCache = new Map<Locale, KeysUiStrings>([['en', EN_KEYS_UI]]);
+
+async function loadKeysUiStrings(locale: Locale): Promise<KeysUiStrings> {
+  const cached = keysUiLocaleCache.get(locale);
+  if (cached) return cached;
+  let loaded: KeysUiStrings;
+  switch (locale) {
+    case 'fa':
+      loaded = (await import('./keys-console-locales/fa')).FA_KEYS_UI;
+      break;
+    case 'zh':
+      loaded = (await import('./keys-console-locales/zh')).ZH_KEYS_UI;
+      break;
+    case 'es':
+      loaded = (await import('./keys-console-locales/es')).ES_KEYS_UI;
+      break;
+    case 'en':
+    default:
+      loaded = EN_KEYS_UI;
+      break;
+  }
+  keysUiLocaleCache.set(locale, loaded);
+  return loaded;
 }
 
-interface KeysUiStrings {
-  readonly heroSignedOutSummary: string;
-  readonly activeKeysUnit: string;
-  readonly freeSourcesUnit: string;
-  readonly newApiKey: string;
-  readonly copyBaseUrl: string;
-  readonly baseUrlLabel: string;
-  readonly noCardTag: string;
-  readonly oneClickDescPrefix: string;
-  readonly oneClickDescSuffix: string;
-  readonly orDivider: string;
-  readonly emailAria: string;
-  readonly previewTag: string;
-  readonly magicLinkSentPrefix: string;
-  readonly magicLinkExpires: string;
-  readonly localPreviewSession: string;
-  readonly connectedNotice: string;
-  readonly cancelledNotice: string;
-  readonly oauthGenericError: string;
-  readonly tabKeys: string;
-  readonly tabSources: string;
-  readonly autoMintedHeadline: string;
-  readonly createdKeyHeadline: string;
-  readonly dismiss: string;
-  readonly copyKey: string;
-  readonly openConnectGuide: string;
-  readonly keyLabelPlaceholder: string;
-  readonly createKeyBtn: string;
-  readonly zdrToggleShort: string;
-  readonly verifiedBadge: string;
-  readonly verifyReceipt: string;
-  readonly details: string;
-  readonly gatewayReady: string;
-  readonly connectSourceFirst: string;
-  readonly quickPasteHint: string;
-  readonly vaultModeShort: string;
-  readonly statelessModeShort: string;
-  readonly statelessDescPrefix: string;
-  readonly statelessDescSuffix: string;
-  readonly connectVerb: string;
-  readonly reconnectVerb: string;
-  readonly backupKey: string;
-  readonly oauthSectionSub: string;
-  readonly remoteCloudTitle: string;
-  readonly remoteCloudBadge: string;
-  readonly remoteCloudSubtitle: string;
-  readonly enableRemotePool: string;
-  readonly enablingRemotePool: string;
-  readonly enabledBadge: string;
-  readonly usePersonalHordeKey: string;
-  readonly filterAll: string;
-  readonly filterConnected: string;
-  readonly filterCore: string;
-  readonly filterNonZdr: string;
-  readonly filterOptIn: string;
-  readonly filterMedia: string;
-  readonly groupCoreTitle: string;
-  readonly groupNonZdrTitle: string;
-  readonly groupNonZdrNotice: string;
-  readonly groupOptInTitle: string;
-  readonly groupMediaTitle: string;
-  readonly cfTokenTemplateLink: string;
-  readonly cfAutoDiscoverHint: string;
-  readonly slotsUnit: string;
-  readonly addKeyInline: string;
-  readonly keySingular: string;
-  readonly keyPlural: string;
-  readonly modelSingular: string;
-  readonly modelPlural: string;
-  readonly getFreeKey: string;
-  readonly testBtn: string;
-  readonly testingBtn: string;
-  readonly saveBtn: string;
-  readonly savingBtn: string;
-  readonly addSlotPlaceholder: string;
-  readonly noConnectedByok: string;
-  readonly showAllSources: string;
-  readonly expiredReconnect: string;
-  readonly expiresInDays: string;
-  readonly expiresInHours: string;
-  readonly testingEndpoint: string;
-  readonly keyAuthenticated: string;
-  readonly validationFailed: string;
-  readonly networkErrorTest: string;
-  readonly networkErrorSave: string;
-  readonly saveFailed: string;
-  readonly savedSlotMsg: string;
-  readonly savedQuickMsg: string;
-  readonly enabledRemotePoolMsg: string;
-  readonly confirmComplianceFirst: string;
-  readonly errGithubNotConfigured: string;
-  readonly errGithubNotConfiguredLocal: string;
-  readonly errGithubFailed: string;
-  readonly errDbNotConfigured: string;
-  readonly errDbNotConfiguredLocal: string;
-  readonly errMagicLinkFailed: string;
-  readonly errMagicLinkRequest: string;
-  readonly errMintGeneric: string;
-  readonly errMintNetwork: string;
-  readonly errPingFailed: string;
-  readonly errPingNetwork: string;
-  readonly oauthErrors: Readonly<Record<string, string>>;
-  readonly complianceByGate: Readonly<Record<ComplianceGate, ComplianceItem>>;
+const TOTAL_CATALOG_MODELS = new Set([
+  ...ALL_MODELS.map((m) => m.id),
+  ...MEDIA_MODELS.map((m) => m.id),
+]).size;
+
+interface UnlockedModelItem {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'llm' | 'media';
+  readonly tagLabel: string;
+  readonly isFlagship: boolean;
+  readonly popularityRank: number;
+  readonly matchedProviders: readonly UpstreamProviderId[];
 }
 
-const ENGLISH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = {
-  'google-geo': {
-    title: 'Google AI Studio Free Tier Notice',
-    body: 'Forwarded via header-only x-goog-api-key (never in URL). Subject to regional eligibility and Google free-tier prompt training terms; auto-blocked (422) under :zdr.',
-    checkbox: 'I confirm regional eligibility and Google AI Studio free-tier terms.',
-  },
-  'nim-non-commercial': {
-    title: 'NVIDIA NIM Non-Commercial Attestation',
-    body: 'NVIDIA API Trial credits are licensed for non-commercial development, research, and prototyping only (de-identified logs may improve NIM).',
-    checkbox: 'I attest this NVIDIA NIM key is used strictly for non-commercial development.',
-  },
-  'cohere-non-commercial': {
-    title: 'Cohere Trial Non-Commercial Attestation',
-    body: 'Cohere Trial keys (20 RPM / 1,000 req/mo, zero card) are licensed strictly for non-commercial evaluation, research, and prototyping.',
-    checkbox: 'I attest this Cohere Trial key is used strictly for non-commercial development.',
-  },
-  'harvard-research-logging': {
-    title: 'Harvard FreeInference Research Notice',
-    body: 'Hosted by Harvard SEAS MadSys Lab for academic research. Requests may be logged for research analysis — never send sensitive PII or secrets.',
-    checkbox: 'I acknowledge Harvard FreeInference research logging terms and will not send private PII.',
-  },
-  'amd-rocm-optin': {
-    title: 'AMD Token Factory Regional Opt-In',
-    body: 'Routes to developer.amd.com.cn/radeon (no training, daily ROCm points resetting 00:00 CST) using your AMD developer SSO token.',
-    checkbox: 'I opt in to AMD Token Factory regional routing and confirm account eligibility.',
-  },
-  'modelscope-cn-kyc': {
-    title: 'ModelScope Regional CN KYC Notice',
-    body: 'ModelScope Inference routes to api-inference.modelscope.cn (2,000 req/d) and requires an Alibaba/ModelScope verified account.',
-    checkbox: 'I opt in to ModelScope CN regional routing and confirm account eligibility.',
-  },
-  'elevenlabs-non-commercial': {
-    title: 'ElevenLabs Free Tier Attestation',
-    body: 'ElevenLabs Free tier (10,000 credits/mo on eleven_v3, zero card) is licensed for non-commercial development and prototyping.',
-    checkbox: 'I attest this ElevenLabs free key is used for non-commercial development.',
-  },
-  'cartesia-non-commercial': {
-    title: 'Cartesia Sonic Free Tier Attestation',
-    body: 'Cartesia Sonic 3.6 Free tier (20,000 credits/mo, zero card) is licensed for non-commercial voice-agent prototyping.',
-    checkbox: 'I attest this Cartesia free key is used for non-commercial development.',
-  },
-  'fish-non-commercial': {
-    title: 'Fish Audio S3 Pro Free Attestation',
-    body: 'Fish Audio recurring free tier (8,000 credits/mo on s3-pro-free, zero card) is licensed for non-commercial prototyping; auto-blocked under :zdr.',
-    checkbox: 'I attest this Fish Audio free key is used for non-commercial prototyping.',
-  },
-  'data-sale-optin': {
-    title: 'CoArena Data-for-Inference Notice (Non-ZDR)',
-    body: 'CoArena funds 4 free GPT-6 models by licensing/sharing anonymized free-tier prompts & completions for evaluation and training datasets. Auto-blocked (422) when :zdr is active — never send secrets or PII.',
-    checkbox: 'I understand CoArena prompts may be logged or licensed for training and will not send private secrets.',
-  },
-  'ad-funded-non-zdr': {
-    title: 'Kado Ad-Funded Free Tier Notice (Non-ZDR)',
-    body: 'Kado is permanently $0 (1,000 RPD / 2M TPD) funded by contextual partner offers on commercial-intent turns (does not train models, but inspects prompts in-flight). Auto-blocked (422) under :zdr.',
-    checkbox: 'I acknowledge Kado is ad-funded and non-ZDR, and will not send confidential secrets.',
-  },
-  'volunteer-gpu-non-zdr': {
-    title: 'AI Horde Remote Volunteer GPUs Notice (Non-ZDR)',
-    body: 'Runs remotely on Haidra volunteer cloud GPUs (NOT on your device). Volunteer worker operators can inspect prompts in memory; auto-blocked (422) under :zdr.',
-    checkbox: 'I understand AI Horde runs on remote volunteer cloud GPUs (non-ZDR) and will not send private PII.',
-  },
-  'decentralized-miner-non-zdr': {
-    title: 'Decentralized Inference Network Notice (Non-ZDR)',
-    body: 'Requests are routed remotely across third-party community/miner GPU nodes (non-ZDR; operators see plaintext in memory). Auto-blocked (422) when :zdr is active.',
-    checkbox: 'I acknowledge decentralized remote node execution is non-ZDR and will not send confidential secrets.',
-  },
-  'prompt-archive-non-zdr': {
-    title: 'Prompt Archive & Dataset Notice (Non-ZDR)',
-    body: 'This free pool may archive prompts and completions to fund its high-RPM free allowance and improve models. Auto-blocked (422) when :zdr is active.',
-    checkbox: 'I acknowledge free-tier prompts may be archived or used for training and will not send secrets.',
-  },
-  'free-tier-non-zdr': {
-    title: 'Free-Tier Non-ZDR Policy Notice',
-    body: 'Zero-data-retention and no-training guarantees apply to paid plans only; free-tier prompts may be logged or used to improve models. Auto-blocked (422) when :zdr is active.',
-    checkbox: 'I understand this provider’s free tier is excluded from ZDR and will not send confidential data.',
-  },
-  'upstream-free-non-zdr': {
-    title: 'Upstream Free Pool Notice (Non-ZDR)',
-    body: 'Routes through remote upstream free tiers that may keep short logs or train on free traffic. Auto-blocked (422) whenever :zdr is active.',
-    checkbox: 'I acknowledge upstream free-tier non-ZDR terms and will not send private secrets.',
-  },
-  'research-data-non-zdr': {
-    title: 'Research Lab Logging Notice (Non-ZDR)',
-    body: 'Hosted by an AI research lab (200 RPM free); prompts may be retained for research evaluation and model improvement. Auto-blocked (422) under :zdr.',
-    checkbox: 'I acknowledge research lab data retention terms and will not send confidential PII.',
-  },
-};
+interface ConnectedSourceSummary {
+  readonly providerId: UpstreamProviderId;
+  readonly shortName: string;
+  readonly count: number;
+}
 
-const FA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = {
-  ...ENGLISH_COMPLIANCE_BY_GATE,
-  'google-geo': {
-    title: 'نکته پلن رایگان Google AI Studio',
-    body: 'کلید فقط از طریق هدر x-goog-api-key ارسال می‌شود (هرگز در URL). مشمول محدودیت منطقه‌ای و شرایط پلن رایگان گوگل است.',
-    checkbox: 'واجد شرایط بودن منطقه‌ای و قوانین پلن رایگان Google AI Studio را تأیید می‌کنم.',
-  },
-  'nim-non-commercial': {
-    title: 'تأییدیه استفاده غیرتجاری NVIDIA NIM',
-    body: 'اعتبار آزمایشی NVIDIA NIM صرفاً برای توسعه غیرتجاری، پژوهش و نمونه‌سازی مجاز است.',
-    checkbox: 'تأیید می‌کنم این کلید NVIDIA NIM صرفاً برای توسعه غیرتجاری استفاده می‌شود.',
-  },
-  'cohere-non-commercial': {
-    title: 'تأییدیه استفاده غیرتجاری Cohere Trial',
-    body: 'کلید آزمایشی Cohere (۲۰ درخواست/دقیقه و ۱٬۰۰۰ درخواست/ماه، بدون کارت) صرفاً برای ارزیابی و پژوهش غیرتجاری است.',
-    checkbox: 'تأیید می‌کنم این کلید Cohere Trial صرفاً برای توسعه غیرتجاری استفاده می‌شود.',
-  },
-  'harvard-research-logging': {
-    title: 'اطلاعیه پژوهشی Harvard FreeInference',
-    body: 'توسط آزمایشگاه MadSys دانشگاه هاروارد میزبانی می‌شود و درخواست‌ها ممکن است برای تحلیل پژوهشی ثبت شوند (داده حساس ارسال نکنید).',
-    checkbox: 'شرایط ثبت پژوهشی Harvard FreeInference را می‌پذیرم و داده خصوصی حساس ارسال نمی‌کنم.',
-  },
-  'amd-rocm-optin': {
-    title: 'تأییدیه منطقه‌ای AMD Token Factory',
-    body: 'درخواست‌ها به developer.amd.com.cn/radeon (بدون آموزش روی داده، امتیاز روزانه ROCm) هدایت می‌شوند.',
-    checkbox: 'مسیریابی منطقه‌ای AMD Token Factory را می‌پذیرم و واجد شرایط بودن حساب را تأیید می‌کنم.',
-  },
-  'modelscope-cn-kyc': {
-    title: 'اطلاعیه منطقه‌ای ModelScope (چین)',
-    body: 'درخواست‌های ModelScope به api-inference.modelscope.cn (۲٬۰۰۰ درخواست/روز) هدایت می‌شوند و نیاز به حساب تأییدشده دارند.',
-    checkbox: 'مسیریابی منطقه‌ای ModelScope را می‌پذیرم و واجد شرایط بودن حساب را تأیید می‌کنم.',
-  },
-  'elevenlabs-non-commercial': {
-    title: 'تأییدیه پلن رایگان ElevenLabs',
-    body: 'پلن رایگان ElevenLabs (۱۰٬۰۰۰ اعتبار ماهانه، بدون کارت) برای توسعه و نمونه‌سازی غیرتجاری است.',
-    checkbox: 'تأیید می‌کنم این کلید رایگان ElevenLabs برای توسعه غیرتجاری استفاده می‌شود.',
-  },
-  'cartesia-non-commercial': {
-    title: 'تأییدیه پلن رایگان Cartesia Sonic',
-    body: 'پلن رایگان Cartesia Sonic 3.6 (۲۰٬۰۰۰ اعتبار ماهانه، بدون کارت) برای نمونه‌سازی غیرتجاری است.',
-    checkbox: 'تأیید می‌کنم این کلید رایگان Cartesia برای توسعه غیرتجاری استفاده می‌شود.',
-  },
-  'fish-non-commercial': {
-    title: 'تأییدیه پلن رایگان Fish Audio',
-    body: 'پلن رایگان Fish Audio (۸٬۰۰۰ اعتبار ماهانه، بدون کارت) برای نمونه‌سازی غیرتجاری است و در حالت :zdr مسدود می‌شود.',
-    checkbox: 'تأیید می‌کنم این کلید رایگان Fish Audio برای نمونه‌سازی غیرتجاری استفاده می‌شود.',
-  },
-  'data-sale-optin': {
-    title: 'اطلاعیه داده در ازای پردازش CoArena (غیر ZDR)',
-    body: 'CoArena دسترسی رایگان به ۴ مدل GPT-6 را با مجوزدهی/ثبت پرامپت‌ها تأمین می‌کند. هنگام فعال بودن :zdr به‌صورت خودکار (422) مسدود می‌شود — اطلاعات محرمانه ارسال نکنید.',
-    checkbox: 'می‌پذیرم پرامپت‌های CoArena ممکن است ذخیره یا برای آموزش استفاده شوند و داده محرمانه ارسال نمی‌کنم.',
-  },
-  'ad-funded-non-zdr': {
-    title: 'اطلاعیه سرویس رایگان تبلیغ‌محور Kado (غیر ZDR)',
-    body: 'Kado دائماً رایگان است (۱٬۰۰۰ درخواست روزانه) و از طریق پیشنهادهای متنی تأمین مالی می‌شود؛ هنگام فعال بودن :zdr مسدود می‌شود.',
-    checkbox: 'شرایط سرویس تبلیغ‌محور و غیر ZDR بودن Kado را می‌پذیرم و داده محرمانه ارسال نمی‌کنم.',
-  },
-  'volunteer-gpu-non-zdr': {
-    title: 'اطلاعیه کلاستر ابری داوطلبانه AI Horde (غیر ZDR)',
-    body: 'روی GPUهای ابری داوطلبان Haidra اجرا می‌شود (نه روی دستگاه شما). اپراتورهای گره ممکن است پرامپت را ببینند و در حالت :zdr مسدود می‌شود.',
-    checkbox: 'می‌پذیرم AI Horde روی GPU ابری داوطلبانه (غیر ZDR) اجرا می‌شود و اطلاعات خصوصی ارسال نمی‌کنم.',
-  },
-  'decentralized-miner-non-zdr': {
-    title: 'اطلاعیه شبکه غیرمتمرکز (غیر ZDR)',
-    body: 'درخواست‌ها روی گره‌های GPU ابری غیرمتمرکز پردازش می‌شوند (غیر ZDR) و در حالت :zdr به‌صورت خودکار (422) مسدود می‌شوند.',
-    checkbox: 'شرایط غیر ZDR بودن شبکه پردازش غیرمتمرکز را می‌پذیرم و داده محرمانه ارسال نمی‌کنم.',
-  },
-  'prompt-archive-non-zdr': {
-    title: 'اطلاعیه بایگانی پرامپت (غیر ZDR)',
-    body: 'این پلن رایگان ممکن است پرامپت‌ها را برای بهبود مدل‌ها بایگانی کند و در حالت :zdr به‌صورت خودکار (422) مسدود می‌شود.',
-    checkbox: 'می‌پذیرم پرامپت‌های پلن رایگان ممکن است بایگانی شوند و اطلاعات محرمانه ارسال نمی‌کنم.',
-  },
-  'free-tier-non-zdr': {
-    title: 'اطلاعیه غیر ZDR بودن پلن رایگان',
-    body: 'تضمین ZDR فقط برای پلن پولی است و درخواست‌های پلن رایگان ممکن است ثبت یا برای آموزش استفاده شوند (مسدود در :zdr).',
-    checkbox: 'شرایط غیر ZDR بودن پلن رایگان این سرویس‌دهنده را می‌پذیرم.',
-  },
-  'upstream-free-non-zdr': {
-    title: 'اطلاعیه منابع رایگان بالادستی (غیر ZDR)',
-    body: 'از طریق منابع رایگان ابری بالادستی مسیریابی می‌شود که ممکن است لاگ نگهداری یا آموزش انجام دهند (در :zdr مسدود است).',
-    checkbox: 'شرایط غیر ZDR بودن این منبع رایگان ابری را می‌پذیرم و داده محرمانه ارسال نمی‌کنم.',
-  },
-  'research-data-non-zdr': {
-    title: 'اطلاعیه آزمایشگاه پژوهشی (غیر ZDR)',
-    body: 'توسط آزمایشگاه پژوهشی میزبانی می‌شود و درخواست‌ها ممکن است برای ارزیابی و بهبود مدل ذخیره شوند (در :zdr مسدود است).',
-    checkbox: 'شرایط نگهداری داده آزمایشگاه پژوهشی را می‌پذیرم و داده حساس ارسال نمی‌کنم.',
-  },
-};
-
-const ZH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = {
-  ...ENGLISH_COMPLIANCE_BY_GATE,
-  'google-geo': {
-    title: 'Google AI Studio 免费层提示',
-    body: '仅通过 x-goog-api-key 请求头转发（绝不出现在 URL 中），需遵守地区资格与 Google 免费层条款。',
-    checkbox: '我确认符合地区资格并同意 Google AI Studio 免费层条款。',
-  },
-  'nim-non-commercial': {
-    title: 'NVIDIA NIM 非商业用途声明',
-    body: 'NVIDIA API 试用额度仅限非商业开发、研究与原型验证使用。',
-    checkbox: '我声明此 NVIDIA NIM 密钥仅用于非商业开发。',
-  },
-  'cohere-non-commercial': {
-    title: 'Cohere Trial 非商业用途声明',
-    body: 'Cohere Trial 密钥（20 RPM / 1,000 次/月，免绑卡）仅限非商业评估与研究。',
-    checkbox: '我声明此 Cohere Trial 密钥仅用于非商业开发。',
-  },
-  'harvard-research-logging': {
-    title: 'Harvard FreeInference 学术研究提示',
-    body: '由哈佛 SEAS MadSys 实验室托管用于学术研究，请求可能被记录用于科研分析（请勿发送敏感个人隐私或机密数据）。',
-    checkbox: '我知晓 Harvard FreeInference 的科研日志条款且不会发送敏感隐私数据。',
-  },
-  'amd-rocm-optin': {
-    title: 'AMD Token Factory 区域路由声明',
-    body: '路由至 developer.amd.com.cn/radeon（不用于模型训练，每日 00:00 CST 重置 ROCm 积分），需使用 AMD 开发者账号令牌。',
-    checkbox: '我选择开启 AMD Token Factory 区域路由并确认账号资格。',
-  },
-  'modelscope-cn-kyc': {
-    title: 'ModelScope 中国区实名路由提示',
-    body: 'ModelScope 推理路由至 api-inference.modelscope.cn（每日 2,000 次），需要阿里云/魔搭实名账号。',
-    checkbox: '我选择开启 ModelScope 中国区路由并确认账号资格。',
-  },
-  'elevenlabs-non-commercial': {
-    title: 'ElevenLabs 免费层声明',
-    body: 'ElevenLabs 免费层（eleven_v3 每月 10,000 额度，免绑卡）仅限非商业开发与原型测试。',
-    checkbox: '我声明此 ElevenLabs 免费密钥用于非商业开发。',
-  },
-  'cartesia-non-commercial': {
-    title: 'Cartesia Sonic 免费层声明',
-    body: 'Cartesia Sonic 3.6 免费层（每月 20,000 额度，免绑卡）仅限非商业语音代理原型。',
-    checkbox: '我声明此 Cartesia 免费密钥用于非商业开发。',
-  },
-  'fish-non-commercial': {
-    title: 'Fish Audio 免费层声明',
-    body: 'Fish Audio 每月 8,000 免费额度仅限非商业原型开发，开启 :zdr 时自动拦截。',
-    checkbox: '我声明此 Fish Audio 免费密钥仅用于非商业开发。',
-  },
-  'data-sale-optin': {
-    title: 'CoArena 数据换推理提示（非 ZDR）',
-    body: 'CoArena 通过将免费层提示词与回复授权用于评测与训练数据集来提供 4 个免费 GPT-6 模型。开启 :zdr 时自动拦截（422），请勿发送机密数据。',
-    checkbox: '我了解 CoArena 提示词可能被记录或用于训练，不会发送敏感隐私数据。',
-  },
-  'ad-funded-non-zdr': {
-    title: 'Kado 广告资助免费池提示（非 ZDR）',
-    body: 'Kado 通过场景化商业推荐资助永久 $0 额度（1,000 RPD / 2M TPD），不训练模型但非 ZDR，开启 :zdr 时自动拦截（422）。',
-    checkbox: '我了解 Kado 为广告资助且非 ZDR，不会发送机密数据。',
-  },
-  'volunteer-gpu-non-zdr': {
-    title: 'AI Horde 远程志愿 GPU 提示（非 ZDR）',
-    body: '在远程 Haidra 志愿云端 GPU 上运行（非本地运行）。志愿节点可在内存中看到提示词，开启 :zdr 时自动拦截（422）。',
-    checkbox: '我了解 AI Horde 运行于远程志愿云端 GPU（非 ZDR），不会发送隐私数据。',
-  },
-  'decentralized-miner-non-zdr': {
-    title: '去中心化算力网络提示（非 ZDR）',
-    body: '请求在远程社区/矿工 GPU 节点处理（非 ZDR），开启 :zdr 时自动拦截（422）。',
-    checkbox: '我了解去中心化远程推理非 ZDR，不会发送机密信息。',
-  },
-  'prompt-archive-non-zdr': {
-    title: '免费层归档与训练提示（非 ZDR）',
-    body: '该免费池可能归档提示词并用于模型改进，开启 :zdr 时自动拦截（422）。',
-    checkbox: '我了解免费层提示词可能被归档或训练，不会发送敏感机密。',
-  },
-  'free-tier-non-zdr': {
-    title: '免费层非 ZDR 声明',
-    body: '零数据留存仅适用于付费计划，免费层提示词可能被记录或训练，开启 :zdr 时自动拦截（422）。',
-    checkbox: '我了解该供应商免费层不包含 ZDR 保障，不会发送机密数据。',
-  },
-  'upstream-free-non-zdr': {
-    title: '上游免费池非 ZDR 提示',
-    body: '经由上游免费云端推理路由，可能产生日志或用于改进服务，开启 :zdr 时自动拦截（422）。',
-    checkbox: '我了解上游免费池非 ZDR 条款，不会发送敏感机密。',
-  },
-  'research-data-non-zdr': {
-    title: '研究实验室日志提示（非 ZDR）',
-    body: '由 AI 研究实验室免费托管（200 RPM），请求可能保留用于研究评估，开启 :zdr 时自动拦截（422）。',
-    checkbox: '我知晓研究实验室数据保留条款，不会发送敏感隐私。',
-  },
-};
-
-const ES_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = {
-  ...ENGLISH_COMPLIANCE_BY_GATE,
-  'google-geo': {
-    title: 'Aviso Nivel Gratis de Google AI Studio',
-    body: 'Se reenvía solo por cabecera x-goog-api-key (nunca en URL). Sujeto a elegibilidad regional y términos gratuitos de Google.',
-    checkbox: 'Confirmo elegibilidad regional y los términos gratuitos de Google AI Studio.',
-  },
-  'nim-non-commercial': {
-    title: 'Declaración No Comercial NVIDIA NIM',
-    body: 'Los créditos de prueba NVIDIA NIM son solo para desarrollo, investigación y prototipado no comercial.',
-    checkbox: 'Declaro que esta clave NVIDIA NIM se usa solo para desarrollo no comercial.',
-  },
-  'cohere-non-commercial': {
-    title: 'Declaración No Comercial Cohere Trial',
-    body: 'Las claves Cohere Trial (20 RPM / 1,000 pet./mes, sin tarjeta) son solo para evaluación e investigación no comercial.',
-    checkbox: 'Declaro que esta clave Cohere Trial se usa solo para desarrollo no comercial.',
-  },
-  'harvard-research-logging': {
-    title: 'Aviso de Investigación Harvard FreeInference',
-    body: 'Alojado por Harvard SEAS MadSys Lab para investigación académica. Las peticiones pueden registrarse (no envíes PII ni secretos).',
-    checkbox: 'Acepto el registro académico de Harvard FreeInference y no enviaré datos sensibles.',
-  },
-  'amd-rocm-optin': {
-    title: 'Opt-In Regional AMD Token Factory',
-    body: 'Enruta a developer.amd.com.cn/radeon (sin entrenamiento, puntos ROCm diarios) con token de desarrollador AMD.',
-    checkbox: 'Acepto el enrutamiento regional de AMD Token Factory y confirmo elegibilidad.',
-  },
-  'modelscope-cn-kyc': {
-    title: 'Aviso Regional CN KYC de ModelScope',
-    body: 'ModelScope enruta a api-inference.modelscope.cn (2,000 pet./día) y requiere cuenta verificada de Alibaba/ModelScope.',
-    checkbox: 'Acepto el enrutamiento regional CN de ModelScope y confirmo elegibilidad.',
-  },
-  'elevenlabs-non-commercial': {
-    title: 'Declaración Nivel Gratis ElevenLabs',
-    body: 'El nivel gratis de ElevenLabs (10,000 créditos/mes, sin tarjeta) es para desarrollo y prototipado no comercial.',
-    checkbox: 'Declaro que esta clave gratis de ElevenLabs es para desarrollo no comercial.',
-  },
-  'cartesia-non-commercial': {
-    title: 'Declaración Nivel Gratis Cartesia Sonic',
-    body: 'El nivel gratis Cartesia Sonic 3.6 (20,000 créditos/mes, sin tarjeta) es para prototipado no comercial de voz.',
-    checkbox: 'Declaro que esta clave gratis de Cartesia es para desarrollo no comercial.',
-  },
-  'fish-non-commercial': {
-    title: 'Declaración Nivel Gratis Fish Audio',
-    body: 'El nivel gratis Fish Audio (8,000 créditos/mes, sin tarjeta) es para prototipado no comercial; bloqueado con :zdr.',
-    checkbox: 'Declaro que esta clave gratis de Fish Audio es para prototipado no comercial.',
-  },
-  'data-sale-optin': {
-    title: 'Aviso Datos por Inferencia CoArena (No-ZDR)',
-    body: 'CoArena financia 4 modelos GPT-6 gratuitos licenciando prompts y respuestas para datasets de evaluación/entrenamiento. Bloqueado (422) con :zdr.',
-    checkbox: 'Entiendo que los prompts en CoArena pueden registrarse o licenciarse y no enviaré secretos.',
-  },
-  'ad-funded-non-zdr': {
-    title: 'Aviso Nivel Gratis con Anuncios Kado (No-ZDR)',
-    body: 'Kado ofrece 1,000 RPD / 2M TPD permanentemente gratis financiado por ofertas contextuales. Bloqueado (422) con :zdr.',
-    checkbox: 'Acepto que Kado es financiado por anuncios y no-ZDR; no enviaré secretos.',
-  },
-  'volunteer-gpu-non-zdr': {
-    title: 'Aviso GPUs Remotas Voluntarias AI Horde (No-ZDR)',
-    body: 'Se ejecuta en GPUs remotas voluntarias de Haidra (NO en tu equipo). Los operadores pueden ver prompts en memoria; bloqueado con :zdr.',
-    checkbox: 'Entiendo que AI Horde usa GPUs remotas voluntarias (no-ZDR) y no enviaré PII.',
-  },
-  'decentralized-miner-non-zdr': {
-    title: 'Aviso Red de Inferencia Descentralizada (No-ZDR)',
-    body: 'Procesado en nodos GPU remotos comunitarios (no-ZDR). Bloqueado automáticamente (422) cuando :zdr está activo.',
-    checkbox: 'Acepto los términos no-ZDR de inferencia descentralizada y no enviaré secretos.',
-  },
-  'prompt-archive-non-zdr': {
-    title: 'Aviso Archivo de Prompts (No-ZDR)',
-    body: 'Este nivel gratis puede archivar prompts para mejorar modelos. Bloqueado automáticamente (422) con :zdr.',
-    checkbox: 'Acepto que los prompts del nivel gratis pueden archivarse y no enviaré datos privados.',
-  },
-  'free-tier-non-zdr': {
-    title: 'Aviso Nivel Gratis No-ZDR',
-    body: 'ZDR aplica solo a planes de pago; el nivel gratis puede registrar o entrenar con prompts. Bloqueado (422) con :zdr.',
-    checkbox: 'Entiendo que el nivel gratis es no-ZDR y no enviaré información confidencial.',
-  },
-  'upstream-free-non-zdr': {
-    title: 'Aviso Pool Gratis Upstream (No-ZDR)',
-    body: 'Enruta a niveles gratuitos remotos que pueden mantener registros o entrenar. Bloqueado (422) con :zdr.',
-    checkbox: 'Acepto los términos no-ZDR del pool gratuito y no enviaré secretos.',
-  },
-  'research-data-non-zdr': {
-    title: 'Aviso Laboratorio de Investigación (No-ZDR)',
-    body: 'Alojado por un laboratorio de IA (200 RPM gratis); los prompts pueden conservarse para investigación. Bloqueado (422) con :zdr.',
-    checkbox: 'Acepto el registro de investigación y no enviaré datos personales sensibles.',
-  },
-};
-
-const KEYS_UI_STRINGS: Readonly<Record<Locale, KeysUiStrings>> = {
-  en: {
-    heroSignedOutSummary: 'One key · {models} verified models · {providers} free sources',
-    activeKeysUnit: 'Active Keys',
-    freeSourcesUnit: 'Free Sources',
-    newApiKey: 'New API Key',
-    copyBaseUrl: 'Copy Base URL',
-    baseUrlLabel: 'Base URL',
-    noCardTag: '$0 · No card',
-    oneClickDescPrefix: 'One click creates your account and free',
-    oneClickDescSuffix: 'key.',
-    orDivider: 'or',
-    emailAria: 'Developer email',
-    previewTag: '(Preview)',
-    magicLinkSentPrefix: 'Sign-in link sent to',
-    magicLinkExpires: 'Expires in 10 minutes.',
-    localPreviewSession: 'Enter Local Preview Session',
-    connectedNotice: '{provider} connected.',
-    cancelledNotice: '{provider} sign-in was cancelled.',
-    oauthGenericError: 'Sign-in could not complete ({code}).',
-    tabKeys: 'Wireseal Keys',
-    tabSources: 'Free Sources',
-    autoMintedHeadline: 'Your free API key is ready — copy it now',
-    createdKeyHeadline: 'API key created — copy it once (pre-filled in Connect)',
-    dismiss: 'Dismiss',
-    copyKey: 'Copy Key',
-    openConnectGuide: 'Open Connect Guide',
-    keyLabelPlaceholder: 'Key label (e.g. Cursor, Claude Code)',
-    createKeyBtn: 'Create Key',
-    zdrToggleShort: 'ZDR-Only',
-    verifiedBadge: 'Verified',
-    verifyReceipt: 'Verify receipt',
-    details: 'Details',
-    gatewayReady: 'Ready · {count} free sources connected.',
-    connectSourceFirst: 'Connect at least 1 free source first',
-    quickPasteHint: 'Paste any free API key — auto-detects provider',
-    vaultModeShort: 'Vault',
-    statelessModeShort: 'Stateless Header',
-    statelessDescPrefix: 'Pass any provider key in',
-    statelessDescSuffix: 'per request without saving it.',
-    connectVerb: 'Connect',
-    reconnectVerb: 'Reconnect',
-    backupKey: '+ Backup key',
-    oauthSectionSub: 'Zero key copy-paste — connect directly with PKCE / OAuth 2.1.',
-    remoteCloudTitle: 'Zero-Signup Remote Cloud Pools',
-    remoteCloudBadge: 'Remote Cloud · Zero Signup · Non-ZDR',
-    remoteCloudSubtitle:
-      'Runs on remote cloud GPUs (never local) with zero account creation. Auto-blocked (422) whenever :zdr is active.',
-    enableRemotePool: 'Enable Free Remote Pool',
-    enablingRemotePool: 'Enabling...',
-    enabledBadge: 'Enabled',
-    usePersonalHordeKey: '+ Use personal Horde API key',
-    filterAll: 'All',
-    filterConnected: 'Connected',
-    filterCore: 'ZDR & Core',
-    filterNonZdr: 'Non-ZDR · High Quota',
-    filterOptIn: 'Opt-In Regional',
-    filterMedia: 'Audio / Media',
-    groupCoreTitle: 'ZDR & Core Cloud Pools',
-    groupNonZdrTitle: 'Non-ZDR · Data-for-Inference & High-Quota Free Pools',
-    groupNonZdrNotice:
-      'Prompts may be logged, archived, or licensed for training — auto-blocked (422) whenever :zdr is active.',
-    groupOptInTitle: 'Opt-In Regional Pools',
-    groupMediaTitle: 'Recurring Monthly Audio / Media Pools',
-    cfTokenTemplateLink: '1-Click Cloudflare API Token Template',
-    cfAutoDiscoverHint: 'Just paste your token — Account ID is auto-discovered!',
-    slotsUnit: 'slots',
-    addKeyInline: '+ Add key',
-    keySingular: 'key',
-    keyPlural: 'keys',
-    modelSingular: 'model',
-    modelPlural: 'models',
-    getFreeKey: 'Get free key',
-    testBtn: 'Test',
-    testingBtn: 'Testing...',
-    saveBtn: 'Save',
-    savingBtn: 'Saving...',
-    addSlotPlaceholder: 'Add {label} ({hint})',
-    noConnectedByok: 'No BYOK sources connected yet.',
-    showAllSources: 'Show all sources',
-    expiredReconnect: 'Expired · Reconnect',
-    expiresInDays: 'Expires in {n}d',
-    expiresInHours: 'Expires in {n}h',
-    testingEndpoint: 'Testing against auth-enforcing endpoint...',
-    keyAuthenticated: 'Key authenticated live.',
-    validationFailed: 'Validation failed (HTTP {status}).',
-    networkErrorTest: 'Network error while testing credential.',
-    networkErrorSave: 'Network error while encrypting credential.',
-    saveFailed: 'Failed to encrypt & save credential.',
-    savedSlotMsg: 'Saved slot "{label}" encrypted with AES-256-GCM (429 rotation enabled).',
-    savedQuickMsg: 'Saved {provider} ({label}) encrypted with AES-256-GCM.',
-    enabledRemotePoolMsg: 'Enabled {provider} remote cloud pool (auto-blocked under :zdr).',
-    confirmComplianceFirst: 'Please confirm the provider compliance attestation before saving.',
-    errGithubNotConfigured: 'GitHub OAuth credentials are not configured in this environment.',
-    errGithubNotConfiguredLocal:
-      'GitHub OAuth credentials are not configured here. Use Local Preview Session below.',
-    errGithubFailed: 'Unable to initiate GitHub OAuth flow.',
-    errDbNotConfigured: 'Email sign-in is unavailable because DATABASE_URL is not configured.',
-    errDbNotConfiguredLocal:
-      'DATABASE_URL is not configured here. Use Local Preview Session below.',
-    errMagicLinkFailed: 'Could not send magic link.',
-    errMagicLinkRequest: 'Failed to request email magic link.',
-    errMintGeneric: 'Could not create key (HTTP {status}).',
-    errMintNetwork: 'Network error while creating API key.',
-    errPingFailed: 'Live Gateway test ping failed (HTTP {status}).',
-    errPingNetwork: 'Network error while executing live Gateway test ping.',
-    oauthErrors: {
-      auth_required: 'Session verification expired. Please try 1-click sign-in again.',
-      session_failed: 'Could not start your Wireseal session right now. Please try again.',
-      state_mismatch: 'OAuth security state check failed or expired. Please try connecting again.',
-      vault_unavailable:
-        'Encrypted vault unavailable: WIRESEAL_BYOK_MASTER_KEY must be configured on the server.',
-      account_already_linked:
-        'This provider account is already linked to another Wireseal account. Sign out and sign in with that provider directly, or use a different account.',
-      missing_code: 'Provider did not return an authorization code. Please retry.',
-      exchange_failed: 'Could not complete server-side OAuth token exchange. Please try again.',
-      invalid_token: 'Provider returned an empty credential. Please retry.',
-      oauth_not_configured:
-        '1-Click OAuth is not configured for this provider in this deployment — paste a free API key below instead.',
-    },
-    complianceByGate: ENGLISH_COMPLIANCE_BY_GATE,
-  },
-  fa: {
-    heroSignedOutSummary: 'یک کلید · {models} مدل تأییدشده · {providers} منبع رایگان',
-    activeKeysUnit: 'کلید فعال',
-    freeSourcesUnit: 'منبع رایگان',
-    newApiKey: 'کلید API جدید',
-    copyBaseUrl: 'کپی نشانی پایه',
-    baseUrlLabel: 'نشانی پایه',
-    noCardTag: 'رایگان · بدون کارت',
-    oneClickDescPrefix: 'با یک کلیک حساب شما و کلید رایگان',
-    oneClickDescSuffix: 'ساخته می‌شود.',
-    orDivider: 'یا',
-    emailAria: 'ایمیل توسعه‌دهنده',
-    previewTag: '(پیش‌نمایش)',
-    magicLinkSentPrefix: 'لینک ورود به نشانی زیر ارسال شد:',
-    magicLinkExpires: 'تا ۱۰ دقیقه معتبر است.',
-    localPreviewSession: 'ورود به نشست پیش‌نمایش محلی',
-    connectedNotice: '{provider} متصل شد.',
-    cancelledNotice: 'ورود با {provider} لغو شد.',
-    oauthGenericError: 'ورود کامل نشد ({code}).',
-    tabKeys: 'کلیدهای Wireseal',
-    tabSources: 'منابع رایگان',
-    autoMintedHeadline: 'کلید رایگان شما آماده است — همین حالا کپی کنید',
-    createdKeyHeadline: 'کلید ساخته شد — یک‌بار کپی کنید (در بخش اتصال آماده است)',
-    dismiss: 'بستن',
-    copyKey: 'کپی کلید',
-    openConnectGuide: 'باز کردن راهنمای اتصال',
-    keyLabelPlaceholder: 'نام کلید (مثلاً Cursor، Claude Code)',
-    createKeyBtn: 'ساخت کلید',
-    zdrToggleShort: 'فقط ZDR',
-    verifiedBadge: 'تأییدشده',
-    verifyReceipt: 'بررسی رسید',
-    details: 'جزئیات',
-    gatewayReady: 'آماده · {count} منبع رایگان متصل است.',
-    connectSourceFirst: 'ابتدا حداقل یک منبع رایگان متصل کنید',
-    quickPasteHint: 'کلید رایگان هر سرویس‌دهنده را جای‌گذاری کنید — تشخیص خودکار',
-    vaultModeShort: 'گاوصندوق',
-    statelessModeShort: 'هدر بدون ذخیره',
-    statelessDescPrefix: 'کلید هر سرویس‌دهنده را بدون ذخیره در هدر',
-    statelessDescSuffix: 'در هر درخواست ارسال کنید.',
-    connectVerb: 'اتصال',
-    reconnectVerb: 'اتصال مجدد',
-    backupKey: '+ کلید پشتیبان',
-    oauthSectionSub: 'بدون کپی کردن کلید — اتصال مستقیم یک‌کلیکی با PKCE / OAuth 2.1.',
-    remoteCloudTitle: 'منابع ابری راه دور بدون ثبت‌نام',
-    remoteCloudBadge: 'ابری راه دور · بدون ثبت‌نام · غیر ZDR',
-    remoteCloudSubtitle:
-      'روی GPUهای ابری راه دور اجرا می‌شود (نه محلی) بدون نیاز به حساب کاربری. هنگام فعال بودن :zdr به‌صورت خودکار (422) مسدود می‌شود.',
-    enableRemotePool: 'فعال‌سازی منبع ابری رایگان',
-    enablingRemotePool: 'در حال فعال‌سازی...',
-    enabledBadge: 'فعال',
-    usePersonalHordeKey: '+ استفاده از کلید شخصی Horde',
-    filterAll: 'همه',
-    filterConnected: 'متصل',
-    filterCore: 'ZDR و اصلی',
-    filterNonZdr: 'غیر ZDR · سهمیه بالا',
-    filterOptIn: 'منطقه‌ای اختیاری',
-    filterMedia: 'صوت و رسانه',
-    groupCoreTitle: 'منابع ابری اصلی و ZDR',
-    groupNonZdrTitle: 'غیر ZDR · داده در ازای پردازش و سهمیه بالا',
-    groupNonZdrNotice:
-      'پرامپت‌ها ممکن است ذخیره، بایگانی یا برای آموزش استفاده شوند — هنگام فعال بودن :zdr به‌صورت خودکار (422) مسدود می‌شود.',
-    groupOptInTitle: 'منابع منطقه‌ای اختیاری',
-    groupMediaTitle: 'منابع صوت و رسانه ماهانه',
-    cfTokenTemplateLink: 'ساخت یک‌کلیکی توکن Cloudflare API',
-    cfAutoDiscoverHint: 'فقط توکن را جای‌گذاری کنید — Account ID خودکار کشف می‌شود!',
-    slotsUnit: 'جایگاه',
-    addKeyInline: '+ افزودن کلید',
-    keySingular: 'کلید',
-    keyPlural: 'کلید',
-    modelSingular: 'مدل',
-    modelPlural: 'مدل',
-    getFreeKey: 'دریافت کلید رایگان',
-    testBtn: 'تست',
-    testingBtn: 'در حال تست...',
-    saveBtn: 'ذخیره',
-    savingBtn: 'در حال ذخیره...',
-    addSlotPlaceholder: 'افزودن {label} ({hint})',
-    noConnectedByok: 'هنوز هیچ منبع BYOK متصل نشده است.',
-    showAllSources: 'نمایش همه منابع',
-    expiredReconnect: 'منقضی · اتصال مجدد',
-    expiresInDays: 'انقضا تا {n} روز',
-    expiresInHours: 'انقضا تا {n} ساعت',
-    testingEndpoint: 'در حال بررسی اعتبار کلید در نقطه پایانی...',
-    keyAuthenticated: 'کلید به‌صورت زنده تأیید شد.',
-    validationFailed: 'اعتبارسنجی ناموفق بود (HTTP {status}).',
-    networkErrorTest: 'خطای شبکه هنگام تست کلید.',
-    networkErrorSave: 'خطای شبکه هنگام رمزنگاری کلید.',
-    saveFailed: 'ذخیره و رمزنگاری کلید ناموفق بود.',
-    savedSlotMsg: 'جایگاه «{label}» با رمزنگاری AES-256-GCM ذخیره شد (چرخش خودکار ۴۲۹ فعال است).',
-    savedQuickMsg: 'کلید {provider} ({label}) با رمزنگاری AES-256-GCM ذخیره شد.',
-    enabledRemotePoolMsg: 'منبع ابری {provider} فعال شد (در حالت :zdr خودکار مسدود می‌شود).',
-    confirmComplianceFirst: 'لطفاً پیش از ذخیره، تأییدیه شرایط استفاده سرویس‌دهنده را تیک بزنید.',
-    errGithubNotConfigured: 'تنظیمات GitHub OAuth در این محیط پیکربندی نشده است.',
-    errGithubNotConfiguredLocal:
-      'GitHub OAuth در این محیط فعال نیست. از نشست پیش‌نمایش محلی در پایین استفاده کنید.',
-    errGithubFailed: 'شروع فرآیند ورود با گیت‌هاب ناموفق بود.',
-    errDbNotConfigured: 'ورود ایمیلی در دسترس نیست زیرا DATABASE_URL پیکربندی نشده است.',
-    errDbNotConfiguredLocal:
-      'DATABASE_URL پیکربندی نشده است. از نشست پیش‌نمایش محلی در پایین استفاده کنید.',
-    errMagicLinkFailed: 'ارسال لینک ورود ایمیلی ناموفق بود.',
-    errMagicLinkRequest: 'درخواست لینک ورود ایمیلی با خطا مواجه شد.',
-    errMintGeneric: 'ساخت کلید ناموفق بود (HTTP {status}).',
-    errMintNetwork: 'خطای شبکه هنگام ساخت کلید API.',
-    errPingFailed: 'پینگ زنده درگاه ناموفق بود (HTTP {status}).',
-    errPingNetwork: 'خطای شبکه هنگام اجرای پینگ زنده درگاه.',
-    oauthErrors: {
-      auth_required: 'نشست تأیید منقضی شد. لطفاً دوباره ورود یک‌کلیکی را امتحان کنید.',
-      session_failed: 'امکان شروع نشست Wireseal وجود نداشت. لطفاً دوباره تلاش کنید.',
-      state_mismatch: 'بررسی امنیتی OAuth منقضی یا نامعتبر شد. لطفاً دوباره متصل شوید.',
-      vault_unavailable:
-        'گاوصندوق رمزنگاری در دسترس نیست: WIRESEAL_BYOK_MASTER_KEY باید روی سرور تنظیم شود.',
-      account_already_linked:
-        'این حساب سرویس‌دهنده قبلاً به حساب Wireseal دیگری متصل شده است.',
-      missing_code: 'سرویس‌دهنده کد مجوز برنگرداند. لطفاً دوباره تلاش کنید.',
-      exchange_failed: 'تبدیل توکن OAuth در سرور ناموفق بود. لطفاً دوباره تلاش کنید.',
-      invalid_token: 'سرویس‌دهنده کلید خالی برگرداند. لطفاً دوباره تلاش کنید.',
-      oauth_not_configured:
-        'ورود یک‌کلیکی OAuth برای این سرویس‌دهنده فعال نیست — کلید API رایگان خود را در پایین وارد کنید.',
-    },
-    complianceByGate: FA_COMPLIANCE_BY_GATE,
-  },
-  zh: {
-    heroSignedOutSummary: '一把密钥 · {models} 个验证模型 · {providers} 个免费来源',
-    activeKeysUnit: '个活跃密钥',
-    freeSourcesUnit: '个免费来源',
-    newApiKey: '新建 API 密钥',
-    copyBaseUrl: '复制 Base URL',
-    baseUrlLabel: 'Base URL',
-    noCardTag: '$0 · 免绑卡',
-    oneClickDescPrefix: '一键创建账户并签发免费',
-    oneClickDescSuffix: '密钥。',
-    orDivider: '或',
-    emailAria: '开发者邮箱',
-    previewTag: '(预览)',
-    magicLinkSentPrefix: '登录链接已发送至',
-    magicLinkExpires: '10 分钟内有效。',
-    localPreviewSession: '进入本地预览会话',
-    connectedNotice: '{provider} 已连接。',
-    cancelledNotice: '已取消 {provider} 登录。',
-    oauthGenericError: '登录未能完成 ({code})。',
-    tabKeys: 'Wireseal 密钥',
-    tabSources: '免费来源',
-    autoMintedHeadline: '你的免费 API 密钥已就绪 — 请立即复制',
-    createdKeyHeadline: '密钥已创建 — 仅显示一次（已自动填入接入指南）',
-    dismiss: '关闭',
-    copyKey: '复制密钥',
-    openConnectGuide: '打开接入指南',
-    keyLabelPlaceholder: '密钥标签（如 Cursor、Claude Code）',
-    createKeyBtn: '创建密钥',
-    zdrToggleShort: '仅限 ZDR',
-    verifiedBadge: '已验证',
-    verifyReceipt: '验证回执',
-    details: '详情',
-    gatewayReady: '就绪 · 已连接 {count} 个免费来源。',
-    connectSourceFirst: '请先连接至少 1 个免费来源',
-    quickPasteHint: '粘贴任意免费 API 密钥 — 自动识别供应商',
-    vaultModeShort: '保险库',
-    statelessModeShort: '无状态请求头',
-    statelessDescPrefix: '每次请求通过',
-    statelessDescSuffix: '传入供应商密钥，无需保存。',
-    connectVerb: '连接',
-    reconnectVerb: '重新连接',
-    backupKey: '+ 备用密钥',
-    oauthSectionSub: '无需复制密钥 — 通过 PKCE / OAuth 2.1 一键直连。',
-    remoteCloudTitle: '免注册远程云端算力池',
-    remoteCloudBadge: '远程云端 · 免注册 · 非 ZDR',
-    remoteCloudSubtitle:
-      '运行于远程云端 GPU（非本地），无需注册账号。开启 :zdr 时自动拦截（422）。',
-    enableRemotePool: '启用免费远程池',
-    enablingRemotePool: '启用中...',
-    enabledBadge: '已启用',
-    usePersonalHordeKey: '+ 使用个人 Horde API 密钥',
-    filterAll: '全部',
-    filterConnected: '已连接',
-    filterCore: 'ZDR 与核心云池',
-    filterNonZdr: '非 ZDR · 高额度',
-    filterOptIn: '区域可选',
-    filterMedia: '音频与媒体',
-    groupCoreTitle: 'ZDR 与核心云池',
-    groupNonZdrTitle: '非 ZDR · 数据换推理与高额度免费池',
-    groupNonZdrNotice:
-      '提示词可能被记录、归档或授权用于训练 — 开启 :zdr 时自动拦截（422）。',
-    groupOptInTitle: '区域可选算力池',
-    groupMediaTitle: '每月循环音频 / 媒体池',
-    cfTokenTemplateLink: '一键创建 Cloudflare API Token 模板',
-    cfAutoDiscoverHint: '直接粘贴 Token 即可 — 系统自动发现 Account ID！',
-    slotsUnit: '个槽位',
-    addKeyInline: '+ 添加密钥',
-    keySingular: '个密钥',
-    keyPlural: '个密钥',
-    modelSingular: '个模型',
-    modelPlural: '个模型',
-    getFreeKey: '获取免费密钥',
-    testBtn: '测试',
-    testingBtn: '测试中...',
-    saveBtn: '保存',
-    savingBtn: '保存中...',
-    addSlotPlaceholder: '添加 {label} ({hint})',
-    noConnectedByok: '尚未连接任何 BYOK 来源。',
-    showAllSources: '显示全部来源',
-    expiredReconnect: '已过期 · 重新连接',
-    expiresInDays: '{n} 天后过期',
-    expiresInHours: '{n} 小时后过期',
-    testingEndpoint: '正在向鉴权端点验证密钥...',
-    keyAuthenticated: '密钥实时认证通过。',
-    validationFailed: '验证失败 (HTTP {status})。',
-    networkErrorTest: '测试密钥时发生网络错误。',
-    networkErrorSave: '加密保存密钥时发生网络错误。',
-    saveFailed: '加密并保存凭证失败。',
-    savedSlotMsg: '已使用 AES-256-GCM 加密保存槽位「{label}」（已启用 429 轮询）。',
-    savedQuickMsg: '已加密保存 {provider} ({label})。',
-    enabledRemotePoolMsg: '已启用 {provider} 远程云池（:zdr 模式下自动拦截）。',
-    confirmComplianceFirst: '保存前请先勾选供应商合规声明。',
-    errGithubNotConfigured: '当前环境未配置 GitHub OAuth 凭证。',
-    errGithubNotConfiguredLocal: '当前环境未配置 GitHub OAuth，请使用下方本地预览会话。',
-    errGithubFailed: '无法发起 GitHub OAuth 登录流程。',
-    errDbNotConfigured: '未配置 DATABASE_URL，暂不可用邮箱登录。',
-    errDbNotConfiguredLocal: '未配置 DATABASE_URL，请使用下方本地预览会话。',
-    errMagicLinkFailed: '无法发送登录链接。',
-    errMagicLinkRequest: '请求邮箱登录链接失败。',
-    errMintGeneric: '创建密钥失败 (HTTP {status})。',
-    errMintNetwork: '创建 API 密钥时发生网络错误。',
-    errPingFailed: '网关实时连通测试失败 (HTTP {status})。',
-    errPingNetwork: '执行网关实时测试时发生网络错误。',
-    oauthErrors: {
-      auth_required: '会话验证已过期，请重试一键登录。',
-      session_failed: '暂时无法启动 Wireseal 会话，请重试。',
-      state_mismatch: 'OAuth 安全校验失败或已过期，请重新连接。',
-      vault_unavailable: '加密保险库不可用：服务端必须配置 WIRESEAL_BYOK_MASTER_KEY。',
-      account_already_linked: '该供应商账号已绑定至其他 Wireseal 账号。',
-      missing_code: '供应商未返回授权码，请重试。',
-      exchange_failed: '无法完成服务端 OAuth 令牌交换，请重试。',
-      invalid_token: '供应商返回了空凭证，请重试。',
-      oauth_not_configured: '当前部署未配置该供应商的一键 OAuth — 请在下方粘贴免费 API 密钥。',
-    },
-    complianceByGate: ZH_COMPLIANCE_BY_GATE,
-  },
-  es: {
-    heroSignedOutSummary: 'Una clave · {models} modelos verificados · {providers} fuentes gratis',
-    activeKeysUnit: 'Claves Activas',
-    freeSourcesUnit: 'Fuentes Gratis',
-    newApiKey: 'Nueva Clave API',
-    copyBaseUrl: 'Copiar Base URL',
-    baseUrlLabel: 'Base URL',
-    noCardTag: '$0 · Sin tarjeta',
-    oneClickDescPrefix: 'Un clic crea tu cuenta y clave gratis',
-    oneClickDescSuffix: '',
-    orDivider: 'o',
-    emailAria: 'Correo de desarrollador',
-    previewTag: '(Vista previa)',
-    magicLinkSentPrefix: 'Enlace enviado a',
-    magicLinkExpires: 'Expira en 10 minutos.',
-    localPreviewSession: 'Entrar en sesión local de vista previa',
-    connectedNotice: '{provider} conectado.',
-    cancelledNotice: 'Inicio de sesión con {provider} cancelado.',
-    oauthGenericError: 'No se pudo completar el inicio de sesión ({code}).',
-    tabKeys: 'Claves Wireseal',
-    tabSources: 'Fuentes Gratis',
-    autoMintedHeadline: 'Tu clave API gratis está lista — cópiala ahora',
-    createdKeyHeadline: 'Clave API creada — cópiala una vez (prellenada en Conectar)',
-    dismiss: 'Cerrar',
-    copyKey: 'Copiar clave',
-    openConnectGuide: 'Abrir guía de conexión',
-    keyLabelPlaceholder: 'Etiqueta (ej. Cursor, Claude Code)',
-    createKeyBtn: 'Crear clave',
-    zdrToggleShort: 'Solo ZDR',
-    verifiedBadge: 'Verificado',
-    verifyReceipt: 'Verificar recibo',
-    details: 'Detalles',
-    gatewayReady: 'Listo · {count} fuentes gratis conectadas.',
-    connectSourceFirst: 'Conecta al menos 1 fuente gratis primero',
-    quickPasteHint: 'Pega cualquier clave API gratis — detecta el proveedor',
-    vaultModeShort: 'Bóveda',
-    statelessModeShort: 'Cabecera sin estado',
-    statelessDescPrefix: 'Envía cualquier clave de proveedor en',
-    statelessDescSuffix: 'en cada petición sin guardarla.',
-    connectVerb: 'Conectar',
-    reconnectVerb: 'Reconectar',
-    backupKey: '+ Clave de respaldo',
-    oauthSectionSub: 'Sin copiar claves — conexión directa en 1 clic vía PKCE / OAuth 2.1.',
-    remoteCloudTitle: 'Pools Remotos en la Nube Sin Registro',
-    remoteCloudBadge: 'Nube Remota · Sin Registro · No-ZDR',
-    remoteCloudSubtitle:
-      'Ejecutado en GPUs remotas en la nube (nunca local) sin crear cuenta. Bloqueado automáticamente (422) con :zdr.',
-    enableRemotePool: 'Activar Pool Remoto Gratis',
-    enablingRemotePool: 'Activando...',
-    enabledBadge: 'Activo',
-    usePersonalHordeKey: '+ Usar clave personal de Horde',
-    filterAll: 'Todas',
-    filterConnected: 'Conectadas',
-    filterCore: 'ZDR y Nube Base',
-    filterNonZdr: 'No-ZDR · Alta Cuota',
-    filterOptIn: 'Regional Opt-In',
-    filterMedia: 'Audio / Media',
-    groupCoreTitle: 'Pools ZDR y Nube Base',
-    groupNonZdrTitle: 'No-ZDR · Datos por Inferencia y Alta Cuota',
-    groupNonZdrNotice:
-      'Los prompts pueden registrarse, archivarse o licenciarse para entrenamiento — bloqueado (422) cuando :zdr está activo.',
-    groupOptInTitle: 'Pools Regionales Opt-In',
-    groupMediaTitle: 'Pools Mensuales de Audio / Media',
-    cfTokenTemplateLink: 'Plantilla Token Cloudflare API en 1 Clic',
-    cfAutoDiscoverHint: 'Solo pega tu token — ¡el Account ID se detecta automáticamente!',
-    slotsUnit: 'ranuras',
-    addKeyInline: '+ Añadir clave',
-    keySingular: 'clave',
-    keyPlural: 'claves',
-    modelSingular: 'modelo',
-    modelPlural: 'modelos',
-    getFreeKey: 'Obtener clave gratis',
-    testBtn: 'Probar',
-    testingBtn: 'Probando...',
-    saveBtn: 'Guardar',
-    savingBtn: 'Guardando...',
-    addSlotPlaceholder: 'Añadir {label} ({hint})',
-    noConnectedByok: 'Aún no hay fuentes BYOK conectadas.',
-    showAllSources: 'Mostrar todas las fuentes',
-    expiredReconnect: 'Expirado · Reconectar',
-    expiresInDays: 'Expira en {n}d',
-    expiresInHours: 'Expira en {n}h',
-    testingEndpoint: 'Probando contra el endpoint autenticado...',
-    keyAuthenticated: 'Clave autenticada en vivo.',
-    validationFailed: 'Validación fallida (HTTP {status}).',
-    networkErrorTest: 'Error de red al probar la credencial.',
-    networkErrorSave: 'Error de red al cifrar la credencial.',
-    saveFailed: 'No se pudo cifrar y guardar la credencial.',
-    savedSlotMsg: 'Ranura "{label}" guardada con AES-256-GCM (rotación 429 activa).',
-    savedQuickMsg: '{provider} ({label}) guardado con AES-256-GCM.',
-    enabledRemotePoolMsg: 'Pool remoto {provider} activado (bloqueado bajo :zdr).',
-    confirmComplianceFirst: 'Confirma la declaración del proveedor antes de guardar.',
-    errGithubNotConfigured: 'GitHub OAuth no está configurado en este entorno.',
-    errGithubNotConfiguredLocal:
-      'GitHub OAuth no está configurado aquí. Usa la sesión local de vista previa abajo.',
-    errGithubFailed: 'No se pudo iniciar GitHub OAuth.',
-    errDbNotConfigured: 'Inicio por correo no disponible porque DATABASE_URL no está configurado.',
-    errDbNotConfiguredLocal:
-      'DATABASE_URL no está configurado aquí. Usa la sesión local de vista previa abajo.',
-    errMagicLinkFailed: 'No se pudo enviar el enlace mágico.',
-    errMagicLinkRequest: 'Error al solicitar enlace por correo.',
-    errMintGeneric: 'No se pudo crear la clave (HTTP {status}).',
-    errMintNetwork: 'Error de red al crear la clave API.',
-    errPingFailed: 'Falló el ping al Gateway (HTTP {status}).',
-    errPingNetwork: 'Error de red al ejecutar el ping en vivo.',
-    oauthErrors: {
-      auth_required: 'La verificación de sesión expiró. Reintenta el inicio en 1 clic.',
-      session_failed: 'No se pudo iniciar tu sesión de Wireseal ahora. Intenta de nuevo.',
-      state_mismatch: 'La verificación de estado OAuth falló o expiró. Intenta conectar de nuevo.',
-      vault_unavailable:
-        'Bóveda cifrada no disponible: WIRESEAL_BYOK_MASTER_KEY debe configurarse en el servidor.',
-      account_already_linked:
-        'Esta cuenta de proveedor ya está vinculada a otra cuenta Wireseal.',
-      missing_code: 'El proveedor no devolvió un código de autorización. Reintenta.',
-      exchange_failed: 'No se pudo completar el intercambio OAuth en servidor. Reintenta.',
-      invalid_token: 'El proveedor devolvió una credencial vacía. Reintenta.',
-      oauth_not_configured:
-        'OAuth en 1 clic no está configurado para este proveedor aquí — pega tu clave API gratis abajo.',
-    },
-    complianceByGate: ES_COMPLIANCE_BY_GATE,
-  },
-};
+function formatMediaModalityTag(modality: MediaModality): string {
+  switch (modality) {
+    case 'image':
+      return 'Image';
+    case 'audio-tts':
+      return 'TTS';
+    case 'audio-s2s':
+      return 'Voice';
+    case 'audio-stt':
+      return 'STT';
+    case 'music-midi':
+      return 'Music';
+    case '3d':
+      return '3D';
+    case 'video':
+      return 'Video';
+    case 'embeddings':
+      return 'Embed';
+    case 'rerank':
+      return 'Rerank';
+    case 'ocr':
+      return 'OCR';
+    case 'decision':
+      return 'Decision';
+  }
+}
 
 function getComplianceForProvider(
   providerId: UpstreamProviderId,
@@ -1515,7 +644,26 @@ export function KeysConsole({
     setLastMintedKey,
   } = useWireseal();
   const { t, locale } = useI18n();
-  const ui = KEYS_UI_STRINGS[locale];
+  const [uiByLocale, setUiByLocale] = React.useState<Partial<Record<Locale, KeysUiStrings>>>(
+    () => ({
+      en: EN_KEYS_UI,
+      ...(keysUiLocaleCache.has(locale) ? { [locale]: keysUiLocaleCache.get(locale) } : {}),
+    }),
+  );
+
+  React.useEffect(() => {
+    if (locale === 'en' || uiByLocale[locale]) return;
+    let cancelled = false;
+    void loadKeysUiStrings(locale).then((loaded) => {
+      if (cancelled) return;
+      setUiByLocale((prev) => (prev[locale] === loaded ? prev : { ...prev, [locale]: loaded }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, uiByLocale]);
+
+  const ui = uiByLocale[locale] ?? EN_KEYS_UI;
   const { data: session, isPending: sessionPending } = useSession();
   const reduceMotion = useReducedMotion();
 
@@ -1563,6 +711,9 @@ export function KeysConsole({
   const revealRequestedRef = React.useRef(false);
   const createKeyInputRef = React.useRef<HTMLInputElement | null>(null);
   const baseUrlTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlockedPanelRef = React.useRef<HTMLElement | null>(null);
+  const oauthSectionRef = React.useRef<HTMLElement | null>(null);
 
   // Unified Free-Pool Telemetry HUD
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
@@ -1617,7 +768,7 @@ export function KeysConsole({
   const isAuthenticated = Boolean(session?.user) || demoSignedIn;
   const apiBase = apiBaseUrl;
   const baseEndpoint = `${apiBase}/v1`;
-  const totalCatalogModels = directory.models.length + MEDIA_MODELS.length;
+  const totalCatalogModels = TOTAL_CATALOG_MODELS;
   const modelQuerySuffix = modelParam ? `?model=${encodeURIComponent(modelParam)}` : '';
   const connectGuideHref =
     autoMintedModel || modelParam
@@ -1627,6 +778,7 @@ export function KeysConsole({
   React.useEffect(() => {
     return () => {
       if (baseUrlTimerRef.current) clearTimeout(baseUrlTimerRef.current);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
   }, []);
 
@@ -1665,8 +817,8 @@ export function KeysConsole({
     return map;
   }, [credentials]);
 
-  const activeConnectedProviderIds = React.useMemo(() => {
-    const out: string[] = [];
+  const activeConnectedProviderIds = React.useMemo<readonly UpstreamProviderId[]>(() => {
+    const out: UpstreamProviderId[] = [];
     for (const provider of PROVIDER_LIST) {
       const list = credsByProvider.get(provider.id) ?? [];
       const hasValid = list.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
@@ -1676,6 +828,93 @@ export function KeysConsole({
   }, [credsByProvider, nowMs]);
 
   const activeConnectedProviderCount = activeConnectedProviderIds.length;
+
+  const { unlockedModels, unlockedLlmCount, unlockedMediaCount, connectedSourceSummaries } =
+    React.useMemo(() => {
+      if (activeConnectedProviderIds.length === 0) {
+        return {
+          unlockedModels: [] as readonly UnlockedModelItem[],
+          unlockedLlmCount: 0,
+          unlockedMediaCount: 0,
+          connectedSourceSummaries: [] as readonly ConnectedSourceSummary[],
+        };
+      }
+
+      const activeSet = new Set<UpstreamProviderId>(activeConnectedProviderIds);
+      const seenIds = new Set<string>();
+      const llms: UnlockedModelItem[] = [];
+      const media: UnlockedModelItem[] = [];
+      const countByProvider = new Map<UpstreamProviderId, number>();
+
+      const sortedLlms = [...ALL_MODELS].sort((a, b) => a.popularityRank - b.popularityRank);
+      for (const m of sortedLlms) {
+        if (seenIds.has(m.id)) continue;
+        const matched: UpstreamProviderId[] = [];
+        for (const route of m.routes) {
+          if (activeSet.has(route.provider) && !matched.includes(route.provider)) {
+            matched.push(route.provider);
+          }
+        }
+        if (matched.length > 0) {
+          seenIds.add(m.id);
+          llms.push({
+            id: m.id,
+            name: m.name,
+            kind: 'llm',
+            tagLabel: 'LLM',
+            isFlagship: Boolean(m.isFlagship),
+            popularityRank: m.popularityRank,
+            matchedProviders: matched,
+          });
+          for (const p of matched) {
+            countByProvider.set(p, (countByProvider.get(p) ?? 0) + 1);
+          }
+        }
+      }
+
+      const sortedMedia = [...MEDIA_MODELS].sort((a, b) => a.popularityRank - b.popularityRank);
+      for (const m of sortedMedia) {
+        if (seenIds.has(m.id)) continue;
+        const matched: UpstreamProviderId[] = [];
+        for (const route of m.routes) {
+          if (activeSet.has(route.provider) && !matched.includes(route.provider)) {
+            matched.push(route.provider);
+          }
+        }
+        if (matched.length > 0) {
+          seenIds.add(m.id);
+          media.push({
+            id: m.id,
+            name: m.name,
+            kind: 'media',
+            tagLabel: formatMediaModalityTag(m.modality),
+            isFlagship: Boolean(m.isFlagship),
+            popularityRank: m.popularityRank,
+            matchedProviders: matched,
+          });
+          for (const p of matched) {
+            countByProvider.set(p, (countByProvider.get(p) ?? 0) + 1);
+          }
+        }
+      }
+
+      const summaries: ConnectedSourceSummary[] = activeConnectedProviderIds
+        .map((providerId) => ({
+          providerId,
+          shortName: PROVIDER_METADATA[providerId].shortName,
+          count: countByProvider.get(providerId) ?? 0,
+        }))
+        .sort((a, b) => b.count - a.count);
+
+      return {
+        unlockedModels: [...llms, ...media],
+        unlockedLlmCount: llms.length,
+        unlockedMediaCount: media.length,
+        connectedSourceSummaries: summaries,
+      };
+    }, [activeConnectedProviderIds]);
+
+  const unlockedTotal = unlockedModels.length;
 
   const connectedByokCount = React.useMemo(() => {
     let count = 0;
@@ -1841,6 +1080,28 @@ export function KeysConsole({
     window.requestAnimationFrame(() => {
       createKeyInputRef.current?.focus();
     });
+  }
+
+  function handleJumpToUnlockedModels() {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    const behavior: ScrollBehavior = reduceMotion ? 'auto' : 'smooth';
+    if (consoleTab !== 'keys') {
+      setConsoleTab('keys');
+      scrollTimerRef.current = setTimeout(() => {
+        unlockedPanelRef.current?.scrollIntoView({ behavior, block: 'start' });
+      }, 180);
+    } else {
+      unlockedPanelRef.current?.scrollIntoView({ behavior, block: 'start' });
+    }
+  }
+
+  function handleConnectOAuthFromInspector() {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    const behavior: ScrollBehavior = reduceMotion ? 'auto' : 'smooth';
+    setConsoleTab('sources');
+    scrollTimerRef.current = setTimeout(() => {
+      oauthSectionRef.current?.scrollIntoView({ behavior, block: 'start' });
+    }, 180);
   }
 
   async function handleGithubSignIn() {
@@ -2399,6 +1660,36 @@ export function KeysConsole({
                     </span>
                     <span className="text-muted-foreground">{ui.freeSourcesUnit}</span>
                   </span>
+                  <button
+                    type="button"
+                    onClick={handleJumpToUnlockedModels}
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-md transition-colors instrument-press',
+                      !hasLoadedKeys
+                        ? 'border-border-strong bg-background/45 text-muted-foreground'
+                        : unlockedTotal > 0
+                          ? 'border-verified-border bg-verified-bg/80 text-verified hover:bg-verified-bg'
+                          : 'border-degraded-border bg-degraded-bg/75 text-degraded hover:bg-degraded-bg',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        !hasLoadedKeys
+                          ? 'bg-muted-foreground/60'
+                          : unlockedTotal > 0
+                            ? 'bg-verified'
+                            : 'bg-degraded',
+                      )}
+                    />
+                    <span dir="ltr" className="font-mono font-semibold tabular-nums">
+                      {hasLoadedKeys
+                        ? `${unlockedTotal} / ${totalCatalogModels}`
+                        : `— / ${totalCatalogModels}`}
+                    </span>
+                    <span>{ui.heroModelsUnlocked}</span>
+                  </button>
                 </>
               ) : (
                 <span className="text-secondary-foreground">
@@ -3378,6 +2669,21 @@ export function KeysConsole({
                       <span>{pinging ? t.keys.callingGateway : t.keys.sendTestPing}</span>
                     </button>
                   </section>
+
+                  {/* Accessible Models for Your wsl_live_ Key Inspector */}
+                  <UnlockedModelsInspector
+                    panelRef={unlockedPanelRef}
+                    hasLoaded={hasLoadedKeys}
+                    unlockedModels={unlockedModels}
+                    unlockedLlmCount={unlockedLlmCount}
+                    unlockedMediaCount={unlockedMediaCount}
+                    totalCatalogModels={totalCatalogModels}
+                    connectedSourceSummaries={connectedSourceSummaries}
+                    ui={ui}
+                    reduceMotion={reduceMotion}
+                    onConnectOAuth={handleConnectOAuthFromInspector}
+                    onOpenSources={() => setConsoleTab('sources')}
+                  />
                 </div>
               )}
 
@@ -3716,7 +3022,7 @@ export function KeysConsole({
                   </section>
 
                   {/* SECTION 1 — 1-CLICK OAUTH CONNECT (Zero Key Copy-Paste!) */}
-                  <section className="space-y-3.5">
+                  <section ref={oauthSectionRef} className="scroll-mt-6 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2
@@ -4790,6 +4096,614 @@ export function KeysConsole({
         </div>
       )}
     </div>
+  );
+}
+
+interface UnlockedModelsInspectorProps {
+  readonly panelRef: React.RefObject<HTMLElement | null>;
+  readonly hasLoaded: boolean;
+  readonly unlockedModels: readonly UnlockedModelItem[];
+  readonly unlockedLlmCount: number;
+  readonly unlockedMediaCount: number;
+  readonly totalCatalogModels: number;
+  readonly connectedSourceSummaries: readonly ConnectedSourceSummary[];
+  readonly ui: KeysUiStrings;
+  readonly reduceMotion: boolean | null;
+  readonly onConnectOAuth: () => void;
+  readonly onOpenSources: () => void;
+}
+
+function UnlockedModelsInspector({
+  panelRef,
+  hasLoaded,
+  unlockedModels,
+  unlockedLlmCount,
+  unlockedMediaCount,
+  totalCatalogModels,
+  connectedSourceSummaries,
+  ui,
+  reduceMotion,
+  onConnectOAuth,
+  onOpenSources,
+}: UnlockedModelsInspectorProps) {
+  const [selectedSource, setSelectedSource] = React.useState<UpstreamProviderId | null>(null);
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [kindFilter, setKindFilter] = React.useState<'all' | 'llm' | 'media'>('all');
+  const [copiedModelId, setCopiedModelId] = React.useState<string | null>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const effectiveSource =
+    selectedSource && connectedSourceSummaries.some((s) => s.providerId === selectedSource)
+      ? selectedSource
+      : null;
+
+  const filteredBySource = React.useMemo(() => {
+    if (!effectiveSource) return unlockedModels;
+    return unlockedModels.filter((m) => m.matchedProviders.includes(effectiveSource));
+  }, [effectiveSource, unlockedModels]);
+
+  const previewFlagshipModels = React.useMemo(() => {
+    const sorted = [...filteredBySource].sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'llm' ? -1 : 1;
+      if (a.isFlagship !== b.isFlagship) return a.isFlagship ? -1 : 1;
+      return a.popularityRank - b.popularityRank;
+    });
+    return sorted.slice(0, 6);
+  }, [filteredBySource]);
+
+  const hasBothKindsInScope = React.useMemo(() => {
+    let hasLlm = false;
+    let hasMedia = false;
+    for (const m of filteredBySource) {
+      if (m.kind === 'llm') hasLlm = true;
+      else hasMedia = true;
+      if (hasLlm && hasMedia) return true;
+    }
+    return false;
+  }, [filteredBySource]);
+
+  const effectiveKindFilter = hasBothKindsInScope ? kindFilter : 'all';
+
+  const drawerModels = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return filteredBySource.filter((m) => {
+      if (effectiveKindFilter !== 'all' && m.kind !== effectiveKindFilter) return false;
+      if (!q) return true;
+      if (m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)) return true;
+      if (m.tagLabel.toLowerCase().includes(q)) return true;
+      return m.matchedProviders.some((p) => {
+        const meta = PROVIDER_METADATA[p];
+        return (
+          p.toLowerCase().includes(q) ||
+          meta.shortName.toLowerCase().includes(q) ||
+          meta.name.toLowerCase().includes(q)
+        );
+      });
+    });
+  }, [effectiveKindFilter, filteredBySource, searchQuery]);
+
+  async function handleCopyModelSlug(modelId: string) {
+    try {
+      await navigator.clipboard.writeText(modelId);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = modelId;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedModelId(modelId);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedModelId(null), 1500);
+  }
+
+  const unlockedTotal = unlockedModels.length;
+  const remainingModels = Math.max(0, totalCatalogModels - unlockedTotal);
+
+  return (
+    <section
+      ref={panelRef}
+      id="unlocked-models-inspector"
+      aria-label={formatMessage(ui.unlockedReadyTitle, {
+        count: unlockedTotal,
+        total: totalCatalogModels,
+      })}
+      className="scroll-mt-6"
+    >
+      {!hasLoaded ? (
+        <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface px-5 py-4 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          <span>{ui.unlockedLoadingLabel}</span>
+        </div>
+      ) : unlockedTotal === 0 ? (
+        <div className="space-y-4 rounded-xl border border-degraded-border/80 bg-surface px-5 py-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-degraded-border bg-degraded-bg text-degraded">
+                <Lock className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  {ui.unlockedCardEyebrowPrefix}{' '}
+                  <code dir="ltr" className="font-mono text-foreground">
+                    wsl_live_
+                  </code>
+                  {ui.unlockedCardEyebrowSuffix ? ` ${ui.unlockedCardEyebrowSuffix}` : ''}
+                </p>
+                <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
+                  {formatMessage(ui.unlockedEmptyTitle, { total: totalCatalogModels })}
+                </h2>
+                <p className="max-w-2xl text-xs leading-relaxed text-secondary-foreground">
+                  {ui.unlockedEmptyBodyPrefix}{' '}
+                  <code dir="ltr" className="font-mono text-foreground">
+                    wsl_live_
+                  </code>{' '}
+                  {ui.unlockedEmptyBodySuffix}
+                </p>
+              </div>
+            </div>
+
+            <span
+              dir="ltr"
+              className="inline-flex shrink-0 items-center rounded-full border border-degraded-border bg-degraded-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-degraded tabular-nums"
+            >
+              0 / {totalCatalogModels}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+            <button
+              type="button"
+              onClick={onConnectOAuth}
+              className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              <Zap className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{ui.unlockedConnectOAuthBtn}</span>
+              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </button>
+            <Link
+              href="/models"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover instrument-press"
+            >
+              <span>{ui.unlockedBrowseCatalogBtn}</span>
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4 rounded-xl border border-border bg-surface px-5 py-5">
+          {/* Header Row */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {ui.unlockedCardEyebrowPrefix}{' '}
+                <code dir="ltr" className="font-mono text-foreground">
+                  wsl_live_
+                </code>
+                {ui.unlockedCardEyebrowSuffix ? ` ${ui.unlockedCardEyebrowSuffix}` : ''}
+              </p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
+                  {formatMessage(ui.unlockedReadyTitle, {
+                    count: unlockedTotal,
+                    total: totalCatalogModels,
+                  })}
+                </h2>
+                <span
+                  dir="ltr"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-verified tabular-nums"
+                >
+                  <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
+                  <span>
+                    {unlockedTotal}/{totalCatalogModels}
+                  </span>
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {formatMessage(ui.unlockedBreakdown, {
+                  llms: unlockedLlmCount,
+                  media: unlockedMediaCount,
+                })}
+              </p>
+            </div>
+
+            <Link
+              href="/models?tab=my-access"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-verified hover:underline underline-offset-4 instrument-press"
+            >
+              <span>{ui.unlockedOpenCatalogLink}</span>
+              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {/* Per-Connected-Source Filter Chips */}
+          {connectedSourceSummaries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group">
+              {connectedSourceSummaries.length > 1 && (
+                <button
+                  type="button"
+                  aria-pressed={effectiveSource === null}
+                  onClick={() => setSelectedSource(null)}
+                  className={cn(
+                    'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                    effectiveSource === null
+                      ? 'border-verified-border bg-verified-bg text-verified'
+                      : 'border-border bg-background/40 text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                  )}
+                >
+                  <span>{ui.unlockedAllSourcesChip}</span>
+                  <span dir="ltr" className="font-mono text-[10.5px] tabular-nums opacity-85">
+                    {unlockedTotal}
+                  </span>
+                </button>
+              )}
+
+              {connectedSourceSummaries.map((source) => {
+                const active = effectiveSource === source.providerId;
+                return (
+                  <button
+                    key={source.providerId}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setSelectedSource((prev) =>
+                        prev === source.providerId ? null : source.providerId,
+                      )
+                    }
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                      active
+                        ? 'border-verified-border bg-verified-bg text-verified'
+                        : 'border-border bg-background/40 text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                    )}
+                  >
+                    <ProviderMark providerId={source.providerId} size={12} />
+                    <span dir="ltr">{source.shortName}</span>
+                    <span aria-hidden="true" className="opacity-45">
+                      ·
+                    </span>
+                    <span dir="ltr" className="font-mono text-[10.5px] tabular-nums">
+                      {source.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Top Unlocked Flagship Copy-on-Click Chips */}
+          {previewFlagshipModels.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span className="font-medium">{ui.unlockedFlagshipLabel}</span>
+                <span>{ui.unlockedTapToCopyHint}</span>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {previewFlagshipModels.map((model) => {
+                  const isCopied = copiedModelId === model.id;
+                  return (
+                    <button
+                      key={model.id}
+                      type="button"
+                      onClick={() => void handleCopyModelSlug(model.id)}
+                      title={model.id}
+                      className={cn(
+                        'group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors instrument-press',
+                        isCopied
+                          ? 'border-verified-border bg-verified-bg/60'
+                          : 'border-border bg-background/45 hover:border-border-strong hover:bg-surface-hover',
+                      )}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <BrandIcon
+                          brandKey={getModelBrandKey(model.id)}
+                          size={14}
+                          className="shrink-0 text-foreground"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-foreground">
+                              {model.name}
+                            </span>
+                            {model.kind === 'media' && (
+                              <span
+                                dir="ltr"
+                                className="shrink-0 rounded border border-border px-1 py-px font-mono text-[9.5px] text-muted-foreground"
+                              >
+                                {model.tagLabel}
+                              </span>
+                            )}
+                          </div>
+                          <code
+                            dir="ltr"
+                            className="block truncate font-mono text-[11px] text-muted-foreground group-hover:text-secondary-foreground"
+                          >
+                            {model.id}
+                          </code>
+                        </div>
+                      </div>
+
+                      <span className="shrink-0">
+                        {isCopied ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold text-verified">
+                            <Check className="size-3 shrink-0" aria-hidden="true" />
+                            <span>{ui.unlockedCopiedToast}</span>
+                          </span>
+                        ) : (
+                          <Copy
+                            className="size-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Expandable Full Unlocked Model Drawer + Instant Search Filter */}
+          <div className="space-y-3 border-t border-border/70 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen((prev) => !prev)}
+                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground transition-colors hover:text-verified instrument-press"
+              >
+                <span>
+                  {drawerOpen
+                    ? ui.unlockedHideAllBtn
+                    : formatMessage(ui.unlockedShowAllBtn, { count: filteredBySource.length })}
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    'size-3.5 shrink-0 text-muted-foreground motion-reduce:transition-none',
+                    !reduceMotion && 'transition-transform duration-200',
+                  )}
+                  style={{ transform: drawerOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                />
+              </button>
+
+              {effectiveSource && filteredBySource.length < unlockedTotal && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSource(null)}
+                  className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                >
+                  {ui.unlockedAllSourcesChip} ({unlockedTotal})
+                </button>
+              )}
+            </div>
+
+            <AnimatePresence initial={false}>
+              {drawerOpen && (
+                <motion.div
+                  key="unlocked-models-drawer"
+                  initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1, transition: { duration: 0.01 } }
+                      : {
+                          height: 'auto',
+                          opacity: 1,
+                          transition: { duration: 0.22, ease: EASE_DRAWER },
+                        }
+                  }
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.01 } }
+                      : {
+                          height: 0,
+                          opacity: 0,
+                          transition: { duration: 0.16, ease: EASE_OUT },
+                        }
+                  }
+                  className="overflow-hidden"
+                >
+                  <div className="space-y-3 pt-1">
+                    {/* Instant Search + Optional LLM / Media Type Toggle */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="relative min-w-0 flex-1 sm:max-w-sm">
+                        <Search
+                          className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          aria-label={ui.unlockedSearchAria}
+                          placeholder={ui.unlockedSearchPlaceholder}
+                          className="h-8 w-full rounded-lg border border-border bg-background/60 pe-7 ps-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            aria-label={ui.unlockedClearFilter}
+                            className="absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="size-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+
+                      {hasBothKindsInScope && (
+                        <div className="inline-flex items-center rounded-full border border-border bg-background/50 p-0.5 text-[11px]">
+                          {(
+                            [
+                              { id: 'all' as const, label: ui.unlockedTypeAll },
+                              { id: 'llm' as const, label: ui.unlockedTypeLlm },
+                              { id: 'media' as const, label: ui.unlockedTypeMedia },
+                            ]
+                          ).map((tab) => {
+                            const active = effectiveKindFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setKindFilter(tab.id)}
+                                className={cn(
+                                  'cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors',
+                                  active
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Full Searchable Unlocked Model Ledger */}
+                    {drawerModels.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-border/80 bg-background/35 py-7 text-center text-xs text-muted-foreground">
+                        <span>{ui.unlockedNoSearchMatch}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setKindFilter('all');
+                          }}
+                          className="cursor-pointer font-medium text-foreground underline underline-offset-4"
+                        >
+                          {ui.unlockedClearFilter}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="max-h-[340px] divide-y divide-border/70 overflow-y-auto rounded-lg border border-border/80 bg-background/35">
+                        {drawerModels.map((model) => {
+                          const isCopied = copiedModelId === model.id;
+                          const primaryProvider =
+                            effectiveSource && model.matchedProviders.includes(effectiveSource)
+                              ? effectiveSource
+                              : model.matchedProviders[0];
+                          const primaryProviderName = primaryProvider
+                            ? PROVIDER_METADATA[primaryProvider].shortName
+                            : '';
+                          const extraProviderCount = Math.max(0, model.matchedProviders.length - 1);
+
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              onClick={() => void handleCopyModelSlug(model.id)}
+                              className={cn(
+                                'group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 px-3 py-2 text-start transition-colors',
+                                isCopied ? 'bg-verified-bg/45' : 'hover:bg-surface-hover',
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <BrandIcon
+                                  brandKey={getModelBrandKey(model.id)}
+                                  size={14}
+                                  className="shrink-0 text-foreground"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-xs font-medium text-foreground">
+                                      {model.name}
+                                    </span>
+                                    <span
+                                      dir="ltr"
+                                      className="shrink-0 rounded border border-border px-1.5 py-px font-mono text-[9.5px] text-muted-foreground"
+                                    >
+                                      {model.tagLabel}
+                                    </span>
+                                  </div>
+                                  <code
+                                    dir="ltr"
+                                    className="block truncate font-mono text-[11px] text-muted-foreground group-hover:text-secondary-foreground"
+                                  >
+                                    {model.id}
+                                  </code>
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span
+                                  dir="ltr"
+                                  className="hidden rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] text-secondary-foreground sm:inline-flex"
+                                >
+                                  {primaryProviderName}
+                                  {extraProviderCount > 0 ? ` +${extraProviderCount}` : ''}
+                                </span>
+
+                                {isCopied ? (
+                                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold text-verified">
+                                    <Check className="size-3 shrink-0" aria-hidden="true" />
+                                    <span>{ui.unlockedCopiedToast}</span>
+                                  </span>
+                                ) : (
+                                  <Copy
+                                    className="size-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Subtle Footnote */}
+          <div className="border-t border-border/70 pt-3 text-[11.5px] text-muted-foreground">
+            {remainingModels > 0 ? (
+              <p className="leading-relaxed">
+                {ui.unlockedFootnoteRemainingPrefix}{' '}
+                <button
+                  type="button"
+                  onClick={onOpenSources}
+                  className="cursor-pointer font-medium text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-verified hover:decoration-verified"
+                >
+                  {ui.unlockedFootnoteSourcesLink}
+                </button>{' '}
+                {formatMessage(ui.unlockedFootnoteRemainingSuffix, {
+                  remaining: remainingModels,
+                })}
+              </p>
+            ) : (
+              <p className="leading-relaxed text-verified">
+                {formatMessage(ui.unlockedFootnoteCompletePrefix, {
+                  total: totalCatalogModels,
+                })}{' '}
+                <button
+                  type="button"
+                  onClick={onOpenSources}
+                  className="cursor-pointer font-semibold underline underline-offset-4 hover:opacity-85"
+                >
+                  {ui.unlockedFootnoteSourcesLink}
+                </button>{' '}
+                {ui.unlockedFootnoteCompleteSuffix}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

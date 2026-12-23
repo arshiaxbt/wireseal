@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
   generateReceiptId,
+  sha256Hex,
   WIRESEAL_HEADERS,
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +13,11 @@ import {
   API_KEY_USAGE_FLUSH_INTERVAL_MS,
   ENCRYPTED_CREDS_KV_TTL_SECONDS,
   flushPendingApiKeyUsage,
+  getInvalidApiKeyIsolateCacheSizeForTests,
   getPendingApiKeyUsageCountForTests,
   incrementApiKeyUsageAsync,
+  INVALID_API_KEY_ISOLATE_TTL_MS,
+  invalidateApiKeyIsolateCache,
   resetApiKeyUsageBufferForTests,
   resetAuthCachesForTests,
 } from '../lib/auth.js';
@@ -43,9 +47,23 @@ interface RecordedSqlCall {
   readonly values: readonly unknown[];
 }
 
+interface MockApiKeyRow {
+  readonly id: string;
+  readonly userId: string;
+  readonly enabled: boolean;
+  readonly revokedAt: Date | null;
+  readonly expiresAt: Date | null;
+  readonly rateLimitMax: number | null;
+  readonly metadata: string | null;
+}
+
 const mockSqlState = vi.hoisted(() => ({
   calls: [] as RecordedSqlCall[],
   shouldThrow: false,
+  apiKeyLookups: 0,
+  apiKeyLookupShouldThrow: false,
+  apiKeyRowsByHash: new Map<string, MockApiKeyRow>(),
+  lastLookupRow: null as MockApiKeyRow | null,
 }));
 
 vi.mock('@wireseal/db', async () => {
@@ -58,10 +76,30 @@ vi.mock('@wireseal/db', async () => {
     }
     return [];
   };
+  const fakeDb = {
+    $client: fakeSqlClient,
+    query: {
+      apikey: {
+        findFirst: async (opts?: { where?: (table: { key: string }, ops: { eq: (col: string, val: string) => string }) => string }) => {
+          mockSqlState.apiKeyLookups++;
+          if (mockSqlState.apiKeyLookupShouldThrow) {
+            throw new Error('Simulated Neon Postgres lookup timeout');
+          }
+          const queriedHash = opts?.where
+            ? opts.where({ key: 'key' }, { eq: (_col, val) => val })
+            : undefined;
+          if (queriedHash && mockSqlState.apiKeyRowsByHash.has(queriedHash)) {
+            return mockSqlState.apiKeyRowsByHash.get(queriedHash)!;
+          }
+          return mockSqlState.lastLookupRow;
+        },
+      },
+    },
+  };
   return {
     ...actual,
-    createNeonHttpDb: () => ({ $client: fakeSqlClient }),
-    createHyperdriveDb: () => ({ $client: fakeSqlClient }),
+    createNeonHttpDb: () => fakeDb,
+    createHyperdriveDb: () => fakeDb,
   };
 });
 
@@ -113,22 +151,44 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
     resetSigningKeyCacheForTests();
     mockSqlState.calls.length = 0;
     mockSqlState.shouldThrow = false;
+    mockSqlState.apiKeyLookups = 0;
+    mockSqlState.apiKeyLookupShouldThrow = false;
+    mockSqlState.apiKeyRowsByHash.clear();
+    mockSqlState.lastLookupRow = null;
   });
 
   // =========================================================================
-  // Fix #1: Debounced/Batched Neon `UPDATE apikey`
+  // Fix #1: Immediate First-Hit + Debounced/Batched Neon `UPDATE apikey` (V4.2)
   // =========================================================================
-  describe('Fix #1: Debounced/Batched Neon UPDATE apikey', () => {
-    it('executes 0 Neon SQL writes on calls 1..249, 1 batched UPDATE (+250) at threshold, 1 batched UPDATE after 30m, and fires onApiKeyUsed on every call', async () => {
-      expect(API_KEY_USAGE_FLUSH_INTERVAL_MS).toBe(30 * 60 * 1000);
-      expect(API_KEY_USAGE_FLUSH_BATCH_THRESHOLD).toBe(250);
+  describe('Fix #1: Immediate First-Hit & Debounced/Batched Neon UPDATE apikey (60s / batch 10)', () => {
+    it('flushes immediately on the first call for an apiKeyId in an isolate, batches calls 2..10, flushes (+10) on call 11, flushes after 60s, and fires onApiKeyUsed on every call', async () => {
+      expect(API_KEY_USAGE_FLUSH_INTERVAL_MS).toBe(60 * 1000);
+      expect(API_KEY_USAGE_FLUSH_BATCH_THRESHOLD).toBe(10);
 
       const env = createBaseTestEnv({ DATABASE_URL: 'postgres://user:pass@neon.local/db' });
       const t0 = Date.parse('2026-12-21T12:00:00.000Z');
       let hookCalls = 0;
 
-      // Calls 1..249 within 30 minutes -> 0 Neon SQL UPDATEs, 249 immediate hook invocations
-      for (let i = 0; i < 249; i++) {
+      // Call #1 in fresh isolate -> MUST flush immediately (+1) so low-traffic isolates never lose request_count/last_request on recycle!
+      await incrementApiKeyUsageAsync({
+        env,
+        apiKeyId: 'key_batch_1',
+        userId: 'user_batch_1',
+        nowMs: t0,
+        onApiKeyUsed: () => {
+          hookCalls++;
+        },
+      });
+      expect(hookCalls).toBe(1);
+      expect(mockSqlState.calls).toHaveLength(1);
+      expect(mockSqlState.calls[0]!.query).toContain('UPDATE apikey SET request_count = request_count +');
+      expect(mockSqlState.calls[0]!.values[0]).toBe(1);
+      expect(mockSqlState.calls[0]!.values[3]).toBe('key_batch_1');
+      expect(mockSqlState.calls[0]!.values[4]).toBe('user_batch_1');
+      expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(0);
+
+      // Calls #2..#10 within 60s -> 0 additional Neon SQL UPDATEs, 9 buffered pending increments
+      for (let i = 1; i < 10; i++) {
         await incrementApiKeyUsageAsync({
           env,
           apiKeyId: 'key_batch_1',
@@ -139,29 +199,28 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
           },
         });
       }
-      expect(hookCalls).toBe(249);
-      expect(mockSqlState.calls).toHaveLength(0);
-      expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(249);
+      expect(hookCalls).toBe(10);
+      expect(mockSqlState.calls).toHaveLength(1);
+      expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(9);
 
-      // Call #250 -> triggers 1 single batched UPDATE with delta = 250
+      // Call #11 -> reaches batch threshold (10) -> triggers 1 single batched UPDATE with delta = 10
       await incrementApiKeyUsageAsync({
         env,
         apiKeyId: 'key_batch_1',
         userId: 'user_batch_1',
-        nowMs: t0 + 249_000,
+        nowMs: t0 + 10_000,
         onApiKeyUsed: () => {
           hookCalls++;
         },
       });
-      expect(hookCalls).toBe(250);
-      expect(mockSqlState.calls).toHaveLength(1);
-      expect(mockSqlState.calls[0]!.query).toContain('UPDATE apikey SET request_count = request_count +');
-      expect(mockSqlState.calls[0]!.values[0]).toBe(250);
-      expect(mockSqlState.calls[0]!.values[3]).toBe('key_batch_1');
-      expect(mockSqlState.calls[0]!.values[4]).toBe('user_batch_1');
+      expect(hookCalls).toBe(11);
+      expect(mockSqlState.calls).toHaveLength(2);
+      expect(mockSqlState.calls[1]!.values[0]).toBe(10);
+      expect(mockSqlState.calls[1]!.values[3]).toBe('key_batch_1');
+      expect(mockSqlState.calls[1]!.values[4]).toBe('user_batch_1');
       expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(0);
 
-      // Time-window flush after 30 minutes (even with small delta < 250)
+      // Time-window flush after 60 seconds (even with small delta < 10)
       mockSqlState.calls.length = 0;
       await incrementApiKeyUsageAsync({
         env,
@@ -169,27 +228,49 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
         userId: 'user_time_1',
         nowMs: t0,
       });
-      await incrementApiKeyUsageAsync({
-        env,
-        apiKeyId: 'key_time_1',
-        userId: 'user_time_1',
-        nowMs: t0 + API_KEY_USAGE_FLUSH_INTERVAL_MS - 1_000,
-      });
-      expect(mockSqlState.calls).toHaveLength(0);
-      expect(getPendingApiKeyUsageCountForTests('key_time_1')).toBe(2);
+      // First hit flushed immediately (+1)
+      expect(mockSqlState.calls).toHaveLength(1);
+      expect(mockSqlState.calls[0]!.values[0]).toBe(1);
 
-      // Crossing the 30-minute boundary triggers 1 batched UPDATE with delta = 3
+      // Follow-up calls within 60s buffer cleanly
       await incrementApiKeyUsageAsync({
         env,
         apiKeyId: 'key_time_1',
         userId: 'user_time_1',
-        nowMs: t0 + API_KEY_USAGE_FLUSH_INTERVAL_MS,
+        nowMs: t0 + 5_000,
+      });
+      await incrementApiKeyUsageAsync({
+        env,
+        apiKeyId: 'key_time_1',
+        userId: 'user_time_1',
+        nowMs: t0 + 5_000 + API_KEY_USAGE_FLUSH_INTERVAL_MS - 1_000,
       });
       expect(mockSqlState.calls).toHaveLength(1);
-      expect(mockSqlState.calls[0]!.values[0]).toBe(3);
+      expect(getPendingApiKeyUsageCountForTests('key_time_1')).toBe(2);
+
+      // Crossing the 60-second boundary triggers 1 batched UPDATE with delta = 3
+      await incrementApiKeyUsageAsync({
+        env,
+        apiKeyId: 'key_time_1',
+        userId: 'user_time_1',
+        nowMs: t0 + 5_000 + API_KEY_USAGE_FLUSH_INTERVAL_MS,
+      });
+      expect(mockSqlState.calls).toHaveLength(2);
+      expect(mockSqlState.calls[1]!.values[0]).toBe(3);
       expect(getPendingApiKeyUsageCountForTests('key_time_1')).toBe(0);
 
-      // Explicit flushPendingApiKeyUsage drains pending entries cleanly
+      // Low-traffic lone call arriving >60s after last flush flushes immediately too!
+      await incrementApiKeyUsageAsync({
+        env,
+        apiKeyId: 'key_time_1',
+        userId: 'user_time_1',
+        nowMs: t0 + 5_000 + API_KEY_USAGE_FLUSH_INTERVAL_MS * 3,
+      });
+      expect(mockSqlState.calls).toHaveLength(3);
+      expect(mockSqlState.calls[2]!.values[0]).toBe(1);
+      expect(getPendingApiKeyUsageCountForTests('key_time_1')).toBe(0);
+
+      // Explicit flushPendingApiKeyUsage drains buffered entries cleanly
       mockSqlState.calls.length = 0;
       await incrementApiKeyUsageAsync({
         env,
@@ -197,22 +278,47 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
         userId: 'user_manual_1',
         nowMs: t0,
       });
+      expect(mockSqlState.calls).toHaveLength(1); // immediate first hit
+      await incrementApiKeyUsageAsync({
+        env,
+        apiKeyId: 'key_manual_1',
+        userId: 'user_manual_1',
+        nowMs: t0 + 2_000,
+      });
       expect(getPendingApiKeyUsageCountForTests('key_manual_1')).toBe(1);
       const flushedCount = await flushPendingApiKeyUsage(env);
       expect(flushedCount).toBe(1);
-      expect(mockSqlState.calls).toHaveLength(1);
-      expect(mockSqlState.calls[0]!.values[0]).toBe(1);
+      expect(mockSqlState.calls).toHaveLength(2);
+      expect(mockSqlState.calls[1]!.values[0]).toBe(1);
       expect(getPendingApiKeyUsageCountForTests('key_manual_1')).toBe(0);
 
-      // Neon outage never throws/fails inference and safely restores delta
+      // Neon outage never throws/fails inference, safely restores delta, and does not spam retries on every call
       mockSqlState.calls.length = 0;
       mockSqlState.shouldThrow = true;
-      await incrementApiKeyUsageAsync({
-        env,
-        apiKeyId: 'key_err_1',
-        userId: 'user_err_1',
-        nowMs: t0,
-      });
+      await expect(
+        incrementApiKeyUsageAsync({
+          env,
+          apiKeyId: 'key_err_1',
+          userId: 'user_err_1',
+          nowMs: t0,
+        }),
+      ).resolves.toBeUndefined();
+      expect(mockSqlState.calls).toHaveLength(1);
+      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(1);
+
+      // Immediate next call within 60s buffers instead of spamming broken Neon
+      await expect(
+        incrementApiKeyUsageAsync({
+          env,
+          apiKeyId: 'key_err_1',
+          userId: 'user_err_1',
+          nowMs: t0 + 1_000,
+        }),
+      ).resolves.toBeUndefined();
+      expect(mockSqlState.calls).toHaveLength(1);
+      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(2);
+
+      // Crossing 60s window retries cleanly and restores full delta if still failing
       await expect(
         incrementApiKeyUsageAsync({
           env,
@@ -221,7 +327,206 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
           nowMs: t0 + API_KEY_USAGE_FLUSH_INTERVAL_MS,
         }),
       ).resolves.toBeUndefined();
-      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(2);
+      expect(mockSqlState.calls).toHaveLength(2);
+      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(3);
+    });
+
+    it('flushes first-hit apikey.request_count & last_request via safeWaitUntil on the very first /v1/chat/completions request', async () => {
+      const kv = new MockKVNamespace();
+      const rawKey = 'wsl_live_v42_first_hit_flush';
+      await seedApiKeyInKv(kv, rawKey, { id: 'key_v42_first_1', userId: 'user_v42_first_1' });
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv('wireseal-v42-first');
+
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        DATABASE_URL: 'postgres://user:pass@neon.local/db',
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+
+      const app = createGatewayApp({
+        now: () => Date.parse('2026-12-23T12:00:00.000Z'),
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              id: 'chatcmpl_v42_1',
+              object: 'chat.completion',
+              created: 1766491200,
+              model: 'google/gemma-4-31b-it:free',
+              choices: [
+                { index: 0, message: { role: 'assistant', content: 'first hit ok' }, finish_reason: 'stop' },
+              ],
+              usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      });
+
+      const ctx = createMockExecutionContext();
+      const res = await app.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-first-hit-key',
+          },
+          body: JSON.stringify({
+            model: 'google/gemma-4-31b-it:free',
+            messages: [{ role: 'user', content: 'single request before recycle' }],
+          }),
+        },
+        env,
+        ctx.executionCtx,
+      );
+
+      expect(res.status).toBe(200);
+      await ctx.flushWaitUntil();
+
+      expect(mockSqlState.calls).toHaveLength(1);
+      expect(mockSqlState.calls[0]!.query).toContain('UPDATE apikey SET request_count = request_count +');
+      expect(mockSqlState.calls[0]!.values[0]).toBe(1);
+      expect(mockSqlState.calls[0]!.values[3]).toBe('key_v42_first_1');
+      expect(mockSqlState.calls[0]!.values[4]).toBe('user_v42_first_1');
+      expect(getPendingApiKeyUsageCountForTests('key_v42_first_1')).toBe(0);
+    });
+  });
+
+  // =========================================================================
+  // V4.2 Security & Cost Hardening: 30s Isolate-Only Invalid Key Negative Cache
+  // =========================================================================
+  describe('V4.2: 30s Isolate-Only Negative Cache for Invalid wsl_live_ Keys', () => {
+    it('caches confirmed DB-missing wsl_live_ keys for 30s, skips Neon & KV on repeated sprays, expires cleanly, never caches DB outages, and bounds to 512 entries', async () => {
+      expect(INVALID_API_KEY_ISOLATE_TTL_MS).toBe(30_000);
+
+      const kv = new MockKVNamespace();
+      let kvGetCalls = 0;
+      const origKvGet = kv.get.bind(kv);
+      kv.get = (async (...args: Parameters<typeof origKvGet>) => {
+        kvGetCalls++;
+        return origKvGet(...args);
+      }) as typeof kv.get;
+
+      let nowMs = Date.parse('2026-12-23T12:00:00.000Z');
+      const env = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        DATABASE_URL: 'postgres://user:pass@neon.local/db',
+      });
+      const app = createGatewayApp({ now: () => nowMs });
+
+      const bogusKey = 'wsl_live_bogus_spray_key_001';
+
+      // 1. First request misses KV and confirms key does NOT exist in Neon Postgres (1 DB query, 1 KV read)
+      const r1 = await app.request(
+        'http://api.wireseal.dev/v1/account/telemetry',
+        { headers: { Authorization: `Bearer ${bogusKey}` } },
+        env,
+      );
+      expect(r1.status).toBe(401);
+      const b1 = (await r1.json()) as { error: { code: string } };
+      expect(b1.error.code).toBe('invalid_api_key');
+      expect(mockSqlState.apiKeyLookups).toBe(1);
+      expect(kvGetCalls).toBe(1);
+      expect(getInvalidApiKeyIsolateCacheSizeForTests()).toBe(1);
+
+      // 2. Repeated bogus key spray within 30s -> 401 invalid_api_key with ZERO extra Neon queries and ZERO KV reads!
+      for (let i = 0; i < 10; i++) {
+        nowMs += 1_000;
+        const rSpray = await app.request(
+          'http://api.wireseal.dev/v1/account/telemetry',
+          { headers: { Authorization: `Bearer ${bogusKey}` } },
+          env,
+        );
+        expect(rSpray.status).toBe(401);
+        const bSpray = (await rSpray.json()) as { error: { code: string } };
+        expect(bSpray.error.code).toBe('invalid_api_key');
+      }
+      expect(mockSqlState.apiKeyLookups).toBe(1);
+      expect(kvGetCalls).toBe(1);
+
+      // 3. Explicit invalidateApiKeyIsolateCache(keyHash) clears the negative cache entry
+      const bogusHash = await sha256Hex(bogusKey);
+      invalidateApiKeyIsolateCache(bogusHash);
+      expect(getInvalidApiKeyIsolateCacheSizeForTests()).toBe(0);
+
+      const rAfterInvalidate = await app.request(
+        'http://api.wireseal.dev/v1/account/telemetry',
+        { headers: { Authorization: `Bearer ${bogusKey}` } },
+        env,
+      );
+      expect(rAfterInvalidate.status).toBe(401);
+      expect(mockSqlState.apiKeyLookups).toBe(2);
+      expect(kvGetCalls).toBe(2);
+
+      // 4. After 30s TTL expiry, key is re-checked against Neon (and succeeds if now provisioned!)
+      nowMs += INVALID_API_KEY_ISOLATE_TTL_MS;
+      mockSqlState.apiKeyRowsByHash.set(bogusHash, {
+        id: 'key_now_valid',
+        userId: 'user_now_valid',
+        enabled: true,
+        revokedAt: null,
+        expiresAt: null,
+        rateLimitMax: 120,
+        metadata: null,
+      });
+      const rAfterTtl = await app.request(
+        'http://api.wireseal.dev/v1/account/telemetry',
+        { headers: { Authorization: `Bearer ${bogusKey}` } },
+        env,
+      );
+      expect(rAfterTtl.status).toBe(200);
+      expect(mockSqlState.apiKeyLookups).toBe(3);
+
+      // 5. Transient DB outage MUST return 503 and NEVER poison invalidApiKeyIsolateCache!
+      const outageKey = 'wsl_live_during_neon_outage';
+      mockSqlState.apiKeyLookupShouldThrow = true;
+      const rOutage = await app.request(
+        'http://api.wireseal.dev/v1/account/telemetry',
+        { headers: { Authorization: `Bearer ${outageKey}` } },
+        env,
+      );
+      expect(rOutage.status).toBe(503);
+      const bOutage = (await rOutage.json()) as { error: { code: string } };
+      expect(bOutage.error.code).toBe('auth_backend_unavailable');
+      expect(mockSqlState.apiKeyLookups).toBe(4);
+      expect(getInvalidApiKeyIsolateCacheSizeForTests()).toBe(0);
+
+      // Next request after Neon recovers immediately hits Postgres instead of being stuck in negative cache!
+      mockSqlState.apiKeyLookupShouldThrow = false;
+      const outageHash = await sha256Hex(outageKey);
+      mockSqlState.apiKeyRowsByHash.set(outageHash, {
+        id: 'key_recovered',
+        userId: 'user_recovered',
+        enabled: true,
+        revokedAt: null,
+        expiresAt: null,
+        rateLimitMax: 120,
+        metadata: null,
+      });
+      const rRecovered = await app.request(
+        'http://api.wireseal.dev/v1/account/telemetry',
+        { headers: { Authorization: `Bearer ${outageKey}` } },
+        env,
+      );
+      expect(rRecovered.status).toBe(200);
+      expect(mockSqlState.apiKeyLookups).toBe(5);
+
+      // 6. Bounded LRU capacity (max 512 entries) prevents unbounded isolate memory growth
+      resetAuthCachesForTests();
+      for (let i = 0; i < 530; i++) {
+        const res = await app.request(
+          'http://api.wireseal.dev/v1/account/telemetry',
+          { headers: { Authorization: `Bearer wsl_live_spray_cap_${i}` } },
+          env,
+        );
+        expect(res.status).toBe(401);
+      }
+      expect(getInvalidApiKeyIsolateCacheSizeForTests()).toBe(512);
+
+      // resetAuthCachesForTests clears all negative cache entries cleanly
+      resetAuthCachesForTests();
+      expect(getInvalidApiKeyIsolateCacheSizeForTests()).toBe(0);
     });
   });
 

@@ -906,6 +906,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     // 3. Public GET /health & GET /.well-known/wireseal-jwks.json work crisply without internal secret
     const healthRes = await entry.fetch(new Request('https://verifier.internal/health'));
     expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('cache-control')).toBe('no-store');
     const healthJson = (await healthRes.json()) as {
       ok: boolean;
       service: string;
@@ -913,7 +914,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     };
     expect(healthJson.ok).toBe(true);
     expect(healthJson.service).toBe('wireseal-verifier');
-    expect(healthJson.version).toBe('3.4.0');
+    expect(healthJson.version).toBe('4.2.0');
 
     const jwksAliasRes = await entry.fetch(new Request('https://verifier.internal/v1/jwks'));
     expect(jwksAliasRes.status).toBe(200);

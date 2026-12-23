@@ -15,15 +15,20 @@ import {
   Columns2,
   Copy,
   GitBranch,
+  KeyRound,
+  Link2,
   Loader2,
   Search,
   ShieldCheck,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   getNeverStopChainForModel,
   PROVIDER_METADATA,
+  UPSTREAM_PROVIDER_IDS,
   type ModelCategory,
+  type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import {
   MEDIA_MODELS,
@@ -40,7 +45,7 @@ import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { HighlightedCode } from './code-highlight';
 import { AnimatedNumber } from './animated-number';
 import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
-import { formatMessage } from '@/lib/i18n';
+import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
 import {
@@ -48,6 +53,7 @@ import {
   formatContextLength,
   formatModelMaker,
   formatProviderShort,
+  isRetiredProvider,
 } from '@/lib/utils';
 
 const LazyCompareDrawer = dynamic(
@@ -60,10 +66,276 @@ const LazyChainDrawer = dynamic(
   { ssr: false },
 );
 
-type CategoryFilter = 'all' | 'flagship' | 'subagent' | ModelCategory | MediaTabGroup;
+type CategoryFilter = 'all' | 'my-access' | 'flagship' | 'subagent' | ModelCategory | MediaTabGroup;
+type AccessFilter = 'no-signup' | 'oauth' | 'api-key';
 type CodeLang = 'any' | 'python' | 'js' | 'curl';
 type SortKey = 'name' | 'pools' | 'context' | 'speed';
 type SortDir = 'asc' | 'desc';
+
+const VALID_UPSTREAM_PROVIDER_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
+
+const ZERO_SIGNUP_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>([
+  'aihorde',
+  'blockrun',
+]);
+
+const ONE_CLICK_OAUTH_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>([
+  'openrouter',
+  'kilo-gateway',
+  'bazaarlink',
+  'orcarouter',
+]);
+
+function matchesAccessFilter(
+  routes: readonly { readonly provider: UpstreamProviderId }[],
+  filter: AccessFilter | null,
+): boolean {
+  if (!filter) return true;
+  if (filter === 'no-signup') {
+    return routes.some((r) => ZERO_SIGNUP_PROVIDERS.has(r.provider));
+  }
+  if (filter === 'oauth') {
+    return routes.some((r) => ONE_CLICK_OAUTH_PROVIDERS.has(r.provider));
+  }
+  // 'api-key': models with at least 1 BYOK API-key route outside zero-signup pools
+  return routes.some((r) => !ZERO_SIGNUP_PROVIDERS.has(r.provider));
+}
+
+/**
+ * Explicit global real-world brand popularity order for LLM brand sections.
+ * Universally recognized frontier AI labs always appear first.
+ */
+const BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
+  'openai',
+  'google',
+  'deepseek',
+  'qwen',
+  'nvidia',
+  'z-ai',
+  'moonshotai',
+  'minimax',
+  'xiaomi',
+  'tencent',
+  'cohere',
+  'thinkingmachines',
+];
+
+const BRAND_POPULARITY_RANK = new Map<BrandKey, number>(
+  BRAND_POPULARITY_ORDER.map((brand, idx) => [brand, idx]),
+);
+
+/**
+ * Explicit mainstream-first brand popularity order for Media & Decision tabs.
+ * (`black-forest-labs` resolves to BrandKey `'bfl'` in `getModelBrandKey`.)
+ */
+const MEDIA_BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
+  'openai',
+  'google',
+  'bfl',
+  'elevenlabs',
+  'cloudflare',
+  'nvidia',
+  'perplexity',
+  'deepgram',
+  'microsoft',
+  'cartesia',
+  'inworld',
+  'fish-audio',
+  'cohere',
+  'qwen',
+  'moondream',
+  'langchain',
+  'baai',
+  'vaaya',
+  'canopylabs',
+  'opentyphoon',
+  'antdigital',
+  'respan',
+];
+
+const MEDIA_BRAND_POPULARITY_RANK = new Map<BrandKey, number>(
+  MEDIA_BRAND_POPULARITY_ORDER.map((brand, idx) => [brand, idx]),
+);
+
+/**
+ * Lesser-known / niche / specialist LLM brands cleanly tucked behind the bottom
+ * "Show more" toggle on the default unfiltered All view, while always appearing
+ * when searching, toggling Show more, or using My Access / active filters.
+ */
+const NICHE_LLM_BRANDS: ReadonlySet<string> = new Set([
+  'poolside',
+  'stepfun',
+  'stepfun-ai',
+  'prime-intellect',
+  'reflection',
+  'recursive',
+  'upstage',
+  'liquid',
+  'scaledown',
+  'particle-ai',
+  'merkium',
+  'opentyphoon',
+]);
+
+function isNicheLlmEntry(entry: EnrichedModelEntry): boolean {
+  const brandKey = getModelBrandKey(entry.model);
+  if (NICHE_LLM_BRANDS.has(brandKey)) return true;
+  if (BRAND_POPULARITY_RANK.has(brandKey)) return false;
+  return !entry.model.isFeaturedTop;
+}
+
+function getLlmBrandOrder(brandKey: BrandKey): number {
+  const idx = BRAND_POPULARITY_RANK.get(brandKey);
+  if (idx !== undefined) return idx;
+  if (NICHE_LLM_BRANDS.has(brandKey)) return 1000;
+  return 500;
+}
+
+function getMediaBrandOrder(brandKey: BrandKey): number {
+  const idx = MEDIA_BRAND_POPULARITY_RANK.get(brandKey);
+  return idx !== undefined ? idx : 1000;
+}
+
+interface ModelsUiCopy {
+  readonly myAccessTab: string;
+  readonly unlockedBadge: string;
+  readonly filterNoSignup: string;
+  readonly filterNoSignupTitle: string;
+  readonly filterOAuth: string;
+  readonly filterOAuthTitle: string;
+  readonly filterApiKey: string;
+  readonly filterApiKeyTitle: string;
+  readonly filterAccessGroupLabel: string;
+  readonly myAccessEmptyTitle: string;
+  readonly myAccessEmptyBeforeKey: string;
+  readonly myAccessEmptyAfterKey: string;
+  readonly connectFreeSources: string;
+  readonly unlockMoreSources: string;
+  readonly stripBeforeKey: string;
+  readonly stripBetweenKeyAndCount: string;
+  readonly stripOf: string;
+  readonly stripAcross: string;
+  readonly stripSourceSingular: string;
+  readonly stripSourcePlural: string;
+  readonly sectionLlms: string;
+  readonly sectionMedia: string;
+}
+
+const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
+  en: {
+    myAccessTab: 'My Access',
+    unlockedBadge: 'Unlocked',
+    filterNoSignup: 'No Signup',
+    filterNoSignupTitle: 'Zero-signup remote cloud pools (AI Horde, BlockRun)',
+    filterOAuth: '1-Click OAuth',
+    filterOAuthTitle: '1-Click OAuth providers (OpenRouter, Kilo, BazaarLink, OrcaRouter)',
+    filterApiKey: 'API Key',
+    filterApiKeyTitle: 'Bring your own free API key (zero-card BYOK providers)',
+    filterAccessGroupLabel: 'Filter models by access method and privacy',
+    myAccessEmptyTitle: 'No unlocked models yet',
+    myAccessEmptyBeforeKey:
+      'Sign in and connect any 1-Click OAuth provider (OpenRouter, Kilo, BazaarLink, OrcaRouter) or enable a zero-signup remote cloud pool (AI Horde, BlockRun) to see every model your ',
+    myAccessEmptyAfterKey: ' key can call right now.',
+    connectFreeSources: 'Connect Free Sources',
+    unlockMoreSources: 'Unlock more sources',
+    stripBeforeKey: 'Your ',
+    stripBetweenKeyAndCount: ' key unlocks ',
+    stripOf: ' of ',
+    stripAcross: ' models across ',
+    stripSourceSingular: ' connected source',
+    stripSourcePlural: ' connected sources',
+    sectionLlms: 'Language Models',
+    sectionMedia: 'Decision & Multimodal',
+  },
+  fa: {
+    myAccessTab: 'دسترسی من',
+    unlockedBadge: 'فعال',
+    filterNoSignup: 'بدون ثبت‌نام',
+    filterNoSignupTitle: 'استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun)',
+    filterOAuth: 'اتصال یک‌کلیکی',
+    filterOAuthTitle: 'اتصال یک‌کلیکی OAuth (OpenRouter، Kilo، BazaarLink، OrcaRouter)',
+    filterApiKey: 'کلید API',
+    filterApiKeyTitle: 'استفاده از کلید API رایگان شخصی (بدون کارت بانکی)',
+    filterAccessGroupLabel: 'فیلتر مدل‌ها بر اساس روش دسترسی و حریم خصوصی',
+    myAccessEmptyTitle: 'هنوز مدلی فعال نشده است',
+    myAccessEmptyBeforeKey:
+      'وارد شوید و یکی از سرویس‌دهنده‌های اتصال یک‌کلیکی OAuth (OpenRouter، Kilo، BazaarLink، OrcaRouter) را متصل کنید یا یک استخر ابری بدون ثبت‌نام (AI Horde، BlockRun) را فعال کنید تا همه مدل‌هایی را که کلید ',
+    myAccessEmptyAfterKey: ' شما همین حالا می‌تواند فراخوانی کند ببینید.',
+    connectFreeSources: 'اتصال منابع رایگان',
+    unlockMoreSources: 'افزودن منابع بیشتر',
+    stripBeforeKey: 'کلید ',
+    stripBetweenKeyAndCount: ' شما ',
+    stripOf: ' از ',
+    stripAcross: ' مدل را از طریق ',
+    stripSourceSingular: ' منبع متصل باز کرده است',
+    stripSourcePlural: ' منبع متصل باز کرده است',
+    sectionLlms: 'مدل‌های زبانی',
+    sectionMedia: 'تصمیم‌گیری و چندرسانه‌ای',
+  },
+  zh: {
+    myAccessTab: '我的可用',
+    unlockedBadge: '已解锁',
+    filterNoSignup: '免注册',
+    filterNoSignupTitle: '免注册远程云池（AI Horde、BlockRun）',
+    filterOAuth: '一键 OAuth',
+    filterOAuthTitle: '一键 OAuth 服务商（OpenRouter、Kilo、BazaarLink、OrcaRouter）',
+    filterApiKey: 'API 密钥',
+    filterApiKeyTitle: '自带免费 API 密钥（免卡 BYOK 渠道）',
+    filterAccessGroupLabel: '按接入方式与隐私策略筛选模型',
+    myAccessEmptyTitle: '暂无已解锁模型',
+    myAccessEmptyBeforeKey:
+      '登录并连接任意一键 OAuth 服务商（OpenRouter、Kilo、BazaarLink、OrcaRouter），或启用免注册远程云池（AI Horde、BlockRun），即可查看你的 ',
+    myAccessEmptyAfterKey: ' 密钥当前可调用的全部模型。',
+    connectFreeSources: '连接免费源',
+    unlockMoreSources: '解锁更多免费源',
+    stripBeforeKey: '你的 ',
+    stripBetweenKeyAndCount: ' 密钥已解锁 ',
+    stripOf: ' / ',
+    stripAcross: ' 个模型，来自 ',
+    stripSourceSingular: ' 个已连接源',
+    stripSourcePlural: ' 个已连接源',
+    sectionLlms: '语言模型',
+    sectionMedia: '决策与多模态',
+  },
+  es: {
+    myAccessTab: 'Mi Acceso',
+    unlockedBadge: 'Disponible',
+    filterNoSignup: 'Sin Registro',
+    filterNoSignupTitle: 'Pools remotos sin registro (AI Horde, BlockRun)',
+    filterOAuth: 'OAuth 1-Clic',
+    filterOAuthTitle: 'Proveedores OAuth 1-Clic (OpenRouter, Kilo, BazaarLink, OrcaRouter)',
+    filterApiKey: 'Clave API',
+    filterApiKeyTitle: 'Usa tu propia clave API gratis (proveedores BYOK sin tarjeta)',
+    filterAccessGroupLabel: 'Filtrar modelos por método de acceso y privacidad',
+    myAccessEmptyTitle: 'Aún no hay modelos desbloqueados',
+    myAccessEmptyBeforeKey:
+      'Inicia sesión y conecta cualquier proveedor OAuth 1-Clic (OpenRouter, Kilo, BazaarLink, OrcaRouter) o activa un pool remoto sin registro (AI Horde, BlockRun) para ver todos los modelos que tu clave ',
+    myAccessEmptyAfterKey: ' puede llamar ahora mismo.',
+    connectFreeSources: 'Conectar fuentes gratis',
+    unlockMoreSources: 'Desbloquear más fuentes',
+    stripBeforeKey: 'Tu clave ',
+    stripBetweenKeyAndCount: ' desbloquea ',
+    stripOf: ' de ',
+    stripAcross: ' modelos en ',
+    stripSourceSingular: ' fuente conectada',
+    stripSourcePlural: ' fuentes conectadas',
+    sectionLlms: 'Modelos de Lenguaje',
+    sectionMedia: 'Decisión y Multimodal',
+  },
+};
+
+const VALID_TAB_PARAMS: ReadonlySet<string> = new Set([
+  'all',
+  'my-access',
+  'flagship',
+  'subagent',
+  'coding',
+  'decision',
+  'image',
+  'audio',
+  '3d-video',
+  'rag-ocr',
+]);
 
 const MEDIA_TAB_GROUPS: ReadonlySet<CategoryFilter> = new Set<CategoryFilter>([
   'decision',
@@ -100,6 +372,7 @@ function countUniquePools(entry: EnrichedModelEntry): number {
 
 const LLM_CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'all' },
+  { id: 'my-access' },
   { id: 'flagship' },
   { id: 'subagent' },
   { id: 'coding' },
@@ -283,7 +556,12 @@ function groupMediaByBrand(items: readonly WiresealMediaModel[]): readonly Media
         minRank: sorted[0]?.popularityRank ?? Number.MAX_SAFE_INTEGER,
       };
     })
-    .sort((a, b) => a.minRank - b.minRank);
+    .sort((a, b) => {
+      const rankA = getMediaBrandOrder(a.brandKey);
+      const rankB = getMediaBrandOrder(b.brandKey);
+      if (rankA !== rankB) return rankA - rankB;
+      return a.minRank - b.minRank;
+    });
 }
 
 interface BrandGroup {
@@ -315,7 +593,17 @@ function groupModelsByBrand(entries: readonly EnrichedModelEntry[]): readonly Br
         minRank: sorted[0]?.model.popularityRank ?? Number.MAX_SAFE_INTEGER,
       };
     })
-    .sort((a, b) => a.minRank - b.minRank);
+    .sort((a, b) => {
+      const rankA = getLlmBrandOrder(a.brandKey);
+      const rankB = getLlmBrandOrder(b.brandKey);
+      if (rankA !== rankB) return rankA - rankB;
+      return a.minRank - b.minRank;
+    });
+}
+
+interface CredentialApiSummary {
+  readonly provider?: unknown;
+  readonly expiresAt?: unknown;
 }
 
 interface LiveCheckState {
@@ -338,14 +626,20 @@ export function BeamSplitModels() {
     paletteOpen,
     lastMintedKey,
   } = useWireseal();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
   const reduceMotion = useReducedMotion();
 
   const allModels = directory.models;
-  const defaultModelId = allModels[0]?.model.id ?? '';
+  const defaultModelId = React.useMemo(() => {
+    const initialPrimary = allModels.filter((e) => !isNicheLlmEntry(e));
+    const firstGroup = groupModelsByBrand(initialPrimary)[0];
+    return firstGroup?.models[0]?.model.id ?? allModels[0]?.model.id ?? '';
+  }, [allModels]);
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
   const [zdrOnly, setZdrOnly] = React.useState(false);
+  const [accessFilter, setAccessFilter] = React.useState<AccessFilter | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [sortKey, setSortKey] = React.useState<SortKey | null>(null);
   const [sortDir, setSortDir] = React.useState<SortDir>('desc');
@@ -365,13 +659,61 @@ export function BeamSplitModels() {
   const [chainOpen, setChainOpen] = React.useState(false);
   const [chainEverOpened, setChainEverOpened] = React.useState(false);
   const [chainSeedIds, setChainSeedIds] = React.useState<string[]>([]);
+  const [connectedProviders, setConnectedProviders] = React.useState<
+    ReadonlySet<UpstreamProviderId>
+  >(() => new Set());
+  const [credsLoading, setCredsLoading] = React.useState(true);
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const urlHydratedRef = React.useRef(false);
   const hasUrlSyncIntentRef = React.useRef(false);
-  const defaultModelIdRef = React.useRef<string>(defaultModelId);
+  const initialActiveModelIdRef = React.useRef<string>(activeModelId);
   const copyTimerRef = React.useRef<number | null>(null);
   const sweepTimerRef = React.useRef<number | null>(null);
+
+  // Silently fetch connected credentials on mount (401/offline = logged out, zero console errors)
+  React.useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadConnectedProviders() {
+      try {
+        const res = await fetch('/api/credentials?optional=1', {
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        if (!active || !res.ok) return;
+        const data = (await res.json()) as { readonly credentials?: unknown };
+        if (!active || !Array.isArray(data?.credentials)) return;
+
+        const nowMs = Date.now();
+        const nextSet = new Set<UpstreamProviderId>();
+        for (const item of data.credentials as readonly CredentialApiSummary[]) {
+          if (!item || typeof item.provider !== 'string') continue;
+          const provider = item.provider;
+          if (!VALID_UPSTREAM_PROVIDER_SET.has(provider) || isRetiredProvider(provider)) {
+            continue;
+          }
+          if (typeof item.expiresAt === 'string' && item.expiresAt.length > 0) {
+            const expMs = Date.parse(item.expiresAt);
+            if (Number.isFinite(expMs) && expMs <= nowMs) continue;
+          }
+          nextSet.add(provider as UpstreamProviderId);
+        }
+        setConnectedProviders(nextSet);
+      } catch {
+        // Treat network errors, aborts, or auth failures silently as logged-out
+      } finally {
+        if (active) setCredsLoading(false);
+      }
+    }
+
+    void loadConnectedProviders();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (compareOpen) setCompareEverOpened(true);
@@ -401,10 +743,16 @@ export function BeamSplitModels() {
     const modelParam = params.get('model')?.trim();
     const compareParam = params.get('compare')?.trim();
 
-    if (tabParam && isMediaTab(tabParam)) {
+    if (tabParam && VALID_TAB_PARAMS.has(tabParam)) {
       hasUrlSyncIntentRef.current = true;
-      setCategory(tabParam);
+      setCategory(tabParam as CategoryFilter);
       setSortKey(null);
+      if (isMediaTab(tabParam as CategoryFilter)) {
+        const firstInTab = groupMediaByBrand(
+          MEDIA_MODELS.filter((m) => m.tabGroup === tabParam),
+        )[0]?.models[0];
+        if (firstInTab) setExpandedId(firstInTab.id);
+      }
     }
 
     if (modelParam) {
@@ -413,7 +761,7 @@ export function BeamSplitModels() {
         hasUrlSyncIntentRef.current = true;
         setActiveModelId(matched.model.id);
         setExpandedId(matched.model.id);
-        if (!matched.model.isFeaturedTop) {
+        if (isNicheLlmEntry(matched)) {
           setShowAllModels(true);
         }
         if (SECONDARY_MODEL_IDS.has(matched.model.id)) {
@@ -486,16 +834,26 @@ export function BeamSplitModels() {
     if (
       !hasUrlSyncIntentRef.current &&
       pinnedIds.length === 0 &&
-      activeModelId === defaultModelIdRef.current
+      category !== 'my-access' &&
+      activeModelId === initialActiveModelIdRef.current
     ) {
       return;
     }
 
     hasUrlSyncIntentRef.current = true;
     const url = new URL(window.location.href);
-    if (activeModelId) {
+    if (category === 'my-access') {
+      url.searchParams.set('tab', 'my-access');
+    } else if (url.searchParams.get('tab') === 'my-access') {
+      if (category === 'all') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', category);
+      }
+    }
+    if (activeModelId && category !== 'my-access') {
       url.searchParams.set('model', activeModelId);
-    } else {
+    } else if (category !== 'my-access') {
       url.searchParams.delete('model');
     }
     if (pinnedIds.length > 0) {
@@ -509,7 +867,31 @@ export function BeamSplitModels() {
     if (nextRelative !== currRelative) {
       window.history.replaceState(null, '', nextRelative);
     }
-  }, [activeModelId, pinnedIds]);
+  }, [activeModelId, pinnedIds, category]);
+
+  const unlockedLlmModels = React.useMemo(() => {
+    if (connectedProviders.size === 0) return [];
+    return allModels.filter((entry) =>
+      entry.model.routes.some((r) => connectedProviders.has(r.provider)),
+    );
+  }, [allModels, connectedProviders]);
+
+  const unlockedMediaModels = React.useMemo(() => {
+    if (connectedProviders.size === 0) return [];
+    return MEDIA_MODELS.filter((m) =>
+      m.routes.some((r) => connectedProviders.has(r.provider)),
+    );
+  }, [connectedProviders]);
+
+  const unlockedModelIdSet = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of unlockedLlmModels) ids.add(entry.model.id);
+    for (const media of unlockedMediaModels) ids.add(media.id);
+    return ids;
+  }, [unlockedLlmModels, unlockedMediaModels]);
+
+  const unlockedTotalCount = unlockedLlmModels.length + unlockedMediaModels.length;
+  const isMyAccessView = category === 'my-access';
 
   const filteredMediaModels = React.useMemo(() => {
     if (!isMediaTab(category)) return [];
@@ -520,6 +902,9 @@ export function BeamSplitModels() {
         zdrOnly &&
         !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
       ) {
+        return false;
+      }
+      if (!matchesAccessFilter(m.routes, accessFilter)) {
         return false;
       }
       if (q) {
@@ -540,11 +925,11 @@ export function BeamSplitModels() {
       }
       return true;
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, searchQuery, zdrOnly]);
+  }, [category, searchQuery, zdrOnly, accessFilter]);
 
   // Inline cross-tab search across ALL 48 Decision & Multimodal models when searching on LLM/All tabs
   const inlineMediaMatches = React.useMemo(() => {
-    if (isMediaTab(category)) return [];
+    if (isMediaTab(category) || category === 'my-access') return [];
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     return MEDIA_MODELS.filter((m) => {
@@ -552,6 +937,9 @@ export function BeamSplitModels() {
         zdrOnly &&
         !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
       ) {
+        return false;
+      }
+      if (!matchesAccessFilter(m.routes, accessFilter)) {
         return false;
       }
       return (
@@ -570,7 +958,88 @@ export function BeamSplitModels() {
         )
       );
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, searchQuery, zdrOnly]);
+  }, [category, searchQuery, zdrOnly, accessFilter]);
+
+  const filteredUnlockedLlms = React.useMemo(() => {
+    if (!isMyAccessView || unlockedLlmModels.length === 0) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return unlockedLlmModels
+      .filter((entry) => {
+        if (
+          zdrOnly &&
+          !entry.model.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+        ) {
+          return false;
+        }
+        if (!matchesAccessFilter(entry.model.routes, accessFilter)) {
+          return false;
+        }
+        if (q) {
+          const maker = formatModelMaker(entry.model).toLowerCase();
+          const ctxLabel = formatContextLength(entry.model.contextLength).toLowerCase();
+          const hit =
+            entry.model.name.toLowerCase().includes(q) ||
+            entry.model.id.toLowerCase().includes(q) ||
+            entry.model.bestFor.toLowerCase().includes(q) ||
+            maker.includes(q) ||
+            ctxLabel.includes(q) ||
+            entry.model.routes.some(
+              (r) =>
+                r.provider.toLowerCase().includes(q) ||
+                formatProviderShort(r.provider).toLowerCase().includes(q),
+            );
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+  }, [isMyAccessView, unlockedLlmModels, searchQuery, zdrOnly, accessFilter]);
+
+  const filteredUnlockedMedia = React.useMemo(() => {
+    if (!isMyAccessView || unlockedMediaModels.length === 0) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return unlockedMediaModels
+      .filter((m) => {
+        if (
+          zdrOnly &&
+          !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+        ) {
+          return false;
+        }
+        if (!matchesAccessFilter(m.routes, accessFilter)) {
+          return false;
+        }
+        if (q) {
+          const hit =
+            m.name.toLowerCase().includes(q) ||
+            m.id.toLowerCase().includes(q) ||
+            m.family.toLowerCase().includes(q) ||
+            m.bestFor.toLowerCase().includes(q) ||
+            m.specLabel.toLowerCase().includes(q) ||
+            m.modality.toLowerCase().includes(q) ||
+            m.tabGroup.toLowerCase().includes(q) ||
+            m.endpoint.toLowerCase().includes(q) ||
+            m.routes.some(
+              (r) =>
+                r.provider.toLowerCase().includes(q) ||
+                formatProviderShort(r.provider).toLowerCase().includes(q),
+            );
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.popularityRank - b.popularityRank);
+  }, [isMyAccessView, unlockedMediaModels, searchQuery, zdrOnly, accessFilter]);
+
+  const myAccessLlmGroups = React.useMemo(
+    () => groupModelsByBrand(filteredUnlockedLlms),
+    [filteredUnlockedLlms],
+  );
+
+  const myAccessMediaGroups = React.useMemo(
+    () => groupMediaByBrand(filteredUnlockedMedia),
+    [filteredUnlockedMedia],
+  );
 
   const mediaBrandGroups = React.useMemo(
     () => groupMediaByBrand(filteredMediaModels),
@@ -580,7 +1049,7 @@ export function BeamSplitModels() {
   const activeMediaView = isMediaTab(category);
 
   const filteredModels = React.useMemo(() => {
-    if (isMediaTab(category)) return [];
+    if (isMediaTab(category) || category === 'my-access') return [];
     const q = searchQuery.trim().toLowerCase();
     return allModels
       .filter((entry) => {
@@ -598,6 +1067,10 @@ export function BeamSplitModels() {
           zdrOnly &&
           !entry.model.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
         ) {
+          return false;
+        }
+
+        if (!matchesAccessFilter(entry.model.routes, accessFilter)) {
           return false;
         }
 
@@ -620,17 +1093,18 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [allModels, category, searchQuery, zdrOnly]);
+  }, [allModels, category, searchQuery, zdrOnly, accessFilter]);
 
-  const isDefaultUnfilteredView = category === 'all' && !zdrOnly && searchQuery.trim() === '';
+  const isDefaultUnfilteredView =
+    category === 'all' && !zdrOnly && accessFilter === null && searchQuery.trim() === '';
   const isSortedFlatView = sortKey !== null;
 
   const featuredModels = React.useMemo(
-    () => filteredModels.filter((e) => e.model.isFeaturedTop),
+    () => filteredModels.filter((e) => !isNicheLlmEntry(e)),
     [filteredModels],
   );
   const extraModels = React.useMemo(
-    () => filteredModels.filter((e) => !e.model.isFeaturedTop),
+    () => filteredModels.filter((e) => isNicheLlmEntry(e)),
     [filteredModels],
   );
 
@@ -661,6 +1135,11 @@ export function BeamSplitModels() {
   const brandGroups = React.useMemo(() => groupModelsByBrand(visibleModels), [visibleModels]);
 
   const navigableModels = React.useMemo(() => {
+    if (isMyAccessView) {
+      return myAccessLlmGroups.flatMap((group) =>
+        collapsedBrands[group.brandKey] ? [] : group.models,
+      );
+    }
     if (isSortedFlatView) return sortedFlatModels;
     return brandGroups.flatMap((group) => {
       if (collapsedBrands[group.brandKey]) return [];
@@ -673,6 +1152,8 @@ export function BeamSplitModels() {
       return group.models;
     });
   }, [
+    isMyAccessView,
+    myAccessLlmGroups,
     isSortedFlatView,
     sortedFlatModels,
     brandGroups,
@@ -838,8 +1319,8 @@ export function BeamSplitModels() {
     [directory.jwks, openProofForModel],
   );
 
-  const toggleBrand = React.useCallback((brandKey: BrandKey) => {
-    setCollapsedBrands((prev) => ({ ...prev, [brandKey]: !prev[brandKey] }));
+  const toggleBrand = React.useCallback((sectionKey: string) => {
+    setCollapsedBrands((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
   }, []);
 
   const toggleBrandMore = React.useCallback((brandKey: BrandKey) => {
@@ -889,6 +1370,8 @@ export function BeamSplitModels() {
       switch (id) {
         case 'all':
           return t.home.categoryAll;
+        case 'my-access':
+          return ui.myAccessTab;
         case 'flagship':
           return t.home.categoryFlagship;
         case 'subagent':
@@ -913,7 +1396,7 @@ export function BeamSplitModels() {
           return t.home.categoryRagOcr;
       }
     },
-    [t.home],
+    [t.home, ui.myAccessTab],
   );
 
   const baseUrl = `${apiBaseUrl}/v1`;
@@ -940,6 +1423,7 @@ export function BeamSplitModels() {
   const renderModelRow = (entry: EnrichedModelEntry, showBrandIcon: boolean) => {
     const { model } = entry;
     const isOpen = expandedId === model.id;
+    const isUnlocked = unlockedModelIdSet.has(model.id);
     const isPinned = pinnedIds.includes(model.id);
     const pinDisabled = !isPinned && pinnedIds.length >= MAX_PINNED;
     const nameParts = splitBrandPrefix(model.name);
@@ -1020,6 +1504,17 @@ export function BeamSplitModels() {
                 >
                   {displayName}
                 </span>
+                {isUnlocked && (
+                  <span
+                    data-unlocked-indicator="true"
+                    title={ui.unlockedBadge}
+                    className="inline-flex shrink-0 self-center items-center gap-1 font-mono text-[10px] font-medium text-verified"
+                  >
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
+                    <span className="hidden sm:inline">{ui.unlockedBadge}</span>
+                    <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
+                  </span>
+                )}
                 <span
                   dir="ltr"
                   className="hidden truncate text-xs text-muted-foreground sm:inline"
@@ -1525,16 +2020,23 @@ export function BeamSplitModels() {
   };
 
   const totalCatalogCount = allModels.length + MEDIA_MODELS.length;
-  const heroModelCount = activeMediaView
-    ? filteredMediaModels.length
-    : isDefaultUnfilteredView
-      ? totalCatalogCount
-      : searchQuery.trim()
-        ? filteredModels.length + inlineMediaMatches.length
-        : filteredModels.length;
+  const heroModelCount = isMyAccessView
+    ? filteredUnlockedLlms.length + filteredUnlockedMedia.length
+    : activeMediaView
+      ? filteredMediaModels.length
+      : isDefaultUnfilteredView
+        ? totalCatalogCount
+        : searchQuery.trim()
+          ? filteredModels.length + inlineMediaMatches.length
+          : filteredModels.length;
 
-  const renderMediaRow = (media: WiresealMediaModel, showBrandIcon: boolean) => {
+  const renderMediaRow = (
+    media: WiresealMediaModel,
+    showBrandIcon: boolean,
+    showCategoryTag = showBrandIcon,
+  ) => {
     const isOpen = expandedId === media.id;
+    const isUnlocked = unlockedModelIdSet.has(media.id);
     const showCode = codeOpenFor === media.id;
     const { rest } = splitBrandPrefix(media.name);
     const displayName = showBrandIcon ? media.name : rest;
@@ -1595,7 +2097,18 @@ export function BeamSplitModels() {
                 >
                   {displayName}
                 </span>
-                {showBrandIcon && (
+                {isUnlocked && (
+                  <span
+                    data-unlocked-indicator="true"
+                    title={ui.unlockedBadge}
+                    className="inline-flex shrink-0 self-center items-center gap-1 font-mono text-[10px] font-medium text-verified"
+                  >
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
+                    <span className="hidden sm:inline">{ui.unlockedBadge}</span>
+                    <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
+                  </span>
+                )}
+                {showCategoryTag && (
                   <span className="hidden shrink-0 rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
                     {getCategoryLabel(media.tabGroup)}
                   </span>
@@ -1998,114 +2511,186 @@ export function BeamSplitModels() {
           </div>
         </section>
 
-        {/* Borderless Flush Filter & Search Baseline (ZERO Gray Container Boxes, ZERO Phantom Scrollbar) */}
-        <div className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-border">
-          <LayoutGroup id="catalog-filter-underline">
-            <div className="relative min-w-0 max-w-full flex-1 md:flex-none">
-              <div
-                role="tablist"
-                aria-label="Filter models by category"
-                className="no-scrollbar flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden pr-8 md:pr-0"
-              >
-              {LLM_CATEGORIES.map((cat) => {
-                const active = category === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setCategory(cat.id);
-                      setSortKey(null);
-                    }}
-                    className={cn(
-                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
-                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {getCategoryLabel(cat.id)}
-                    {active && (
-                      <motion.span
-                        layoutId="category-underline"
-                        aria-hidden="true"
-                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+        {/* Borderless Flush Category Baseline + Access-Method & ZDR Filter Bar */}
+        <div className="mb-7 space-y-3">
+          <div className="border-b border-border">
+            <LayoutGroup id="catalog-filter-underline">
+              <div className="relative min-w-0 max-w-full">
+                <div
+                  role="tablist"
+                  aria-label="Filter models by category"
+                  className="no-scrollbar flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden pr-8 md:pr-0"
+                >
+                  {LLM_CATEGORIES.map((cat) => {
+                    const active = category === cat.id;
+                    const isMyAccess = cat.id === 'my-access';
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        data-my-access-tab={isMyAccess ? 'true' : undefined}
+                        onClick={() => {
+                          setCategory(cat.id);
+                          setSortKey(null);
+                        }}
+                        className={cn(
+                          'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          {isMyAccess && unlockedTotalCount > 0 && (
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 rounded-full bg-verified"
+                            />
+                          )}
+                          <span>{getCategoryLabel(cat.id)}</span>
+                          {isMyAccess && unlockedTotalCount > 0 && (
+                            <span className="font-mono text-[10.5px] font-medium text-verified tabular-nums">
+                              · {unlockedTotalCount}
+                            </span>
+                          )}
+                        </span>
+                        {active && (
+                          <motion.span
+                            layoutId="category-underline"
+                            aria-hidden="true"
+                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
 
-              <span
-                aria-hidden="true"
-                className="mb-3 h-3.5 w-px shrink-0 bg-border-strong/80"
-              />
+                  <span
+                    aria-hidden="true"
+                    className="mb-3 h-3.5 w-px shrink-0 bg-border-strong/80"
+                  />
 
-              {MEDIA_CATEGORIES.map((cat) => {
-                const active = category === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-media-tab={cat.id}
-                    onClick={() => {
-                      setCategory(cat.id);
-                      setSortKey(null);
-                      const firstMedia = MEDIA_MODELS.find((m) => m.tabGroup === cat.id);
-                      if (firstMedia) {
-                        setExpandedId(firstMedia.id);
-                        setCodeOpenFor(null);
-                      }
-                    }}
-                    className={cn(
-                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
-                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {getCategoryLabel(cat.id)}
-                    {active && (
-                      <motion.span
-                        layoutId="category-underline"
-                        aria-hidden="true"
-                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+                  {MEDIA_CATEGORIES.map((cat) => {
+                    const active = category === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        data-media-tab={cat.id}
+                        onClick={() => {
+                          setCategory(cat.id);
+                          setSortKey(null);
+                          const firstMedia = groupMediaByBrand(
+                            MEDIA_MODELS.filter((m) => m.tabGroup === cat.id),
+                          )[0]?.models[0];
+                          if (firstMedia) {
+                            setExpandedId(firstMedia.id);
+                            setCodeOpenFor(null);
+                          }
+                        }}
+                        className={cn(
+                          'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {getCategoryLabel(cat.id)}
+                        {active && (
+                          <motion.span
+                            layoutId="category-underline"
+                            aria-hidden="true"
+                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background via-background/85 to-transparent md:hidden"
+                />
               </div>
+            </LayoutGroup>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              role="group"
+              aria-label={ui.filterAccessGroupLabel}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {(
+                [
+                  {
+                    id: 'no-signup' as const,
+                    label: ui.filterNoSignup,
+                    title: ui.filterNoSignupTitle,
+                    Icon: Zap,
+                  },
+                  {
+                    id: 'oauth' as const,
+                    label: ui.filterOAuth,
+                    title: ui.filterOAuthTitle,
+                    Icon: Link2,
+                  },
+                  {
+                    id: 'api-key' as const,
+                    label: ui.filterApiKey,
+                    title: ui.filterApiKeyTitle,
+                    Icon: KeyRound,
+                  },
+                ] as const
+              ).map(({ id, label, title, Icon }) => {
+                const active = accessFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-filter-access={id}
+                    aria-pressed={active}
+                    title={title}
+                    onClick={() => setAccessFilter((prev) => (prev === id ? null : id))}
+                    className={cn(
+                      'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
+                      active
+                        ? 'border-verified/60 bg-verified/12 text-verified'
+                        : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                    )}
+                  >
+                    <Icon className="size-3 shrink-0" aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background via-background/85 to-transparent md:hidden"
+                className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-border sm:inline-block"
               />
+
+              <button
+                type="button"
+                data-filter-zdr="true"
+                aria-pressed={zdrOnly}
+                title={t.common.zdr}
+                onClick={() => setZdrOnly((prev) => !prev)}
+                className={cn(
+                  'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
+                  zdrOnly
+                    ? 'border-verified/60 bg-verified/12 text-verified'
+                    : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                )}
+              >
+                <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
+                <span>ZDR</span>
+              </button>
             </div>
-          </LayoutGroup>
 
-          <div className="flex w-full items-center gap-3 pb-2.5 sm:w-auto">
-            <button
-              type="button"
-              data-filter-zdr="true"
-              aria-pressed={zdrOnly}
-              title={t.common.zdr}
-              onClick={() => setZdrOnly((prev) => !prev)}
-              className={cn(
-                'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
-                zdrOnly
-                  ? 'border-verified/60 bg-verified/12 text-verified'
-                  : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-              )}
-            >
-              <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
-              <span>ZDR</span>
-            </button>
-
-            <span aria-hidden="true" className="hidden h-3.5 w-px shrink-0 bg-border sm:inline-block" />
-
-            <div className="flex min-w-0 flex-1 items-center gap-2 sm:w-60 sm:flex-none">
+            <div className="flex min-w-0 items-center gap-2 border-b border-border/70 pb-1 transition-colors focus-within:border-border-strong sm:w-64 sm:shrink-0">
               <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
                 ref={searchInputRef}
@@ -2138,7 +2723,7 @@ export function BeamSplitModels() {
           </div>
         </div>
 
-        {/* Main Catalog View Swap (LLM tabs vs Decision / Image / Audio / 3D & Video / RAG & OCR) */}
+        {/* Main Catalog View Swap (My Access vs Media tabs vs LLM tabs) */}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={category}
@@ -2160,7 +2745,311 @@ export function BeamSplitModels() {
                   }
             }
           >
-        {activeMediaView ? (
+        {isMyAccessView ? (
+          credsLoading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin text-verified" aria-hidden="true" />
+              <span>{t.common.loading}</span>
+            </div>
+          ) : unlockedTotalCount === 0 ? (
+            <div
+              data-my-access-empty="true"
+              className="mx-auto max-w-xl border-y border-border/80 py-14 text-center"
+            >
+              <div className="mx-auto mb-4 inline-flex size-9 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground">
+                <KeyRound className="size-4" aria-hidden="true" />
+              </div>
+              <h2 className="text-sm font-semibold tracking-[-0.01em] text-foreground">
+                {ui.myAccessEmptyTitle}
+              </h2>
+              <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted-foreground">
+                {ui.myAccessEmptyBeforeKey}
+                <code
+                  dir="ltr"
+                  className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[11px] text-foreground"
+                >
+                  wsl_live_
+                </code>
+                {ui.myAccessEmptyAfterKey}
+              </p>
+              <div className="mt-5">
+                <Link
+                  href="/keys"
+                  data-connect-free-sources="true"
+                  className="cta-glint inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  <span>{ui.connectFreeSources}</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div>
+              {/* Slim Unlocked Access Summary Strip */}
+              <div
+                data-my-access-strip="true"
+                className="mb-7 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-2 text-secondary-foreground">
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-verified"
+                  />
+                  <span>
+                    {ui.stripBeforeKey}
+                    <code
+                      dir="ltr"
+                      className="font-mono font-medium text-foreground"
+                    >
+                      wsl_live_
+                    </code>
+                    {ui.stripBetweenKeyAndCount}
+                    <span className="font-mono font-semibold text-verified tabular-nums">
+                      {unlockedTotalCount}
+                    </span>
+                    {ui.stripOf}
+                    <span className="font-mono font-semibold text-foreground tabular-nums">
+                      {totalCatalogCount}
+                    </span>
+                    {ui.stripAcross}
+                    <span className="font-mono font-semibold text-foreground tabular-nums">
+                      {connectedProviders.size}
+                    </span>
+                    {connectedProviders.size === 1
+                      ? ui.stripSourceSingular
+                      : ui.stripSourcePlural}
+                  </span>
+                </div>
+                <Link
+                  href="/keys"
+                  data-unlock-more-sources="true"
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
+                >
+                  <span>{ui.unlockMoreSources}</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+
+              {filteredUnlockedLlms.length === 0 && filteredUnlockedMedia.length === 0 ? (
+                <div className="py-16 text-center text-xs text-muted-foreground">
+                  <p>{t.home.noModels}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZdrOnly(false);
+                      setAccessFilter(null);
+                      setSearchQuery('');
+                    }}
+                    className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+                  >
+                    {t.home.resetFilters}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-10">
+                  {myAccessLlmGroups.length > 0 && (
+                    <div className="space-y-9">
+                      {myAccessMediaGroups.length > 0 && (
+                        <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                          <span>{ui.sectionLlms}</span>
+                          <span className="tabular-nums">· {filteredUnlockedLlms.length}</span>
+                        </div>
+                      )}
+                      {myAccessLlmGroups.map((group, groupIdx) => {
+                        const collapsed = Boolean(collapsedBrands[group.brandKey]);
+                        const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                        return (
+                          <motion.section
+                            key={group.brandKey}
+                            aria-label={group.meta.name}
+                            initial={
+                              reduceMotion
+                                ? false
+                                : { opacity: 0, transform: 'translateY(4px)' }
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: {
+                                duration: reduceMotion ? 0.01 : 0.2,
+                                delay: waveDelay,
+                                ease: EASE_OUT,
+                              },
+                            }}
+                          >
+                            <button
+                              type="button"
+                              aria-expanded={!collapsed}
+                              onClick={() => toggleBrand(group.brandKey)}
+                              className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                            >
+                              <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                                <BrandIcon
+                                  brandKey={group.brandKey}
+                                  size={14}
+                                  className="text-foreground"
+                                />
+                                <span>{group.meta.name}</span>
+                                <span className="font-mono font-normal text-muted-foreground tabular-nums">
+                                  {group.models.length}
+                                </span>
+                              </span>
+                              <ChevronDown
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-3.5 text-muted-foreground motion-reduce:transition-none',
+                                  !reduceMotion && 'transition-transform duration-200',
+                                )}
+                                style={{
+                                  transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+                                }}
+                              />
+                            </button>
+
+                            <AnimatePresence initial={false}>
+                              {!collapsed && (
+                                <motion.div
+                                  key={`${group.brandKey}-my-access-llm-rows`}
+                                  initial={
+                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                  }
+                                  animate={
+                                    reduceMotion
+                                      ? { opacity: 1, transition: { duration: 0.01 } }
+                                      : {
+                                          height: 'auto',
+                                          opacity: 1,
+                                          transition: { duration: 0.22, ease: EASE_DRAWER },
+                                        }
+                                  }
+                                  exit={
+                                    reduceMotion
+                                      ? { opacity: 0, transition: { duration: 0.01 } }
+                                      : {
+                                          height: 0,
+                                          opacity: 0,
+                                          transition: { duration: 0.16, ease: EASE_OUT },
+                                        }
+                                  }
+                                  className="overflow-hidden"
+                                >
+                                  <div role="list">
+                                    {group.models.map((entry) => renderModelRow(entry, false))}
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </motion.section>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {myAccessMediaGroups.length > 0 && (
+                    <div className="space-y-9">
+                      {myAccessLlmGroups.length > 0 && (
+                        <div className="flex items-center gap-2 border-t border-dashed border-border pt-6 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                          <span>{ui.sectionMedia}</span>
+                          <span className="tabular-nums">· {filteredUnlockedMedia.length}</span>
+                        </div>
+                      )}
+                      {myAccessMediaGroups.map((group, groupIdx) => {
+                        const sectionKey = `my-access-media:${group.brandKey}`;
+                        const collapsed = Boolean(collapsedBrands[sectionKey]);
+                        const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                        return (
+                          <motion.section
+                            key={sectionKey}
+                            aria-label={`${group.meta.name} (${ui.sectionMedia})`}
+                            initial={
+                              reduceMotion
+                                ? false
+                                : { opacity: 0, transform: 'translateY(4px)' }
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: {
+                                duration: reduceMotion ? 0.01 : 0.2,
+                                delay: waveDelay,
+                                ease: EASE_OUT,
+                              },
+                            }}
+                          >
+                            <button
+                              type="button"
+                              aria-expanded={!collapsed}
+                              onClick={() => toggleBrand(sectionKey)}
+                              className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                            >
+                              <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                                <BrandIcon
+                                  brandKey={group.brandKey}
+                                  size={14}
+                                  className="text-foreground"
+                                />
+                                <span>{group.meta.name}</span>
+                                <span className="font-mono font-normal text-muted-foreground tabular-nums">
+                                  {group.models.length}
+                                </span>
+                              </span>
+                              <ChevronDown
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-3.5 text-muted-foreground motion-reduce:transition-none',
+                                  !reduceMotion && 'transition-transform duration-200',
+                                )}
+                                style={{
+                                  transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+                                }}
+                              />
+                            </button>
+
+                            <AnimatePresence initial={false}>
+                              {!collapsed && (
+                                <motion.div
+                                  key={`${sectionKey}-rows`}
+                                  initial={
+                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                  }
+                                  animate={
+                                    reduceMotion
+                                      ? { opacity: 1, transition: { duration: 0.01 } }
+                                      : {
+                                          height: 'auto',
+                                          opacity: 1,
+                                          transition: { duration: 0.22, ease: EASE_DRAWER },
+                                        }
+                                  }
+                                  exit={
+                                    reduceMotion
+                                      ? { opacity: 0, transition: { duration: 0.01 } }
+                                      : {
+                                          height: 0,
+                                          opacity: 0,
+                                          transition: { duration: 0.16, ease: EASE_OUT },
+                                        }
+                                  }
+                                  className="overflow-hidden"
+                                >
+                                  <div role="list">
+                                    {group.models.map((media) =>
+                                      renderMediaRow(media, false, true),
+                                    )}
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </motion.section>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        ) : activeMediaView ? (
           filteredMediaModels.length === 0 ? (
             <div className="py-16 text-center text-xs text-muted-foreground">
               <p>{t.home.noModels}</p>
@@ -2169,6 +3058,7 @@ export function BeamSplitModels() {
                 onClick={() => {
                   setCategory('all');
                   setZdrOnly(false);
+                  setAccessFilter(null);
                   setSearchQuery('');
                 }}
                 className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
@@ -2358,6 +3248,7 @@ export function BeamSplitModels() {
               onClick={() => {
                 setCategory('all');
                 setZdrOnly(false);
+                setAccessFilter(null);
                 setSearchQuery('');
                 setSortKey(null);
               }}
@@ -2529,6 +3420,7 @@ export function BeamSplitModels() {
               <div className="flex justify-center pt-2">
                 <button
                   type="button"
+                  data-show-more-brands="true"
                   onClick={() => setShowAllModels((prev) => !prev)}
                   className="inline-flex cursor-pointer items-center gap-2 border-b border-transparent pb-1 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                 >

@@ -310,7 +310,10 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cfAuthUrl = new URL(cfStartRes.headers.get('location')!);
     expect(cfAuthUrl.origin).toBe('https://dash.cloudflare.com');
     expect(cfAuthUrl.pathname).toBe('/oauth2/auth');
-    expect(cfAuthUrl.searchParams.get('scope')).toBe('ai.read ai.write account.read offline_access');
+    expect(cfAuthUrl.searchParams.get('scope')).toBe(
+      'ai.read ai.write account-settings.read offline_access',
+    );
+    expect(cfAuthUrl.searchParams.get('scope')).not.toContain('account.read');
     const cfState = cfAuthUrl.searchParams.get('state')!;
     const cfCookie = extractCookiePair(cfStartRes, 'wireseal_oauth_pkce');
 

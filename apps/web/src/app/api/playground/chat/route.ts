@@ -16,6 +16,6 @@ export async function POST() {
       gateway: `${apiBase}/v1/chat/completions`,
       connect: '/connect',
     },
-    { status: 410 },
+    { status: 410, headers: { 'Cache-Control': 'no-store' } },
   );
 }

@@ -159,7 +159,13 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+const STRUCTURED_DATA_CACHE = new Map<string, string>();
+
 function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
+  const cacheKey = `${appUrl}|${apiBaseUrl}`;
+  const cached = STRUCTURED_DATA_CACHE.get(cacheKey);
+  if (cached) return cached;
+
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const llmCount = ALL_MODELS.length;
   const mediaCount = MEDIA_MODELS.length;
@@ -277,7 +283,9 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
     ],
   };
 
-  return JSON.stringify(graph).replace(/</g, '\\u003c');
+  const serialized = JSON.stringify(graph).replace(/</g, '\\u003c');
+  STRUCTURED_DATA_CACHE.set(cacheKey, serialized);
+  return serialized;
 }
 
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;

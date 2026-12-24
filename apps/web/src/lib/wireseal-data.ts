@@ -109,6 +109,8 @@ export interface SlimWiresealDirectoryPayload {
   readonly incidents: readonly IncidentRecord[];
 }
 
+const SLIM_PAYLOAD_CACHE = new WeakMap<WiresealDirectoryPayload, SlimWiresealDirectoryPayload>();
+
 /**
  * Strips compile-time static model/provider/alias catalogs and duplicated tier subsets before
  * serializing across RSC Flight (rehydrated in <1ms inside AppProviders from @wireseal/shared).
@@ -116,7 +118,10 @@ export interface SlimWiresealDirectoryPayload {
 export function toSlimDirectoryPayload(
   full: WiresealDirectoryPayload,
 ): SlimWiresealDirectoryPayload {
-  return {
+  const cached = SLIM_PAYLOAD_CACHE.get(full);
+  if (cached) return cached;
+
+  const slim: SlimWiresealDirectoryPayload = {
     source: full.source,
     generatedAt: full.generatedAt,
     keyId: full.keyId,
@@ -137,6 +142,8 @@ export function toSlimDirectoryPayload(
     })),
     incidents: full.incidents,
   };
+  SLIM_PAYLOAD_CACHE.set(full, slim);
+  return slim;
 }
 
 export interface WiresealDirectoryPayload {

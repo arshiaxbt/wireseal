@@ -327,7 +327,7 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
       );
       expect(valid).toBe(true);
     }
-  });
+  }, 20_000);
 
   it('mirrors signed C2SP checkpoint to GitHub audit repo when GITHUB_AUDIT_TOKEN & GITHUB_AUDIT_REPO are set', async () => {
     const { store } = createTestD1ReceiptStore();

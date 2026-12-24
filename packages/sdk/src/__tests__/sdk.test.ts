@@ -105,6 +105,7 @@ describe('parseWiresealHeaders', () => {
       'X-Wireseal-Queued-Ms': '125',
       'X-Wireseal-Tool-Safety': 'schema-valid',
       'X-Wireseal-Silent-Swap': 'false',
+      'X-Wireseal-Receipt-Persisted': 'true',
       'X-Wireseal-Mapped-From': 'wireseal/auto',
     });
 
@@ -137,6 +138,7 @@ describe('parseWiresealHeaders', () => {
       queuedMs: 125,
       toolSafety: 'schema-valid',
       silentSwap: false,
+      receiptPersisted: true,
       mappedFrom: 'wireseal/auto',
       redactMode: 'one-way',
     });

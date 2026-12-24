@@ -251,7 +251,7 @@ export const en: Messages = {
   verify: {
     title: 'Verify',
     subtitleTemplate:
-      'Check that any reply came from the real model — never swapped.',
+      'Verify Ed25519 receipt signatures, C2SP Merkle proofs & provider-swap alerts.',
     lookupTitle: 'Check a receipt',
     lookupButton: 'Check',
     radarTitle: 'Live Cryptographic Drift, Quantization & Tool-Hijack Radar',
@@ -420,13 +420,14 @@ export const en: Messages = {
     openModels: 'Open Models',
     getFreeKey: 'Get Free Key',
     scrollCue: 'Scroll',
-    ch1Eyebrow: '01 · L5 Harness',
+    ch1Eyebrow: '01 · Free AI Gateway',
     ch1Line1: 'Free AI,',
     ch1Line2: 'sealed',
-    ch1Subtitle: 'Verified frontier models. One key. Zero billing.',
+    ch1Subtitle:
+      'Stack your own $0.00 free tiers — 1-click OAuth, zero-signup pools & 0% markup BYOK.',
     ch2Eyebrow: '02 · Never-Stop',
-    ch2Headline: 'Never hits a wall',
-    ch2Subtitle: 'Instant failover across 41 live $0.00 recurring lanes.',
+    ch2Headline: 'Auto-failover on 429s',
+    ch2Subtitle: 'Fail over automatically across your connected zero-card free pools.',
     ch3Eyebrow: '03 · Unified Spectrum',
     ch3Line1: '94 models.',
     ch3Line2: '6 modalities',

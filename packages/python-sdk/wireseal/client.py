@@ -51,6 +51,7 @@ WIRESEAL_HEADERS: dict[str, str] = {
     "WEB_SEARCH": "X-Wireseal-Web-Search",
     "WEB_SOURCES": "X-Wireseal-Web-Sources",
     "STRUCTURED_OUTPUT": "X-Wireseal-Structured-Output",
+    "RECEIPT_PERSISTED": "X-Wireseal-Receipt-Persisted",
     "PROVIDER_ORDER": "X-Wireseal-Provider-Order",
     "PROVIDER_IGNORE": "X-Wireseal-Provider-Ignore",
     "PROVIDER_ONLY": "X-Wireseal-Provider-Only",
@@ -108,6 +109,7 @@ class WiresealMeta:
     queued_ms: int | None = None
     tool_safety: str | None = None
     silent_swap: bool = False
+    receipt_persisted: bool | None = None
     mapped_from: str | None = None
     redact_mode: str | None = None
 
@@ -225,6 +227,17 @@ def _get_header(header_map: dict[str, str], name: str) -> str | None:
     return stripped if stripped else None
 
 
+def _parse_optional_bool(val: str | None) -> bool | None:
+    if not val:
+        return None
+    low = val.lower()
+    if low in ("true", "1", "yes"):
+        return True
+    if low in ("false", "0", "no"):
+        return False
+    return None
+
+
 def _parse_bool(val: str | None) -> bool:
     if not val:
         return False
@@ -328,6 +341,9 @@ def parse_wireseal_headers(
         queued_ms=_parse_optional_int(_get_header(hmap, WIRESEAL_HEADERS["QUEUED_MS"])),
         tool_safety=_get_header(hmap, WIRESEAL_HEADERS["TOOL_SAFETY"]),
         silent_swap=_parse_bool(_get_header(hmap, WIRESEAL_HEADERS["SILENT_SWAP"])),
+        receipt_persisted=_parse_optional_bool(
+            _get_header(hmap, WIRESEAL_HEADERS["RECEIPT_PERSISTED"])
+        ),
         mapped_from=_get_header(hmap, WIRESEAL_HEADERS["MAPPED_FROM"]),
         redact_mode=_get_header(hmap, WIRESEAL_HEADERS["REDACT_MODE"]),
     )
@@ -437,6 +453,10 @@ class WiresealStream(Iterator[dict[str, Any]]):
             self.meta.signature = parsed["sig"].strip()
         if isinstance(parsed.get("toolCallSafety"), str) and parsed["toolCallSafety"].strip():
             self.meta.tool_safety = parsed["toolCallSafety"].strip()
+        if isinstance(parsed.get("silentSwap"), bool):
+            self.meta.silent_swap = parsed["silentSwap"]
+        if isinstance(parsed.get("persisted"), bool):
+            self.meta.receipt_persisted = parsed["persisted"]
 
     def _iter_events(self) -> Iterator[dict[str, Any]]:
         data_lines: list[str] = []
@@ -591,7 +611,7 @@ class Wireseal:
         url = f"{self.base_url}{path}"
         req_headers: dict[str, str] = {
             "Accept": "text/event-stream" if accept_sse else "application/json",
-            "User-Agent": "wireseal-python/1.0.0",
+            "User-Agent": "wireseal-python/1.0.1",
         }
         if self.api_key:
             req_headers["Authorization"] = f"Bearer {self.api_key}"

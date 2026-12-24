@@ -404,17 +404,17 @@ describe('wireseal init', () => {
     );
     expect(deriveWebBaseUrl('https://api.wireseal.dev')).toBe('https://wireseal.dev');
 
-    expect(CLI_VERSION).toBe('3.4.0');
+    expect(CLI_VERSION).toBe('3.4.1');
     const verCap = captureCli();
     expect(await runCli(['--version'], verCap.io)).toBe(0);
-    expect(verCap.out.join('\n')).toBe('3.4.0');
+    expect(verCap.out.join('\n')).toBe('3.4.1');
 
     const helpCap = captureCli();
     expect(await runCli(['--help'], helpCap.io)).toBe(0);
     expect(helpCap.out.join('\n')).toContain('--web-url');
     expect(helpCap.out.join('\n')).toContain('--never-stop');
     expect(helpCap.out.join('\n')).toContain('--model');
-    expect(helpCap.out.join('\n')).toContain('v3.4.0');
+    expect(helpCap.out.join('\n')).toContain('v3.4.1');
   });
 
   it('supports --no-never-stop, pinned --model (strict zero-swap default), and --model + --never-stop peer chain expansion', async () => {

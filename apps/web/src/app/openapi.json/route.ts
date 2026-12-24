@@ -18,6 +18,19 @@ export async function GET() {
     ...SEMANTIC_ALIASES.map((a) => a.id),
   ];
 
+  const flexibleModelSchema = (description: string) => ({
+    description,
+    anyOf: [
+      { type: 'string', enum: modelEnum },
+      {
+        type: 'string',
+        minLength: 1,
+        description:
+          'Canonical model ID, semantic alias, comma-separated failover chain, or wireseal/combo/<slug> with optional trailing modifiers (:zdr, :fast, :fallback, :never-stop, :redact, :compact, :online, :cache).',
+      },
+    ],
+  });
+
   const providerRoutingSchema = {
     type: 'object',
     description:
@@ -106,6 +119,12 @@ export async function GET() {
           in: 'header',
           name: 'x-api-key',
           description: 'Wireseal Scoped Virtual API key for Anthropic Messages API / Claude Code compatibility.',
+        },
+        SessionCookieAuth: {
+          type: 'apiKey',
+          in: 'cookie',
+          name: 'better-auth.session_token',
+          description: 'Authenticated Wireseal web portal session cookie for /api/* account management endpoints.',
         },
         OAuth2: {
           type: 'oauth2',
@@ -282,7 +301,7 @@ export async function GET() {
           in: 'header',
           required: false,
           description:
-            'Enable deterministic lossless-semantics prompt context compaction (equivalent to `:compact` modifier) to collapse repeated stack traces, blank lines, and oversized stale tool outputs.',
+            'Enable deterministic heuristic prompt context compaction (equivalent to `:compact` modifier) to collapse repeated stack traces, blank lines, oversized base64/hex payloads, and long older tool outputs (>4,000 chars).',
           schema: { type: 'string', enum: ['true', '1'] },
         },
         OnlineHeader: {
@@ -469,6 +488,11 @@ export async function GET() {
             'Strict `json_schema` enforcement status (`native`, `validated`, or `repaired`).',
           schema: { type: 'string', enum: ['native', 'validated', 'repaired'] },
         },
+        [WIRESEAL_HEADERS.RECEIPT_PERSISTED]: {
+          description:
+            'Indicates whether this signed Ed25519 receipt was persisted to D1 for lookup via GET /v1/receipts/{id} (`true` on incidents, 1% default sampling, or when X-Wireseal-Persist-Receipt: true is sent).',
+          schema: { type: 'string', enum: ['true', 'false'] },
+        },
       },
     },
     paths: {
@@ -537,12 +561,9 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'messages'],
                   properties: {
-                    model: {
-                      type: 'string',
-                      enum: modelEnum,
-                      description:
-                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated inline failover chain, or wireseal/combo/<slug>. Compose trailing modifiers in any order: :zdr, :fast, :fallback, :never-stop, :redact, :compact, :online, :cache.',
-                    },
+                    model: flexibleModelSchema(
+                      'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated inline failover chain, or wireseal/combo/<slug>. Compose trailing modifiers in any order: :zdr, :fast, :fallback, :never-stop, :redact, :compact, :online, :cache.',
+                    ),
                     messages: { type: 'array', items: { type: 'object' } },
                     stream: { type: 'boolean', default: false },
                     temperature: { type: 'number' },
@@ -590,12 +611,9 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'input'],
                   properties: {
-                    model: {
-                      type: 'string',
-                      enum: modelEnum,
-                      description:
-                        'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated chain, or wireseal/combo/<slug> with composable :zdr/:fast/:fallback/:never-stop/:redact/:compact/:online/:cache modifiers.',
-                    },
+                    model: flexibleModelSchema(
+                      'Canonical model ID, semantic alias (including wireseal/never-stop), comma-separated chain, or wireseal/combo/<slug> with composable :zdr/:fast/:fallback/:never-stop/:redact/:compact/:online/:cache modifiers.',
+                    ),
                     input: { description: 'Prompt string or structured Responses input items.' },
                     instructions: { type: 'string' },
                     tools: { type: 'array', items: { type: 'object' } },
@@ -628,12 +646,9 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'max_tokens', 'messages'],
                   properties: {
-                    model: {
-                      type: 'string',
-                      enum: modelEnum,
-                      description:
-                        'Canonical model ID, semantic alias (including wireseal/never-stop), Claude alias, comma-separated chain, or wireseal/combo/<slug> with composable :zdr/:fast/:fallback/:never-stop/:redact/:compact/:online/:cache modifiers.',
-                    },
+                    model: flexibleModelSchema(
+                      'Canonical model ID, semantic alias (including wireseal/never-stop), Claude alias, comma-separated chain, or wireseal/combo/<slug> with composable :zdr/:fast/:fallback/:never-stop/:redact/:compact/:online/:cache modifiers.',
+                    ),
                     max_tokens: { type: 'integer' },
                     system: { type: 'string' },
                     messages: { type: 'array', items: { type: 'object' } },
@@ -664,7 +679,9 @@ export async function GET() {
                   type: 'object',
                   required: ['model', 'messages'],
                   properties: {
-                    model: { type: 'string', enum: modelEnum },
+                    model: flexibleModelSchema(
+                      'Canonical model ID, semantic alias, or Claude alias to estimate input tokens for.',
+                    ),
                     system: { type: 'string' },
                     messages: { type: 'array', items: { type: 'object' } },
                     tools: { type: 'array', items: { type: 'object' } },
@@ -717,6 +734,7 @@ export async function GET() {
         get: {
           summary:
             'List authenticated user Scoped Virtual Keys with parsed expiry, RPM cap, scope preset, model allowlist, and auto-modifier flags',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': { description: 'Masked Scoped Virtual Key records.' },
             '401': { description: 'Authentication required.' },
@@ -725,6 +743,7 @@ export async function GET() {
         post: {
           summary:
             'Mint a new Scoped Virtual Key (`wsl_live_...`, plaintext returned once) or run a live Gateway test ping',
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -774,6 +793,7 @@ export async function GET() {
         },
         delete: {
           summary: 'Revoke a Scoped Virtual Key and purge its SHA-256 cache entry from Edge KV',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': { description: 'Key revoked and KV purged.' },
           },
@@ -783,6 +803,7 @@ export async function GET() {
         get: {
           summary:
             'Authenticated multi-day (7d/30d) usage analytics proxy returning daily series, per-key & per-model breakdowns, zero-PII recent logs, and window totals',
+          security: [{ SessionCookieAuth: [] }],
           parameters: [
             {
               name: 'days',
@@ -811,6 +832,7 @@ export async function GET() {
       '/api/combos': {
         get: {
           summary: 'List authenticated user custom failover combos (wireseal/combo/<slug>)',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': { description: 'User custom routing presets.' },
             '401': { description: 'Authentication required.' },
@@ -818,18 +840,21 @@ export async function GET() {
         },
         post: {
           summary: 'Create a custom ordered failover combo (up to 8 steps, max 10 combos) and purge Edge KV',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '201': { description: 'Created combo preset.' },
           },
         },
         put: {
           summary: 'Update an existing custom failover combo and purge Edge KV',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': { description: 'Updated combo preset.' },
           },
         },
         delete: {
           summary: 'Delete a custom failover combo and purge Edge KV',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': { description: 'Deleted combo preset.' },
           },
@@ -839,6 +864,7 @@ export async function GET() {
         get: {
           summary:
             'Fetch live OpenRouter free-tier quota status for the authenticated user (RAM-only decrypt, Cache-Control: no-store)',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': { description: 'Live free-tier quota status keyed by provider ID (openrouter).' },
             '401': { description: 'Authentication required.' },
@@ -912,9 +938,14 @@ export async function GET() {
                   required: ['questions'],
                   properties: {
                     model: {
-                      type: 'string',
                       default: 'wireseal/decision',
-                      enum: [...DECISION_MODELS.map((m) => m.id), 'wireseal/decision'],
+                      anyOf: [
+                        {
+                          type: 'string',
+                          enum: [...DECISION_MODELS.map((m) => m.id), 'wireseal/decision'],
+                        },
+                        { type: 'string', minLength: 1 },
+                      ],
                     },
                     input: {
                       description: 'Text, JSON, or multimodal state to evaluate (alias of "state").',
@@ -960,10 +991,15 @@ export async function GET() {
                   required: ['prompt'],
                   properties: {
                     model: {
-                      type: 'string',
-                      enum: [
-                        ...MEDIA_MODELS.filter((m) => m.modality === 'image').map((m) => m.id),
-                        'wireseal/image',
+                      anyOf: [
+                        {
+                          type: 'string',
+                          enum: [
+                            ...MEDIA_MODELS.filter((m) => m.modality === 'image').map((m) => m.id),
+                            'wireseal/image',
+                          ],
+                        },
+                        { type: 'string', minLength: 1 },
                       ],
                     },
                     prompt: { type: 'string' },
@@ -1086,7 +1122,8 @@ export async function GET() {
       operationId: string;
       successSchemaRef: string;
       oauthScopes?: readonly string[];
-      binaryMediaType?: string;
+      binaryMediaTypes?: readonly string[];
+      supportsSse?: boolean;
     }
   > = {
     'get /v1/models': {
@@ -1098,16 +1135,19 @@ export async function GET() {
       operationId: 'createChatCompletion',
       successSchemaRef: '#/components/schemas/ChatCompletionResponse',
       oauthScopes: ['inference:write'],
+      supportsSse: true,
     },
     'post /v1/responses': {
       operationId: 'createResponse',
       successSchemaRef: '#/components/schemas/OpenAiResponsesPayload',
       oauthScopes: ['inference:write'],
+      supportsSse: true,
     },
     'post /v1/messages': {
       operationId: 'createAnthropicMessage',
       successSchemaRef: '#/components/schemas/AnthropicMessageResponse',
       oauthScopes: ['inference:write'],
+      supportsSse: true,
     },
     'post /v1/messages/count_tokens': {
       operationId: 'countAnthropicMessageTokens',
@@ -1197,7 +1237,7 @@ export async function GET() {
       operationId: 'createSpeechAudio',
       successSchemaRef: '#/components/schemas/GenericJsonObject',
       oauthScopes: ['inference:write'],
-      binaryMediaType: 'audio/mpeg',
+      binaryMediaTypes: ['audio/mpeg', 'audio/wav'],
     },
     'post /v1/audio/transcriptions': {
       operationId: 'createAudioTranscription',
@@ -1270,16 +1310,25 @@ export async function GET() {
       for (const [statusCode, resp] of Object.entries(responses)) {
         if (!resp.content) {
           if (statusCode.startsWith('2')) {
-            resp.content = meta?.binaryMediaType
-              ? {
-                  [meta.binaryMediaType]: { schema: { type: 'string', format: 'binary' } },
-                  'application/json': { schema: { $ref: meta.successSchemaRef } },
-                }
-              : {
-                  'application/json': {
-                    schema: { $ref: meta?.successSchemaRef ?? '#/components/schemas/GenericJsonObject' },
-                  },
-                };
+            const mediaContent: Record<string, unknown> = {};
+            if (meta?.binaryMediaTypes) {
+              for (const mt of meta.binaryMediaTypes) {
+                mediaContent[mt] = { schema: { type: 'string', format: 'binary' } };
+              }
+            }
+            mediaContent['application/json'] = {
+              schema: { $ref: meta?.successSchemaRef ?? '#/components/schemas/GenericJsonObject' },
+            };
+            if (meta?.supportsSse) {
+              mediaContent['text/event-stream'] = {
+                schema: {
+                  type: 'string',
+                  description:
+                    'Server-Sent Events stream terminating with a signed `: wireseal-receipt {...}` comment trailer.',
+                },
+              };
+            }
+            resp.content = mediaContent;
           } else {
             resp.content = errorContent;
           }

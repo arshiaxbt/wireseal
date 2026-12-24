@@ -563,13 +563,18 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
 
 function mapFinishReasonToResponseStatus(finishReason: string | null | undefined): {
   readonly status: 'completed' | 'incomplete';
-  readonly incomplete_details: { readonly reason: 'max_output_tokens' | 'content_filter' } | null;
+  readonly incomplete_details: {
+    readonly reason: 'max_output_tokens' | 'content_filter' | 'upstream_eof';
+  } | null;
 } {
   if (finishReason === 'length') {
     return { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } };
   }
   if (finishReason === 'content_filter') {
     return { status: 'incomplete', incomplete_details: { reason: 'content_filter' } };
+  }
+  if (!finishReason) {
+    return { status: 'incomplete', incomplete_details: { reason: 'upstream_eof' } };
   }
   return { status: 'completed', incomplete_details: null };
 }
@@ -1468,6 +1473,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       quotaInput: {
         userId: auth.principal.userId,
+        ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
         estimatedTokens,
         ttlMs: DEFAULT_LEASE_TTL_MS,
         quotaSource: preQuotaSource,
@@ -1658,6 +1664,12 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         ? ('BYPASS' as const)
         : undefined;
 
+    const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
+    const isIncident =
+      isBlockedToolCall ||
+      toolInspection.status === 'malformed-json' ||
+      routed.upstream.silentSwapDetected;
+
     const wiresealHeaders = buildWiresealHeaders({
       receiptId: signedReceipt.receiptId,
       modelRequested: signedReceipt.modelRequested,
@@ -1691,16 +1703,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
         : {}),
       ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
+      receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
       signature: signedReceipt.signature,
     });
 
-    const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
-    const isIncident =
-      isBlockedToolCall ||
-      toolInspection.status === 'malformed-json' ||
-      routed.upstream.silentSwapDetected;
-
-    if (cacheDecision.active && edgeCacheUrl && !isBlockedToolCall) {
+    if (cacheDecision.active && edgeCacheUrl && !isIncident) {
       await writeEdgeResponseCache(
         edgeCacheUrl,
         {
@@ -1841,6 +1848,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     startedAtMs,
     now: runtime.now,
     streamProtocol: 'openai-responses',
+    willPersistReceipt: Boolean(shouldPersist && receiptStore),
     signFinalReceipt: async (streamTelemetry) => {
       const egress = await safeEgress.reportPromise;
       return createSignedWiresealReceipt({

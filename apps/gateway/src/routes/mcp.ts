@@ -1055,6 +1055,7 @@ async function handleDelegateSubtaskTool(
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       quotaInput: {
         userId: effectivePrincipal.userId,
+        ...(effectivePrincipal.apiKeyId ? { apiKeyId: effectivePrincipal.apiKeyId } : {}),
         estimatedTokens,
         ttlMs: DEFAULT_LEASE_TTL_MS,
         quotaSource: preQuotaSource,

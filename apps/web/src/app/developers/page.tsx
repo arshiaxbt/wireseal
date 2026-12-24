@@ -185,12 +185,15 @@ export default function DevelopersPage() {
             <code className="font-mono text-foreground">inference:write</code>,{' '}
             <code className="font-mono text-foreground">receipts:read</code>,{' '}
             <code className="font-mono text-foreground">keys:manage</code>,{' '}
-            <code className="font-mono text-foreground">mcp:tools</code>).
+            <code className="font-mono text-foreground">mcp:read</code>, and{' '}
+            <code className="font-mono text-foreground">mcp:inference</code>).
           </p>
           <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-            <strong>Versioning &amp; Sunset Guarantee:</strong> All REST routes are URL-versioned
-            under <code className="font-mono text-foreground">/v1/</code>. Breaking changes or
-            endpoint retirements always emit RFC 8594{' '}
+            <strong>Versioning &amp; Sunset Guarantee:</strong> All public Gateway REST routes are
+            URL-versioned under <code className="font-mono text-foreground">/v1/</code> (while web
+            portal session endpoints live under <code className="font-mono text-foreground">/api/</code>
+            {' '}and Streamable HTTP MCP lives at <code className="font-mono text-foreground">/mcp</code>).
+            Breaking changes or endpoint retirements always emit RFC 8594{' '}
             <code className="font-mono text-foreground">Deprecation</code> and{' '}
             <code className="font-mono text-foreground">Sunset</code> HTTP headers at least{' '}
             <strong>90 calendar days</strong> before removal.

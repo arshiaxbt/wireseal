@@ -207,7 +207,14 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(intellect4?.access_mode).toBe('openrouter-free');
     expect(intellect4?.x_verification.trust_score).toBe(trustScore.total);
     expect(intellect4?.x_verification.status).toBe('verified');
-    expect(intellect4?.x_privacy).toEqual({ policy: 'zdr', zdr: true, compliance_gate: null });
+    expect(intellect4?.x_privacy).toEqual({
+      policy: 'zdr-capable',
+      zdr: false,
+      zdr_capable: true,
+      all_routes_zdr: false,
+      requires_zdr_modifier: true,
+      compliance_gate: null,
+    });
 
     // Model absent from the mocked live OpenRouter response reports liveAvailable=false
     const gemma = payload.data.find((m) => m.id === 'google/gemma-4-31b-it:free');

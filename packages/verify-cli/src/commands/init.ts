@@ -557,13 +557,24 @@ async function runLiveSmokeTest(options: {
 
   if (receiptId) {
     try {
-      const check = await runReceiptVerification({
-        receiptId,
-        apiBaseUrl: options.apiBase,
-        fetchFn: options.fetchFn,
-      });
-      signatureValid = check.ok && check.signatureValid;
-      if (!signatureValid && check.errors.length > 0) {
+      const maxAttempts = 4;
+      let check: Awaited<ReturnType<typeof runReceiptVerification>> | null = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        check = await runReceiptVerification({
+          receiptId,
+          apiBaseUrl: options.apiBase,
+          fetchFn: options.fetchFn,
+        });
+        const looksLikeAsyncPersistRace =
+          !check.ok &&
+          check.errors.some((e) => /\b404\b|not\s+found/i.test(e));
+        if (!looksLikeAsyncPersistRace || attempt === maxAttempts) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      }
+      signatureValid = Boolean(check?.ok && check?.signatureValid);
+      if (!signatureValid && check && check.errors.length > 0) {
         verifyError = `Receipt signature verification failed: ${check.errors.join('; ')}`;
       }
     } catch (err) {

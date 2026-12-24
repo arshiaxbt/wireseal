@@ -95,6 +95,7 @@ export interface QuotaLimitsOverride {
 
 export interface AcquireQuotaInput {
   readonly userId: string;
+  readonly apiKeyId?: string;
   readonly modelId: string;
   readonly estimatedTokens: number;
   readonly ttlMs?: number;
@@ -1596,9 +1597,15 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     }
 
-    // 2. Read RPM from RAM + lazily hydrate daily counters once per (userId, day) / day
+    // 2. Read RPM from RAM: separate account-wide ceiling and independent per-key RPM counter (M1)
     const minKey = `${input.userId}:${minute}`;
     const userRpmUsed = this.inMemMinuteReq.get(minKey)?.count ?? 0;
+    const keyMinKey = input.apiKeyId ? `key:${input.apiKeyId}:${minute}` : null;
+    const keyRpmUsed = keyMinKey ? (this.inMemMinuteReq.get(keyMinKey)?.count ?? 0) : 0;
+    const accountRpmCap = Math.max(
+      limits.rpm,
+      resolveLimits(this.env, quotaSource).rpm,
+    );
 
     let userReservedTokens = 0;
     let globalReservedTokens = 0;
@@ -1623,8 +1630,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       globalTokensCommitted = globalDayState.tokens;
     }
 
+    const effectiveRpmRemainingBefore = keyMinKey
+      ? Math.min(Math.max(0, limits.rpm - keyRpmUsed), Math.max(0, accountRpmCap - userRpmUsed))
+      : Math.max(0, limits.rpm - userRpmUsed);
+
     const remainingBefore: QuotaRemainingSnapshot = {
-      rpm: Math.max(0, limits.rpm - userRpmUsed),
+      rpm: effectiveRpmRemainingBefore,
       rpd: limits.enforceDailyUserCaps
         ? Math.max(0, limits.rpd - userRpdUsed)
         : Number.MAX_SAFE_INTEGER,
@@ -1638,8 +1649,17 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       ),
     };
 
-    // 3. Enforce per-user RPM (anti-abuse burst cap)
-    if (userRpmUsed + 1 > limits.rpm) {
+    // 3. Enforce independent per-key RPM ceiling + account-wide anti-abuse burst cap
+    if (keyMinKey) {
+      if (keyRpmUsed + 1 > limits.rpm || userRpmUsed + 1 > accountRpmCap) {
+        return {
+          allowed: false,
+          reason: 'user_rpm_exceeded',
+          retryAfterSeconds: secondsUntilNextMinute(nowMs),
+          remaining: remainingBefore,
+        };
+      }
+    } else if (userRpmUsed + 1 > limits.rpm) {
       return {
         allowed: false,
         reason: 'user_rpm_exceeded',
@@ -1708,6 +1728,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     } else {
       this.inMemMinuteReq.set(minKey, { minute, count: 1 });
     }
+    if (keyMinKey) {
+      const existingKeyMin = this.inMemMinuteReq.get(keyMinKey);
+      if (existingKeyMin) {
+        existingKeyMin.count += 1;
+      } else {
+        this.inMemMinuteReq.set(keyMinKey, { minute, count: 1 });
+      }
+    }
 
     const wasClean = !this.hasDirtyState();
     userDayState.requests += 1;
@@ -1720,12 +1748,16 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     this.scheduleFlushAlarmIfNeeded(wasClean);
 
+    const effectiveRpmRemainingAfter = keyMinKey
+      ? Math.min(Math.max(0, limits.rpm - (keyRpmUsed + 1)), Math.max(0, accountRpmCap - (userRpmUsed + 1)))
+      : Math.max(0, limits.rpm - (userRpmUsed + 1));
+
     return {
       allowed: true,
       leaseId,
       expiresAtMs,
       remaining: {
-        rpm: Math.max(0, limits.rpm - (userRpmUsed + 1)),
+        rpm: effectiveRpmRemainingAfter,
         rpd: limits.enforceDailyUserCaps
           ? Math.max(0, limits.rpd - (userRpdUsed + 1))
           : Number.MAX_SAFE_INTEGER,
@@ -2980,8 +3012,11 @@ export class FallbackInMemoryQuotaLimiter {
     }
 
     const minKey = `${input.userId}:${minute}`;
+    const keyMinKey = input.apiKeyId ? `key:${input.apiKeyId}:${minute}` : null;
     const userDayKey = `${input.userId}:${day}`;
     const userRpmUsed = this.userMinuteReq.get(minKey) ?? 0;
+    const keyRpmUsed = keyMinKey ? (this.userMinuteReq.get(keyMinKey) ?? 0) : 0;
+    const accountRpmCap = Math.max(limits.rpm, resolveLimits(env, quotaSource).rpm);
     const userRpdUsed = this.userDayReq.get(userDayKey) ?? 0;
     const userCommitted = this.userDayTokens.get(userDayKey) ?? 0;
     const globalRpdUsed = this.globalDayReq.get(day) ?? 0;
@@ -2995,8 +3030,12 @@ export class FallbackInMemoryQuotaLimiter {
       if (lease.quotaSource === 'sandbox') globalReserved += lease.estimatedTokens;
     }
 
+    const effectiveRpmRemainingBefore = keyMinKey
+      ? Math.min(Math.max(0, limits.rpm - keyRpmUsed), Math.max(0, accountRpmCap - userRpmUsed))
+      : Math.max(0, limits.rpm - userRpmUsed);
+
     const remainingBefore: QuotaRemainingSnapshot = {
-      rpm: Math.max(0, limits.rpm - userRpmUsed),
+      rpm: effectiveRpmRemainingBefore,
       rpd: limits.enforceDailyUserCaps
         ? Math.max(0, limits.rpd - userRpdUsed)
         : Number.MAX_SAFE_INTEGER,
@@ -3007,7 +3046,16 @@ export class FallbackInMemoryQuotaLimiter {
       globalTpd: Math.max(0, limits.globalDailyTokens - (globalCommitted + globalReserved)),
     };
 
-    if (userRpmUsed + 1 > limits.rpm) {
+    if (keyMinKey) {
+      if (keyRpmUsed + 1 > limits.rpm || userRpmUsed + 1 > accountRpmCap) {
+        return {
+          allowed: false,
+          reason: 'user_rpm_exceeded',
+          retryAfterSeconds: secondsUntilNextMinute(nowMs),
+          remaining: remainingBefore,
+        };
+      }
+    } else if (userRpmUsed + 1 > limits.rpm) {
       return {
         allowed: false,
         reason: 'user_rpm_exceeded',
@@ -3065,17 +3113,24 @@ export class FallbackInMemoryQuotaLimiter {
       expiresAtMs,
     });
     this.userMinuteReq.set(minKey, userRpmUsed + 1);
+    if (keyMinKey) {
+      this.userMinuteReq.set(keyMinKey, keyRpmUsed + 1);
+    }
     this.userDayReq.set(userDayKey, userRpdUsed + 1);
     if (quotaSource === 'sandbox') {
       this.globalDayReq.set(day, globalRpdUsed + 1);
     }
+
+    const effectiveRpmRemainingAfter = keyMinKey
+      ? Math.min(Math.max(0, limits.rpm - (keyRpmUsed + 1)), Math.max(0, accountRpmCap - (userRpmUsed + 1)))
+      : Math.max(0, limits.rpm - (userRpmUsed + 1));
 
     return {
       allowed: true,
       leaseId,
       expiresAtMs,
       remaining: {
-        rpm: Math.max(0, limits.rpm - (userRpmUsed + 1)),
+        rpm: effectiveRpmRemainingAfter,
         rpd: limits.enforceDailyUserCaps
           ? Math.max(0, limits.rpd - (userRpdUsed + 1))
           : Number.MAX_SAFE_INTEGER,

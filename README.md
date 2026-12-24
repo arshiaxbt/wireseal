@@ -157,8 +157,8 @@ Verify receipts offline, inspect the C2SP Merkle log for split-view equivocation
 # Verify the append-only C2SP Merkle transparency log & detect split-view tampering
 npx wireseal-verify log-verify --api https://api.wireseal.dev
 
-# Verify any Ed25519 receipt offline against published JWKS
-npx wireseal-verify receipt rcpt_01JWG8K4Q9 --api https://api.wireseal.dev
+# Verify any persisted Ed25519 receipt offline against published JWKS
+npx wireseal-verify receipt rcpt_01JWG8K4Q9ABCDEF --api https://api.wireseal.dev
 
 # Blind A/B differential audit (--byok stays strictly local; never sent to Wireseal)
 npx wireseal-verify diff qwen/qwen3.8-27b --provider groq --byok "$GROQ_API_KEY" --api https://api.wireseal.dev
@@ -205,13 +205,13 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 </picture>
 
 - **Reversible Secret & PII Redaction Shield (`:redact`):** Zero-storage in-RAM scrubber (`:redact` or `X-Wireseal-Redact: true`) that detects API keys (`sk-`, `wsl_live_`, `ghp_`, `AIza`, `nvapi-`, `gsk_`, `xox*`, `AKIA`), JWTs, PEM private keys, DB connection URLs, emails, and bearer tokens before upstream egress, replaces them with `__WSL_SECRET_n__`, and restores originals seamlessly across both JSON and SSE streaming replies (or keeps them redacted via `X-Wireseal-Redact-Mode: one-way`). Safely run real codebases on non-ZDR free frontier models like CoArena's free GPT-6!
-- **Smart Prompt Context Compactor (`:compact`) & `$0` Edge Exact Cache (`:cache`):** Stretch daily free quotas by `2x–4x`. `:compact` losslessly collapses repetitive stack-trace frames, blank lines, oversized inline base64/hex blobs, and stale middle tool outputs while preserving system prompts, indentation, and recent turns (`X-Wireseal-Compacted-Chars`). `:cache` (`X-Wireseal-Cache: true|auto`) serves repeated deterministic completions, embeddings, rerank, OCR, and decisions directly from Cloudflare Edge Cache with `$0` upstream quota (`X-Wireseal-Cache: HIT`) — strictly bypassing `:zdr`, `:online`, streaming, and redacted prompts while still signing valid Ed25519 receipts.
+- **Smart Prompt Context Compactor (`:compact`) & `$0` Edge Exact Cache (`:cache`):** Stretch daily free quotas by `2x–4x`. `:compact` heuristically collapses repetitive stack-trace frames, blank lines, oversized inline base64/hex blobs, and long older tool outputs (>4,000 chars) while preserving system prompts, indentation, and recent turns (`X-Wireseal-Compacted-Chars`). `:cache` (`X-Wireseal-Cache: true|auto`) serves repeated deterministic completions, embeddings, rerank, OCR, and decisions directly from Cloudflare Edge Cache with `$0` upstream quota (`X-Wireseal-Cache: HIT`) — strictly bypassing `:zdr`, `:online`, streaming, and redacted prompts while still signing valid Ed25519 receipts.
 - **Live Web Search Grounding (`:online`):** Append `:online` (or `X-Wireseal-Online: true`) to ground any of the 46 LLMs with live zero-key web search snippets & dated source citations (`X-Wireseal-Web-Search: active`, `X-Wireseal-Web-Sources`), plus native `x-kado-web-search: on` on Kado. Fails closed (`HTTP 422 zdr_online_conflict`) when `:zdr` is active.
 - **Session-Sticky Prompt Caching, Strict `json_schema` Auto-Repair & Granular `provider` Routing:** Pin multi-turn sessions (`X-Wireseal-Session-Id`) to a warm healthy provider for 10 minutes and surface upstream cache hits via `X-Wireseal-Cache-Read-Tokens`. Route `response_format: { type: "json_schema" }` preferentially to 12 native providers with automatic schema validation + 1-pass repair (`X-Wireseal-Structured-Output: native|validated|repaired`). Control exact routing per request with `provider: { order, ignore, only, sort: "latency" | "throughput" | "zdr", allow_fallbacks }` (or `X-Wireseal-Provider-*` / `X-Wireseal-Sort`).
 - **Scoped Virtual Keys & 7d / 30d Usage Analytics Dashboard (`/keys`):** Mint scoped `wsl_live_` keys with expiry (`1d` / `7d` / `30d` / `90d` / up to `365d` -> `401 api_key_expired`), custom RPM (`1..120`), model scope presets (`all`, `zdr`, `fast`, `flagship`, `custom` allowlist up to 50 slugs -> `403 model_not_allowed_for_key`), and per-key auto-`:redact`/`:compact`/`:cache` toggles. Track 7-day and 30-day requests, tokens, prompt-cache savings, edge cache hits, failovers dodged, per-key & per-model breakdowns, and zero-PII recent activity logs with 1-click receipt verification.
 - **Official Zero-Dependency SDKs (`@wireseal/sdk`, `@wireseal/sdk/ai-sdk`, Python `wireseal`):** Apache-2.0, zero runtime dependencies, typed `WiresealResponseMeta` header + SSE trailer parsing, composable modifier builders, and Vercel AI SDK / `openai.OpenAI` helpers.
 - **Never-Stop Mode (`wireseal/never-stop` & `:never-stop`), Inline Chains & Saved Combos:** Use `wireseal/never-stop` for an 8-model cross-provider flagship cascade or append `:never-stop` to any model for a deterministic 4-model distinct-provider `402`/`429` peer chain, pass inline comma-separated chains, or save up to `10` reusable `wireseal/combo/<slug>` chains (`8` steps each) — while bare pinned model IDs preserve strict **Zero-Silent-Fallback** (`429`/`503`).
-- **Per-Response Ed25519 Receipts, C2SP Merkle Log & Anti-StealC Firewall:** Every reply emits a canonical Ed25519 signature binding requested/served model, upstream provider, token counts, latency, and SHA-256 digests, compacted every 15 minutes into an RFC 6962 `tlog-tiles` Merkle log verifiable offline via `npx wireseal-verify` or [wireseal.dev/verify](https://wireseal.dev/verify). Validates agent tool calls against declared JSON schemas, blocks SSRF egress, and enforces fail-closed `:zdr` (`HTTP 422`).
+- **Per-Response Ed25519 Receipts, C2SP Merkle Log & Anti-StealC Firewall:** Every reply emits a canonical Ed25519 signature binding requested/served model, upstream provider, token counts, latency, and SHA-256 digests (`X-Wireseal-Receipt-Persisted` indicates D1 persistence: `1%` default sampling, `100%` of incidents, or `100%` when sending `X-Wireseal-Persist-Receipt: true`). Persisted receipts are processed by the RFC 6962 `tlog-tiles` Merkle compactor on a 15-minute cadence (up to `500` persisted receipts per batch) and are verifiable offline via `npx wireseal-verify` or [wireseal.dev/verify](https://wireseal.dev/verify). Validates agent tool calls against declared JSON schemas, blocks SSRF egress, and enforces fail-closed `:zdr` (`HTTP 422`).
 - **Universal OpenAI, Anthropic, Responses, MCP, Decision & 8 Multimodal Endpoints:** One `wsl_live_` key routes **94 live-verified strictly-2026 truly `$0.00` recurring free models** (`46` LLMs + `48` Multimodal & Decision, including **14 Calibrated Decision models**) across 13 unified endpoints with 1-Click OAuth and up to `100` AES-256-GCM BYOK vault slots (`0%` markup forever).
 
 <details>
@@ -283,15 +283,19 @@ pnpm dev
 
 <br />
 
-1. **Provision Cloudflare Free resources:** Create D1 (`wireseal-receipts`), KV (`GATEWAY_KV`), SQLite Durable Object (`QuotaCoordinatorDO`), Hyperdrive (`NEON_HD`), Analytics Engine dataset, and Turnstile widget.
+1. **Provision Cloudflare Free resources & initialize D1 schema:** Create D1 (`wireseal-receipts`), KV (`GATEWAY_KV`), SQLite Durable Object (`QuotaCoordinatorDO`), Hyperdrive (`NEON_HD`), Analytics Engine dataset, and Turnstile widget, then initialize the D1 receipt & Merkle schema:
+   ```bash
+   npx wrangler d1 execute wireseal-receipts --remote --file=packages/db/src/d1-receipt-schema.sql
+   ```
 2. **Provision Neon Postgres Free:** Create `main` (and optional `staging`) branches and set `DATABASE_URL` / `DATABASE_URL_UNPOOLED`.
-3. **Create gitignored local environment configs** (keeps tracked `wrangler.jsonc` clean of account or resource IDs):
+3. **Create gitignored local environment configs** (keeps tracked `wrangler.jsonc` clean of account or resource IDs — copy to `wrangler.staging.local.jsonc` for staging or `wrangler.production.local.jsonc` for production):
    ```bash
    cp apps/gateway/wrangler.jsonc apps/gateway/wrangler.staging.local.jsonc
    cp apps/verifier/wrangler.jsonc apps/verifier/wrangler.staging.local.jsonc
    cp apps/web/wrangler.jsonc apps/web/wrangler.staging.local.jsonc
+   # For production, copy the same templates to *.production.local.jsonc
    ```
-   `pnpm deploy:staging` and `pnpm deploy:prod` automatically pick up local `.local.jsonc` configs when present.
+   `pnpm deploy:staging` picks up `*.staging.local.jsonc` and `pnpm deploy:prod` picks up `*.production.local.jsonc`.
 4. **Set Worker secrets (`wrangler secret put`):** `WIRESEAL_ED25519_PRIVATE_KEY`, `WIRESEAL_BYOK_MASTER_KEY`, `WIRESEAL_INTERNAL_SECRET`, `INTERNAL_VERIFIER_SECRET`, `BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`, and `RESEND_API_KEY`.
 5. **Deploy:** `pnpm deploy:staging` or `pnpm deploy:prod`.
 6. **Connect MCP clients directly** to `https://api.wireseal.dev/mcp` (Streamable HTTP JSON-RPC 2.0 with `Authorization: Bearer wsl_live_...`) or run `npx --package=wireseal-verify wireseal mcp` for local stdio agents.

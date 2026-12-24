@@ -3661,7 +3661,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'qwen/qwen3.8-27b',
       name: 'Qwen3.8 27B',
       family: 'qwen3.8',
-      bestFor: '7-Pool 450 t/s ZDR',
+      bestFor: '6-Pool 450 t/s ZDR',
       category: 'vision',
       scores: { reasoning: 85, coding: 86, speed: 97 },
       typicalTokPerSec: 450,
@@ -3683,7 +3683,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 7-provider failover across Groq LPU (ZDR), Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory (ZDR), Kitani, LLMTR, and ModelScope.',
+        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 6-provider failover across Groq LPU (ZDR), Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory (ZDR), LLMTR, and ModelScope.',
       routes: [
         {
           provider: 'groq',

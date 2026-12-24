@@ -68,9 +68,16 @@ function buildVerificationBlock(
 
   if (entry?.v3Record) {
     const rec = entry.v3Record;
+    const honestStatus =
+      rec.trustScore?.status ??
+      (rec.verificationState === 'traffic-observed'
+        ? ('observed' as const)
+        : rec.liveAvailable
+          ? ('catalog-live' as const)
+          : ('stale' as const));
     return {
       proof_tier: rec.trustScore?.proofTier ?? ('T1-Audited' as const),
-      status: rec.trustScore?.status ?? (rec.liveAvailable ? 'verified' : 'stale'),
+      status: honestStatus,
       verification_state: rec.verificationState,
       trust_score: rec.trustScore?.total ?? null,
       score_breakdown: rec.trustScore,
@@ -106,10 +113,18 @@ function buildVerificationBlock(
   };
 }
 
+const ZERO_SIGNUP_PROVIDERS = new Set<UpstreamProviderId>(['aihorde', 'blockrun']);
+
 function buildPrivacyBlock(model: WiresealModel) {
+  const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
+  const allRoutesZdr =
+    model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
   return {
-    policy: model.privacyPolicy,
-    zdr: model.privacyPolicy === 'zdr',
+    policy: allRoutesZdr ? 'zdr' : hasZdrRoute ? 'zdr-capable' : model.privacyPolicy,
+    zdr: allRoutesZdr,
+    zdr_capable: hasZdrRoute,
+    all_routes_zdr: allRoutesZdr,
+    requires_zdr_modifier: hasZdrRoute && !allRoutesZdr,
     compliance_gate: model.complianceGate ?? null,
   };
 }
@@ -322,17 +337,29 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           supports_tools: model.supportsTools,
           supports_vision: model.supportsVision,
         },
-        routes: model.routes.map((r) => ({
-          provider: r.provider,
-          zero_kyc: r.zeroKyc,
-          requires_user_credential: r.requiresUserCredential,
-          privacy_policy: r.privacyPolicy,
-          compliance_gate: r.complianceGate ?? null,
-          priority: r.priority,
-          live_available: isRouteLiveAvailable(r, catalogSync),
-        })),
+        routes: model.routes.map((r) => {
+          const isZeroSignup = ZERO_SIGNUP_PROVIDERS.has(r.provider);
+          return {
+            provider: r.provider,
+            zero_kyc: r.zeroKyc,
+            requires_user_credential: isZeroSignup ? false : r.requiresUserCredential,
+            credential_mode: isZeroSignup
+              ? ('zero-signup' as const)
+              : PROVIDER_METADATA[r.provider].oauthSupported
+                ? ('oauth-or-byok' as const)
+                : ('byok' as const),
+            privacy_policy: r.privacyPolicy,
+            compliance_gate: r.complianceGate ?? null,
+            priority: r.priority,
+            live_available: isRouteLiveAvailable(r, catalogSync),
+          };
+        }),
         x_accessible: accessible,
-        x_zdr: model.privacyPolicy === 'zdr',
+        x_zdr: model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr'),
+        x_zdr_capable: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+        x_zdr_requires_modifier:
+          model.routes.some((r) => r.privacyPolicy === 'zdr') &&
+          !model.routes.every((r) => r.privacyPolicy === 'zdr'),
         x_free_limits: freeLimits,
         x_reset_schedule: model.resetSchedule,
         x_live_available: liveAvailable,
@@ -403,7 +430,9 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         supports_vision: target.supportsVision,
       },
       x_accessible: aliasAccessible,
-      x_zdr: target.privacyPolicy === 'zdr',
+      x_zdr: buildPrivacyBlock(target).zdr,
+      x_zdr_capable: buildPrivacyBlock(target).zdr_capable,
+      x_zdr_requires_modifier: buildPrivacyBlock(target).requires_zdr_modifier,
       x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
       x_reset_schedule: target.resetSchedule,
       x_live_available: liveAvailable,
@@ -575,6 +604,25 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? [...mediaEntries, ...mediaAliasEntries]
       : [...modelEntries, ...aliasEntries, ...comboEntries, ...mediaEntries, ...mediaAliasEntries];
 
+  const enrichedProviders = Object.fromEntries(
+    UPSTREAM_PROVIDER_IDS.map((pid) => {
+      const meta = PROVIDER_METADATA[pid];
+      const isZeroSignup = ZERO_SIGNUP_PROVIDERS.has(pid);
+      return [
+        pid,
+        {
+          ...meta,
+          requires_user_credential: !isZeroSignup,
+          credential_mode: isZeroSignup
+            ? ('zero-signup' as const)
+            : meta.oauthSupported
+              ? ('oauth-or-byok' as const)
+              : ('byok' as const),
+        },
+      ];
+    }),
+  );
+
   const response = new Response(
     JSON.stringify({
       object: 'list',
@@ -585,7 +633,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         live_free_count: catalogSync.openrouter.ids.size,
       },
       catalog_sync: catalogSync.summary,
-      providers: PROVIDER_METADATA,
+      providers: enrichedProviders,
       data: responseData,
     }),
     {

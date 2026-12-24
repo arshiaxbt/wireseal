@@ -164,6 +164,7 @@ interface ConnectLocalCopy {
   readonly routingCardTitle: string;
   readonly modDescZdr: string;
   readonly modDescFast: string;
+  readonly modDescFallback: string;
   readonly modDescNeverStop: string;
   readonly modDescRedact: string;
   readonly modDescCompact: string;
@@ -200,6 +201,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     routingCardTitle: 'provider routing JSON',
     modDescZdr: 'Zero data retention',
     modDescFast: 'Lowest latency',
+    modDescFallback: 'Cross-provider retry',
     modDescNeverStop: '4-model failover',
     modDescRedact: 'Mask secrets in RAM',
     modDescCompact: 'Trim verbose logs',
@@ -234,6 +236,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     routingCardTitle: 'JSON مسیریابی provider',
     modDescZdr: 'بدون ذخیره و آموزش',
     modDescFast: 'کمترین تأخیر',
+    modDescFallback: 'تلاش مجدد روی مسیر دیگر',
     modDescNeverStop: 'جایگزینی ۴ مدله',
     modDescRedact: 'حذف اسرار در RAM',
     modDescCompact: 'فشرده‌سازی لاگ‌ها',
@@ -268,6 +271,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     routingCardTitle: 'provider 路由 JSON',
     modDescZdr: '零数据留存',
     modDescFast: '最低延迟优先',
+    modDescFallback: '跨供应商自动回退',
     modDescNeverStop: '4 模型故障转移',
     modDescRedact: '内存脱敏密钥',
     modDescCompact: '压缩冗长日志',
@@ -302,6 +306,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     routingCardTitle: 'JSON de rutas provider',
     modDescZdr: 'Cero retención de datos',
     modDescFast: 'Menor latencia',
+    modDescFallback: 'Reintento multi-proveedor',
     modDescNeverStop: 'Failover de 4 modelos',
     modDescRedact: 'Oculta secretos en RAM',
     modDescCompact: 'Recorta logs extensos',
@@ -1931,6 +1936,7 @@ export function ConnectGuide() {
             [
               { mod: ':zdr' as const, desc: copy.modDescZdr },
               { mod: ':fast' as const, desc: copy.modDescFast },
+              { mod: ':fallback' as const, desc: copy.modDescFallback },
               { mod: ':never-stop' as const, desc: copy.modDescNeverStop },
               { mod: ':redact' as const, desc: copy.modDescRedact },
               { mod: ':compact' as const, desc: copy.modDescCompact },

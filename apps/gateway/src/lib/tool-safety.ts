@@ -341,10 +341,20 @@ export function createSafeEgressOpenAiSseStream(options: {
   let upstreamModelReturned: string | null = null;
   let blocked = false;
   let cancelled = false;
+  let enqueuedCount = 0;
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const blockedToolNames: string[] = [];
   const toolAccumulators = new Map<string, StreamToolAccumulator>();
   const pendingFrames: string[] = [];
+
+  function enqueueText(
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    text: string,
+  ): void {
+    if (cancelled) return;
+    enqueuedCount += 1;
+    controller.enqueue(encoder.encode(text));
+  }
 
   let resolveReport!: (report: StreamingSafeEgressReport) => void;
   const reportPromise = new Promise<StreamingSafeEgressReport>((resolve) => {
@@ -441,8 +451,9 @@ export function createSafeEgressOpenAiSseStream(options: {
         receipt_id: options.receiptId,
       },
     };
-    controller.enqueue(
-      encoder.encode(`event: error\ndata: ${JSON.stringify(errPayload)}\n\ndata: [DONE]\n\n`),
+    enqueueText(
+      controller,
+      `event: error\ndata: ${JSON.stringify(errPayload)}\n\ndata: [DONE]\n\n`,
     );
   }
 
@@ -471,7 +482,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     if (pendingFrames.length === 0 || cancelled) return;
     for (const pending of pendingFrames) {
       if (cancelled) break;
-      controller.enqueue(encoder.encode(`${pending}\n\n`));
+      enqueueText(controller, `${pending}\n\n`);
     }
     pendingFrames.length = 0;
   }
@@ -569,7 +580,7 @@ export function createSafeEgressOpenAiSseStream(options: {
       }
       void finalizeReport();
       if (!cancelled) {
-        controller.enqueue(encoder.encode(`${frame}\n\n`));
+        enqueueText(controller, `${frame}\n\n`);
       }
       return true;
     }
@@ -651,25 +662,30 @@ export function createSafeEgressOpenAiSseStream(options: {
 
     flushPendingFrames(controller);
     if (!cancelled) {
-      controller.enqueue(encoder.encode(`${frame}\n\n`));
+      enqueueText(controller, `${frame}\n\n`);
     }
     return true;
   }
 
+  let finished = false;
+  // Demand-driven pull() backpressure so slow downstream consumers throttle upstream reads cleanly
   const readable = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      if (cancelled) {
-        await options.source.cancel().catch(() => {});
-        await finalizeReport();
-        return;
+    start() {
+      if (!cancelled) {
+        reader = options.source.getReader();
       }
-      reader = options.source.getReader();
+    },
+    async pull(controller) {
+      if (cancelled || finished) return;
+      if (!reader) {
+        reader = options.source.getReader();
+      }
       try {
-        for (;;) {
-          if (cancelled) break;
+        while (!cancelled && !finished) {
           const { done, value } = await reader.read();
-          if (cancelled) break;
+          if (cancelled) return;
           if (done) {
+            finished = true;
             buffer += decoder.decode();
             if (!blocked && !cancelled && buffer.trim().length > 0) {
               processSseFrame(buffer.replace(/\r?\n+$/, ''), controller);
@@ -679,21 +695,29 @@ export function createSafeEgressOpenAiSseStream(options: {
               validateAllAccumulatorsAtEnd(controller);
             }
             await finalizeReport();
+            const activeReader = reader;
+            reader = null;
+            try {
+              activeReader?.releaseLock();
+            } catch {
+              // ignore
+            }
             if (!cancelled) {
               controller.close();
             }
-            break;
+            return;
           }
 
           if (blocked || cancelled) {
+            finished = true;
             await reader.cancel().catch(() => {});
-            break;
+            return;
           }
 
           buffer += decoder.decode(value, { stream: true });
-          // Split on blank line delimiter (\n\n or \r\n\r\n)
+          const enqueuedBefore = enqueuedCount;
           for (;;) {
-            if (cancelled) break;
+            if (cancelled) return;
             const match = /\r?\n\r?\n/.exec(buffer);
             if (!match || match.index === undefined) break;
             const frame = buffer.slice(0, match.index);
@@ -701,27 +725,38 @@ export function createSafeEgressOpenAiSseStream(options: {
             if (frame.length === 0) continue;
             const ok = processSseFrame(frame, controller);
             if (!ok) {
+              finished = true;
               await reader.cancel().catch(() => {});
               await finalizeReport();
+              const activeReader = reader;
+              reader = null;
+              try {
+                activeReader?.releaseLock();
+              } catch {
+                // ignore
+              }
               if (!cancelled) {
                 controller.close();
               }
               return;
             }
           }
+          if (enqueuedCount > enqueuedBefore) {
+            return;
+          }
         }
       } catch (err) {
-        await finalizeReport();
-        if (!cancelled) {
-          controller.error(err);
-        }
-      } finally {
+        finished = true;
         const activeReader = reader;
         reader = null;
         try {
           activeReader?.releaseLock();
         } catch {
-          // ignore if already released
+          // ignore
+        }
+        await finalizeReport();
+        if (!cancelled) {
+          controller.error(err);
         }
       }
     },

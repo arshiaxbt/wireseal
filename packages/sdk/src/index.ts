@@ -45,6 +45,7 @@ export const WIRESEAL_SDK_HEADERS = {
   WEB_SEARCH: 'X-Wireseal-Web-Search',
   WEB_SOURCES: 'X-Wireseal-Web-Sources',
   STRUCTURED_OUTPUT: 'X-Wireseal-Structured-Output',
+  RECEIPT_PERSISTED: 'X-Wireseal-Receipt-Persisted',
   PROVIDER_ORDER: 'X-Wireseal-Provider-Order',
   PROVIDER_IGNORE: 'X-Wireseal-Provider-Ignore',
   PROVIDER_ONLY: 'X-Wireseal-Provider-Only',
@@ -109,6 +110,7 @@ export interface WiresealResponseMeta {
   readonly queuedMs: number | null;
   readonly toolSafety: string | null;
   readonly silentSwap: boolean;
+  readonly receiptPersisted: boolean | null;
   readonly mappedFrom: string | null;
   readonly redactMode: string | null;
 }
@@ -122,6 +124,9 @@ export interface WiresealStreamReceiptTrailer {
   readonly sig?: string;
   readonly sha256?: string;
   readonly toolCallSafety?: string;
+  readonly silentSwap?: boolean;
+  readonly upstreamModel?: string;
+  readonly persisted?: boolean;
   readonly [key: string]: unknown;
 }
 
@@ -705,6 +710,14 @@ function getHeader(map: Map<string, string>, name: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function parseOptionalBoolHeader(val: string | null): boolean | null {
+  if (!val) return null;
+  const lower = val.toLowerCase();
+  if (lower === 'true' || lower === '1' || lower === 'yes') return true;
+  if (lower === 'false' || lower === '0' || lower === 'no') return false;
+  return null;
+}
+
 function parseBoolHeader(val: string | null): boolean {
   if (!val) return false;
   const lower = val.toLowerCase();
@@ -816,6 +829,7 @@ export function parseWiresealHeaders(headers: WiresealHeadersLike): WiresealResp
     queuedMs: parseOptionalInt(getHeader(map, WIRESEAL_SDK_HEADERS.QUEUED_MS)),
     toolSafety: getHeader(map, WIRESEAL_SDK_HEADERS.TOOL_SAFETY),
     silentSwap: parseBoolHeader(getHeader(map, WIRESEAL_SDK_HEADERS.SILENT_SWAP)),
+    receiptPersisted: parseOptionalBoolHeader(getHeader(map, WIRESEAL_SDK_HEADERS.RECEIPT_PERSISTED)),
     mappedFrom: getHeader(map, WIRESEAL_SDK_HEADERS.MAPPED_FROM),
     redactMode: getHeader(map, WIRESEAL_SDK_HEADERS.REDACT_MODE),
   };
@@ -852,12 +866,15 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
   private _receiptTrailer: WiresealStreamReceiptTrailer | null = null;
   private _consumed = false;
   private _resolveFinalMeta!: (meta: WiresealResponseMeta) => void;
+  private readonly _idleTimeoutMs: number | undefined;
   readonly finalMeta: Promise<WiresealResponseMeta>;
   readonly response: Response;
 
-  constructor(response: Response, initialMeta: WiresealResponseMeta) {
+  constructor(response: Response, initialMeta: WiresealResponseMeta, idleTimeoutMs?: number) {
     this.response = response;
     this._meta = initialMeta;
+    this._idleTimeoutMs =
+      typeof idleTimeoutMs === 'number' && idleTimeoutMs > 0 ? idleTimeoutMs : undefined;
     this.finalMeta = new Promise<WiresealResponseMeta>((resolve) => {
       this._resolveFinalMeta = resolve;
     });
@@ -891,6 +908,14 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
           typeof trailer.toolCallSafety === 'string' && trailer.toolCallSafety.trim()
             ? trailer.toolCallSafety.trim()
             : this._meta.toolSafety,
+        silentSwap:
+          typeof trailer.silentSwap === 'boolean'
+            ? trailer.silentSwap
+            : this._meta.silentSwap,
+        receiptPersisted:
+          typeof trailer.persisted === 'boolean'
+            ? trailer.persisted
+            : this._meta.receiptPersisted,
       };
     } catch {
       // Ignore malformed trailer comment
@@ -927,9 +952,30 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       }
     };
 
+    const readNextChunk = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+      if (!this._idleTimeoutMs) {
+        return reader.read();
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          reader.read(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error(`Wireseal SSE stream idle timeout after ${this._idleTimeoutMs}ms`));
+            }, this._idleTimeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      }
+    };
+
     try {
       for (;;) {
-        const { value, done } = await reader.read();
+        const { value, done } = await readNextChunk();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
@@ -1188,7 +1234,11 @@ export class Wireseal {
     readonly headers?: Record<string, string>;
     readonly signal?: AbortSignal;
     readonly acceptSse?: boolean;
-  }): Promise<{ readonly response: Response; readonly meta: WiresealResponseMeta }> {
+  }): Promise<{
+    readonly response: Response;
+    readonly meta: WiresealResponseMeta;
+    readonly clearTimeout: () => void;
+  }> {
     const mergedHeaders = buildWiresealRequestHeaders({
       modifiers: options.modifiers,
       providerRouting: options.providerRouting,
@@ -1216,6 +1266,13 @@ export class Wireseal {
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let signal = options.signal;
 
+    const cleanupTimeout = () => {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+    };
+
     if (typeof this.timeoutMs === 'number' && this.timeoutMs > 0) {
       timeoutController = new AbortController();
       const onExternalAbort = () => timeoutController?.abort(options.signal?.reason);
@@ -1242,13 +1299,20 @@ export class Wireseal {
       });
       const meta = parseWiresealHeaders(response.headers);
       if (!response.ok) {
-        throw await parseErrorResponse(response, meta);
+        try {
+          throw await parseErrorResponse(response, meta);
+        } finally {
+          cleanupTimeout();
+        }
       }
-      return { response, meta };
-    } finally {
-      if (timeoutId !== undefined) {
-        clearTimeout(timeoutId);
+      if (options.acceptSse) {
+        // Streaming responses switch to per-chunk idle timeout inside WiresealStream
+        cleanupTimeout();
       }
+      return { response, meta, clearTimeout: cleanupTimeout };
+    } catch (err) {
+      cleanupTimeout();
+      throw err;
     }
   }
 
@@ -1280,7 +1344,7 @@ export class Wireseal {
     }
 
     const isStream = params.stream === true;
-    const { response, meta } = await this.requestRaw({
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/chat/completions',
       body,
@@ -1293,11 +1357,15 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<ChatCompletionChunk>(response, meta);
+      return new WiresealStream<ChatCompletionChunk>(response, meta, this.timeoutMs);
     }
 
-    const data = (await response.json()) as ChatCompletion;
-    return { data, meta, status: response.status };
+    try {
+      const data = (await response.json()) as ChatCompletion;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
   }
 
   private async createResponse(
@@ -1314,7 +1382,7 @@ export class Wireseal {
     }
 
     const isStream = params.stream === true;
-    const { response, meta } = await this.requestRaw({
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/responses',
       body,
@@ -1327,11 +1395,15 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<ResponsesStreamEvent>(response, meta);
+      return new WiresealStream<ResponsesStreamEvent>(response, meta, this.timeoutMs);
     }
 
-    const data = (await response.json()) as ResponsesApiResponse;
-    return { data, meta, status: response.status };
+    try {
+      const data = (await response.json()) as ResponsesApiResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
   }
 
   private async createDecision(
@@ -1347,7 +1419,7 @@ export class Wireseal {
       body.provider = effectiveProvider;
     }
 
-    const { response, meta } = await this.requestRaw({
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/decisions',
       body,
@@ -1358,8 +1430,12 @@ export class Wireseal {
       signal: params.signal,
     });
 
-    const data = (await response.json()) as DecisionResponse;
-    return { data, meta, status: response.status };
+    try {
+      const data = (await response.json()) as DecisionResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
   }
 
   private async createEmbedding(
@@ -1375,7 +1451,7 @@ export class Wireseal {
       body.provider = effectiveProvider;
     }
 
-    const { response, meta } = await this.requestRaw({
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/embeddings',
       body,
@@ -1386,8 +1462,12 @@ export class Wireseal {
       signal: params.signal,
     });
 
-    const data = (await response.json()) as EmbeddingResponse;
-    return { data, meta, status: response.status };
+    try {
+      const data = (await response.json()) as EmbeddingResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
   }
 
   private async listModels(
@@ -1400,15 +1480,19 @@ export class Wireseal {
       search.set('include_media', String(params.include_media));
     }
     const qs = search.toString();
-    const { response, meta } = await this.requestRaw({
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'GET',
       path: qs ? `/models?${qs}` : '/models',
       headers: params?.headers,
       signal: params?.signal,
     });
 
-    const data = (await response.json()) as ModelsListResponse;
-    return { data, meta, status: response.status };
+    try {
+      const data = (await response.json()) as ModelsListResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
   }
 
   private async getReceipt(
@@ -1420,15 +1504,19 @@ export class Wireseal {
       throw new Error('receiptId must be a non-empty string.');
     }
 
-    const { response, meta } = await this.requestRaw({
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'GET',
       path: `/receipts/${encodeURIComponent(trimmed)}`,
       headers: options?.headers,
       signal: options?.signal,
     });
 
-    const data = (await response.json()) as WiresealReceipt;
-    return { data, meta, status: response.status };
+    try {
+      const data = (await response.json()) as WiresealReceipt;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
   }
 }
 

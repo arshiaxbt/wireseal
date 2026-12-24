@@ -123,10 +123,40 @@ const CACHEABLE_PREFIXES = [
 ];
 
 const EDGE_TTL_SECONDS = 300;
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const inFlight = new Map();
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
+
+function prefersJson(acceptHeader) {
+  if (!acceptHeader) return false;
+  const lower = acceptHeader.toLowerCase();
+  if (!lower.includes("application/json")) return false;
+  let jsonQ = -1;
+  let mdQ = -1;
+  let htmlQ = -1;
+  for (const raw of lower.split(",")) {
+    const parts = raw.trim().split(";").map((s) => s.trim());
+    const type = parts[0] || "";
+    let q = 1;
+    for (const p of parts.slice(1)) {
+      if (p.startsWith("q=")) {
+        const parsed = Number.parseFloat(p.slice(2));
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (type === "application/json" && q > jsonQ) jsonQ = q;
+    if (type === "text/markdown" && q > mdQ) mdQ = q;
+    if ((type === "text/html" || type === "application/xhtml+xml") && q > htmlQ) htmlQ = q;
+  }
+  return jsonQ > 0 && jsonQ >= mdQ && jsonQ >= htmlQ;
+}
+
+function originForbidsCaching(cacheControl) {
+  if (!cacheControl) return false;
+  const lower = cacheControl.toLowerCase();
+  return lower.includes("no-store") || lower.includes("private");
+}
 
 function prefersMarkdown(acceptHeader) {
   if (!acceptHeader) return false;
@@ -192,10 +222,14 @@ function maybeFastHeadResponse(request, url) {
 
   const { pathname } = url;
   if (Object.prototype.hasOwnProperty.call(SPECIAL_CT, pathname)) {
+    const specialContentType =
+      pathname === "/.well-known/search" && prefersJson(request.headers.get("accept"))
+        ? "application/json; charset=utf-8"
+        : SPECIAL_CT[pathname];
     return new Response(null, {
       status: 200,
       headers: {
-        "Content-Type": SPECIAL_CT[pathname],
+        "Content-Type": specialContentType,
         "Cache-Control": "public, s-maxage=300, max-age=60",
         "X-Content-Type-Options": "nosniff",
         "Vary": "Accept",
@@ -254,7 +288,12 @@ export default {
       return innerWorker.fetch(request, env, ctx);
     }
 
-    const fmt = prefersMarkdown(request.headers.get("accept")) ? "md" : "html";
+    const acceptHeader = request.headers.get("accept");
+    const fmt = prefersMarkdown(acceptHeader)
+      ? "md"
+      : prefersJson(acceptHeader)
+        ? "json"
+        : "html";
     const keyUrl = new URL(url.toString());
     keyUrl.searchParams.set("__ws_fmt", fmt);
     keyUrl.searchParams.set("__ws_v", CACHE_VERSION);
@@ -286,7 +325,13 @@ export default {
         const ct = headers.get("content-type") || "";
         const bodyBuf = resp.status === 200 ? patchNoModuleDefer(rawBuf, ct) : rawBuf;
 
-        if (resp.status === 200 && !headers.has("set-cookie")) {
+        const originCc = headers.get("cache-control") || "";
+        const canEdgeCache =
+          resp.status === 200 &&
+          !headers.has("set-cookie") &&
+          !originForbidsCaching(originCc);
+
+        if (canEdgeCache) {
           try {
             const cacheHeaders = new Headers(headers);
             cacheHeaders.delete("content-length");

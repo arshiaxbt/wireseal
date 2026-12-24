@@ -604,9 +604,56 @@ export function createUnmaskingOpenAiSseStream(
         }
       }
 
-      // If this chunk finishes the generation, flush any held lookahead buffer into this frame or right before it.
+      // If this chunk finishes the generation, append any held lookahead buffer IN ORDER onto the
+      // current delta (after already-pushed content), never emitting a trailing suffix before it!
       if (finishReason !== null && finishReason !== undefined) {
-        flushPendingDeltas(controller);
+        const flushedContent = contentUnmasker.flush();
+        const flushedReasoningContent = reasoningContentUnmasker.flush();
+        const flushedReasoning = reasoningUnmasker.flush();
+        const flushedToolMap = new Map<number, string>();
+        for (const [idx, u] of toolArgUnmaskers.entries()) {
+          const args = u.flush();
+          if (args) flushedToolMap.set(idx, args);
+        }
+
+        const effectiveDelta: Record<string, unknown> = delta ? { ...delta } : {};
+        if (flushedContent) {
+          effectiveDelta.content = `${typeof effectiveDelta.content === 'string' ? effectiveDelta.content : ''}${flushedContent}`;
+        }
+        if (flushedReasoningContent) {
+          effectiveDelta.reasoning_content = `${typeof effectiveDelta.reasoning_content === 'string' ? effectiveDelta.reasoning_content : ''}${flushedReasoningContent}`;
+        }
+        if (flushedReasoning) {
+          effectiveDelta.reasoning = `${typeof effectiveDelta.reasoning === 'string' ? effectiveDelta.reasoning : ''}${flushedReasoning}`;
+        }
+        if (flushedToolMap.size > 0) {
+          const existingTools = Array.isArray(effectiveDelta.tool_calls)
+            ? [...(effectiveDelta.tool_calls as Array<Record<string, unknown>>)]
+            : [];
+          for (const [idx, extraArgs] of flushedToolMap.entries()) {
+            const matchIdx = existingTools.findIndex((tc) => (typeof tc.index === 'number' ? tc.index : 0) === idx);
+            if (matchIdx >= 0) {
+              const tc = existingTools[matchIdx]!;
+              const fn =
+                tc.function && typeof tc.function === 'object'
+                  ? { ...(tc.function as Record<string, unknown>) }
+                  : {};
+              fn.arguments = `${typeof fn.arguments === 'string' ? fn.arguments : ''}${extraArgs}`;
+              existingTools[matchIdx] = { ...tc, function: fn };
+            } else {
+              existingTools.push({ index: idx, function: { arguments: extraArgs } });
+            }
+          }
+          effectiveDelta.tool_calls = existingTools;
+        }
+
+        const nextChoice = Object.keys(effectiveDelta).length > 0 ? { ...choice, delta: effectiveDelta } : choice;
+        const nextParsed = {
+          ...parsed,
+          choices: [nextChoice, ...choices.slice(1)],
+        };
+        outLines.push(`data: ${JSON.stringify(nextParsed)}`);
+        continue;
       }
 
       const nextChoice = delta ? { ...choice, delta } : choice;

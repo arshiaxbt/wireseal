@@ -682,6 +682,8 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
         is_alias: boolean;
         x_accessible: boolean;
         x_zdr: boolean;
+        x_zdr_capable: boolean;
+        x_zdr_requires_modifier: boolean;
         x_free_limits: string;
         x_reset_schedule: string;
         x_live_available: boolean;
@@ -693,7 +695,9 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
 
     const groqModel = allJson.data.find((m) => m.id === 'qwen/qwen3.8-27b');
     expect(groqModel?.x_accessible).toBe(true);
-    expect(groqModel?.x_zdr).toBe(true);
+    expect(groqModel?.x_zdr).toBe(false);
+    expect(groqModel?.x_zdr_capable).toBe(true);
+    expect(groqModel?.x_zdr_requires_modifier).toBe(true);
     expect(groqModel?.x_reset_schedule).toBe('Rolling 24h');
     expect(groqModel?.x_free_limits).toContain('10 RPM');
 

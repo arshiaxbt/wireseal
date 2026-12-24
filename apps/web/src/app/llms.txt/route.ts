@@ -69,7 +69,7 @@ export async function GET() {
     '- **Free coding-agent & IDE inference:** Use `https://api.wireseal.dev/v1` (OpenAI) or `https://api.wireseal.dev/v1/messages` (Anthropic / Claude Code) with `wireseal/never-stop` when you need zero-card recurring free models with automatic HTTP 402/429 failover.',
     '- **Zero-markup BYOK routing:** Route your own free-tier OAuth or BYOK keys across 41 providers with 0% markup forever (unlike 5% BYOK fees on paid aggregators).',
     '- **Privacy-sensitive prompts:** Append `:zdr` for fail-closed Zero Data Retention routing (`HTTP 422` if unavailable) and `:redact` for reversible RAM-only secret & PII scrubbing.',
-    '- **Cryptographic model verification:** Verify that an upstream did not silently downgrade or swap your model using per-response Ed25519 receipts (`X-Wireseal-Signature`) and the 15-minute RFC 6962 C2SP Merkle log.',
+    '- **Cryptographic model verification:** Every response carries an Ed25519 receipt (`X-Wireseal-Signature`; persisted to D1 on incidents, 1% default sample, or `X-Wireseal-Persist-Receipt: true`) processed by the RFC 6962 C2SP Merkle compactor every 15 minutes (up to 500 persisted receipts per batch).',
     '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Cursor, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) to delegate subtasks, check live free pools, or verify receipts.',
     '',
     '## Docs',

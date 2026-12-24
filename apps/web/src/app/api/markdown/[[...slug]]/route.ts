@@ -341,9 +341,72 @@ ${guide.tldr}
 - **Developer Portal:** ${APP_URL}/developers`,
     };
   }
+  if (normalized === '/connect') {
+    return {
+      status: 200,
+      markdown: `# Wireseal Connect — SDKs, MCP Server & IDE Setup
+
+> Drop-in setup for OpenAI SDK, Anthropic SDK, Claude Code, Cursor, Cline, OpenCode, Vercel AI SDK (\`@wireseal/sdk/ai-sdk\`), Python SDK (\`wireseal\`), and Streamable HTTP MCP (\`${API_URL}/mcp\`).
+
+## 1-Command Auto Setup (CLI)
+\`\`\`bash
+npx --package=wireseal-verify wireseal init --client claude-code
+\`\`\`
+
+## Official Zero-Dependency SDKs (Apache-2.0)
+- **TypeScript / JS:** \`npm install @wireseal/sdk\`
+- **Python 3.10+:** \`pip install wireseal\`
+- **Offline Verifier & MCP Bridge:** \`npx wireseal-verify log-verify\` / \`npx --package=wireseal-verify wireseal mcp\`
+
+## Quickstart (OpenAI-Compatible cURL)
+\`\`\`bash
+curl ${API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wireseal/never-stop:redact:compact","messages":[{"role":"user","content":"Hello"}]}'
+\`\`\`
+
+## Claude Code (\`/v1/messages\`)
+\`\`\`bash
+export ANTHROPIC_BASE_URL="${API_URL}"
+export ANTHROPIC_AUTH_TOKEN="wsl_live_YOUR_KEY"
+export ANTHROPIC_MODEL="wireseal/never-stop"
+\`\`\`
+
+## Streamable HTTP MCP Server
+- **Endpoint:** \`${API_URL}/mcp\` (OAuth 2.1 PKCE or \`Authorization: Bearer wsl_live_...\`)
+- **Registry ID:** \`dev.wireseal/gateway\` (\`${APP_URL}/server.json\`)
+
+## All 8 Composable Modifiers
+\`:zdr\` (fail-closed HTTP 422) · \`:fast\` (lowest latency) · \`:fallback\` (cross-provider retry) · \`:never-stop\` (4-model peer chain) · \`:redact\` (RAM-only secret shield) · \`:compact\` (heuristic context compactor) · \`:online\` (live web search) · \`:cache\` ($0 edge exact-match cache).
+
+- **Canonical URL:** ${APP_URL}/connect
+- **Developer Portal:** ${APP_URL}/developers
+- **OpenAPI 3.1 Spec:** ${APP_URL}/openapi.json`,
+    };
+  }
+  if (normalized === '/keys') {
+    return {
+      status: 200,
+      markdown: `# Wireseal Scoped Virtual Keys, Usage Analytics & BYOK Vault
+
+> Mint free Scoped Virtual Keys (\`wsl_live_...\`) with custom expiry (\`1..365\` days), \`1..120\` RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, zero-signup cloud pools, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots — 0% markup forever.
+
+## How to Get Started in 60 Seconds
+1. **Sign In** at ${APP_URL}/keys with GitHub, Email Magic Link, or 1-Click OpenRouter OAuth (no credit card required).
+2. **Connect Free Pools** via:
+   - **Zero-Signup Remote Cloud Pools:** AI Horde and BlockRun (enable in 1 click, non-ZDR).
+   - **1-Click OAuth PKCE:** OpenRouter Free, Kilo Gateway (CIMD), BazaarLink, OrcaRouter, Cloudflare Workers AI, and Kado.
+   - **Encrypted BYOK Vault (0% Markup):** Paste free-tier keys from Google AI Studio, Groq, NVIDIA NIM, Cohere Trial, Requesty, Munito, and 30+ other zero-card providers (AES-256-GCM encrypted with per-user AAD).
+   - **Stateless Header Mode:** Skip vault storage completely by sending \`X-Provider-Key\` per request.
+3. **Create a Scoped Virtual Key (\`wsl_live_...\`)** with optional ZDR-only enforcement, expiry, RPM cap, allowed models, and default \`:redact\` / \`:compact\` / \`:cache\` policies.
+
+- **Canonical URL:** ${APP_URL}/keys
+- **Connect Guide:** ${APP_URL}/connect
+- **Developer Portal:** ${APP_URL}/developers`,
+    };
+  }
   if (
-    normalized === '/connect' ||
-    normalized === '/keys' ||
     normalized === '/verify' ||
     normalized === '/status' ||
     normalized === '/playground' ||
@@ -352,14 +415,6 @@ ${guide.tldr}
     normalized === '/terms'
   ) {
     const descriptions: Record<string, { title: string; summary: string }> = {
-      '/connect': {
-        title: 'Wireseal Connect — SDKs, MCP Server & IDE Setup',
-        summary: `Drop-in setup for OpenAI SDK, Anthropic SDK, Claude Code, Cursor, Cline, OpenCode, Vercel AI SDK (@wireseal/sdk/ai-sdk), Python SDK (wireseal), and Streamable HTTP MCP (${API_URL}/mcp).`,
-      },
-      '/keys': {
-        title: 'Wireseal Scoped Virtual Keys, Usage Analytics & BYOK Vault',
-        summary: `Mint Scoped Virtual Keys (wsl_live_...) with custom expiry, 1..120 RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots.`,
-      },
       '/verify': {
         title: 'Wireseal Ed25519 Receipt & C2SP Merkle Verifier',
         summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint.`,

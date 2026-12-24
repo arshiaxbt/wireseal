@@ -30,7 +30,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.0.0)
 - **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
 - **Included Features ($0.00):**
   - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
-  - Per-response Ed25519 cryptographic receipts + 15-minute RFC 6962 C2SP Merkle transparency log
+  - Per-response Ed25519 cryptographic receipts (100% signed; persisted to D1 on incidents, 1% default sampling, or \`X-Wireseal-Persist-Receipt: true\`) + RFC 6962 C2SP Merkle compactor (15-minute cadence, up to 500 persisted receipts per batch)
   - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4/1K on paid routers), \`:cache\` ($0 edge exact-match caching)
   - 24h / 7d / 30d Usage Analytics Dashboard (zero prompt logging)
   - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), Python (\`wireseal\`), and offline verifier CLI (\`wireseal-verify\`)

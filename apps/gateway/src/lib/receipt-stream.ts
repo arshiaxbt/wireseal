@@ -56,6 +56,7 @@ export interface ReceiptHeaderInput {
   readonly webSearchActive?: boolean;
   readonly webSearchSources?: number;
   readonly structuredOutput?: StructuredOutputHeaderStatus;
+  readonly receiptPersisted?: boolean;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
 }
@@ -120,6 +121,9 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   if (input.structuredOutput) {
     headers[WIRESEAL_HEADERS.STRUCTURED_OUTPUT] = input.structuredOutput;
   }
+  if (input.receiptPersisted !== undefined) {
+    headers[WIRESEAL_HEADERS.RECEIPT_PERSISTED] = input.receiptPersisted ? 'true' : 'false';
+  }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;
   }
@@ -172,6 +176,7 @@ export function createReceiptHashingStream(options: {
   readonly startedAtMs: number;
   readonly now: () => number;
   readonly streamProtocol?: 'openai' | 'anthropic' | 'openai-responses';
+  readonly willPersistReceipt?: boolean;
   readonly signFinalReceipt?: (
     telemetry: StreamTrailerReceiptContext,
   ) => Promise<WiresealReceipt | null>;
@@ -313,6 +318,9 @@ export function createReceiptHashingStream(options: {
       sig: signed.signature,
       sha256: signed.responseSha256,
       toolCallSafety: signed.toolCallSafety ?? 'no-tools',
+      silentSwap: signed.silentSwapDetected ?? false,
+      ...(signed.upstreamModelReturned ? { upstreamModel: signed.upstreamModelReturned } : {}),
+      persisted: Boolean(options.willPersistReceipt || signed.silentSwapDetected || signed.toolCallSafety === 'blocked-undeclared' || signed.toolCallSafety === 'malformed-json'),
     });
     return `: wireseal-receipt ${summary}\n\n`;
   }
@@ -337,54 +345,62 @@ export function createReceiptHashingStream(options: {
 
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let cancelled = false;
+  let finished = false;
 
-  const guardedReadable = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      if (cancelled) {
-        await options.source.cancel().catch(() => {});
-        settleTelemetry(true);
-        return;
+  const emitFrame = async (
+    frameText: string,
+    delimiter: string,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): Promise<void> => {
+    if (cancelled) return;
+    const fullFrame = `${frameText}${delimiter}`;
+    const bytes = encoder.encode(fullFrame);
+    if (ttftMs === null && bytes.byteLength > 0) {
+      ttftMs = Math.max(0, options.now() - options.startedAtMs);
+    }
+    inspectSseFrame(frameText);
+    bytesStreamed += bytes.byteLength;
+
+    if (!trailerEmitted && isTerminalFrame(frameText)) {
+      // Hash the terminal frame BEFORE sealing digest so stripped stream matches responseSha256 bit-for-bit!
+      hash.update(bytes);
+      const trailer = await buildTrailerAndSign();
+      if (cancelled) return;
+      if (trailer) {
+        controller.enqueue(encoder.encode(trailer));
       }
-      reader = options.source.getReader();
+      controller.enqueue(bytes);
+      return;
+    }
 
-      const emitFrame = async (frameText: string, delimiter: string): Promise<void> => {
-        if (cancelled) return;
-        const fullFrame = `${frameText}${delimiter}`;
-        const bytes = encoder.encode(fullFrame);
-        if (ttftMs === null && bytes.byteLength > 0) {
-          ttftMs = Math.max(0, options.now() - options.startedAtMs);
-        }
-        inspectSseFrame(frameText);
-        bytesStreamed += bytes.byteLength;
+    if (finalizedHashHex === null) {
+      hash.update(bytes);
+    }
+    if (cancelled) return;
+    controller.enqueue(bytes);
+  };
 
-        if (!trailerEmitted && isTerminalFrame(frameText)) {
-          // Hash the terminal frame BEFORE sealing digest so stripped stream matches responseSha256 bit-for-bit!
-          hash.update(bytes);
-          const trailer = await buildTrailerAndSign();
-          if (cancelled) return;
-          if (trailer) {
-            controller.enqueue(encoder.encode(trailer));
-          }
-          controller.enqueue(bytes);
-          return;
-        }
-
-        if (finalizedHashHex === null) {
-          hash.update(bytes);
-        }
-        if (cancelled) return;
-        controller.enqueue(bytes);
-      };
-
+  // Demand-driven pull() backpressure so slow downstream consumers naturally throttle upstream reads
+  const guardedReadable = new ReadableStream<Uint8Array>({
+    start() {
+      if (!cancelled) {
+        reader = options.source.getReader();
+      }
+    },
+    async pull(controller) {
+      if (cancelled || finished) return;
+      if (!reader) {
+        reader = options.source.getReader();
+      }
       try {
-        for (;;) {
-          if (cancelled) break;
+        while (!cancelled && !finished) {
           const { done, value } = await reader.read();
-          if (cancelled) break;
+          if (cancelled) return;
           if (done) {
+            finished = true;
             buffer += decoder.decode();
             if (buffer.length > 0 && !cancelled) {
-              await emitFrame(buffer, '');
+              await emitFrame(buffer, '', controller);
               buffer = '';
             }
             if (!cancelled && !trailerEmitted && options.signFinalReceipt) {
@@ -394,10 +410,17 @@ export function createReceiptHashingStream(options: {
               }
             }
             settleTelemetry();
+            const activeReader = reader;
+            reader = null;
+            try {
+              activeReader?.releaseLock();
+            } catch {
+              // ignore if already released
+            }
             if (!cancelled) {
               controller.close();
             }
-            break;
+            return;
           }
 
           if (value && value.byteLength > 0) {
@@ -406,18 +429,31 @@ export function createReceiptHashingStream(options: {
             }
             buffer += decoder.decode(value, { stream: true });
 
+            let emittedAny = false;
             for (;;) {
-              if (cancelled) break;
+              if (cancelled) return;
               const match = /\r?\n\r?\n/.exec(buffer);
               if (!match || match.index === undefined) break;
               const frame = buffer.slice(0, match.index);
               const delim = match[0];
               buffer = buffer.slice(match.index + delim.length);
-              await emitFrame(frame, delim);
+              await emitFrame(frame, delim, controller);
+              emittedAny = true;
+            }
+            if (emittedAny) {
+              return;
             }
           }
         }
       } catch (err) {
+        finished = true;
+        const activeReader = reader;
+        reader = null;
+        try {
+          activeReader?.releaseLock();
+        } catch {
+          // ignore
+        }
         if (cancelled) {
           settleTelemetry(true);
         } else {
@@ -427,22 +463,21 @@ export function createReceiptHashingStream(options: {
           }
           controller.error(err);
         }
-      } finally {
-        const activeReader = reader;
-        reader = null;
-        try {
-          activeReader?.releaseLock();
-        } catch {
-          // ignore if already released
-        }
       }
     },
     async cancel(reason) {
       cancelled = true;
+      finished = true;
       settleTelemetry(true);
       const activeReader = reader;
+      reader = null;
       if (activeReader) {
         await activeReader.cancel(reason).catch(() => {});
+        try {
+          activeReader.releaseLock();
+        } catch {
+          // ignore
+        }
       } else {
         await options.source.cancel(reason).catch(() => {});
       }

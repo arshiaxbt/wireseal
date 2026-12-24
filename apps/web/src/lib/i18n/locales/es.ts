@@ -252,7 +252,7 @@ export const es: Messages = {
   verify: {
     title: 'Verificar',
     subtitleTemplate:
-      'Comprueba que cada respuesta vino del modelo real, sin cambios.',
+      'Verifica firmas Ed25519, pruebas Merkle C2SP y alertas de cambio de modelo.',
     lookupTitle: 'Comprobar recibo',
     lookupButton: 'Verificar',
     radarTitle: 'Radar de Deriva, Cuantización y Seguridad de Herramientas',
@@ -421,13 +421,14 @@ export const es: Messages = {
     openModels: 'Ver modelos',
     getFreeKey: 'Clave gratis',
     scrollCue: 'Desliza',
-    ch1Eyebrow: '01 · Arnés L5',
+    ch1Eyebrow: '01 · Pasarela IA Gratis',
     ch1Line1: 'IA gratis,',
     ch1Line2: 'sellada',
-    ch1Subtitle: 'Modelos de frontera verificados. Una clave. Cero cobros.',
+    ch1Subtitle:
+      'Combina tus planes gratis $0.00 — OAuth en 1 clic, pools sin registro y BYOK sin comisión.',
     ch2Eyebrow: '02 · Never-Stop',
-    ch2Headline: 'Nunca choca',
-    ch2Subtitle: 'Failover instantáneo en 41 carriles $0.00 recurrentes sin tarjeta.',
+    ch2Headline: 'Failover automático en 429',
+    ch2Subtitle: 'Cambia automáticamente entre tus pools gratuitos sin tarjeta conectados.',
     ch3Eyebrow: '03 · Espectro Unificado',
     ch3Line1: '94 modelos.',
     ch3Line2: '6 modalidades',

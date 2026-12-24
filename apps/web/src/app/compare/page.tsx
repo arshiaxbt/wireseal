@@ -87,7 +87,7 @@ export default function CompareIndexPage() {
           <div className="space-y-2">
             <span className="inline-flex items-center gap-1.5 rounded border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-500">
               <Scale className="size-3" aria-hidden="true" />
-              <span>Honest 2026 Technical Benchmarks</span>
+              <span>2026 Feature &amp; Pricing Comparison</span>
             </span>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
               Wireseal vs OpenRouter, LiteLLM, Requesty &amp; Portkey

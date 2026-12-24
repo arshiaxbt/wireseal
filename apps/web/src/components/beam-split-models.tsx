@@ -221,6 +221,10 @@ interface ModelsUiCopy {
   readonly stripSourcePlural: string;
   readonly sectionLlms: string;
   readonly sectionMedia: string;
+  readonly catalogLiveSigned: string;
+  readonly trafficObservedSigned: string;
+  readonly dataSaleBadge: string;
+  readonly dataSaleWarning: string;
 }
 
 const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
@@ -248,6 +252,11 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     stripSourcePlural: ' connected sources',
     sectionLlms: 'Language Models',
     sectionMedia: 'Decision & Multimodal',
+    catalogLiveSigned: 'Catalog Live · Ed25519 Signed',
+    trafficObservedSigned: 'Traffic Observed · Ed25519 Signed',
+    dataSaleBadge: 'Data Licensed',
+    dataSaleWarning:
+      'Opt-in data-for-inference pool (CoArena dataset licensing) — never send private or confidential code. Pair with :redact or use a ZDR model.',
   },
   fa: {
     myAccessTab: 'دسترسی من',
@@ -273,6 +282,11 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     stripSourcePlural: ' منبع متصل باز کرده است',
     sectionLlms: 'مدل‌های زبانی',
     sectionMedia: 'تصمیم‌گیری و چندرسانه‌ای',
+    catalogLiveSigned: 'کاتالوگ زنده · امضای Ed25519',
+    trafficObservedSigned: 'ترافیک رصدشده · امضای Ed25519',
+    dataSaleBadge: 'داده آموزشی',
+    dataSaleWarning:
+      'مسیر غیراختصاصی CoArena (لایسنس دیتاست) — هرگز کد خصوصی یا محرمانه ارسال نکنید. از :redact یا مدل‌های ZDR استفاده کنید.',
   },
   zh: {
     myAccessTab: '我的可用',
@@ -298,6 +312,11 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     stripSourcePlural: ' 个已连接源',
     sectionLlms: '语言模型',
     sectionMedia: '决策与多模态',
+    catalogLiveSigned: '目录在线 · Ed25519 签名',
+    trafficObservedSigned: '已观测流量 · Ed25519 签名',
+    dataSaleBadge: '数据授权',
+    dataSaleWarning:
+      '数据换推理渠道（CoArena 数据集授权）——切勿发送私有或机密代码，请配合 :redact 或改用 ZDR 模型。',
   },
   es: {
     myAccessTab: 'Mi Acceso',
@@ -323,6 +342,11 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     stripSourcePlural: ' fuentes conectadas',
     sectionLlms: 'Modelos de Lenguaje',
     sectionMedia: 'Decisión y Multimodal',
+    catalogLiveSigned: 'Catálogo vivo · Firma Ed25519',
+    trafficObservedSigned: 'Tráfico observado · Firma Ed25519',
+    dataSaleBadge: 'Licencia de datos',
+    dataSaleWarning:
+      'Pool con licencia de dataset (CoArena) — nunca envíes código privado o confidencial. Usa :redact o un modelo ZDR.',
   },
 };
 
@@ -1517,6 +1541,15 @@ export function BeamSplitModels() {
                     <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
                   </span>
                 )}
+                {model.complianceGate === 'data-sale-optin' && (
+                  <span
+                    data-compliance-gate="data-sale-optin"
+                    title={ui.dataSaleWarning}
+                    className="inline-flex shrink-0 self-center items-center rounded border border-degraded/50 bg-degraded/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-degraded"
+                  >
+                    {ui.dataSaleBadge}
+                  </span>
+                )}
                 <span
                   dir="ltr"
                   className="hidden truncate text-xs text-muted-foreground sm:inline"
@@ -1725,9 +1758,18 @@ export function BeamSplitModels() {
                               ? checkState.error
                               : !entry.liveAvailable
                                 ? t.home.upstreamOffline
-                                : t.home.exactOriginalWeights}
+                                : entry.verificationState === 'challenge-verified'
+                                  ? t.home.exactOriginalWeights
+                                  : entry.verificationState === 'traffic-observed'
+                                    ? ui.trafficObservedSigned
+                                    : ui.catalogLiveSigned}
                       </span>
                     </div>
+                    {model.complianceGate === 'data-sale-optin' && (
+                      <p className="rounded-md border border-degraded/45 bg-degraded/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-degraded">
+                        {ui.dataSaleWarning}
+                      </p>
+                    )}
                     <div className="flex items-center gap-3.5 pt-0.5">
                       <button
                         type="button"
@@ -1767,6 +1809,9 @@ export function BeamSplitModels() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-muted-foreground">{t.home.autoFailoverPools}</span>
                       {(() => {
+                        const allZdr =
+                          model.routes.length > 0 &&
+                          model.routes.every((r) => r.privacyPolicy === 'zdr');
                         const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
                         const hasLogsNoTrain =
                           !hasZdr &&
@@ -1776,18 +1821,22 @@ export function BeamSplitModels() {
                             dir="ltr"
                             className={cn(
                               'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
-                              hasZdr
+                              allZdr
                                 ? 'border-verified-border bg-verified-bg text-verified'
-                                : hasLogsNoTrain
-                                  ? 'border-border bg-surface text-secondary-foreground'
-                                  : 'border-degraded/45 bg-degraded/10 text-degraded',
+                                : hasZdr
+                                  ? 'border-verified-border/60 bg-verified-bg/40 text-verified'
+                                  : hasLogsNoTrain
+                                    ? 'border-border bg-surface text-secondary-foreground'
+                                    : 'border-degraded/45 bg-degraded/10 text-degraded',
                             )}
                           >
-                            {hasZdr
-                              ? 'ZDR'
-                              : hasLogsNoTrain
-                                ? 'Logs · No Train'
-                                : 'Non-ZDR / Trains'}
+                            {allZdr
+                              ? 'ZDR (All Routes)'
+                              : hasZdr
+                                ? 'ZDR-Capable (:zdr)'
+                                : hasLogsNoTrain
+                                  ? 'Logs · No Train'
+                                  : 'Non-ZDR / Trains'}
                           </span>
                         );
                       })()}

@@ -321,7 +321,7 @@ export function VerifyLedger({
           ) : (
             <span className="inline-flex items-center gap-1.5 font-mono text-failed">
               <AlertTriangle className="size-3.5 shrink-0" />
-              <span>{incidents.length} issues (24h)</span>
+              <span>{incidents.length} alerts (24h)</span>
             </span>
           )}
         </div>
@@ -501,7 +501,12 @@ export function VerifyLedger({
       {/* Active Incidents (Only rendered when >0 incidents exist) */}
       {incidents.length > 0 && (
         <section className="space-y-3 border-b border-border pb-7">
-          <h2 className="text-sm font-semibold text-failed">Recent alerts (24h)</h2>
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-failed">Recent alerts (24h)</h2>
+            <p className="text-xs text-muted-foreground">
+              Flagged upstream model-ID mismatches (including provider-side alias slugs that differ from the canonical ID) and blocked undeclared tool calls — every alert is persisted to D1 and signed with Ed25519.
+            </p>
+          </div>
           <div className="divide-y divide-border">
             {incidents.map((inc) => (
               <div

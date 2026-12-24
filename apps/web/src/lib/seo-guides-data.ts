@@ -348,7 +348,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     competitorCategory: 'Hosted Paid & Free AI Model Marketplace',
     title: 'Wireseal vs OpenRouter (2026) — 0% BYOK Fee',
     metaDescription:
-      'Wireseal vs OpenRouter (2026): 0% vs 5% BYOK markup, 41 stacked zero-card free pools vs 50 RPD, Ed25519 Merkle receipts, :redact & fair trade-offs.',
+      'Wireseal vs OpenRouter (2026): 0% vs 5% BYOK markup, stacking up to 41 zero-card free providers (incl. OpenRouter 50 RPD), Ed25519 Merkle receipts & :redact.',
     headline: 'Wireseal vs OpenRouter (2026 Comparison)',
     targetKeywords: [
       'OpenRouter alternative',
@@ -398,7 +398,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
         feature: 'Truly $0.00 Free Tier Capacity',
         wireseal: `${LIVE_STATS.providerCount} zero-card recurring providers stacked behind one key (${LIVE_STATS.totalModels} models)`,
         competitor: OPENROUTER_META.freeLimits,
-        note: 'Wireseal connects OpenRouter Free via 1-Click OAuth and fails over to 40 other free pools.',
+        note: 'Wireseal connects OpenRouter Free via 1-Click OAuth and fails over across your connected pools via wireseal/never-stop (8-model cascade) or :never-stop (4-model peer chain, max 8 attempts).',
       },
       {
         feature: 'Paid Proprietary Model Catalog',
@@ -1291,7 +1291,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
         modifier: ':compact',
         title: 'Stretch free TPM/TPD quotas across long agent sessions',
         detail:
-          'Cline and Roo Code pass huge tool-output transcripts on every turn. :compact losslessly collapses repeated stack frames, whitespace floods, and stale tool payloads while keeping system prompts, code blocks, and recent turns intact.',
+          'Cline and Roo Code pass huge tool-output transcripts on every turn. :compact heuristically collapses repeated stack frames, whitespace floods, oversized inline blobs, and stale tool payloads (>4,000 chars) while keeping system prompts, code blocks, and recent turns intact.',
       },
       {
         modifier: ':never-stop',

@@ -114,12 +114,19 @@ function buildSearchCorpus(): readonly SearchDoc[] {
 
   for (const model of ALL_MODELS) {
     const providers = Array.from(new Set(model.routes.map((r) => r.provider))).join(', ');
+    const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
+    const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+    const privacyLabel = allZdr
+      ? 'zdr (all routes)'
+      : hasZdr
+        ? 'zdr-capable (use :zdr for fail-closed)'
+        : model.privacyPolicy;
     docs.push({
       title: `${model.name} (${model.id}) — Free Verified LLM`,
       url: `${APP_ORIGIN}${getModelPageHref(model.id)}`,
       category: 'LLM Model',
-      summary: `${model.description} Context: ${model.contextLength.toLocaleString('en-US')} tokens, ~${model.typicalTokPerSec} tok/s, privacy: ${model.privacyPolicy}, providers: ${providers}.`,
-      keywords: `${model.id} ${model.name} ${model.category} ${model.privacyPolicy} ${providers} ${model.license}`,
+      summary: `${model.description} Context: ${model.contextLength.toLocaleString('en-US')} tokens, ~${model.typicalTokPerSec} tok/s, privacy: ${privacyLabel}, providers: ${providers}.`,
+      keywords: `${model.id} ${model.name} ${model.category} ${privacyLabel} ${providers} ${model.license}`,
     });
   }
 

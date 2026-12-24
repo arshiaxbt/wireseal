@@ -1360,6 +1360,18 @@ export async function planRouteExecution(options: {
       ),
     );
 
+  // Only decrypt/refresh vault credentials for candidate providers when request targets a pinned model (M14)
+  const pinnedCandidateProviders =
+    !inlineChain &&
+    !isComboAttempt &&
+    !alias &&
+    !effectiveAllowFallback &&
+    !effectiveNeverStop &&
+    resolved &&
+    resolved.model.routes.length > 0
+      ? new Set(resolved.model.routes.map((r) => r.provider))
+      : undefined;
+
   const [statusMap, cachedCatalog, userCreds, doResult, userCombos] = await Promise.all([
     loadUnifiedModelStatusMap(options.env, nowMs),
     readCachedCatalogSyncV2(options.env, nowMs),
@@ -1370,6 +1382,7 @@ export async function planRouteExecution(options: {
       fetchImpl: options.fetchImpl,
       defaultStatelessProvider,
       skipVaultLookup,
+      ...(pinnedCandidateProviders ? { candidateProviders: pinnedCandidateProviders } : {}),
       onBackgroundWrite: options.onBackgroundWrite,
       runtimeResolver: options.resolveProviderCredential,
       runtimeListResolver: options.resolveUserCredentials,

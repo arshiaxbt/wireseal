@@ -493,6 +493,7 @@ export const messagesRoute = new Hono<AppEnv>()
         onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         quotaInput: {
           userId: auth.principal.userId,
+          ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
           estimatedTokens,
           ttlMs: DEFAULT_LEASE_TTL_MS,
           quotaSource: preQuotaSource,
@@ -660,6 +661,12 @@ export const messagesRoute = new Hono<AppEnv>()
           ? ('BYPASS' as const)
           : undefined;
 
+      const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
+      const isIncident =
+        isBlockedToolCall ||
+        toolInspection.status === 'malformed-json' ||
+        routed.upstream.silentSwapDetected;
+
       const wiresealHeaders = buildWiresealHeaders({
         receiptId: signedReceipt.receiptId,
         modelRequested: signedReceipt.modelRequested,
@@ -693,16 +700,11 @@ export const messagesRoute = new Hono<AppEnv>()
         ...(webSearchOutcome?.active
           ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
           : {}),
+        receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
         signature: signedReceipt.signature,
       });
 
-      const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
-      const isIncident =
-        isBlockedToolCall ||
-        toolInspection.status === 'malformed-json' ||
-        routed.upstream.silentSwapDetected;
-
-      if (cacheDecision.active && edgeCacheUrl && !isBlockedToolCall) {
+      if (cacheDecision.active && edgeCacheUrl && !isIncident) {
         await writeEdgeResponseCache(
           edgeCacheUrl,
           {
@@ -845,6 +847,7 @@ export const messagesRoute = new Hono<AppEnv>()
       startedAtMs,
       now: runtime.now,
       streamProtocol: 'anthropic',
+      willPersistReceipt: Boolean(shouldPersist && receiptStore),
       signFinalReceipt: async (streamTelemetry) => {
         const egress = await safeEgress.reportPromise;
         return createSignedWiresealReceipt({

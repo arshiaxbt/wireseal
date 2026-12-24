@@ -76,12 +76,13 @@ export default function AboutPage() {
 
         <section className="space-y-2 p-5">
           <h2 className="text-sm font-semibold text-foreground">
-            2. Zero-Operator-AI-Spend &amp; 0% BYOK Markup
+            2. User-Owned Free Quotas &amp; 0% BYOK Markup
           </h2>
           <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
             Wireseal never resells tokens, never charges a BYOK surcharge (0% markup forever), and
             never pools operator-funded API keys. Every inference request executes using your own
-            1-Click OAuth PKCE sessions or AES-256-GCM encrypted BYOK free-tier keys. The entire
+            1-Click OAuth PKCE sessions, AES-256-GCM encrypted BYOK free-tier keys, or optional
+            zero-signup community cloud pools (AI Horde and BlockRun). The entire
             stack self-hosts on Cloudflare Workers Free and Neon Serverless Postgres Free for $0/month
             up to ~48,000 requests/day.
           </p>
@@ -93,7 +94,9 @@ export default function AboutPage() {
           </h2>
           <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
             Every gateway response is sealed with a digest-only Ed25519 receipt containing zero prompt
-            plaintext. Receipts compact every 15 minutes into an RFC 6962 C2SP{' '}
+            plaintext. Persisted receipts (1% default sample, 100% of incidents, or 100% when passing{' '}
+            <code className="font-mono text-foreground">X-Wireseal-Persist-Receipt: true</code>)
+            compact on a 15-minute cadence (up to 500 receipts per batch) into an RFC 6962 C2SP{' '}
             <code className="font-mono text-foreground">tlog-tiles</code> Merkle transparency log that
             anyone can audit offline in the browser at{' '}
             <Link href="/verify" className="text-foreground underline underline-offset-4">
@@ -114,7 +117,8 @@ export default function AboutPage() {
             <code className="font-mono text-foreground">@wireseal/sdk</code>, Python{' '}
             <code className="font-mono text-foreground">wireseal</code>), shared protocol definitions,
             and the offline verifier CLI are permissively licensed under{' '}
-            <strong className="text-foreground">Apache-2.0</strong>. Source code is publicly audited at{' '}
+            <strong className="text-foreground">Apache-2.0</strong>. Full source code is publicly
+            inspectable at{' '}
             <a
               href="https://github.com/arshiaxbt/wireseal"
               target="_blank"

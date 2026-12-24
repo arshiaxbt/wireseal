@@ -47,7 +47,7 @@ export OPENAI_API_KEY="wsl_live_YOUR_KEY"
 - \`:never-stop\` — automatic cross-provider HTTP 402/429 failover across peer free models
 - \`:zdr\` — fail-closed (\`HTTP 422\`) Zero Data Retention routing
 - \`:redact\` — reversible RAM-only secret & PII scrubbing before upstream egress
-- \`:compact\` — deterministic lossless-semantics context compaction
+- \`:compact\` — deterministic heuristic context compaction (collapses stack frames & trims >4K older tool outputs)
 - \`:cache\` — \`$0\` edge exact-match caching for deterministic calls
 - \`:online\` — zero-key live web search grounding with dated citations
 - \`:fast\` — prioritize lowest time-to-first-token routes

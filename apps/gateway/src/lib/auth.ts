@@ -1356,6 +1356,8 @@ export async function resolveAllUserProviderCredentials(options: {
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly defaultStatelessProvider?: UpstreamProviderId;
   readonly skipVaultLookup?: boolean;
+  /** Optional provider allowlist to avoid decrypting/refreshing unrelated vault slots (M14). */
+  readonly candidateProviders?: ReadonlySet<UpstreamProviderId>;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly runtimeResolver?: ProviderCredentialResolver;
   readonly runtimeListResolver?: UserCredentialsListResolver;
@@ -1365,6 +1367,7 @@ export async function resolveAllUserProviderCredentials(options: {
     env,
     defaultStatelessProvider,
     skipVaultLookup,
+    candidateProviders,
     onBackgroundWrite,
     runtimeResolver,
     runtimeListResolver,
@@ -1429,8 +1432,12 @@ export async function resolveAllUserProviderCredentials(options: {
 
   // 3. Per-provider runtime resolver (backward-compatible & supports array return)
   if (runtimeResolver && !principal.isPlayground) {
+    const providersToQuery =
+      candidateProviders && candidateProviders.size > 0
+        ? UPSTREAM_PROVIDER_IDS.filter((p) => candidateProviders.has(p))
+        : UPSTREAM_PROVIDER_IDS;
     const resolvedAll = await Promise.all(
-      UPSTREAM_PROVIDER_IDS.map(async (provider) => ({
+      providersToQuery.map(async (provider) => ({
         provider,
         result: await runtimeResolver({ userId: principal.userId, provider }),
       })),
@@ -1547,6 +1554,9 @@ export async function resolveAllUserProviderCredentials(options: {
       const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
       const eligibleRows = encryptedRows.filter((row) => {
         if (!row || typeof row.provider !== 'string' || !VALID_PROVIDERS.has(row.provider)) {
+          return false;
+        }
+        if (candidateProviders && candidateProviders.size > 0 && !candidateProviders.has(row.provider as UpstreamProviderId)) {
           return false;
         }
         // Refreshable OAuth providers may store a short-lived access-token expiresAt on the DB row

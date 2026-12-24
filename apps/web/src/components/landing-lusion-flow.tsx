@@ -811,7 +811,7 @@ export function LandingLusionFlow() {
         const center = CHAPTER_CENTERS[i] ?? 0;
         const d = Math.abs(s - center);
         const focus = 1 - smoothstep(0.08, 0.34, d);
-        const opacity = 0.78 + focus * 0.22;
+        const opacity = 0.85 + focus * 0.15;
         const signed = s - center;
         const translateY = reducedMotion ? 0 : clamp(-signed * 42, -20, 20);
         const scale = reducedMotion ? 1 : 0.976 + focus * 0.024;

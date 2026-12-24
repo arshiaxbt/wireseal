@@ -4,8 +4,8 @@
   --lusion-bg: #050608;
   --lusion-bg-rgb: 5, 6, 8;
   --lusion-ink: #f5f5f7;
-  --lusion-ink-soft: #dce1ec;
-  --lusion-ink-muted: #b8c0d0;
+  --lusion-ink-soft: #e2e7f0;
+  --lusion-ink-muted: #c8d0de;
   --lusion-hairline: rgba(255, 255, 255, 0.09);
   --lusion-hairline-strong: rgba(255, 255, 255, 0.18);
   --lusion-glass: rgba(8, 9, 13, 0.62);
@@ -39,8 +39,8 @@
   --lusion-bg: #ffffff;
   --lusion-bg-rgb: 255, 255, 255;
   --lusion-ink: #09090b;
-  --lusion-ink-soft: #272a33;
-  --lusion-ink-muted: #4b5263;
+  --lusion-ink-soft: #1f232c;
+  --lusion-ink-muted: #374151;
   --lusion-hairline: rgba(9, 9, 11, 0.09);
   --lusion-hairline-strong: rgba(9, 9, 11, 0.18);
   --lusion-glass: rgba(255, 255, 255, 0.78);

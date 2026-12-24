@@ -93,8 +93,8 @@ function buildProviderFaqs(
 
   return [
     {
-      question: `Is ${provider.name} free without a credit card in 2026?`,
-      answer: `Yes. ${provider.name} (${provider.badgeLabel}) provides a recurring $0.00 hard-stop free tier with no credit card required and zero finite starter-credit traps, routing ${modelBreakdown} via Wireseal with 0% BYOK markup forever. ${connectSentence}`,
+      question: `Is ${provider.name} free without a credit card?`,
+      answer: `Yes. ${provider.name} (${provider.badgeLabel}) provides a recurring $0.00 hard-stop free tier with no credit card required and zero finite starter-credit traps, routing ${modelBreakdown} via Wireseal with 0% BYOK markup. ${connectSentence}`,
     },
     {
       question: `What are ${provider.name}'s free rate limits and reset schedule?`,
@@ -146,7 +146,7 @@ function buildProviderJsonLd(
       {
         '@type': 'TechArticle',
         '@id': `${pageUrl}#article`,
-        headline: `${formatProviderBaseName(provider.name)} Free API — 2026 Limits & Models`,
+        headline: `${formatProviderBaseName(provider.name)} Free API — Limits & Models`,
         description,
         url: pageUrl,
         datePublished: '2026-01-01',
@@ -194,8 +194,8 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
   const models = getProviderModels(provider.id);
   const canonicalPath = getProviderPageHref(provider.id);
   const baseProviderName = formatProviderBaseName(provider.name);
-  const rawTitle = `${baseProviderName} Free API & Limits (2026)`;
-  const title = rawTitle.length <= 53 ? rawTitle : `${baseProviderName} Free API (2026)`;
+  const rawTitle = `${baseProviderName} Free API & Limits`;
+  const title = rawTitle.length <= 53 ? rawTitle : `${baseProviderName} Free API`;
   const description = buildProviderMetaDescription(provider, models.total);
   const fullTitle = `${title} · Wireseal`;
 

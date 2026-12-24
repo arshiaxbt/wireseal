@@ -21,7 +21,8 @@ function buildSearchCorpus(): readonly SearchDoc[] {
       title: 'Wireseal — Open-Source Verified Free AI API Gateway',
       url: `${APP_ORIGIN}/`,
       category: 'Overview',
-      summary: `Unified OpenAI, Anthropic (/v1/messages), Responses, Calibrated Decisions (/v1/decisions), and Streamable HTTP MCP gateway across ${PROVIDER_LIST.length} truly $0.00 recurring zero-card providers and ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 models with 0% BYOK markup forever, Ed25519 receipts, and RFC 6962 C2SP Merkle transparency logs.`,
+      summary:
+        'Unified OpenAI, Anthropic (/v1/messages), Responses, Calibrated Decisions (/v1/decisions), and Streamable HTTP MCP gateway across recurring zero-card free providers with 0% BYOK markup, Ed25519 receipts, and RFC 6962 C2SP Merkle transparency logs.',
       keywords: 'wireseal free ai api gateway openai anthropic mcp ed25519 merkle zdr redact compact cache online never-stop byok 0% markup',
     },
     {
@@ -32,17 +33,19 @@ function buildSearchCorpus(): readonly SearchDoc[] {
       keywords: 'developers api docs openapi json sdk npm pypi mcp streamable http rate limit auth bearer x-api-key curl',
     },
     {
-      title: `Best Free AI APIs (2026) — ${PROVIDER_LIST.length} Zero-Card Providers`,
+      title: 'Free AI APIs — Zero-Card Recurring Providers',
       url: `${APP_ORIGIN}/free-ai-api`,
       category: 'Catalog',
-      summary: `Complete 2026 audit of ${PROVIDER_LIST.length} recurring $0.00 zero-credit-card AI providers split across Zero-Signup Pools, 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway, Cloudflare Workers AI, Kado), ZDR Cloud BYOK, and Opt-In Non-ZDR pools.`,
-      keywords: 'best free ai api 2026 zero credit card recurring providers oauth byok zdr no card free llm api',
+      summary:
+        'Directory of recurring $0.00 zero-credit-card AI providers split across Zero-Signup Pools, 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway, Cloudflare Workers AI, Kado), ZDR Cloud BYOK, and Opt-In Non-ZDR pools.',
+      keywords: 'best free ai api zero credit card recurring providers oauth byok zdr no card free llm api',
     },
     {
       title: 'AI Gateway Comparisons — Wireseal vs OpenRouter, LiteLLM, Requesty & Portkey',
       url: `${APP_ORIGIN}/compare`,
       category: 'Comparison',
-      summary: 'Side-by-side 2026 comparison across BYOK markup (0% forever vs 5% fee), free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, RAM-only :redact secret shield, and Cloudflare Workers edge deployment.',
+      summary:
+        'Side-by-side comparison across BYOK markup (0% forever vs 5% fee), free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, RAM-only :redact secret scrubbing, and Cloudflare Workers edge deployment.',
       keywords: 'compare openrouter litellm requesty portkey alternative byok fee markup comparison benchmark',
     },
     {
@@ -200,7 +203,7 @@ function formatMarkdownResults(query: string, results: ReadonlyArray<SearchDoc &
     '',
     `# Wireseal Search Results${query ? ` for "${query}"` : ''}`,
     '',
-    `Found ${results.length} matching resources across Wireseal (${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 models, ${PROVIDER_LIST.length} zero-card providers, docs, guides & comparisons).`,
+    `Found ${results.length} matching resources across Wireseal (${ALL_MODELS.length + MEDIA_MODELS.length} verified models, ${PROVIDER_LIST.length} zero-card providers, docs, guides & comparisons).`,
     '',
   ];
 

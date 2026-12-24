@@ -306,6 +306,10 @@ export default {
       const hit = await cache.match(cacheKey);
       if (hit) {
         const headers = new Headers(hit.headers);
+        if ((headers.get("content-type") || "").toLowerCase().includes("text/html")) {
+          // Keep HTML cached strictly inside versioned caches.default (never in unversioned outer CDN/browser)
+          headers.set("Cache-Control", "public, max-age=0, s-maxage=0, must-revalidate");
+        }
         headers.set("X-Wireseal-Edge-Cache", "HIT");
         return new Response(hit.body, {
           status: hit.status,
@@ -341,16 +345,14 @@ export default {
           (isAllowlistedPublicHtml || !originForbidsCaching(originCc));
 
         if (canEdgeCache) {
-          const publicCc = isAllowlistedPublicHtml
-            ? \`public, s-maxage=\${EDGE_TTL_SECONDS}, max-age=0, must-revalidate\`
-            : \`public, s-maxage=\${EDGE_TTL_SECONDS}, max-age=60, stale-while-revalidate=3600\`;
-          headers.set("Cache-Control", publicCc);
+          const cacheStoreCc = \`public, s-maxage=\${EDGE_TTL_SECONDS}, max-age=60, stale-while-revalidate=3600\`;
           if (!headers.has("vary")) {
             headers.set("Vary", "Accept");
           }
           try {
             const cacheHeaders = new Headers(headers);
             cacheHeaders.delete("content-length");
+            cacheHeaders.set("Cache-Control", cacheStoreCc);
             const toCache = new Response(bodyBuf.slice(0), {
               status: 200,
               headers: cacheHeaders,
@@ -359,6 +361,11 @@ export default {
           } catch {
             // Non-fatal
           }
+          // For HTML, prevent unversioned outer CDN/browser caching across deploys so new BUILD_ID chunks never 404.
+          headers.set(
+            "Cache-Control",
+            isAllowlistedPublicHtml ? "public, max-age=0, s-maxage=0, must-revalidate" : cacheStoreCc,
+          );
         }
         headers.delete("content-length");
         return {

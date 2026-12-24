@@ -2,8 +2,7 @@
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
-import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
-import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { MAX_CREDENTIALS_PER_USER } from '@wireseal/shared/models';
 import './globals.css';
 import { getWiresealDirectoryData, toSlimDirectoryPayload } from '@/lib/wireseal-data';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
@@ -67,11 +66,10 @@ export async function generateMetadata(): Promise<Metadata> {
   const staging = isStagingEnvironment(envName ?? '', rawAppUrl, reqHost);
 
   const canonicalBase = staging ? rawAppUrl : rawAppUrl || PRODUCTION_APP_URL;
-  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
-  const providerCount = PROVIDER_LIST.length;
 
-  const defaultTitle = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${totalModels} Models`;
-  const description = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${totalModels} verified 2026 models across ${providerCount} zero-card providers, 1-Click OAuth & 0% markup.`;
+  const defaultTitle = 'Wireseal — Open-Source Verified Free AI Gateway';
+  const description =
+    'Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card free AI providers with 1-Click OAuth, Ed25519 receipts, and 0% BYOK markup.';
 
   return {
     metadataBase: new URL(canonicalBase),
@@ -138,7 +136,8 @@ export async function generateMetadata(): Promise<Metadata> {
       siteName: 'Wireseal',
       locale: 'en_US',
       title: defaultTitle,
-      description: `Unified OpenAI, Anthropic, Responses & MCP gateway across ${providerCount} zero-card providers (${totalModels} verified LLMs, Image, Audio, Decision, 3D & RAG models) with 1-Click OAuth (OpenRouter, BazaarLink, OrcaRouter, Kilo Gateway), Ed25519 receipts, C2SP Merkle logs & 0% BYOK markup.`,
+      description:
+        'Unified OpenAI, Anthropic, Responses, and MCP gateway across zero-card free AI providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.',
       images: [
         {
           url: '/og-image.png',
@@ -165,12 +164,6 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
   const cacheKey = `${appUrl}|${apiBaseUrl}`;
   const cached = STRUCTURED_DATA_CACHE.get(cacheKey);
   if (cached) return cached;
-
-  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
-  const llmCount = ALL_MODELS.length;
-  const mediaCount = MEDIA_MODELS.length;
-  const decisionCount = DECISION_MODELS.length;
-  const providerCount = PROVIDER_LIST.length;
 
   const graph = {
     '@context': 'https://schema.org',
@@ -248,7 +241,8 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         image: `${appUrl}/og-image.png`,
         license: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',
         isAccessibleForFree: true,
-        description: `Open-source 100% truly $0.00 recurring OpenAI, Anthropic, Responses, MCP, Decision (/v1/decisions), and multimodal AI API gateway serving ${totalModels} live-verified 2026 free models (${llmCount} LLMs and ${mediaCount} Multimodal & Decision models, including ${decisionCount} calibrated Decision models) across ${providerCount} zero-card recurring providers with 1-Click OAuth, Ed25519 receipts, RFC 6962 C2SP Merkle logs, reversible :redact secret shield, :compact context compactor, :cache edge cache, :online web search, Scoped Virtual Keys, 7d/30d Usage Analytics, zero-dependency TypeScript/Python SDKs, and 0% BYOK markup.`,
+        description:
+          'Open-source OpenAI, Anthropic, Responses, MCP, Decision (/v1/decisions), and multimodal AI API gateway routing zero-card recurring free tiers with 1-Click OAuth, Ed25519 receipts, RFC 6962 C2SP Merkle logs, reversible :redact secret scrubbing, :compact, :cache, :online web search, Scoped Virtual Keys, and 0% BYOK markup.',
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -264,7 +258,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
           'Session-sticky provider affinity, prompt-cache analytics, strict json_schema auto-repair, and granular provider: { order, ignore, only, sort } routing',
           'Scoped Virtual Keys (expiry, 1..120 RPM caps, model presets/allowlists, auto-modifiers) and 7d/30d Usage Analytics Dashboard',
           'Anti-StealC tool-call JSON schema firewall and fail-closed :zdr Zero-Data-Retention routing',
-          `1-Click OAuth (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter) + AES-256-GCM multi-key BYOK vault rotation (up to ${MAX_CREDENTIALS_PER_USER} slots across ${providerCount} truly $0.00 recurring providers) with 0% BYOK markup forever`,
+          `1-Click OAuth (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter) + AES-256-GCM multi-key BYOK vault rotation (up to ${MAX_CREDENTIALS_PER_USER} slots across zero-card recurring free providers) with 0% BYOK markup`,
           'Zero-dependency Apache-2.0 TypeScript (@wireseal/sdk + @wireseal/sdk/ai-sdk), Python (wireseal), and offline verifier CLI (npx wireseal-verify)',
         ],
       },
@@ -272,7 +266,8 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         '@type': 'WebAPI',
         '@id': `${appUrl}/#api`,
         name: 'Wireseal AI Gateway API',
-        description: `Unified OpenAI, Anthropic, MCP, and multimodal edge gateway serving ${totalModels} Ed25519-verified free models across ${providerCount} zero-card providers.`,
+        description:
+          'Unified OpenAI, Anthropic, MCP, and multimodal edge gateway serving Ed25519-verified free models across zero-card providers.',
         url: `${apiBaseUrl}/v1`,
         documentation: `${appUrl}/openapi.json`,
         termsOfService: `${appUrl}/terms`,

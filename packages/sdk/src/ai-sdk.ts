@@ -58,8 +58,11 @@ export interface WiresealAiSdkConfig {
 }
 
 function normalizeAiSdkBaseUrl(raw?: string): string {
-  const value = (raw ?? DEFAULT_WIRESEAL_BASE_URL).trim();
-  return value.replace(/\/+$/, '') || DEFAULT_WIRESEAL_BASE_URL;
+  let value = (raw ?? DEFAULT_WIRESEAL_BASE_URL).trim();
+  while (value.endsWith('/')) {
+    value = value.slice(0, -1);
+  }
+  return value || DEFAULT_WIRESEAL_BASE_URL;
 }
 
 /**

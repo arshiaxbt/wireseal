@@ -1025,7 +1025,7 @@ export async function resolveMcpClient(
     const fetchFn = options?.fetchImpl ?? globalThis.fetch;
     let res: Response;
     try {
-      res = await fetchFn(clientId, {
+      res = await fetchFn(urlCheck.url.toString(), {
         method: 'GET',
         headers: {
           Accept: 'application/json',

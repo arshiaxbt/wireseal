@@ -10,7 +10,7 @@
 
 <p>
   <strong>Free AI APIs. Cryptographically sealed.</strong><br />
-  Open-source OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway across 41 truly $0.00 recurring zero-card providers (94 verified 2026 models) — with 1-Click OAuth, Ed25519 receipts, C2SP Merkle logs, reversible <code>:redact</code> secret shield, <code>:compact</code>, <code>:cache</code>, <code>:online</code> web search, Scoped Virtual Keys, 7d/30d Usage Analytics, zero-dependency TypeScript &amp; Python SDKs, and 0% BYOK markup.
+  Open-source OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway across recurring zero-card free providers — with 1-Click OAuth, Ed25519 receipts, C2SP Merkle logs, reversible <code>:redact</code> secret scrubbing, <code>:compact</code>, <code>:cache</code>, <code>:online</code> web search, Scoped Virtual Keys, Usage Analytics, zero-dependency TypeScript &amp; Python SDKs, and 0% BYOK markup.
 </p>
 
 <p>
@@ -45,13 +45,13 @@
 </picture>
 
 > [!NOTE]
-> **Status (`v5.0.0`):** Actively maintained and live at [wireseal.dev](https://wireseal.dev) (`https://api.wireseal.dev/v1`). 100% truly `$0.00` recurring free tiers across **41 zero-card providers** (`94` verified 2026 models) — now with reversible `:redact` secret shield, `:compact` context compactor, `:cache` `$0` edge cache, `:online` live web search grounding, session-sticky prompt caching, strict `json_schema` auto-repair, granular `provider` routing, Scoped Virtual Keys, 7d/30d Usage Analytics Dashboard, and official zero-dependency TypeScript (`@wireseal/sdk`) & Python (`wireseal`) SDKs.
+> **Status (`v5.0.0`):** Actively maintained and live at [wireseal.dev](https://wireseal.dev) (`https://api.wireseal.dev/v1`). Routes recurring `$0.00` zero-card free tiers with reversible `:redact` secret scrubbing, `:compact` context compaction, `:cache` `$0` edge cache, `:online` live web search, session-sticky prompt caching, strict `json_schema` auto-repair, granular `provider` routing, Scoped Virtual Keys, Usage Analytics, and zero-dependency TypeScript (`@wireseal/sdk`) & Python (`wireseal`) SDKs.
 
 ---
 
 ## Quickstart
 
-Issue a free `wsl_live_` key (optionally scoped with expiry, custom RPM, model allowlist, and auto-`:redact`/`:compact`/`:cache`) in 1 click at [wireseal.dev/keys](https://wireseal.dev/keys) via **1-Click OAuth** (**OpenRouter Free**, **Kilo Gateway**, **BazaarLink**, **OrcaRouter**), zero-signup remote cloud pools (**AI Horde**, **BlockRun**), or any of 35+ free recurring BYOK pools, then connect via our official SDKs, cURL, or CLI:
+Issue a free `wsl_live_` key (optionally scoped with expiry, custom RPM, model allowlist, and auto-`:redact`/`:compact`/`:cache`) in 1 click at [wireseal.dev/keys](https://wireseal.dev/keys) via **1-Click OAuth** (**OpenRouter Free**, **Kilo Gateway**, **BazaarLink**, **OrcaRouter**), zero-signup remote cloud pools (**AI Horde**, **BlockRun**), or recurring free BYOK pools, then connect via our official SDKs, cURL, or CLI:
 
 ### Official TypeScript SDK (`@wireseal/sdk`) & Vercel AI SDK (`@wireseal/sdk/ai-sdk`)
 
@@ -182,7 +182,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 | Never-Stop Mode (`wireseal/never-stop`, `:never-stop`) + chains (`402`/`429`) | **Yes** (built-in) | Partial | Manual | Manual |
 | Reversible RAM-only Secret & PII Shield (`:redact`, JSON + SSE) | **Yes** (built-in) | No | Plugin | No |
 | `$0` Edge Exact Cache (`:cache`) + Context Compactor (`:compact`) | **Yes** (built-in) | No | Redis / EE | No |
-| Universal Zero-Key Live Web Search Grounding (`:online`, 46 LLMs) | **Yes** (built-in) | Paid (`$4/1K`) | Plugin | No |
+| Universal Zero-Key Live Web Search Grounding (`:online`, all LLMs) | **Yes** (built-in) | Paid (`$4/1K`) | Plugin | No |
 | Per-response Ed25519 receipts + RFC 6962 C2SP Merkle log (`tlog-tiles`) | **Yes** (15m compactor) | No | No | No |
 | Strict `json_schema` routing + auto-repair & granular `provider` routing | **Yes** (built-in) | Partial | Partial | No |
 | Scoped Virtual Keys (expiry, RPM, model allowlist, auto-modifiers) + 30d UI | **Yes** (built-in) | Partial | Yes | Partial |
@@ -206,16 +206,16 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 
 - **Reversible Secret & PII Redaction Shield (`:redact`):** Zero-storage in-RAM scrubber (`:redact` or `X-Wireseal-Redact: true`) that detects API keys (`sk-`, `wsl_live_`, `ghp_`, `AIza`, `nvapi-`, `gsk_`, `xox*`, `AKIA`), JWTs, PEM private keys, DB connection URLs, emails, and bearer tokens before upstream egress, replaces them with `__WSL_SECRET_n__`, and restores originals seamlessly across both JSON and SSE streaming replies (or keeps them redacted via `X-Wireseal-Redact-Mode: one-way`). Safely run real codebases on non-ZDR free frontier models like CoArena's free GPT-6!
 - **Smart Prompt Context Compactor (`:compact`) & `$0` Edge Exact Cache (`:cache`):** Stretch daily free quotas by `2x–4x`. `:compact` heuristically collapses repetitive stack-trace frames, blank lines, oversized inline base64/hex blobs, and long older tool outputs (>4,000 chars) while preserving system prompts, indentation, and recent turns (`X-Wireseal-Compacted-Chars`). `:cache` (`X-Wireseal-Cache: true|auto`) serves repeated deterministic completions, embeddings, rerank, OCR, and decisions directly from Cloudflare Edge Cache with `$0` upstream quota (`X-Wireseal-Cache: HIT`) — strictly bypassing `:zdr`, `:online`, streaming, and redacted prompts while still signing valid Ed25519 receipts.
-- **Live Web Search Grounding (`:online`):** Append `:online` (or `X-Wireseal-Online: true`) to ground any of the 46 LLMs with live zero-key web search snippets & dated source citations (`X-Wireseal-Web-Search: active`, `X-Wireseal-Web-Sources`), plus native `x-kado-web-search: on` on Kado. Fails closed (`HTTP 422 zdr_online_conflict`) when `:zdr` is active.
+- **Live Web Search Grounding (`:online`):** Append `:online` (or `X-Wireseal-Online: true`) to ground any LLM with live zero-key web search snippets & dated source citations (`X-Wireseal-Web-Search: active`, `X-Wireseal-Web-Sources`), plus native `x-kado-web-search: on` on Kado. Fails closed (`HTTP 422 zdr_online_conflict`) when `:zdr` is active.
 - **Session-Sticky Prompt Caching, Strict `json_schema` Auto-Repair & Granular `provider` Routing:** Pin multi-turn sessions (`X-Wireseal-Session-Id`) to a warm healthy provider for 10 minutes and surface upstream cache hits via `X-Wireseal-Cache-Read-Tokens`. Route `response_format: { type: "json_schema" }` preferentially to 12 native providers with automatic schema validation + 1-pass repair (`X-Wireseal-Structured-Output: native|validated|repaired`). Control exact routing per request with `provider: { order, ignore, only, sort: "latency" | "throughput" | "zdr", allow_fallbacks }` (or `X-Wireseal-Provider-*` / `X-Wireseal-Sort`).
 - **Scoped Virtual Keys & 7d / 30d Usage Analytics Dashboard (`/keys`):** Mint scoped `wsl_live_` keys with expiry (`1d` / `7d` / `30d` / `90d` / up to `365d` -> `401 api_key_expired`), custom RPM (`1..120`), model scope presets (`all`, `zdr`, `fast`, `flagship`, `custom` allowlist up to 50 slugs -> `403 model_not_allowed_for_key`), and per-key auto-`:redact`/`:compact`/`:cache` toggles. Track 7-day and 30-day requests, tokens, prompt-cache savings, edge cache hits, failovers dodged, per-key & per-model breakdowns, and zero-PII recent activity logs with 1-click receipt verification.
 - **Official Zero-Dependency SDKs (`@wireseal/sdk`, `@wireseal/sdk/ai-sdk`, Python `wireseal`):** Apache-2.0, zero runtime dependencies, typed `WiresealResponseMeta` header + SSE trailer parsing, composable modifier builders, and Vercel AI SDK / `openai.OpenAI` helpers.
 - **Never-Stop Mode (`wireseal/never-stop` & `:never-stop`), Inline Chains & Saved Combos:** Use `wireseal/never-stop` for an 8-model cross-provider flagship cascade or append `:never-stop` to any model for a deterministic 4-model distinct-provider `402`/`429` peer chain, pass inline comma-separated chains, or save up to `10` reusable `wireseal/combo/<slug>` chains (`8` steps each) — while bare pinned model IDs preserve strict **Zero-Silent-Fallback** (`429`/`503`).
 - **Per-Response Ed25519 Receipts, C2SP Merkle Log & Anti-StealC Firewall:** Every reply emits a canonical Ed25519 signature binding requested/served model, upstream provider, token counts, latency, and SHA-256 digests (`X-Wireseal-Receipt-Persisted` indicates D1 persistence: `1%` default sampling, `100%` of incidents, or `100%` when sending `X-Wireseal-Persist-Receipt: true`). Persisted receipts are processed by the RFC 6962 `tlog-tiles` Merkle compactor on a 15-minute cadence (up to `500` persisted receipts per batch) and are verifiable offline via `npx wireseal-verify` or [wireseal.dev/verify](https://wireseal.dev/verify). Validates agent tool calls against declared JSON schemas, blocks SSRF egress, and enforces fail-closed `:zdr` (`HTTP 422`).
-- **Universal OpenAI, Anthropic, Responses, MCP, Decision & 8 Multimodal Endpoints:** One `wsl_live_` key routes **94 live-verified strictly-2026 truly `$0.00` recurring free models** (`46` LLMs + `48` Multimodal & Decision, including **14 Calibrated Decision models**) across 13 unified endpoints with 1-Click OAuth and up to `100` AES-256-GCM BYOK vault slots (`0%` markup forever).
+- **Universal OpenAI, Anthropic, Responses, MCP, Decision & Multimodal Endpoints:** One `wsl_live_` key routes verified recurring `$0.00` free LLMs, calibrated Decision models, and multimodal endpoints with 1-Click OAuth and up to `100` AES-256-GCM BYOK vault slots (`0%` markup).
 
 <details>
-<summary><strong>Supported truly $0.00 recurring zero-card providers, virtual routes &amp; composable modifiers (41 providers)</strong></summary>
+<summary><strong>Supported zero-card recurring providers, virtual routes &amp; composable modifiers</strong></summary>
 
 <br />
 
@@ -241,7 +241,7 @@ Most free AI proxies and multi-model routers are opaque black boxes: silent mode
 ```mermaid
 flowchart LR
     Client["Client / Agent<br/>@wireseal/sdk · Python · Claude Code · Cursor"] -->|"OpenAI / Anthropic / MCP"| Gateway["Wireseal V5.0 Gateway<br/>Hono Worker · :redact · :compact · :cache · :online<br/>Scoped Keys · DO 30d Analytics · Anti-StealC · Ed25519"]
-    Gateway -->|"User BYOK / PKCE<br/>0% Markup · Sticky Cache"| Upstreams["41 Zero-Card $0 Providers · 94 Models<br/>LLMs · GPT-6 · Decision · Image · Audio · 3D · RAG"]
+    Gateway -->|"User BYOK / PKCE<br/>0% Markup · Sticky Cache"| Upstreams["Zero-Card $0 Providers<br/>LLMs · GPT-6 · Decision · Image · Audio · 3D · RAG"]
     Gateway -->|"Receipts + Telemetry"| Store["D1 + Neon Postgres<br/>C2SP tlog-tiles"]
     Verifier["Wireseal Verifier<br/>15m Merkle Compactor"] <-->|"RPC"| Store
     Gateway <-->|"Service Binding"| Verifier

@@ -33,13 +33,13 @@
     "@wireseal/db": "workspace:*",
     "@wireseal/shared": "workspace:*",
     "hono": "^4.7.10",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250529.0",
     "@types/node": "^22.15.0",
     "typescript": "^5.8.0",
-    "vitest": "^3.1.0",
+    "vitest": "^4.1.12",
     "wrangler": "^4.17.0"
   }
 }

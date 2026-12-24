@@ -596,13 +596,16 @@ export async function mirrorCheckpointToGitHub(params: {
   readonly fetchFn?: FetchLike;
 }): Promise<boolean> {
   const fetchFn = params.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
-  const cleanRepo = params.repo.trim().replace(/^\/+|\/+$/g, '');
+  let cleanRepo = params.repo.trim();
+  while (cleanRepo.startsWith('/')) cleanRepo = cleanRepo.slice(1);
+  while (cleanRepo.endsWith('/')) cleanRepo = cleanRepo.slice(0, -1);
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanRepo)) {
     throw new Error(`Invalid GITHUB_AUDIT_REPO format "${params.repo}"; expected "owner/repo"`);
   }
 
   const branch = params.branch?.trim() || 'main';
-  const filePath = (params.path?.trim() || 'checkpoints/latest.txt').replace(/^\/+/, '');
+  let filePath = params.path?.trim() || 'checkpoints/latest.txt';
+  while (filePath.startsWith('/')) filePath = filePath.slice(1);
   const apiUrl = `https://api.github.com/repos/${cleanRepo}/contents/${filePath}`;
 
   const headers: Record<string, string> = {

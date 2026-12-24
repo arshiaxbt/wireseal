@@ -11,3 +11,6 @@ overrides:
   tinypool: ">=2.1.2"
   drizzle-orm: ">=0.45.2"
   zod: ">=4.6.6"
+  domutils: ">=4.1.0"
+  terser: ">=5.51.3"
+  esbuild: ">=0.25.0"

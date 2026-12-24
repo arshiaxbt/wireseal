@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
-import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
-
-const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
-const PROVIDER_COUNT = PROVIDER_LIST.length;
+import { DECISION_MODELS } from '@wireseal/shared/media-models';
 
 const DEV_TITLE = 'Wireseal API & Developer Portal — OpenAI & MCP';
-const DEV_DESCRIPTION = `Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses & MCP gateway across ${TOTAL_MODELS} free models with OpenAPI 3.1, rate limits & SDKs.`;
+const DEV_DESCRIPTION =
+  'Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses, and MCP gateway across free zero-card providers with OpenAPI 3.1, rate limits, and SDKs.';
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
@@ -59,7 +56,7 @@ export default function DevelopersPage() {
           API &amp; Developer Portal
         </h1>
         <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
-          OpenAI, Anthropic (<code className="font-mono text-foreground">/v1/messages</code>), Responses, Decisions, and MCP endpoints across {PROVIDER_COUNT} zero-card providers ({TOTAL_MODELS} models).
+          OpenAI, Anthropic (<code className="font-mono text-foreground">/v1/messages</code>), Responses, Decisions, and MCP endpoints across zero-card free providers.
         </p>
       </header>
 

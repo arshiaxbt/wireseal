@@ -43,13 +43,13 @@
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
     "@wireseal/shared": "workspace:*",
-    "drizzle-orm": "^0.41.0",
+    "drizzle-orm": "^0.45.4",
     "postgres": "^3.4.5"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "drizzle-kit": "^0.30.6",
     "typescript": "^5.8.0",
-    "vitest": "^3.1.0"
+    "vitest": "^4.1.12"
   }
 }

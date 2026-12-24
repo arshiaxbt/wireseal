@@ -1,0 +1,65 @@
+name: Daily Free Model Scanner
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: free-model-scanner
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Scan Free Provider Catalogs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @wireseal/shared catalog
+        run: pnpm --filter @wireseal/shared build
+
+      - name: Run free-model catalog diff
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          node scripts/scan-free-models.mjs --json --out /tmp/scan.json > /dev/null
+          node scripts/scan-free-models.mjs --markdown --out /tmp/scan.md
+
+      - name: Create or update tracking issue when changes are detected
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          HAS_DIFF=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); console.log((d.totals.paidFlips + d.totals.retired + d.totals.newModels) > 0 ? "true" : "false");')
+          if [ "$HAS_DIFF" != "true" ]; then
+            echo "Catalog is 100% up to date — no issue update needed."
+            exit 0
+          fi
+
+          TITLE="[Model Scanner] Free Catalog Diff"
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --repo "${{ github.repository }}" --body-file /tmp/scan.md
+            echo "Updated tracking issue #$EXISTING"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --body-file /tmp/scan.md
+            echo "Created new tracking issue"
+          fi

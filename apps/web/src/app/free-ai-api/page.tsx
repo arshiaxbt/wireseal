@@ -34,16 +34,17 @@ import { CopyButton } from '@/components/copy-button';
 
 const STATS = getLiveCatalogStats();
 
-const PILLAR_TITLE = `Best Free AI APIs (2026) — ${STATS.providerCount} Zero-Card Providers`;
-const PILLAR_DESCRIPTION = `All ${STATS.providerCount} truly $0.00 recurring free AI APIs & ${STATS.totalModels} verified 2026 models — zero credit card, 0% BYOK markup, ZDR failover & Ed25519 receipts.`;
+const PILLAR_TITLE = 'Free AI APIs — Zero-Card Recurring Providers';
+const PILLAR_DESCRIPTION =
+  'Compare recurring $0.00 free AI APIs across zero-card providers — 0% BYOK markup, fail-closed ZDR routing, auto-failover, and Ed25519 receipts.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: PILLAR_TITLE,
   description: PILLAR_DESCRIPTION,
   canonicalPath: '/free-ai-api',
-  ogImageAlt: `Best Free AI APIs in 2026 — ${STATS.providerCount} Zero-Card Providers & ${STATS.totalModels} Verified Models on Wireseal`,
+  ogImageAlt: 'Free AI APIs — Zero-Card Recurring Providers & Verified Models on Wireseal',
   keywords: [
-    'best free AI APIs 2026',
+    'best free AI APIs',
     'free LLM API no credit card',
     'zero-card AI API providers',
     'free OpenAI compatible API',
@@ -71,16 +72,16 @@ function buildPillarFaqs(): readonly SeoFaqItem[] {
   const zdrNames = STATS.zdrProviders.map((p) => p.name).join(', ');
   return [
     {
-      question: 'Which AI APIs are truly free without a credit card in 2026?',
-      answer: `Wireseal audits ${STATS.providerCount} truly $0.00 recurring zero-card AI providers (${STATS.totalModels} live-verified 2026 models: ${STATS.llmCount} LLMs + ${STATS.mediaCount} multimodal and calibrated decision models) with zero finite starter-credit traps. Highlights include ${STATS.oauthProviders.length} 1-Click OAuth pools (${oauthNames}), ${STATS.zeroSignupProviders.length} zero-signup remote cloud pools (AI Horde, BlockRun), and major free BYOK tiers such as Google AI Studio, Groq Free, NVIDIA NIM, Munito EU ZDR, Vaaya AI, CLōD, and Cohere Trial.`,
+      question: 'Which AI APIs are free without a credit card?',
+      answer: `Wireseal tracks recurring $0.00 zero-card AI providers with no finite starter-credit traps. Highlights include 1-Click OAuth pools (${oauthNames}), zero-signup remote cloud pools (AI Horde, BlockRun), and recurring free BYOK tiers such as Google AI Studio, Groq Free, NVIDIA NIM, Munito EU ZDR, Vaaya AI, CLōD, and Cohere Trial.`,
     },
     {
       question: 'How do you avoid hitting free AI API rate limits?',
-      answer: `Stack multiple zero-card pools behind one Wireseal wsl_live_ key at 0% BYOK markup (up to ${STATS.maxCredentialsPerUser} AES-256-GCM encrypted slots in /keys) and append :never-stop or call wireseal/never-stop. When one upstream returns HTTP 402 or 429, Wireseal deterministically fails over to another healthy provider, while :compact shrinks repetitive stack traces and :cache serves deterministic repeat prompts from Cloudflare Edge Cache at $0 upstream quota.`,
+      answer: `Stack multiple zero-card pools behind one Wireseal wsl_live_ key at 0% BYOK markup (up to ${STATS.maxCredentialsPerUser} AES-256-GCM encrypted slots in /keys) and append :never-stop or call wireseal/never-stop. When one upstream returns HTTP 402 or 429, Wireseal fails over to another healthy provider, while :compact shrinks repetitive stack traces and :cache serves deterministic repeat prompts from Cloudflare Edge Cache at $0 upstream quota.`,
     },
     {
       question: 'Which free LLM APIs support Zero Data Retention (ZDR)?',
-      answer: `${STATS.zdrProviders.length} of Wireseal's ${STATS.providerCount} zero-card providers enforce Zero Data Retention (no training, no prompt retention): ${zdrNames}. Appending :zdr (or toggling ZDR-Only on a Scoped Virtual Key) fails closed with HTTP 422 (zdr_route_unavailable) if zero ZDR routes exist, and combines with RAM-only :redact secret scrubbing and Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
+      answer: `Wireseal routes fail-closed Zero Data Retention (no training, no prompt retention) across eligible ZDR free providers including ${zdrNames}. Appending :zdr (or toggling ZDR-Only on a Scoped Virtual Key) returns HTTP 422 (zdr_route_unavailable) if no ZDR route exists, and pairs with RAM-only :redact secret scrubbing and Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
     },
     {
       question: 'Can I use free AI APIs with OpenAI SDK, Anthropic Claude Code, Cursor, and MCP?',
@@ -98,7 +99,7 @@ export default function FreeAiApiPillarPage() {
     canonicalPath: '/free-ai-api',
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: 'Best Free AI APIs (2026)', path: '/free-ai-api' },
+      { name: 'Free AI APIs', path: '/free-ai-api' },
     ],
     headline: PILLAR_TITLE,
     description: PILLAR_DESCRIPTION,
@@ -117,7 +118,7 @@ export default function FreeAiApiPillarPage() {
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
-            Free AI APIs (2026)
+            Free AI APIs
           </span>
         </nav>
 
@@ -131,10 +132,10 @@ export default function FreeAiApiPillarPage() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0 space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              Best Free AI APIs in 2026 — {STATS.providerCount} Zero-Card Providers
+              Free AI APIs — Zero-Card Providers
             </h1>
             <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
-              {STATS.totalModels} verified 2026 models across OpenAI, Anthropic, and MCP endpoints — 0% BYOK markup, fail-closed{' '}
+              Verified free models across OpenAI, Anthropic, and MCP endpoints — 0% BYOK markup, fail-closed{' '}
               <code dir="ltr" className="font-mono text-foreground">:zdr</code>, and Ed25519 receipts.
             </p>
           </div>
@@ -151,7 +152,7 @@ export default function FreeAiApiPillarPage() {
               href="/models"
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
-              <span>Explore {STATS.totalModels} Models</span>
+              <span>Explore Models</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </Link>
           </div>
@@ -229,7 +230,7 @@ export default function FreeAiApiPillarPage() {
         </div>
       </section>
 
-      {/* Top 12 Flagship Free 2026 Models Table */}
+      {/* Flagship Free Models Table */}
       <section aria-labelledby="top-models-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h2
@@ -237,13 +238,13 @@ export default function FreeAiApiPillarPage() {
             className="flex items-center gap-2 text-sm font-semibold text-foreground"
           >
             <Zap className="size-4 text-verified" aria-hidden="true" />
-            <span>Top 12 Flagship Free Models</span>
+            <span>Flagship Free Models</span>
           </h2>
           <Link
             href="/models"
             className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
           >
-            <span>All {STATS.totalModels} models</span>
+            <span>Browse all models</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -338,11 +339,11 @@ export default function FreeAiApiPillarPage() {
         </div>
       </section>
 
-      {/* Complete 2026 Directory of All 41 Truly $0.00 Zero-Card Providers */}
+      {/* Complete Directory of Zero-Card Providers */}
       <section aria-labelledby="providers-directory-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h2 id="providers-directory-heading" className="text-sm font-semibold text-foreground">
-            All {STATS.providerCount} Zero-Card Providers
+            Zero-Card Providers Directory
           </h2>
           <Link
             href="/providers"

@@ -62,9 +62,9 @@ function renderHomeMarkdown(): string {
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const flagship = ALL_MODELS.filter((m) => m.isFlagship).slice(0, 10);
 
-  return `# Wireseal — Truly $0.00 Recurring Verified AI API Gateway (v5.0.0)
+  return `# Wireseal — Verified Free AI API Gateway (v5.0.0)
 
-> Open-source OpenAI, Anthropic (\`/v1/messages\`), Responses, and MCP gateway unifying ${PROVIDER_LIST.length} truly \`$0.00\` recurring zero-card AI providers (${totalModels} verified 2026 models: ${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision) with Ed25519 cryptographic receipts, RFC 6962 C2SP Merkle transparency logs, and 0% BYOK markup forever.
+> Open-source OpenAI, Anthropic (\`/v1/messages\`), Responses, and MCP gateway unifying recurring \`$0.00\` zero-card AI providers with Ed25519 cryptographic receipts, RFC 6962 C2SP Merkle transparency logs, and 0% BYOK markup.
 
 ## Quick Links
 - **Developer Portal & API Docs:** ${APP_URL}/developers
@@ -104,10 +104,9 @@ ${GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaD
 }
 
 function renderDevelopersMarkdown(): string {
-  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   return `# Wireseal API & Developer Portal (v5.0.0)
 
-> Unified OpenAI, Anthropic, Responses, Decision, Multimodal, and Streamable HTTP MCP gateway serving ${totalModels} verified free 2026 models across ${PROVIDER_LIST.length} zero-card recurring providers with 0% BYOK markup.
+> Unified OpenAI, Anthropic, Responses, Decision, Multimodal, and Streamable HTTP MCP gateway serving recurring zero-card free models with 0% BYOK markup.
 
 ## Base URLs & Authentication
 - **OpenAI-Compatible Base URL:** \`${API_URL}/v1\` (\`Authorization: Bearer wsl_live_...\`)
@@ -140,10 +139,9 @@ curl ${API_URL}/v1/chat/completions \\
 }
 
 function renderAboutMarkdown(): string {
-  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   return `# About Wireseal
 
-> Wireseal is an open-source, Zero-Operator-AI-Spend gateway that unifies ${PROVIDER_LIST.length} truly \`$0.00\` recurring zero-card AI providers (${totalModels} verified 2026 models) behind OpenAI, Anthropic, Responses, and MCP APIs with cryptographic proof of authenticity.
+> Wireseal is an open-source, Zero-Operator-AI-Spend gateway that unifies recurring \`$0.00\` zero-card AI providers behind OpenAI, Anthropic, Responses, and MCP APIs with cryptographic proof of authenticity.
 
 ## Mission & Economics
 - **Zero-Operator-AI-Spend:** Wireseal never sells tokens, never takes a BYOK percentage fee (0% forever), and never pools operator-funded keys. Every request runs on the user's own free-tier OAuth PKCE or encrypted AES-256-GCM BYOK credentials.
@@ -194,9 +192,9 @@ function renderRouteMarkdown(rawPath: string): { status: 200 | 404; markdown: st
   if (normalized === '/free-ai-api') {
     return {
       status: 200,
-      markdown: `# Best Free AI APIs in 2026 (${PROVIDER_LIST.length} Zero-Card Providers, ${ALL_MODELS.length + MEDIA_MODELS.length} Models)
+      markdown: `# Free AI APIs — Zero-Card Recurring Providers
 
-> Definitive 2026 audit of ${PROVIDER_LIST.length} truly \`$0.00\` recurring zero-credit-card AI APIs unified behind Wireseal with 0% BYOK markup, Never-Stop failover, and Ed25519 receipts.
+> Recurring \`$0.00\` zero-credit-card AI APIs unified behind Wireseal with 0% BYOK markup, Never-Stop failover, and Ed25519 receipts.
 
 - **Full Interactive Directory:** ${APP_URL}/free-ai-api
 - **Providers Hub:** ${APP_URL}/providers
@@ -264,9 +262,9 @@ ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`
   if (normalized === '/providers') {
     return {
       status: 200,
-      markdown: `# 41 Zero-Card Free AI API Providers (2026 Directory)
+      markdown: `# Zero-Card Free AI API Providers Directory
 
-> Every provider listed on Wireseal offers a truly \`$0.00\` recurring free tier with zero credit card required and 0% BYOK markup.
+> Every provider listed on Wireseal offers a recurring \`$0.00\` free tier with zero credit card required and 0% BYOK markup.
 
 ${PROVIDER_LIST.map((p) => `- [${p.name}](${APP_URL}/providers/${p.id}) (\`${p.id}\`) · Access: ${p.accessMode} · Privacy: ${p.privacyPolicy} · Limits: ${p.freeLimits}`).join('\n')}`,
     };

@@ -231,9 +231,73 @@ function generateEventId(): string {
   return hex;
 }
 
-const V8_FRAME_WITH_FN = /^\s*at\s+(?:async\s+)?(.+?)\s+\((.+?):(\d+):(\d+)\)\s*$/;
-const V8_FRAME_NO_FN = /^\s*at\s+(?:async\s+)?(.+?):(\d+):(\d+)\s*$/;
-const GECKO_FRAME = /^\s*(.*?)@(.+?):(\d+):(\d+)\s*$/;
+function parseTrailingLineCol(location: string): {
+  filename: string;
+  lineno: number;
+  colno: number;
+} | null {
+  const lastColon = location.lastIndexOf(':');
+  if (lastColon <= 0) return null;
+  const colStr = location.slice(lastColon + 1);
+  if (!/^\d+$/.test(colStr)) return null;
+  const beforeCol = location.slice(0, lastColon);
+  const prevColon = beforeCol.lastIndexOf(':');
+  if (prevColon <= 0) return null;
+  const lineStr = beforeCol.slice(prevColon + 1);
+  if (!/^\d+$/.test(lineStr)) return null;
+  const filename = beforeCol.slice(0, prevColon).trim();
+  if (!filename) return null;
+  return {
+    filename,
+    lineno: Number.parseInt(lineStr, 10),
+    colno: Number.parseInt(colStr, 10),
+  };
+}
+
+function parseSingleStackLine(line: string): {
+  fnName?: string;
+  filename: string;
+  lineno: number;
+  colno: number;
+} | null {
+  // V8 format: "at [async] fnName (file:line:col)" or "at [async] file:line:col"
+  if (line.startsWith('at ')) {
+    let rest = line.slice(3).trim();
+    if (rest.startsWith('async ')) {
+      rest = rest.slice(6).trim();
+    }
+    if (rest.endsWith(')')) {
+      const openParen = rest.lastIndexOf(' (');
+      if (openParen > 0) {
+        const parsed = parseTrailingLineCol(rest.slice(openParen + 2, -1));
+        if (parsed) {
+          return {
+            fnName: rest.slice(0, openParen).trim() || '<anonymous>',
+            ...parsed,
+          };
+        }
+      }
+    }
+    const direct = parseTrailingLineCol(rest);
+    if (direct) {
+      return direct;
+    }
+    return null;
+  }
+
+  // Gecko / WebKit format: "fnName@file:line:col"
+  const atIdx = line.indexOf('@');
+  if (atIdx >= 0) {
+    const parsed = parseTrailingLineCol(line.slice(atIdx + 1));
+    if (parsed) {
+      return {
+        fnName: line.slice(0, atIdx).trim() || '<anonymous>',
+        ...parsed,
+      };
+    }
+  }
+  return null;
+}
 
 function isInAppFilename(filename: string): boolean {
   return (
@@ -252,35 +316,9 @@ function parseStackFrames(stack: string | undefined): SentryStackFrame[] {
     const line = rawLine.trim();
     if (!line) continue;
 
-    let fnName: string | undefined;
-    let filename: string | undefined;
-    let lineno: number | undefined;
-    let colno: number | undefined;
-
-    const v8WithFn = V8_FRAME_WITH_FN.exec(line);
-    if (v8WithFn) {
-      fnName = v8WithFn[1]?.trim();
-      filename = v8WithFn[2]?.trim();
-      lineno = Number.parseInt(v8WithFn[3]!, 10);
-      colno = Number.parseInt(v8WithFn[4]!, 10);
-    } else {
-      const v8NoFn = V8_FRAME_NO_FN.exec(line);
-      if (v8NoFn) {
-        filename = v8NoFn[1]?.trim();
-        lineno = Number.parseInt(v8NoFn[2]!, 10);
-        colno = Number.parseInt(v8NoFn[3]!, 10);
-      } else {
-        const gecko = GECKO_FRAME.exec(line);
-        if (gecko) {
-          fnName = gecko[1]?.trim() || '<anonymous>';
-          filename = gecko[2]?.trim();
-          lineno = Number.parseInt(gecko[3]!, 10);
-          colno = Number.parseInt(gecko[4]!, 10);
-        }
-      }
-    }
-
-    if (!filename) continue;
+    const parsedFrame = parseSingleStackLine(line);
+    if (!parsedFrame) continue;
+    const { fnName, filename, lineno, colno } = parsedFrame;
     const cleanFilename = redactSentryString(filename);
     frames.push({
       filename: cleanFilename,

@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-
-const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
-const PROVIDER_COUNT = PROVIDER_LIST.length;
+import type {} from 'next';
 
 const SKILL_MARKDOWN = `---
 name: wireseal-gateway
-description: Configure, query, and cryptographically verify free AI inference through the Wireseal open-source OpenAI, Anthropic, Responses, and MCP gateway (${TOTAL_MODELS} verified 2026 models across ${PROVIDER_COUNT} zero-card $0.00 recurring providers with 0% BYOK markup).
+description: Configure, query, and cryptographically verify free AI inference through the Wireseal open-source OpenAI, Anthropic, Responses, and MCP gateway across zero-card $0.00 recurring providers with 0% BYOK markup.
 version: 5.0.0
 homepage: https://wireseal.dev
 ---
@@ -29,7 +25,7 @@ Use this skill when a user asks to connect an IDE, coding agent, application, or
 ## Quickstart Setup
 
 ### 1. Get a Free Key
-Direct the user to create a free Scoped Virtual Key (\`wsl_live_...\`) at \`https://wireseal.dev/keys\` and connect any of the ${PROVIDER_COUNT} zero-card free providers via 1-Click OAuth or BYOK (0% markup, no credit card).
+Direct the user to create a free Scoped Virtual Key (\`wsl_live_...\`) at \`https://wireseal.dev/keys\` and connect zero-card free providers via 1-Click OAuth or BYOK (0% markup, no credit card).
 
 ### 2. Configure Coding Agents (1 Command)
 \`\`\`bash

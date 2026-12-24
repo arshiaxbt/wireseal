@@ -346,17 +346,17 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     slug: 'openrouter-vs-wireseal',
     competitor: 'OpenRouter',
     competitorCategory: 'Hosted Paid & Free AI Model Marketplace',
-    title: 'Wireseal vs OpenRouter (2026) — 0% BYOK Fee',
+    title: 'Wireseal vs OpenRouter — 0% BYOK Fee',
     metaDescription:
-      'Wireseal vs OpenRouter (2026): 0% vs 5% BYOK markup, stacking up to 41 zero-card free providers (incl. OpenRouter 50 RPD), Ed25519 Merkle receipts & :redact.',
-    headline: 'Wireseal vs OpenRouter (2026 Comparison)',
+      'Wireseal vs OpenRouter: 0% vs 5% BYOK markup, stacking zero-card free providers (incl. OpenRouter 50 RPD), Ed25519 Merkle receipts & :redact.',
+    headline: 'Wireseal vs OpenRouter',
     targetKeywords: [
       'OpenRouter alternative',
       'OpenRouter 5% BYOK fee',
       'OpenRouter 50 RPD free limit',
-      'free OpenRouter alternative 2026',
+      'free OpenRouter alternative',
     ],
-    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway charging 0% BYOK markup forever and stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified 2026 models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee (after its free monthly BYOK allowance), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
+    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway charging 0% BYOK markup forever and stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee (after its free monthly BYOK allowance), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
     tldrStats: [
       {
         label: 'BYOK Markup Fee',
@@ -461,7 +461,7 @@ const res = await client.chat.completions.create({
   model: "z-ai/glm-5.3:free",
   messages: [{ role: "user", content: "Review this TypeScript diff." }],
 });`,
-    migrationAfterLabel: 'After (Wireseal — 0% markup, 41 stacked pools, Ed25519 + :redact)',
+    migrationAfterLabel: 'After (Wireseal — 0% markup, stacked free pools, Ed25519 + :redact)',
     migrationAfterCode: `import OpenAI from "openai";
 
 const client = new OpenAI({
@@ -495,17 +495,17 @@ const res = await client.chat.completions.create({
     slug: 'litellm-vs-wireseal',
     competitor: 'LiteLLM',
     competitorCategory: 'Open-Source Python Self-Hosted AI Proxy',
-    title: 'Wireseal vs LiteLLM (2026) — Edge vs Proxy',
+    title: 'Wireseal vs LiteLLM — Edge vs Proxy',
     metaDescription:
-      'Wireseal vs LiteLLM (2026): zero-ops Cloudflare Workers edge gateway vs Python proxy, 41 zero-card free pools, Ed25519 receipts & honest trade-offs.',
-    headline: 'Wireseal vs LiteLLM (2026 Comparison)',
+      'Wireseal vs LiteLLM: zero-ops Cloudflare Workers edge gateway vs Python proxy, zero-card free pools, Ed25519 receipts & honest trade-offs.',
+    headline: 'Wireseal vs LiteLLM',
     targetKeywords: [
       'LiteLLM alternative',
       'serverless AI gateway Cloudflare Workers',
-      'LiteLLM vs Wireseal 2026',
+      'LiteLLM vs Wireseal',
       'zero-ops free AI gateway',
     ],
-    verdictSummary: `LiteLLM is a mature Python proxy and SDK built for enterprise self-hosting with custom RBAC, budgets, and 100+ paid enterprise connectors (Bedrock, Vertex, Azure). Wireseal is a zero-ops TypeScript edge gateway on Cloudflare Workers + Neon Postgres engineered specifically to unify ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified 2026 models) with 0% BYOK markup, deterministic :never-stop failover, Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose LiteLLM for enterprise Python/Docker self-hosting with paid cloud billing; choose Wireseal for instant $0 edge routing, zero container ops, and verifiable free-tier stacking.`,
+    verdictSummary: `LiteLLM is a mature Python proxy and SDK built for enterprise self-hosting with custom RBAC, budgets, and 100+ paid enterprise connectors (Bedrock, Vertex, Azure). Wireseal is a zero-ops TypeScript edge gateway on Cloudflare Workers + Neon Postgres engineered specifically to unify ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) with 0% BYOK markup, deterministic :never-stop failover, Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose LiteLLM for enterprise Python/Docker self-hosting with paid cloud billing; choose Wireseal for instant $0 edge routing, zero container ops, and verifiable free-tier stacking.`,
     tldrStats: [
       {
         label: 'Runtime & Infra',
@@ -606,7 +606,7 @@ model_list:
       model: openrouter/z-ai/glm-5.3:free
       api_key: os.environ/OPENROUTER_API_KEY
 # litellm --config config.yaml --port 4000`,
-    migrationAfterLabel: 'After (Wireseal — zero servers, 41 audited pools, Ed25519)',
+    migrationAfterLabel: 'After (Wireseal — zero servers, audited free pools, Ed25519)',
     migrationAfterCode: `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
@@ -634,7 +634,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       {
         question: 'How does Wireseal handle multi-provider failover without a YAML config file?',
         answer:
-          'Wireseal automatically maintains live failover pools across 41 zero-card providers. Append :never-stop to any model slug, call wireseal/never-stop, pass inline provider: { order, ignore, only, sort }, or save reusable wireseal/combo/<slug> presets in /keys.',
+          'Wireseal automatically maintains live failover pools across zero-card free providers. Append :never-stop to any model slug, call wireseal/never-stop, pass inline provider: { order, ignore, only, sort }, or save reusable wireseal/combo/<slug> presets in /keys.',
       },
     ],
   },
@@ -642,17 +642,17 @@ console.log(meta.receiptId, meta.servedProvider);`,
     slug: 'requesty-vs-wireseal',
     competitor: 'Requesty',
     competitorCategory: 'Commercial AI Router & Coding Gateway',
-    title: 'Wireseal vs Requesty (2026) — 0% Markup Router',
+    title: 'Wireseal vs Requesty — 0% Markup Router',
     metaDescription:
-      'Wireseal vs Requesty (2026): AGPL/Apache open-source gateway with 0% BYOK markup, 41 zero-card pools, Ed25519 proofs, :redact & fair trade-offs.',
-    headline: 'Wireseal vs Requesty (2026 Comparison)',
+      'Wireseal vs Requesty: AGPL/Apache open-source gateway with 0% BYOK markup, zero-card free pools, Ed25519 proofs, :redact & fair trade-offs.',
+    headline: 'Wireseal vs Requesty',
     targetKeywords: [
       'Requesty vs Wireseal',
       'open-source AI router 0% markup',
-      'Requesty alternative 2026',
+      'Requesty alternative',
       'free coding AI router',
     ],
-    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) with 0% BYOK markup forever that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified 2026 models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
+    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) with 0% BYOK markup forever that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
     tldrStats: [
       {
         label: 'Open Source & Verifiable',
@@ -693,7 +693,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
         feature: 'Free-Tier Pool Stacking',
         wireseal: `Stacks ${LIVE_STATS.providerCount} zero-card recurring providers — including Requesty Free (${REQUESTY_META.freeLimits})`,
         competitor: REQUESTY_META.freeLimits,
-        note: 'Connect your free Requesty key inside Wireseal /keys to combine its 200 RPD with 40 other pools.',
+        note: 'Connect your free Requesty key inside Wireseal /keys to combine its 200 RPD with other zero-card free pools.',
       },
       {
         feature: 'Pricing & BYOK Markup',
@@ -751,7 +751,7 @@ Model:    wireseal/never-stop:compact:redact
       {
         question: 'Can I use my free Requesty API key inside Wireseal?',
         answer:
-          'Yes. Requesty Free (20 RPM / 200 RPD, resetting 00:00 UTC, zero credit card) is one of Wireseal’s 41 supported zero-card providers. Store your rqsty-... key encrypted with AES-256-GCM in /keys so Wireseal can route through Requesty and fail over cleanly to 40 other pools.',
+          'Yes. Requesty Free (20 RPM / 200 RPD, resetting 00:00 UTC, zero credit card) is supported inside Wireseal. Store your rqsty-... key encrypted with AES-256-GCM in /keys so Wireseal can route through Requesty and fail over cleanly to other zero-card pools.',
       },
       {
         question: 'How does Wireseal compare to Requesty for Cline, Roo Code, and Cursor?',
@@ -761,7 +761,7 @@ Model:    wireseal/never-stop:compact:redact
       {
         question: 'Does Wireseal charge any fee when routing through my own keys?',
         answer:
-          'Never. Wireseal has $0 platform fees and 0% BYOK markup forever across all 41 zero-card providers and all 94 verified models.',
+          'Never. Wireseal has $0 platform fees and 0% BYOK markup forever across all zero-card providers and verified models.',
       },
     ],
   },
@@ -769,17 +769,17 @@ Model:    wireseal/never-stop:compact:redact
     slug: 'portkey-vs-wireseal',
     competitor: 'Portkey',
     competitorCategory: 'Enterprise AI Gateway & Observability Suite',
-    title: 'Wireseal vs Portkey (2026) — Verified Gateway',
+    title: 'Wireseal vs Portkey — Verified Gateway',
     metaDescription:
-      'Wireseal vs Portkey (2026): open-source verified gateway with Ed25519 C2SP Merkle receipts, 41 free zero-card pools, 0% BYOK markup & trade-offs.',
-    headline: 'Wireseal vs Portkey (2026 Comparison)',
+      'Wireseal vs Portkey: open-source verified gateway with Ed25519 C2SP Merkle receipts, zero-card free pools, 0% BYOK markup & trade-offs.',
+    headline: 'Wireseal vs Portkey',
     targetKeywords: [
       'Portkey alternative',
       'open-source verified AI gateway',
-      'Portkey vs Wireseal 2026',
+      'Portkey vs Wireseal',
       'cryptographically verified AI gateway',
     ],
-    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified 2026 models) at 0% BYOK markup forever, sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
+    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) at 0% BYOK markup forever, sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
     tldrStats: [
       {
         label: 'Authenticity Proofs',
@@ -910,17 +910,17 @@ export const GUIDE_PAGES: readonly GuidePageData[] = [
     slug: 'free-claude-code-api',
     shortTitle: 'Free Claude Code API',
     categoryBadge: 'Anthropic /v1/messages',
-    title: 'Free Claude Code API (2026) — /v1/messages',
+    title: 'Free Claude Code API — /v1/messages Gateway',
     metaDescription:
-      "Run Claude Code free in 2026 via Wireseal's Anthropic /v1/messages gateway: ANTHROPIC_BASE_URL setup, 41 zero-card providers, :redact & Ed25519.",
-    headline: 'How to Run Claude Code Free in 2026 (Anthropic /v1/messages Gateway)',
+      "Run Claude Code free via Wireseal's Anthropic /v1/messages gateway: ANTHROPIC_BASE_URL setup, zero-card providers, :redact & Ed25519.",
+    headline: 'How to Run Claude Code Free (Anthropic /v1/messages Gateway)',
     targetKeywords: [
-      'free Claude Code API 2026',
+      'free Claude Code API',
       'Anthropic /v1/messages free gateway',
       'ANTHROPIC_BASE_URL free models',
       'Claude Code zero credit card',
     ],
-    tldr: `You can run Claude Code at $0.00 recurring cost with zero credit card by pointing ANTHROPIC_BASE_URL to Wireseal’s native Anthropic Messages gateway (${SEO_API_URL}/v1/messages). Wireseal translates Claude Code tool calls, streaming blocks, and system prompts across ${LIVE_STATS.providerCount} zero-card providers (${LIVE_STATS.totalModels} verified 2026 models) at 0% BYOK markup, while protecting your repo with RAM-only :redact secret scrubbing, Anti-StealC tool-call validation, fail-closed :zdr (HTTP 422), and Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
+    tldr: `You can run Claude Code at $0.00 recurring cost with zero credit card by pointing ANTHROPIC_BASE_URL to Wireseal’s native Anthropic Messages gateway (${SEO_API_URL}/v1/messages). Wireseal translates Claude Code tool calls, streaming blocks, and system prompts across ${LIVE_STATS.providerCount} zero-card providers (${LIVE_STATS.totalModels} verified models) at 0% BYOK markup, while protecting your repo with RAM-only :redact secret scrubbing, Anti-StealC tool-call validation, fail-closed :zdr (HTTP 422), and Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
     quickSpecs: [
       {
         label: 'Anthropic Base URL',
@@ -1023,7 +1023,7 @@ npx wireseal-verify log-verify`,
       {
         question: 'Does Claude Code work with Wireseal without an Anthropic subscription?',
         answer:
-          'Yes. Setting ANTHROPIC_BASE_URL=https://api.wireseal.dev and ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) to your wsl_live_ key routes Claude Code’s /v1/messages calls across Wireseal’s 41 zero-card free providers with full tool-calling translation and 0% BYOK markup.',
+          'Yes. Setting ANTHROPIC_BASE_URL=https://api.wireseal.dev and ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) to your wsl_live_ key routes Claude Code’s /v1/messages calls across Wireseal’s zero-card free providers with full tool-calling translation and 0% BYOK markup.',
       },
       {
         question: 'Why does ANTHROPIC_BASE_URL omit /v1?',
@@ -1041,17 +1041,17 @@ npx wireseal-verify log-verify`,
     slug: 'free-cursor-api',
     shortTitle: 'Free Cursor IDE API',
     categoryBadge: 'IDE Setup',
-    title: 'Free Cursor IDE API (2026) — Zero-Card BYOK',
+    title: 'Free Cursor IDE API — Zero-Card BYOK',
     metaDescription:
-      'Use free 2026 AI models in Cursor IDE with Wireseal: OpenAI Base URL setup, wireseal/never-stop:redact failover, Scoped Virtual Keys & 0% markup.',
-    headline: 'How to Use Free 2026 AI Models in Cursor IDE (Zero-Card BYOK Guide)',
+      'Use free AI models in Cursor IDE with Wireseal: OpenAI Base URL setup, wireseal/never-stop:redact failover, Scoped Virtual Keys & 0% markup.',
+    headline: 'How to Use Free AI Models in Cursor IDE (Zero-Card BYOK Guide)',
     targetKeywords: [
-      'free API for Cursor IDE 2026',
+      'free API for Cursor IDE',
       'Cursor BYOK free models',
       'Cursor OpenAI Base URL free',
       'wireseal/never-stop:redact Cursor',
     ],
-    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified 2026 models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:redact gives Cursor automatic multi-provider failover on HTTP 429, RAM-only secret redaction before code leaves the edge, fail-closed :zdr (HTTP 422) for private repos, and Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log.`,
+    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:redact gives Cursor automatic multi-provider failover on HTTP 429, RAM-only secret redaction before code leaves the edge, fail-closed :zdr (HTTP 422) for private repos, and Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log.`,
     quickSpecs: [
       {
         label: 'OpenAI Base URL',
@@ -1165,7 +1165,7 @@ z-ai/glm-5.3:free:zdr:redact`,
       {
         question: 'Does Cursor BYOK work with Wireseal on a $0.00 account?',
         answer:
-          'Yes. Wireseal itself is $0.00 forever with 0% BYOK markup across 41 zero-card providers. Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
+          'Yes. Wireseal itself is $0.00 forever with 0% BYOK markup across zero-card free providers. Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
       },
       {
         question: 'What happens if a free provider rate-limits my Cursor request?',
@@ -1178,17 +1178,17 @@ z-ai/glm-5.3:free:zdr:redact`,
     slug: 'free-cline-opencode-api',
     shortTitle: 'Cline, OpenCode, Roo & Aider',
     categoryBadge: 'Coding Agents & MCP',
-    title: 'Free API for Cline, OpenCode & Aider (2026)',
+    title: 'Free API for Cline, OpenCode & Aider',
     metaDescription:
-      'Free AI API setup for Cline, OpenCode, Roo Code & Aider: stack 41 zero-card pools, use :compact to stretch quotas & connect Streamable HTTP MCP.',
-    headline: 'Free AI API Setup for Cline, OpenCode, Roo Code & Aider (2026)',
+      'Free AI API setup for Cline, OpenCode, Roo Code & Aider: stack zero-card free pools, use :compact to stretch quotas & connect Streamable HTTP MCP.',
+    headline: 'Free AI API Setup for Cline, OpenCode, Roo Code & Aider',
     targetKeywords: [
       'free AI API for Cline OpenCode Roo Code Aider',
       'free OpenAI compatible coding agent API',
-      'Cline free models 2026',
+      'Cline free models',
       'OpenCode MCP free API',
     ],
-    tldr: `Autonomous coding agents like Cline, OpenCode, Roo Code, and Aider burn through single-provider free limits in minutes. Pointing them at Wireseal (${SEO_API_URL}/v1) stacks ${LIVE_STATS.providerCount} zero-card recurring providers (${LIVE_STATS.totalModels} verified 2026 models) at $0.00 and 0% BYOK markup, pairs :compact context compaction with :never-stop failover to stretch daily token budgets, adds Streamable HTTP MCP (${SEO_API_URL}/mcp), and seals every reply with Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
+    tldr: `Autonomous coding agents like Cline, OpenCode, Roo Code, and Aider burn through single-provider free limits in minutes. Pointing them at Wireseal (${SEO_API_URL}/v1) stacks ${LIVE_STATS.providerCount} zero-card recurring providers (${LIVE_STATS.totalModels} verified models) at $0.00 and 0% BYOK markup, pairs :compact context compaction with :never-stop failover to stretch daily token budgets, adds Streamable HTTP MCP (${SEO_API_URL}/mcp), and seals every reply with Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
     quickSpecs: [
       {
         label: 'OpenAI Compatible URL',
@@ -1321,7 +1321,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
       {
         question: 'What tools does Wireseal’s Streamable HTTP MCP server expose?',
         answer:
-          'Connecting https://api.wireseal.dev/mcp (JSON-RPC 2.0 Streamable HTTP with OAuth 2.1 or Bearer wsl_live_ auth) gives coding agents live catalog lookup across all 94 models, Ed25519 receipt verification, and authenticated BYOK inference tools.',
+          'Connecting https://api.wireseal.dev/mcp (JSON-RPC 2.0 Streamable HTTP with OAuth 2.1 or Bearer wsl_live_ auth) gives coding agents live catalog lookup across the live model catalog, Ed25519 receipt verification, and authenticated BYOK inference tools.',
       },
       {
         question: 'Does Wireseal protect coding agents from tool-call injection?',
@@ -1334,12 +1334,12 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
     slug: 'zero-data-retention-free-llm-api',
     shortTitle: 'Zero Data Retention (ZDR) Free LLMs',
     categoryBadge: 'Privacy & Compliance',
-    title: 'Zero Data Retention (ZDR) Free LLM APIs (2026)',
+    title: 'Zero Data Retention (ZDR) Free LLM APIs',
     metaDescription:
-      'Free Zero Data Retention (ZDR) LLM APIs in 2026: 12 zero-card ZDR providers, fail-closed :zdr HTTP 422, RAM-only :redact & Ed25519 proof receipts.',
-    headline: 'Zero Data Retention (ZDR) Free LLM APIs in 2026 (Fail-Closed Guide)',
+      'Free Zero Data Retention (ZDR) LLM APIs: zero-card ZDR providers, fail-closed :zdr HTTP 422, RAM-only :redact & Ed25519 proof receipts.',
+    headline: 'Zero Data Retention (ZDR) Free LLM APIs (Fail-Closed Guide)',
     targetKeywords: [
-      'Zero Data Retention free LLM API 2026',
+      'Zero Data Retention free LLM API',
       'ZDR AI API no training',
       'fail-closed ZDR HTTP 422',
       'private free LLM API no logging',
@@ -1458,8 +1458,8 @@ npx wireseal-verify log-verify`,
           'No. Wireseal enforces zero prompt logging. Reversible :redact masks live strictly in volatile Worker request memory for the duration of the HTTP/SSE request, and optional 7-day Ed25519 receipts store cryptographic SHA-256 digests only.',
       },
       {
-        question: 'Which free zero-card providers support Zero Data Retention in 2026?',
-        answer: `Wireseal verifies ${LIVE_STATS.zdrProviders.length} zero-card ZDR providers in 2026: ${LIVE_STATS.zdrProviders.map((p) => p.name).join(', ')}. Every ZDR route is individually audited in packages/shared and enforced at the edge.`,
+        question: 'Which free zero-card providers support Zero Data Retention?',
+        answer: `Wireseal verifies ${LIVE_STATS.zdrProviders.length} zero-card ZDR providers: ${LIVE_STATS.zdrProviders.map((p) => p.name).join(', ')}. Every ZDR route is individually audited in packages/shared and enforced at the edge.`,
       },
     ],
   },

@@ -42,7 +42,7 @@ export async function generateMetadata({ params }: CompareDetailPageProps): Prom
     title: page.title,
     description: page.metaDescription,
     canonicalPath: `/compare/${page.slug}`,
-    ogImageAlt: `Wireseal vs ${page.competitor} (2026) — Verified AI Gateway Comparison`,
+    ogImageAlt: `Wireseal vs ${page.competitor} — Verified AI Gateway Comparison`,
     keywords: page.targetKeywords,
   });
 }
@@ -178,7 +178,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
               Feature-by-Feature Comparison: Wireseal vs {page.competitor}
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Audited against live 2026 platform capabilities, pricing schedules, and architectural
+              Audited against live platform capabilities, pricing schedules, and architectural
               guarantees.
             </p>
           </div>

@@ -4812,7 +4812,12 @@ export interface ReceiptModelMatchResult {
   readonly reason?: string;
 }
 
-const CLAUDE_HAIKU_MODEL_REGEX = /^claude-[a-z0-9._-]*haiku[a-z0-9._-]*$/i;
+const ALLOWED_CLAUDE_HAIKU_CHARS = /^[a-z0-9._-]+$/;
+
+function isClaudeHaikuModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return lower.startsWith('claude-') && lower.includes('haiku') && ALLOWED_CLAUDE_HAIKU_CHARS.test(lower);
+}
 
 /**
  * Validates that a signed receipt's `modelServed` legitimately satisfies `modelRequested`:
@@ -4872,7 +4877,7 @@ export function isValidReceiptModelMatch(
     parsed.comboSlug !== null ||
     Boolean(getAliasById(parsed.baseModelId)) ||
     Boolean(mediaResolved?.alias) ||
-    CLAUDE_HAIKU_MODEL_REGEX.test(parsed.baseModelId) ||
+    isClaudeHaikuModel(parsed.baseModelId) ||
     parsed.modifiers.fallback ||
     parsed.modifiers.neverStop ||
     receipt.neverStopActive === true ||

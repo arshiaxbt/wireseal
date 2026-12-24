@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { BeamSplitModels } from '@/components/beam-split-models';
 import { getModelPageHref } from '@/lib/model-slugs';
 
 export const dynamic = 'force-dynamic';
 
-const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
-const PROVIDER_COUNT = UPSTREAM_PROVIDER_IDS.length;
-
-const MODELS_TITLE = `${TOTAL_MODELS} Verified Free AI Models — LLMs & Media`;
-const MODELS_DESCRIPTION = `Browse and compare ${TOTAL_MODELS} live-verified free AI models across ${PROVIDER_COUNT} zero-card providers: LLMs, Decision, Image, Audio, 3D & RAG with Ed25519 receipts.`;
+const MODELS_TITLE = 'Verified Free AI Models — LLMs & Media';
+const MODELS_DESCRIPTION =
+  'Browse and compare live-verified free AI models across zero-card providers: LLMs, Decision, Image, Audio, 3D, and RAG with Ed25519 receipts.';
 
 const HUB_DIRECTORY_LINKS = [
   { href: '/free-ai-api', label: 'Free AI API Overview' },
-  { href: '/providers', label: `All ${PROVIDER_COUNT} Zero-Card Providers` },
+  { href: '/providers', label: 'Zero-Card Providers' },
   { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
   { href: '/guides/free-claude-code-api', label: 'Free Claude Code API Guide' },
 ] as const;
@@ -55,7 +53,7 @@ export const metadata: Metadata = {
         url: '/og-image.png',
         width: 1200,
         height: 630,
-        alt: `Wireseal — ${TOTAL_MODELS} Verified Free AI Models`,
+        alt: 'Wireseal — Verified Free AI Models',
       },
     ],
   },
@@ -87,8 +85,7 @@ export default function ModelsPage() {
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
               <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                Verified Model &amp; Provider Directory ({TOTAL_MODELS} Models · {PROVIDER_COUNT}{' '}
-                Providers)
+                Verified Model &amp; Provider Directory
               </h2>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
                 Direct index to every canonical $0.00 recurring LLM, Decision, Image, Audio, 3D, and

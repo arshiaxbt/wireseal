@@ -30,8 +30,6 @@ import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
 import { cn, formatProviderShort } from '@/lib/utils';
 
-const SESSION_KEY_STORAGE = 'wireseal_arena_api_key';
-
 const DEFAULT_PANE_MODELS = [
   'google/gemini-helium',
   'z-ai/glm-5.3:free',
@@ -160,7 +158,6 @@ export function ModelArena() {
 
   const [prompt, setPrompt] = React.useState('');
   const [apiKey, setApiKey] = React.useState<string>(lastMintedKey ?? '');
-  const [rememberInSession, setRememberInSession] = React.useState(false);
   const [paneCount, setPaneCount] = React.useState<2 | 3>(2);
   const [blindMode, setBlindMode] = React.useState(false);
   const [blindRevealed, setBlindRevealed] = React.useState(false);
@@ -175,21 +172,6 @@ export function ModelArena() {
 
   const abortControllersRef = React.useRef<AbortController[]>([]);
   const syncedMintedKeyRef = React.useRef<string | null>(lastMintedKey ?? null);
-
-  // Restore opt-in sessionStorage key once on mount
-  React.useEffect(() => {
-    if (lastMintedKey) return;
-    try {
-      const saved = sessionStorage.getItem(SESSION_KEY_STORAGE);
-      if (saved) {
-        setApiKey((prev) => prev || saved);
-        setRememberInSession(true);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // Only prefill when a brand-new RAM-only key is minted (never snap back after user clears input)
   React.useEffect(() => {
@@ -237,37 +219,10 @@ export function ModelArena() {
 
   const handleKeyChange = (val: string) => {
     setApiKey(val);
-    if (rememberInSession) {
-      try {
-        if (val.trim()) sessionStorage.setItem(SESSION_KEY_STORAGE, val.trim());
-        else sessionStorage.removeItem(SESSION_KEY_STORAGE);
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  };
-
-  const handleToggleRemember = (checked: boolean) => {
-    setRememberInSession(checked);
-    try {
-      if (checked && apiKey.trim()) {
-        sessionStorage.setItem(SESSION_KEY_STORAGE, apiKey.trim());
-      } else {
-        sessionStorage.removeItem(SESSION_KEY_STORAGE);
-      }
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   const handleClearKey = () => {
     setApiKey('');
-    setRememberInSession(false);
-    try {
-      sessionStorage.removeItem(SESSION_KEY_STORAGE);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   const isRunning = panes.slice(0, paneCount).some((p) => p.status === 'streaming');
@@ -839,16 +794,6 @@ export function ModelArena() {
               </button>
             )}
           </div>
-
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground select-none hover:text-foreground">
-            <input
-              type="checkbox"
-              checked={rememberInSession}
-              onChange={(e) => handleToggleRemember(e.target.checked)}
-              className="size-3.5 accent-emerald-500"
-            />
-            <span>{t.arena.rememberSession}</span>
-          </label>
 
           <button
             type="button"

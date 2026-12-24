@@ -49,8 +49,8 @@ const HOME_COMPARISON_ROWS = [
   },
   {
     feature: 'Zero-card free providers',
-    wireseal: '41 recurring (94 models)',
-    openrouter: '1 aggregator (~30 free routes)',
+    wireseal: 'Recurring zero-card pools + auto-failover',
+    openrouter: '1 aggregator (capped free routes)',
     litellm: 'DIY provider credentials',
   },
   {
@@ -74,16 +74,16 @@ const HOME_COMPARISON_ROWS = [
 ] as const;
 
 const HERO_ACCESS_STRIP: Readonly<Record<Locale, readonly [string, string, string]>> = {
-  en: ['2 no-signup pools', '6 1-click OAuth', '33 free BYOK (0% fee)'],
-  fa: ['۲ منبع بدون ثبت‌نام', '۶ اتصال یک‌کلیکی OAuth', '۳۳ کلید رایگان BYOK (۰٪)'],
-  zh: ['2 个免注册云池', '6 个一键 OAuth', '33 个免费 BYOK（0% 加价）'],
-  es: ['2 pools sin registro', '6 OAuth en 1 clic', '33 BYOK gratis (0%)'],
+  en: ['No-signup pools', '1-click OAuth', 'Free BYOK (0% fee)'],
+  fa: ['منابع بدون ثبت‌نام', 'اتصال یک‌کلیکی OAuth', 'کلید رایگان BYOK (۰٪)'],
+  zh: ['免注册云池', '一键 OAuth', '免费 BYOK（0% 加价）'],
+  es: ['Pools sin registro', 'OAuth en 1 clic', 'BYOK gratis (0%)'],
 };
 
 const HOME_HUB_LINKS = [
   { href: '/developers', label: 'API & Developer Portal' },
   { href: '/free-ai-api', label: 'Free AI API' },
-  { href: '/providers', label: '41 Zero-Card Providers' },
+  { href: '/providers', label: 'Zero-Card Providers' },
   { href: '/compare', label: 'All Gateway Comparisons' },
   { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
   { href: '/compare/litellm-vs-wireseal', label: 'LiteLLM vs Wireseal' },
@@ -1810,10 +1810,10 @@ export function LandingLusionFlow() {
             <div className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-3">
                 <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
-                  One endpoint for 41 free AI providers
+                  One endpoint for free AI providers
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  94 verified 2026 models · 0% BYOK markup · Ed25519 receipts
+                  Zero-card free pools · 0% BYOK markup · Ed25519 receipts
                 </p>
               </div>
 

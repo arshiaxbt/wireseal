@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
-import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -21,13 +19,12 @@ export async function GET() {
   const appUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const apiBase = rawApiBase.includes('.workers.dev') ? PRODUCTION_API_URL : rawApiBase;
 
-  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
-
   const catalog = {
     schema_version: '1.0',
     name: 'Wireseal',
     version: '5.0.0',
-    description: `Open-source OpenAI, Anthropic, Responses, and MCP gateway unifying ${PROVIDER_LIST.length} truly $0.00 recurring zero-card AI providers (${totalModels} verified 2026 models) with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.`,
+    description:
+      'Open-source OpenAI, Anthropic, Responses, and MCP gateway unifying zero-card $0.00 recurring AI providers with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.',
     homepage: appUrl,
     developer_portal: `${appUrl}/developers`,
     contact: {

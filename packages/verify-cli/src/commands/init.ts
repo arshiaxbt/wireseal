@@ -609,7 +609,10 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
   const apiBaseUrl = normalizeApiBaseUrl(
     options.apiBaseUrl ?? env['WIRESEAL_API_URL'] ?? DEFAULT_API_BASE_URL,
   );
-  const webBaseUrl = (options.webBaseUrl ?? deriveWebBaseUrl(apiBaseUrl)).replace(/\/+$/, '');
+  let webBaseUrl = (options.webBaseUrl ?? deriveWebBaseUrl(apiBaseUrl)).trim();
+  while (webBaseUrl.endsWith('/')) {
+    webBaseUrl = webBaseUrl.slice(0, -1);
+  }
   let rawApiKey = (options.apiKey ?? env['WIRESEAL_API_KEY'] ?? '').trim();
   let keyConfigured = rawApiKey.length > 0 && rawApiKey !== PLACEHOLDER_API_KEY;
 

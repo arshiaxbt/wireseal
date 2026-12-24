@@ -59,15 +59,21 @@ export function extractSearchQueryFromMessages(messages: readonly NormalizedMess
   return '';
 }
 
+const HTML_ENTITY_MAP: Readonly<Record<string, string>> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&#x27;': "'",
+  '&nbsp;': ' ',
+};
+
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/gi, "'")
-    .replace(/&nbsp;/g, ' ');
+  return input.replace(
+    /&(?:amp|lt|gt|quot|#39|#x27|nbsp);/gi,
+    (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity,
+  );
 }
 
 function stripHtmlTags(input: string): string {

@@ -84,7 +84,8 @@ export async function GET() {
     info: {
       title: 'Wireseal V5.0 Public Multimodal Gateway, MCP & Authenticity API',
       version: '5.0.0',
-      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret shield, :compact context compactor, :cache $0 edge cache, :online live web search grounding), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, 24h/7d/30d Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs. Versioning & Deprecation Policy (RFC 8594): all endpoints are URL-versioned under /v1/ and emit Deprecation and Sunset headers at least 90 calendar days prior to any breaking change or retirement. Rate Limits: responses include standard RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset headers (plus Retry-After on HTTP 429).`,
+      description:
+        'Open-source Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) routing recurring free providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret scrubbing, :compact context compaction, :cache $0 edge cache, :online live web search), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs. Versioning & Deprecation Policy (RFC 8594): all endpoints are URL-versioned under /v1/ and emit Deprecation and Sunset headers at least 90 calendar days prior to any breaking change or retirement. Rate Limits: responses include standard RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset headers (plus Retry-After on HTTP 429).',
       contact: {
         name: 'Wireseal Support',
         email: 'support@wireseal.dev',
@@ -935,7 +936,7 @@ export async function GET() {
       },
       '/v1/decisions': {
         post: {
-          summary: `Unified 2026 Calibrated Decision / System One API across ${DECISION_MODELS.length} zero-card recurring models (Google AI Studio, OpenRouter, Cloudflare Clef, NVIDIA NIM)`,
+          summary: 'Unified Calibrated Decision / System One API across zero-card recurring models (Google AI Studio, OpenRouter, Cloudflare Clef, NVIDIA NIM)',
           security: [{ BearerAuth: [] }],
           parameters: [
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -992,7 +993,7 @@ export async function GET() {
       },
       '/v1/images/generations': {
         post: {
-          summary: 'OpenAI-compatible 2026 image generation & editing with Ed25519 receipt',
+          summary: 'OpenAI-compatible image generation & editing with Ed25519 receipt',
           security: [{ BearerAuth: [] }],
           requestBody: {
             required: true,
@@ -1027,7 +1028,7 @@ export async function GET() {
       '/v1/audio/speech': {
         post: {
           summary:
-            'OpenAI-compatible 2026 TTS (ElevenLabs v3, Cartesia Sonic 3.6, Gemini 3.8 Flash TTS, Fish Audio S3 Pro Free, Inworld TTS-2, Vaaya Kokoro 82M, Aura-2, Orpheus) with Ed25519 receipt',
+            'OpenAI-compatible TTS (ElevenLabs v3, Cartesia Sonic 3.6, Gemini 3.8 Flash TTS, Fish Audio S3 Pro Free, Inworld TTS-2, Vaaya Kokoro 82M, Aura-2, Orpheus) with Ed25519 receipt',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Binary audio/mpeg or audio/wav sealed with Ed25519 headers.' } },
         },
@@ -1035,14 +1036,14 @@ export async function GET() {
       '/v1/audio/transcriptions': {
         post: {
           summary:
-            'OpenAI Whisper-compatible 2026 STT (Google Gemini Transcribe 1, ElevenLabs Scribe v3, Cartesia Ink-2, Deepgram Nova-3, Whisper Large v3 Turbo)',
+            'OpenAI Whisper-compatible STT (Google Gemini Transcribe 1, ElevenLabs Scribe v3, Cartesia Ink-2, Deepgram Nova-3, Whisper Large v3 Turbo)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'JSON transcription sealed with Ed25519 headers.' } },
         },
       },
       '/v1/embeddings': {
         post: {
-          summary: 'OpenAI-compatible 2026 text & multimodal embeddings with Ed25519 receipt and optional :cache edge caching',
+          summary: 'OpenAI-compatible text & multimodal embeddings with Ed25519 receipt and optional :cache edge caching',
           security: [{ BearerAuth: [] }],
           parameters: [
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -1065,7 +1066,7 @@ export async function GET() {
       },
       '/v1/ocr': {
         post: {
-          summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1, Typhoon OCR v1.5) with optional :cache edge caching',
+          summary: 'Structured document & table OCR (Nemotron OCR v2, Moondream 3.1, Typhoon OCR v1.5) with optional :cache edge caching',
           security: [{ BearerAuth: [] }],
           parameters: [
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -1076,14 +1077,14 @@ export async function GET() {
       },
       '/v1/3d/generations': {
         post: {
-          summary: '2026 text/image-to-3D .glb mesh generation (Microsoft TRELLIS)',
+          summary: 'Text/image-to-3D .glb mesh generation (Microsoft TRELLIS)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Binary .glb or task JSON sealed with Ed25519 headers.' } },
         },
       },
       '/v1/videos/generations': {
         post: {
-          summary: '2026 world/physics video generation (NVIDIA Cosmos 3)',
+          summary: 'World/physics video generation (NVIDIA Cosmos 3)',
           security: [{ BearerAuth: [] }],
           responses: { '200': { description: 'Video response sealed with Ed25519 headers.' } },
         },

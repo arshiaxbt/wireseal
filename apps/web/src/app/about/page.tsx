@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-
-const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
-const PROVIDER_COUNT = PROVIDER_LIST.length;
 
 const ABOUT_TITLE = 'About Wireseal — Open-Core Verified AI Gateway';
-const ABOUT_DESCRIPTION = `Open-source AGPL-3.0/Apache-2.0 AI gateway unifying ${PROVIDER_COUNT} zero-card $0.00 providers (${TOTAL_MODELS} models) with 0% BYOK markup, Ed25519 receipts & C2SP Merkle logs.`;
+const ABOUT_DESCRIPTION =
+  'Open-source AGPL-3.0/Apache-2.0 AI gateway unifying zero-card $0.00 providers with 0% BYOK markup, Ed25519 receipts, and C2SP Merkle logs.';
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
@@ -54,7 +50,7 @@ export default function AboutPage() {
           About Wireseal
         </h1>
         <p className="text-xs text-muted-foreground">
-          Open-source verified AI gateway unifying {PROVIDER_COUNT} recurring zero-card providers ({TOTAL_MODELS} models) at 0% markup.
+          Open-source verified AI gateway unifying recurring zero-card free providers at 0% markup.
         </p>
       </header>
 
@@ -62,7 +58,7 @@ export default function AboutPage() {
         <section className="space-y-1.5 py-5 first:pt-0">
           <h2 className="text-sm font-semibold text-foreground">Why Wireseal</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            Free AI tiers are scattered, rate-limited, and prone to silent downgrades. Wireseal routes OpenAI, Anthropic, Responses, and MCP calls across {PROVIDER_COUNT} zero-card pools with strict model pinning and opt-in Never-Stop failover.
+            Free AI tiers are scattered, rate-limited, and prone to silent downgrades. Wireseal routes OpenAI, Anthropic, Responses, and MCP calls across zero-card pools with strict model pinning and opt-in Never-Stop failover.
           </p>
         </section>
 

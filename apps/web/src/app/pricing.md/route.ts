@@ -19,7 +19,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.0.0)
 - **Price:** $0.00 / month (forever)
 - **BYOK Markup:** 0% (Wireseal never charges a platform fee, token surcharge, or credit-card deposit)
 - **Credit Card Required:** No
-- **Model Catalog:** ${TOTAL_MODELS} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models, including ${DECISION_MODELS.length} calibrated Decision models)
+- **Model Catalog:** ${TOTAL_MODELS} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models, including ${DECISION_MODELS.length} calibrated Decision models)
 - **Upstream Providers:** ${PROVIDER_COUNT} strictly recurring $0.00 zero-card providers (zero finite starter-credit traps)
 - **Connect Modes:**
   - 1-Click OAuth PKCE (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)

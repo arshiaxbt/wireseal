@@ -5,18 +5,15 @@ import { ArrowUpRight, ChevronRight, KeyRound, Terminal } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
-  getLiveCatalogStats,
   GUIDE_PAGES,
   SEO_API_URL,
   SEO_UPDATED_LABEL,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
 
-const STATS = getLiveCatalogStats();
-
-const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides (2026) — IDEs & ZDR';
+const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides — IDEs, Agents & ZDR';
 const GUIDES_INDEX_DESCRIPTION =
-  'Step-by-step 2026 setup guides for free AI APIs in Claude Code, Cursor, Cline, OpenCode, Aider & fail-closed Zero Data Retention (ZDR) workflows.';
+  'Step-by-step setup guides for free AI APIs in Claude Code, Cursor, Cline, OpenCode, Aider, and fail-closed Zero Data Retention (ZDR) workflows.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: GUIDES_INDEX_TITLE,
@@ -24,17 +21,18 @@ export const metadata: Metadata = buildSeoMetadata({
   canonicalPath: '/guides',
   ogImageAlt: 'Wireseal Developer Setup Guides — Claude Code, Cursor, Cline, OpenCode & ZDR',
   keywords: [
-    'free Claude Code API 2026',
-    'free API for Cursor IDE 2026',
+    'free Claude Code API',
+    'free API for Cursor IDE',
     'free AI API for Cline OpenCode Roo Code Aider',
-    'Zero Data Retention free LLM API 2026',
+    'Zero Data Retention free LLM API',
   ],
 });
 
 const GUIDES_INDEX_FAQS: readonly SeoFaqItem[] = [
   {
     question: 'Do these coding IDE and agent guides require a credit card?',
-    answer: `No. Every guide uses Wireseal's $0.00 recurring gateway (0% BYOK markup) backed by ${STATS.providerCount} zero-credit-card providers (${STATS.totalModels} verified 2026 models), including ${STATS.oauthProviders.length} 1-Click OAuth providers that work without registering a card.`,
+    answer:
+      "No. Every guide uses Wireseal's $0.00 recurring gateway (0% BYOK markup) backed by zero-credit-card providers, including 1-Click OAuth providers that work without registering a card.",
   },
   {
     question: 'Which modifiers should I append to model slugs in coding tools?',
@@ -88,7 +86,7 @@ export default function GuidesIndexPage() {
             Developer Setup Guides
           </h1>
           <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
-            Drop-in configs for Claude Code, Cursor, Cline, OpenCode, and fail-closed ZDR workflows across {STATS.providerCount} free providers.
+            Drop-in configs for Claude Code, Cursor, Cline, OpenCode, and fail-closed ZDR workflows across zero-card free providers.
           </p>
         </div>
 
@@ -104,7 +102,7 @@ export default function GuidesIndexPage() {
             href="/free-ai-api"
             className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
           >
-            <span>All {STATS.providerCount} Free APIs</span>
+            <span>All Free APIs</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -200,7 +198,7 @@ export default function GuidesIndexPage() {
                   deepseek/deepseek-v4.1-flash-1214:zdr:redact
                 </td>
                 <td className="py-3 ps-3 text-muted-foreground">
-                  {STATS.zdrProviders.length} ZDR pools · Fail-closed HTTP 422
+                  Zero-card ZDR pools · Fail-closed HTTP 422
                 </td>
               </tr>
             </tbody>
@@ -278,13 +276,13 @@ export default function GuidesIndexPage() {
             Interactive Connect Guide
           </Link>
           <Link href="/free-ai-api" className="hover:text-foreground">
-            Best Free AI APIs (2026)
+            Free AI APIs
           </Link>
           <Link href="/compare" className="hover:text-foreground">
             Gateway Comparisons
           </Link>
           <Link href="/providers" className="hover:text-foreground">
-            All {STATS.providerCount} Providers
+            All Providers
           </Link>
         </div>
         <Link

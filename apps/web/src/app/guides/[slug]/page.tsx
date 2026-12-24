@@ -55,7 +55,7 @@ export async function generateMetadata({ params }: GuideDetailPageProps): Promis
     title: guide.title,
     description: guide.metaDescription,
     canonicalPath: `/guides/${guide.slug}`,
-    ogImageAlt: `${guide.shortTitle} — Wireseal 2026 Developer Setup Guide`,
+    ogImageAlt: `${guide.shortTitle} — Wireseal Developer Setup Guide`,
     keywords: guide.targetKeywords,
   });
 }
@@ -219,8 +219,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               >
                 <ShieldCheck className="size-4 text-emerald-500" aria-hidden="true" />
                 <span>
-                  All {stats.zdrProviders.length} Verified Zero Data Retention (ZDR) Free Providers
-                  in 2026
+                  Verified Zero Data Retention (ZDR) Free Providers
                 </span>
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
@@ -239,7 +238,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               href="/providers"
               className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 hover:underline"
             >
-              <span>All {stats.providerCount} providers</span>
+              <span>All providers</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </Link>
           </div>
@@ -306,7 +305,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
         </section>
       )}
 
-      {/* Recommended Free 2026 Models Table */}
+      {/* Recommended Free Models Table */}
       <section aria-labelledby="recommended-models-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -315,7 +314,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               className="flex items-center gap-2 text-base font-semibold text-foreground"
             >
               <Zap className="size-4 text-emerald-500" aria-hidden="true" />
-              <span>Recommended Free 2026 Models for This Workflow</span>
+              <span>Recommended Free Models for This Workflow</span>
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Click any model for full specs, failover chains, and SDK snippets, or click a
@@ -326,7 +325,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
             href="/models"
             className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 hover:underline"
           >
-            <span>Browse all {stats.totalModels} models</span>
+            <span>Browse all models</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>

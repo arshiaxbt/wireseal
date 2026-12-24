@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "dev.wireseal/gateway",
   "title": "Wireseal Verified Free AI Gateway",
-  "description": "Access 94 verified $0.00 free AI models across 41 zero-card providers with Ed25519 receipts.",
+  "description": "Access verified zero-card free AI models via OpenAI, Anthropic & MCP with Ed25519 receipts.",
   "version": "5.0.2",
   "websiteUrl": "https://wireseal.dev",
   "repository": {

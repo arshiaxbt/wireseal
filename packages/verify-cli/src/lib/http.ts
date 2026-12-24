@@ -29,7 +29,10 @@ const WiresealJwksSchema = z.object({
  * and `https://api.wireseal.dev/v1` work seamlessly.
  */
 export function normalizeApiBaseUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  let trimmed = rawUrl.trim();
+  while (trimmed.endsWith('/')) {
+    trimmed = trimmed.slice(0, -1);
+  }
   if (!/^https?:\/\/.+/.test(trimmed)) {
     throw new Error(`Invalid API base URL: "${rawUrl}" (must start with http:// or https://)`);
   }

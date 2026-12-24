@@ -35,9 +35,9 @@ import { BrandIcon } from '@/components/brand-icon';
 export const dynamic = 'force-dynamic';
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
-const PAGE_TITLE = '41 Truly $0.00 Free AI API Providers (2026 Directory)';
+const PAGE_TITLE = 'Free AI API Providers — Zero-Card Directory';
 const PAGE_DESCRIPTION =
-  'Compare all 41 recurring $0.00 free AI API providers in 2026: exact RPM/RPD quotas, reset clocks, ZDR status & 1-Click OAuth unified with 0% BYOK markup.';
+  'Compare recurring $0.00 free AI API providers: exact RPM/RPD quotas, reset schedules, ZDR privacy posture, and 1-Click OAuth with 0% BYOK markup.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,
@@ -56,7 +56,7 @@ export const metadata: Metadata = {
         url: '/og-image.png',
         width: 1200,
         height: 630,
-        alt: 'Wireseal 2026 Directory of 41 Truly $0.00 Free AI API Providers',
+        alt: 'Wireseal Directory of Zero-Card Free AI API Providers',
       },
     ],
   },
@@ -111,7 +111,7 @@ function buildProvidersDirectoryJsonLd(appUrl: string): string {
       {
         '@type': 'ItemList',
         '@id': `${pageUrl}#itemlist`,
-        name: '41 Truly $0.00 Free AI API Providers (2026)',
+        name: 'Zero-Card Free AI API Providers',
         numberOfItems: UPSTREAM_PROVIDER_IDS.length,
         itemListElement: UPSTREAM_PROVIDER_IDS.map((providerId, index) => {
           const provider = PROVIDER_METADATA[providerId];
@@ -183,7 +183,7 @@ export default async function ProvidersDirectoryPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {allProviders.length} Free AI API Providers
+              Free AI API Providers
             </h1>
             <p className="text-xs text-muted-foreground">
               Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
@@ -203,7 +203,7 @@ export default async function ProvidersDirectoryPage() {
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span>All {totalModels} Models</span>
+              <span>Browse Models</span>
             </Link>
           </div>
         </div>
@@ -404,7 +404,7 @@ export default async function ProvidersDirectoryPage() {
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-foreground group-hover:text-emerald-500">
-                Free AI API Hub (2026)
+                Free AI API Hub
               </span>
               <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
             </div>

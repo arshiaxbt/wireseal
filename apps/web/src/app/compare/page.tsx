@@ -6,15 +6,13 @@ import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
   COMPARE_PAGES,
-  getLiveCatalogStats,
   SEO_UPDATED_LABEL,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
 
-const STATS = getLiveCatalogStats();
-
-const COMPARE_INDEX_TITLE = 'AI Gateway Comparisons (2026) — OpenRouter & More';
-const COMPARE_INDEX_DESCRIPTION = `Compare Wireseal vs OpenRouter, LiteLLM, Requesty & Portkey across BYOK fees, ${STATS.providerCount} zero-card free providers, Ed25519 receipts, ZDR & failover.`;
+const COMPARE_INDEX_TITLE = 'AI Gateway Comparisons — OpenRouter, LiteLLM & More';
+const COMPARE_INDEX_DESCRIPTION =
+  'Compare Wireseal vs OpenRouter, LiteLLM, Requesty, and Portkey across BYOK fees, zero-card free pools, Ed25519 receipts, ZDR, and failover.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: COMPARE_INDEX_TITLE,
@@ -26,14 +24,15 @@ export const metadata: Metadata = buildSeoMetadata({
     'LiteLLM alternative',
     'Requesty vs Wireseal',
     'Portkey alternative',
-    'free AI API gateway comparison 2026',
+    'free AI API gateway comparison',
   ],
 });
 
 const COMPARE_INDEX_FAQS: readonly SeoFaqItem[] = [
   {
     question: 'What makes Wireseal different from OpenRouter, LiteLLM, Requesty, and Portkey?',
-    answer: `Wireseal is the only open-source edge gateway built strictly for $0.00 recurring zero-card free-tier stacking (${STATS.providerCount} providers, ${STATS.totalModels} verified 2026 models) at 0% BYOK markup forever, sealing every response with Ed25519 signatures compacted every 15 min into an RFC 6962 C2SP Merkle log plus fail-closed :zdr (HTTP 422) and RAM-only :redact secret scrubbing.`,
+    answer:
+      'Wireseal is an open-source edge gateway built specifically for recurring zero-card free-tier stacking at 0% BYOK markup, signing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, plus fail-closed :zdr (HTTP 422) and RAM-only :redact secret scrubbing.',
   },
   {
     question: 'When should I choose a competitor instead of Wireseal?',
@@ -43,7 +42,7 @@ const COMPARE_INDEX_FAQS: readonly SeoFaqItem[] = [
   {
     question: 'Can I use OpenRouter Free or Requesty Free inside Wireseal?',
     answer:
-      'Yes. Wireseal integrates OpenRouter Free via 1-Click OAuth PKCE and Requesty Free via AES-256-GCM BYOK in /keys, allowing both free pools to stack seamlessly alongside 39 other zero-card providers under :never-stop failover.',
+      'Yes. Wireseal integrates OpenRouter Free via 1-Click OAuth PKCE and Requesty Free via AES-256-GCM BYOK in /keys, allowing both free pools to stack alongside other zero-card providers under :never-stop failover.',
   },
 ];
 
@@ -103,7 +102,7 @@ export default function CompareIndexPage() {
             href="/free-ai-api"
             className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
           >
-            <span>All {STATS.providerCount} Free APIs</span>
+            <span>All Free APIs</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -112,7 +111,7 @@ export default function CompareIndexPage() {
       {/* Master Summary Comparison Table */}
       <section aria-labelledby="master-table-heading" className="space-y-4">
         <h2 id="master-table-heading" className="text-base font-semibold text-foreground">
-          2026 Master Gateway Comparison Matrix
+          Gateway Comparison Matrix
         </h2>
 
         <div className="overflow-x-auto border-y border-border">
@@ -139,7 +138,7 @@ export default function CompareIndexPage() {
                   0% forever
                 </td>
                 <td className="px-3 py-3.5 text-foreground">
-                  {STATS.providerCount} zero-card pools ({STATS.totalModels} models)
+                  Zero-card recurring pools + auto-failover
                 </td>
                 <td className="whitespace-nowrap px-3 py-3.5 font-mono text-emerald-500">
                   Ed25519 + 15m C2SP
@@ -323,10 +322,10 @@ export default function CompareIndexPage() {
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-4">
           <Link href="/free-ai-api" className="hover:text-foreground">
-            Best Free AI APIs (2026)
+            Free AI APIs
           </Link>
           <Link href="/providers" className="hover:text-foreground">
-            All {STATS.providerCount} Providers
+            All Providers
           </Link>
           <Link href="/guides" className="hover:text-foreground">
             Developer Setup Guides

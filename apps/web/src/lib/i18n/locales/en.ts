@@ -201,7 +201,7 @@ export const en: Messages = {
     zeroDollarPledgeBody:
       'Every provider below enforces recurring hard-stop $0.00 free tiers with zero credit card, zero finite starter-credit traps, and explicit ZDR vs non-ZDR labels.',
     zeroDollarNoticeBanner:
-      'Wireseal routes strictly through 100% truly $0.00 recurring free tiers (retired finite-credit providers were removed). Connect via 1-Click OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter) or any of the 41 zero-card pools below.',
+      'Wireseal routes strictly through recurring $0.00 zero-card tiers (finite starter-credit providers are excluded). Connect via 1-Click OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter) or any zero-card BYOK pool below.',
     dailyCloudPools: 'Daily Cloud LLM Pools',
     specialistCommunityPools: 'Specialist & Community Pools',
     optInRegionalResearchPools: 'Opt-In Regional & Research Pools',
@@ -372,7 +372,7 @@ export const en: Messages = {
     finish: 'Done',
     enforceZdrLabel: 'Enforce ZDR-Only (no-training routes only)',
     oneClickOpenRouter: '1-Click Connect OpenRouter Free PKCE',
-    addByokInKeys: 'Or add 1-Click OAuth (Kilo · BazaarLink · OrcaRouter) or Free Recurring BYOK Keys (41 pools) in /keys',
+    addByokInKeys: 'Or add 1-Click OAuth (Kilo · BazaarLink · OrcaRouter) or Free Recurring BYOK Keys in /keys',
     liveHandshakeTitle: 'Ed25519 Live Handshake',
     liveHandshakeDesc: 'Fires a real lightweight BYOK call with signed receipt',
     signInToPingDesc: 'Sign in with a free provider in Step 2 to fire a live ping',
@@ -429,7 +429,7 @@ export const en: Messages = {
     ch2Headline: 'Auto-failover on 429s',
     ch2Subtitle: 'Fail over automatically across your connected zero-card free pools.',
     ch3Eyebrow: '03 · Unified Spectrum',
-    ch3Line1: '94 models.',
+    ch3Line1: 'Every modality.',
     ch3Line2: '6 modalities',
     ch3Subtitle: 'Text, decisions, images, audio, 3D, and retrieval.',
     ch4Eyebrow: '04 · Wireseal Gateway',

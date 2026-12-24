@@ -567,13 +567,13 @@ export function getDemoKeysStore(): Map<string, MaskedApiKeyRecord[]> {
 
 export function normalizeKeyLabel(raw: string | undefined | null): string {
   if (!raw) return 'primary';
-  const cleaned = raw
+  let cleaned = raw
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
-  return cleaned || 'primary';
+    .replace(/[^a-z0-9_-]+/g, '-');
+  while (cleaned.startsWith('-')) cleaned = cleaned.slice(1);
+  while (cleaned.endsWith('-')) cleaned = cleaned.slice(0, -1);
+  return cleaned.slice(0, 32) || 'primary';
 }
 
 function readCookieValue(cookieHeader: string | null, name: string): string | null {

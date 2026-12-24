@@ -25,8 +25,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GSC_JSON_PATH = ROOT / ".env.gsc.json.local"
+GSC_OAUTH_CLIENT_PATH = ROOT / ".env.gsc-oauth-client.json.local"
+GSC_OAUTH_TOKEN_PATH = ROOT / ".env.gsc-oauth-token.json.local"
 SEO_ENV_PATH = ROOT / ".env.seo.local"
 SITE_URL = "https://wireseal.dev/"
+GSC_SCOPE = "https://www.googleapis.com/auth/webmasters"
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -102,18 +105,116 @@ def gsc_req(token: str, method: str, url: str, body: dict | None = None) -> dict
         return json.loads(raw) if raw.strip() else {}
 
 
+def load_oauth_client() -> dict:
+    raw = json.loads(GSC_OAUTH_CLIENT_PATH.read_text(encoding="utf-8"))
+    cfg = raw.get("installed") or raw.get("web") or raw
+    redirect_uris = cfg.get("redirect_uris") or ["http://localhost"]
+    return {
+        "client_id": cfg["client_id"],
+        "client_secret": cfg["client_secret"],
+        "redirect_uri": redirect_uris[0],
+        "auth_uri": cfg.get("auth_uri", "https://accounts.google.com/o/oauth2/auth"),
+        "token_uri": cfg.get("token_uri", "https://oauth2.googleapis.com/token"),
+    }
+
+
+def build_gsc_oauth_url() -> str:
+    cfg = load_oauth_client()
+    params = urllib.parse.urlencode(
+        {
+            "client_id": cfg["client_id"],
+            "redirect_uri": cfg["redirect_uri"],
+            "response_type": "code",
+            "scope": GSC_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+        }
+    )
+    return f"{cfg['auth_uri']}?{params}"
+
+
+def exchange_gsc_oauth_code(raw_input: str) -> dict:
+    code = raw_input.strip()
+    if "code=" in code:
+        parsed = urllib.parse.urlparse(code)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if qs.get("code"):
+            code = qs["code"][0]
+    cfg = load_oauth_client()
+    req = urllib.request.Request(
+        cfg["token_uri"],
+        data=urllib.parse.urlencode(
+            {
+                "client_id": cfg["client_id"],
+                "client_secret": cfg["client_secret"],
+                "code": code,
+                "grant_type": "authorization_code",
+                "redirect_uri": cfg["redirect_uri"],
+            }
+        ).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        tok = json.loads(r.read())
+    if "refresh_token" not in tok and GSC_OAUTH_TOKEN_PATH.exists():
+        prev = json.loads(GSC_OAUTH_TOKEN_PATH.read_text(encoding="utf-8"))
+        if prev.get("refresh_token"):
+            tok["refresh_token"] = prev["refresh_token"]
+    tok["obtained_at"] = int(time.time())
+    GSC_OAUTH_TOKEN_PATH.write_text(json.dumps(tok, indent=2) + "\n", encoding="utf-8")
+    os.chmod(GSC_OAUTH_TOKEN_PATH, 0o600)
+    return tok
+
+
+def get_gsc_oauth_access_token() -> str | None:
+    if not GSC_OAUTH_CLIENT_PATH.exists() or not GSC_OAUTH_TOKEN_PATH.exists():
+        return None
+    cfg = load_oauth_client()
+    tok = json.loads(GSC_OAUTH_TOKEN_PATH.read_text(encoding="utf-8"))
+    refresh_token = tok.get("refresh_token")
+    if not refresh_token:
+        return tok.get("access_token")
+    req = urllib.request.Request(
+        cfg["token_uri"],
+        data=urllib.parse.urlencode(
+            {
+                "client_id": cfg["client_id"],
+                "client_secret": cfg["client_secret"],
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            }
+        ).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        refreshed = json.loads(r.read())
+    tok["access_token"] = refreshed["access_token"]
+    tok["obtained_at"] = int(time.time())
+    GSC_OAUTH_TOKEN_PATH.write_text(json.dumps(tok, indent=2) + "\n", encoding="utf-8")
+    os.chmod(GSC_OAUTH_TOKEN_PATH, 0o600)
+    return tok["access_token"]
+
+
 def run_gsc() -> None:
     print("=== GOOGLE SEARCH CONSOLE ===")
-    if not GSC_JSON_PATH.exists():
-        print("GSC JSON missing.")
+    token = None
+    auth_mode = ""
+    if GSC_OAUTH_TOKEN_PATH.exists() and GSC_OAUTH_CLIENT_PATH.exists():
+        token = get_gsc_oauth_access_token()
+        auth_mode = "oauth2"
+    elif GSC_JSON_PATH.exists():
+        sa = json.loads(GSC_JSON_PATH.read_text(encoding="utf-8"))
+        token = get_gsc_token(sa)
+        auth_mode = "service_account"
+    else:
+        print("GSC credentials missing.")
         return
-    sa = json.loads(GSC_JSON_PATH.read_text(encoding="utf-8"))
-    token = get_gsc_token(sa)
+    print(f"Auth mode: {auth_mode}")
     sites = gsc_req(token, "GET", "https://www.googleapis.com/webmasters/v3/sites")
     entries = sites.get("siteEntry", [])
     print("Properties:", [(e.get("siteUrl"), e.get("permissionLevel")) for e in entries])
     if not entries:
-        print("No GSC properties visible to service account!")
+        print("No GSC properties visible to current credential!")
         return
 
     site_url = next((e["siteUrl"] for e in entries if "wireseal.dev" in e.get("siteUrl", "")), entries[0]["siteUrl"])
@@ -225,6 +326,18 @@ def run_bing(submit_batch: bool = False) -> None:
 
 
 if __name__ == "__main__":
+    if "--gsc-auth-url" in sys.argv:
+        print(build_gsc_oauth_url())
+        sys.exit(0)
+    if "--gsc-exchange" in sys.argv:
+        idx = sys.argv.index("--gsc-exchange")
+        if idx + 1 >= len(sys.argv):
+            print("Usage: seo-check.py --gsc-exchange <code_or_redirect_url>")
+            sys.exit(1)
+        tok = exchange_gsc_oauth_code(sys.argv[idx + 1])
+        print("Saved OAuth2 refresh token:", bool(tok.get("refresh_token")))
+        run_gsc()
+        sys.exit(0)
     submit = "--submit-bing" in sys.argv
     run_gsc()
     run_bing(submit_batch=submit)

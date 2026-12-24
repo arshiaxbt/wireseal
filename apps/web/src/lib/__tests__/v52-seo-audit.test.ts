@@ -249,7 +249,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       }
     });
 
-    it('keeps repo root server.json synced with apps/web/public/server.json at v5.0.0 (94 models, 41 providers)', () => {
+    it('keeps repo root server.json synced with apps/web/public/server.json at v5.0.2', () => {
       const rootServerJson = readFileSync(
         resolve(import.meta.dirname, '../../../../../server.json'),
         'utf8',
@@ -262,8 +262,8 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       expect(rootServerJson.trim()).toBe(webPublicServerJson.trim());
       const parsed = JSON.parse(rootServerJson) as { version: string; description: string };
       expect(parsed.version).toBe('5.0.2');
-      expect(parsed.description).toContain('94');
-      expect(parsed.description).toContain('41');
+      expect(parsed.description).toContain('Ed25519');
+      expect(parsed.description).toContain('zero-card');
     });
 
     it('ensures every homepage flagship model link resolves canonically', () => {

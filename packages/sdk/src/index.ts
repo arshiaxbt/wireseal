@@ -1053,8 +1053,11 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
 // ---------------------------------------------------------------------------
 
 function normalizeBaseUrl(raw?: string): string {
-  const value = (raw ?? DEFAULT_WIRESEAL_BASE_URL).trim();
-  return value.replace(/\/+$/, '') || DEFAULT_WIRESEAL_BASE_URL;
+  let value = (raw ?? DEFAULT_WIRESEAL_BASE_URL).trim();
+  while (value.endsWith('/')) {
+    value = value.slice(0, -1);
+  }
+  return value || DEFAULT_WIRESEAL_BASE_URL;
 }
 
 function parseRetryAfter(value: string | null): number | null {

@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
-import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 
-const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
-const PROVIDER_COUNT = PROVIDER_LIST.length;
-
-const HOME_TITLE = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${TOTAL_MODELS} Models`;
-const HOME_DESCRIPTION = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${TOTAL_MODELS} verified 2026 models across ${PROVIDER_COUNT} zero-card providers, 1-Click OAuth & 0% markup.`;
+const HOME_TITLE = 'Wireseal — Open-Source Verified Free AI Gateway';
+const HOME_DESCRIPTION =
+  'Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card free AI providers with 1-Click OAuth, Ed25519 receipts, and 0% BYOK markup.';
 
 export const metadata: Metadata = {
   title: {

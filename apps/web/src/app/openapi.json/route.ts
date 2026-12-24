@@ -70,8 +70,24 @@ export async function GET() {
     info: {
       title: 'Wireseal V5.0 Public Multimodal Gateway, MCP & Authenticity API',
       version: '5.0.0',
-      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret shield, :compact context compactor, :cache $0 edge cache, :online live web search grounding), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, 7d/30d Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs.`,
-      contact: { url: appUrl },
+      description: `100% Truly $0.00 Recurring, Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) serving ${ALL_MODELS.length + MEDIA_MODELS.length} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, including ${DECISION_MODELS.length} Decision models) across ${PROVIDER_LIST.length} zero-card recurring providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret shield, :compact context compactor, :cache $0 edge cache, :online live web search grounding), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, 24h/7d/30d Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs. Versioning & Deprecation Policy (RFC 8594): all endpoints are URL-versioned under /v1/ and emit Deprecation and Sunset headers at least 90 calendar days prior to any breaking change or retirement. Rate Limits: responses include standard RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset headers (plus Retry-After on HTTP 429).`,
+      contact: {
+        name: 'Wireseal Support',
+        email: 'support@wireseal.dev',
+        url: `${appUrl}/contact`,
+      },
+      license: {
+        name: 'AGPL-3.0-only (Server) / Apache-2.0 (SDKs & CLI)',
+        url: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',
+      },
+    },
+    'x-api-versioning': {
+      strategy: 'url-path',
+      currentVersion: 'v1',
+      deprecationHeader: 'Deprecation',
+      sunsetHeader: 'Sunset',
+      minimumNoticeDays: 90,
+      policyUrl: `${appUrl}/developers`,
     },
     servers: [
       { url: apiBase, description: 'Wireseal Global Edge Gateway (/v1/*)' },
@@ -83,13 +99,157 @@ export async function GET() {
           type: 'http',
           scheme: 'bearer',
           bearerFormat: 'wsl_live_...',
-          description: 'Wireseal API key for OpenAI-compatible endpoints.',
+          description: 'Wireseal Scoped Virtual API key for OpenAI-compatible and MCP endpoints.',
         },
         AnthropicApiKey: {
           type: 'apiKey',
           in: 'header',
           name: 'x-api-key',
-          description: 'Wireseal API key for Anthropic Messages API / Claude Code compatibility.',
+          description: 'Wireseal Scoped Virtual API key for Anthropic Messages API / Claude Code compatibility.',
+        },
+        OAuth2: {
+          type: 'oauth2',
+          description: 'OAuth 2.1 Authorization Code + PKCE (S256) with scoped least-privilege grants.',
+          flows: {
+            authorizationCode: {
+              authorizationUrl: `${appUrl}/oauth/authorize`,
+              tokenUrl: `${appUrl}/api/oauth/mcp/token`,
+              scopes: {
+                'models:read': 'Read public model catalog, live status, and provider metadata.',
+                'inference:write': 'Execute LLM, Decision, and Multimodal inference through user-owned pools.',
+                'receipts:read': 'Retrieve and verify Ed25519 receipts and C2SP Merkle transparency proofs.',
+                'keys:manage': 'List, mint, and revoke Scoped Virtual Keys and read usage telemetry.',
+                'mcp:read': 'Call read-only MCP tools (list models, check pool health, verify receipts).',
+                'mcp:inference': 'Invoke MCP subtask delegation tools using connected free provider pools.',
+              },
+            },
+          },
+        },
+      },
+      schemas: {
+        ErrorDetail: {
+          type: 'object',
+          required: ['message', 'type'],
+          properties: {
+            message: { type: 'string', description: 'Human-readable error explanation.' },
+            type: {
+              type: 'string',
+              description: 'Machine-readable error category (e.g. invalid_request_error, authentication_error, rate_limit_error, policy_error, server_error).',
+            },
+            code: {
+              type: 'string',
+              description: 'Stable machine-readable error code (e.g. model_not_allowed_for_key, zdr_route_unavailable, zdr_online_conflict, api_key_expired, rate_limited).',
+            },
+            param: { type: ['string', 'null'], description: 'Optional offending request field.' },
+          },
+        },
+        ErrorResponse: {
+          type: 'object',
+          required: ['error'],
+          properties: {
+            type: { type: 'string', enum: ['error'] },
+            error: { $ref: '#/components/schemas/ErrorDetail' },
+          },
+        },
+        ModelEntry: {
+          type: 'object',
+          required: ['id', 'object', 'owned_by'],
+          properties: {
+            id: { type: 'string' },
+            object: { type: 'string', enum: ['model'] },
+            created: { type: 'integer' },
+            owned_by: { type: 'string' },
+            x_verification: { type: 'object', additionalProperties: true },
+            x_privacy: { type: 'object', additionalProperties: true },
+          },
+        },
+        ModelListResponse: {
+          type: 'object',
+          required: ['object', 'data'],
+          properties: {
+            object: { type: 'string', enum: ['list'] },
+            data: { type: 'array', items: { $ref: '#/components/schemas/ModelEntry' } },
+          },
+        },
+        ChatCompletionResponse: {
+          type: 'object',
+          required: ['id', 'object', 'created', 'model', 'choices'],
+          properties: {
+            id: { type: 'string' },
+            object: { type: 'string', enum: ['chat.completion'] },
+            created: { type: 'integer' },
+            model: { type: 'string' },
+            choices: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            usage: { type: 'object', additionalProperties: true },
+          },
+        },
+        OpenAiResponsesPayload: {
+          type: 'object',
+          required: ['id', 'object', 'model', 'output'],
+          properties: {
+            id: { type: 'string' },
+            object: { type: 'string', enum: ['response'] },
+            model: { type: 'string' },
+            status: { type: 'string' },
+            output: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            usage: { type: 'object', additionalProperties: true },
+          },
+        },
+        AnthropicMessageResponse: {
+          type: 'object',
+          required: ['id', 'type', 'role', 'model', 'content'],
+          properties: {
+            id: { type: 'string' },
+            type: { type: 'string', enum: ['message'] },
+            role: { type: 'string', enum: ['assistant'] },
+            model: { type: 'string' },
+            content: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            stop_reason: { type: ['string', 'null'] },
+            usage: { type: 'object', additionalProperties: true },
+          },
+        },
+        TokenCountResponse: {
+          type: 'object',
+          required: ['input_tokens'],
+          properties: {
+            input_tokens: { type: 'integer', minimum: 0 },
+          },
+        },
+        McpJsonRpcResponse: {
+          type: 'object',
+          required: ['jsonrpc', 'id'],
+          properties: {
+            jsonrpc: { type: 'string', enum: ['2.0'] },
+            id: { type: ['string', 'number', 'null'] },
+            result: { type: 'object', additionalProperties: true },
+            error: {
+              type: 'object',
+              properties: {
+                code: { type: 'integer' },
+                message: { type: 'string' },
+              },
+            },
+          },
+        },
+        ReceiptPayload: {
+          type: 'object',
+          required: ['receiptId', 'modelRequested', 'modelServed', 'upstreamProvider', 'signature'],
+          properties: {
+            receiptId: { type: 'string' },
+            modelRequested: { type: 'string' },
+            modelServed: { type: 'string' },
+            upstreamProvider: { type: 'string' },
+            proofTier: { type: 'string', enum: ['T1-Audited', 'T2-Proven', 'T3-Attested'] },
+            requestSha256: { type: 'string' },
+            responseSha256: { type: 'string' },
+            signature: { type: 'string' },
+            keyId: { type: 'string' },
+            createdAt: { type: 'string', format: 'date-time' },
+          },
+        },
+        GenericJsonObject: {
+          type: 'object',
+          additionalProperties: true,
         },
       },
       parameters: {
@@ -919,6 +1079,227 @@ export async function GET() {
       },
     },
   };
+
+  const OPERATION_META: Record<
+    string,
+    {
+      operationId: string;
+      successSchemaRef: string;
+      oauthScopes?: readonly string[];
+      binaryMediaType?: string;
+    }
+  > = {
+    'get /v1/models': {
+      operationId: 'listModels',
+      successSchemaRef: '#/components/schemas/ModelListResponse',
+      oauthScopes: ['models:read'],
+    },
+    'post /v1/chat/completions': {
+      operationId: 'createChatCompletion',
+      successSchemaRef: '#/components/schemas/ChatCompletionResponse',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/responses': {
+      operationId: 'createResponse',
+      successSchemaRef: '#/components/schemas/OpenAiResponsesPayload',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/messages': {
+      operationId: 'createAnthropicMessage',
+      successSchemaRef: '#/components/schemas/AnthropicMessageResponse',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/messages/count_tokens': {
+      operationId: 'countAnthropicMessageTokens',
+      successSchemaRef: '#/components/schemas/TokenCountResponse',
+      oauthScopes: ['inference:write'],
+    },
+    'post /mcp': {
+      operationId: 'invokeMcpJsonRpc',
+      successSchemaRef: '#/components/schemas/McpJsonRpcResponse',
+      oauthScopes: ['mcp:read', 'mcp:inference'],
+    },
+    'get /api/keys': {
+      operationId: 'listScopedKeys',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'post /api/keys': {
+      operationId: 'createOrTestScopedKey',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'delete /api/keys': {
+      operationId: 'revokeScopedKey',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'get /api/keys/telemetry': {
+      operationId: 'getUsageTelemetry',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'get /api/combos': {
+      operationId: 'listFailoverCombos',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'post /api/combos': {
+      operationId: 'createFailoverCombo',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'put /api/combos': {
+      operationId: 'updateFailoverCombo',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'delete /api/combos': {
+      operationId: 'deleteFailoverCombo',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'get /api/credentials/balances': {
+      operationId: 'getCredentialBalances',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
+    'get /v1/status': {
+      operationId: 'getGatewayStatus',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['models:read'],
+    },
+    'get /v1/incidents': {
+      operationId: 'listGatewayIncidents',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['models:read'],
+    },
+    'get /v1/receipts/{id}': {
+      operationId: 'getSignedReceipt',
+      successSchemaRef: '#/components/schemas/ReceiptPayload',
+      oauthScopes: ['receipts:read'],
+    },
+    'get /.well-known/wireseal-jwks.json': {
+      operationId: 'getPublicJwks',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+    },
+    'post /v1/decisions': {
+      operationId: 'createCalibratedDecision',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/images/generations': {
+      operationId: 'createImageGeneration',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/audio/speech': {
+      operationId: 'createSpeechAudio',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+      binaryMediaType: 'audio/mpeg',
+    },
+    'post /v1/audio/transcriptions': {
+      operationId: 'createAudioTranscription',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/embeddings': {
+      operationId: 'createEmbeddings',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/rerank': {
+      operationId: 'rerankDocuments',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/ocr': {
+      operationId: 'extractDocumentOcr',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/3d/generations': {
+      operationId: 'create3dGeneration',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'post /v1/videos/generations': {
+      operationId: 'createVideoGeneration',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
+    },
+    'get /v1/transparency/checkpoint': {
+      operationId: 'getTransparencyCheckpoint',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['receipts:read'],
+    },
+    'get /oauth/kilo-client.json': {
+      operationId: 'getKiloCimdMetadata',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+    },
+    'get /api/status': {
+      operationId: 'getPortalStatus',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+    },
+    'get /api/incidents': {
+      operationId: 'listPortalIncidents',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+    },
+  };
+
+  const errorContent = {
+    'application/json': {
+      schema: { $ref: '#/components/schemas/ErrorResponse' },
+    },
+  };
+
+  for (const [pathKey, pathItem] of Object.entries(spec.paths)) {
+    for (const [methodKey, rawOp] of Object.entries(pathItem as Record<string, Record<string, unknown>>)) {
+      const lookup = `${methodKey.toLowerCase()} ${pathKey}`;
+      const meta = OPERATION_META[lookup];
+      const fallbackOpId = `${methodKey.toLowerCase()}_${pathKey.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`;
+      rawOp.operationId = meta?.operationId ?? fallbackOpId;
+      if (!rawOp.description && typeof rawOp.summary === 'string') {
+        rawOp.description = rawOp.summary;
+      }
+      if (meta?.oauthScopes && Array.isArray(rawOp.security)) {
+        rawOp.security = [...rawOp.security, { OAuth2: [...meta.oauthScopes] }];
+      }
+      const responses = (rawOp.responses ?? {}) as Record<string, Record<string, unknown>>;
+      for (const [statusCode, resp] of Object.entries(responses)) {
+        if (!resp.content) {
+          if (statusCode.startsWith('2')) {
+            resp.content = meta?.binaryMediaType
+              ? {
+                  [meta.binaryMediaType]: { schema: { type: 'string', format: 'binary' } },
+                  'application/json': { schema: { $ref: meta.successSchemaRef } },
+                }
+              : {
+                  'application/json': {
+                    schema: { $ref: meta?.successSchemaRef ?? '#/components/schemas/GenericJsonObject' },
+                  },
+                };
+          } else {
+            resp.content = errorContent;
+          }
+        }
+      }
+      if (!responses['400']) {
+        responses['400'] = { description: 'Invalid request parameters or payload.', content: errorContent };
+      }
+      if (!responses['429']) {
+        responses['429'] = {
+          description: 'Rate limit exceeded (see RateLimit-* and Retry-After headers).',
+          content: errorContent,
+        };
+      }
+      if (!responses['500']) {
+        responses['500'] = { description: 'Internal gateway error.', content: errorContent };
+      }
+      rawOp.responses = responses;
+    }
+  }
 
   return NextResponse.json(spec, {
     headers: {

@@ -8,7 +8,7 @@ import { readRuntimeEnvVar } from '@/lib/runtime-env';
 export const dynamic = 'force-dynamic';
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
-const SITE_LAST_UPDATED = new Date('2026-12-23T00:00:00Z');
+const SITE_LAST_UPDATED = new Date('2026-12-24T00:00:00Z');
 
 const CORE_ROUTES: ReadonlyArray<{
   readonly path: string;
@@ -18,12 +18,15 @@ const CORE_ROUTES: ReadonlyArray<{
   { path: '/', changeFrequency: 'daily', priority: 1.0 },
   { path: '/free-ai-api', changeFrequency: 'weekly', priority: 0.95 },
   { path: '/models', changeFrequency: 'daily', priority: 0.95 },
+  { path: '/developers', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/providers', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/compare', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/guides', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/connect', changeFrequency: 'weekly', priority: 0.85 },
   { path: '/verify', changeFrequency: 'daily', priority: 0.85 },
   { path: '/status', changeFrequency: 'hourly', priority: 0.85 },
+  { path: '/about', changeFrequency: 'monthly', priority: 0.7 },
+  { path: '/contact', changeFrequency: 'monthly', priority: 0.65 },
   { path: '/security', changeFrequency: 'monthly', priority: 0.6 },
   { path: '/privacy', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/terms', changeFrequency: 'monthly', priority: 0.5 },

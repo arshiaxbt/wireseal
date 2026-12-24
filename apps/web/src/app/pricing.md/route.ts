@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  ALL_MODELS,
+  MAX_COMBO_STEPS,
+  MAX_CREDENTIALS_PER_USER,
+  MAX_USER_ROUTING_PRESETS,
+  PROVIDER_LIST,
+} from '@wireseal/shared/models';
+import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
+
+const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
+const PROVIDER_COUNT = PROVIDER_LIST.length;
+
+const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.0.0)
+
+> Last verified: 2026-12-24 · Wireseal is 100% free ($0.00/month) with 0% BYOK markup forever and zero credit card required.
+
+## Hosted Public Gateway (https://wireseal.dev)
+- **Price:** $0.00 / month (forever)
+- **BYOK Markup:** 0% (Wireseal never charges a platform fee, token surcharge, or credit-card deposit)
+- **Credit Card Required:** No
+- **Model Catalog:** ${TOTAL_MODELS} verified 2026 free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models, including ${DECISION_MODELS.length} calibrated Decision models)
+- **Upstream Providers:** ${PROVIDER_COUNT} strictly recurring $0.00 zero-card providers (zero finite starter-credit traps)
+- **Connect Modes:**
+  - 1-Click OAuth PKCE (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)
+  - Zero-signup remote cloud pools (AI Horde, BlockRun)
+  - Encrypted AES-256-GCM BYOK vault (up to ${MAX_CREDENTIALS_PER_USER} credential slots per account)
+  - Stateless per-request passthrough via \`X-Provider-Key\` header (zero storage)
+- **Scoped Virtual Keys:** Up to 25 active \`wsl_live_...\` keys per account, configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM per key), scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
+- **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
+- **Included Features ($0.00):**
+  - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
+  - Per-response Ed25519 cryptographic receipts + 15-minute RFC 6962 C2SP Merkle transparency log
+  - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4/1K on paid routers), \`:cache\` ($0 edge exact-match caching)
+  - 24h / 7d / 30d Usage Analytics Dashboard (zero prompt logging)
+  - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), Python (\`wireseal\`), and offline verifier CLI (\`wireseal-verify\`)
+
+## Self-Hosted Open-Core Deployment
+- **Server License:** AGPL-3.0-only (Gateway, Verifier, Web Portal, DB schema)
+- **SDK & CLI License:** Apache-2.0 (\`@wireseal/shared\`, \`@wireseal/sdk\`, \`wireseal\`, \`wireseal-verify\`)
+- **Infrastructure Cost:** $0.00 / month up to ~48,000 requests/day on Cloudflare Workers Free + Neon Serverless Postgres Free
+- **Source Code:** https://github.com/arshiaxbt/wireseal
+
+## Comparison Summary
+| Capability | Wireseal | OpenRouter | LiteLLM |
+| :--- | :--- | :--- | :--- |
+| Platform / BYOK Markup | 0% forever ($0.00) | 5% BYOK fee above 1M req/mo | Self-hosted / paid enterprise |
+| Live Web Search (\`:online\`) | $0.00 included | $4 / 1,000 search results | External tool setup |
+| Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
+| Credit Card Required | Never | For paid / high-tier usage | Depends on upstream |
+
+## Support & Contact
+- Website: https://wireseal.dev
+- Developer Portal: https://wireseal.dev/developers
+- Email: support@wireseal.dev
+- GitHub Issues: https://github.com/arshiaxbt/wireseal/issues
+`;
+
+export async function GET() {
+  return new Response(PRICING_MARKDOWN, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+    },
+  });
+}

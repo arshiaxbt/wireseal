@@ -20,8 +20,8 @@ async function main() {
     throw new Error(`Failed to fetch sitemap (${sitemapRes.status})`);
   }
   const xml = await sitemapRes.text();
-  const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1].trim()).filter((u) =>
-    u.startsWith(`https://${HOST}/`),
+  const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1].trim()).filter(
+    (u) => u === `https://${HOST}` || u.startsWith(`https://${HOST}/`),
   );
 
   if (urls.length === 0) {

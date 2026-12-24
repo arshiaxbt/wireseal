@@ -175,13 +175,44 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         '@id': `${appUrl}/#organization`,
         name: 'Wireseal',
         url: appUrl,
+        email: 'support@wireseal.dev',
         logo: {
           '@type': 'ImageObject',
           url: `${appUrl}/apple-touch-icon.png`,
           width: 180,
           height: 180,
         },
+        contactPoint: [
+          {
+            '@type': 'ContactPoint',
+            contactType: 'technical support',
+            email: 'support@wireseal.dev',
+            url: `${appUrl}/contact`,
+            availableLanguage: ['English', 'Persian', 'Chinese', 'Spanish'],
+          },
+        ],
+        knowsAbout: [
+          'Free AI API',
+          'OpenAI compatible gateway',
+          'Anthropic Messages API',
+          'Model Context Protocol (MCP)',
+          'Ed25519 cryptographic receipts',
+          'RFC 6962 C2SP Merkle transparency logs',
+          'Zero Data Retention AI routing',
+        ],
         sameAs: ['https://x.com/Wireseal', 'https://github.com/arshiaxbt/wireseal'],
+      },
+      {
+        '@type': 'SoftwareSourceCode',
+        '@id': `${appUrl}/#source`,
+        name: 'Wireseal Open-Core Gateway',
+        codeRepository: 'https://github.com/arshiaxbt/wireseal',
+        programmingLanguage: ['TypeScript', 'Python'],
+        license: 'https://www.gnu.org/licenses/agpl-3.0.en.html',
+        version: '5.0.0',
+        author: {
+          '@id': `${appUrl}/#organization`,
+        },
       },
       {
         '@type': 'WebSite',
@@ -303,6 +334,14 @@ export default async function RootLayout({
   return (
     <html lang={locale} dir={dir} data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
       <head>
+        <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
+        <link
+          rel="alternate"
+          type="text/markdown"
+          href="/llms.txt"
+          title="Wireseal AI Index (llms.txt)"
+        />
+        <link rel="describedby" type="application/openapi+json" href="/openapi.json" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script
           type="application/ld+json"

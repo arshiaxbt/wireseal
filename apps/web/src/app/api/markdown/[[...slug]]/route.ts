@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { NextRequest } from 'next/server';
+import {
+  ALL_MODELS,
+  MAX_CREDENTIALS_PER_USER,
+  PROVIDER_LIST,
+  PROVIDER_METADATA,
+  SEMANTIC_ALIASES,
+} from '@wireseal/shared/models';
+import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { getModelPageHref, resolveModelFromSlugSegments } from '@/lib/model-slugs';
+import {
+  COMPARE_PAGES,
+  getComparePageBySlug,
+  getGuidePageBySlug,
+  GUIDE_PAGES,
+} from '@/lib/seo-guides-data';
+import {
+  formatDailyEstimate,
+  getProviderAccessSummary,
+  getProviderModels,
+  isValidUpstreamProviderId,
+} from '@/lib/seo-providers';
+
+const APP_URL = 'https://wireseal.dev';
+const API_URL = 'https://api.wireseal.dev';
+
+function markdownResponse(body: string, status: 200 | 404 = 200): Response {
+  return new Response(body.trimEnd() + '\n', {
+    status,
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      Vary: 'Accept',
+      'Cache-Control':
+        status === 200
+          ? 'public, s-maxage=300, stale-while-revalidate=86400'
+          : 'public, s-maxage=60',
+    },
+  });
+}
+
+function renderHomeMarkdown(): string {
+  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
+  const flagship = ALL_MODELS.filter((m) => m.isFlagship).slice(0, 10);
+
+  return `# Wireseal — Truly $0.00 Recurring Verified AI API Gateway (v5.0.0)
+
+> Open-source OpenAI, Anthropic (\`/v1/messages\`), Responses, and MCP gateway unifying ${PROVIDER_LIST.length} truly \`$0.00\` recurring zero-card AI providers (${totalModels} verified 2026 models: ${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision) with Ed25519 cryptographic receipts, RFC 6962 C2SP Merkle transparency logs, and 0% BYOK markup forever.
+
+## Quick Links
+- **Developer Portal & API Docs:** ${APP_URL}/developers
+- **Complete Free AI API Guide:** ${APP_URL}/free-ai-api
+- **Verified Model Catalog (${totalModels} models):** ${APP_URL}/models
+- **Zero-Card Providers (${PROVIDER_LIST.length} providers):** ${APP_URL}/providers
+- **Pricing & Limits (Markdown):** ${APP_URL}/pricing.md
+- **OpenAPI 3.1 Spec:** ${APP_URL}/openapi.json
+- **Agent Setup Skill:** ${APP_URL}/SKILL.md
+- **Concise AI Index:** ${APP_URL}/llms.txt
+- **Full AI Reference:** ${APP_URL}/llms-full.txt
+- **Streamable HTTP MCP Server:** ${API_URL}/mcp
+- **About / Contact / Security / Privacy:** ${APP_URL}/about · ${APP_URL}/contact · ${APP_URL}/security · ${APP_URL}/privacy
+
+## Core Capabilities
+- **100% Zero-Card Free Ecosystem:** ${PROVIDER_LIST.length} recurring free-tier providers (no credit cards, no expiring starter-credit traps, 0% BYOK markup, Zero-Operator-AI-Spend).
+- **Drop-In API Compatibility:** OpenAI Chat Completions (\`${API_URL}/v1/chat/completions\`), Responses (\`${API_URL}/v1/responses\`), Anthropic Messages (\`${API_URL}/v1/messages\`), Calibrated Decisions (\`${API_URL}/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`${API_URL}/mcp\`).
+- **Cryptographic Authenticity:** Every completion carries an Ed25519 receipt (\`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Signature\`) anchored every 15 minutes into an RFC 6962 C2SP \`tlog-tiles\` Merkle transparency log (\`${APP_URL}/verify\`).
+- **Composable Modifiers:** Append \`:never-stop\`, \`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:fast\`, or \`:fallback\` to any model ID.
+- **Official Zero-Dependency SDKs (Apache-2.0):** TypeScript \`@wireseal/sdk\` + \`@wireseal/sdk/ai-sdk\`, Python \`wireseal\`, and offline verifier CLI \`wireseal-verify\`.
+
+## Comparison vs Alternatives
+| Feature | Wireseal | OpenRouter | LiteLLM |
+| :--- | :--- | :--- | :--- |
+| BYOK Markup | 0% forever ($0.00) | 5% above 1M req/mo | Self-hosted / enterprise |
+| Zero-Card Providers | ${PROVIDER_LIST.length} recurring (${totalModels} models) | 1 aggregator | DIY credentials |
+| Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
+| Secret Redaction (\`:redact\`) | Built-in RAM-only reversible shield | None | Custom guardrails |
+| Live Web Search (\`:online\`) | Included ($0.00) | $4 / 1,000 results | External tool |
+
+## Flagship Verified Models
+${flagship.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${m.privacyPolicy.toUpperCase()}`).join('\n')}
+
+## Guides & Comparisons
+${COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}
+${GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaDescription}`).join('\n')}`;
+}
+
+function renderDevelopersMarkdown(): string {
+  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
+  return `# Wireseal API & Developer Portal (v5.0.0)
+
+> Unified OpenAI, Anthropic, Responses, Decision, Multimodal, and Streamable HTTP MCP gateway serving ${totalModels} verified free 2026 models across ${PROVIDER_LIST.length} zero-card recurring providers with 0% BYOK markup.
+
+## Base URLs & Authentication
+- **OpenAI-Compatible Base URL:** \`${API_URL}/v1\` (\`Authorization: Bearer wsl_live_...\`)
+- **Anthropic Messages API (Claude Code):** \`${API_URL}/v1/messages\` (\`x-api-key: wsl_live_...\`, \`anthropic-version: 2023-06-01\`)
+- **Streamable HTTP MCP Endpoint:** \`${API_URL}/mcp\` (OAuth 2.1 PKCE + Bearer)
+- **Self-Serve Key Generation:** ${APP_URL}/keys (Scoped Virtual Keys, expiry \`1..365d\`, \`1..120 RPM\`, model allowlists, auto-modifiers)
+- **Live Browser Sandbox:** ${APP_URL}/playground
+- **Zero-Auth Public Endpoints:** \`GET ${API_URL}/v1/models\`, \`GET ${API_URL}/v1/status\`, \`GET ${API_URL}/.well-known/wireseal-jwks.json\`, \`GET ${API_URL}/v1/transparency/checkpoint\`
+
+## Quickstart (cURL)
+\`\`\`bash
+curl ${API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wireseal/never-stop","messages":[{"role":"user","content":"Hello"}]}'
+\`\`\`
+
+## Machine-Readable Discovery
+- OpenAPI 3.1 Specification: ${APP_URL}/openapi.json
+- MCP Registry Manifest: ${APP_URL}/server.json
+- AI Catalog: ${APP_URL}/.well-known/ai-catalog.json
+- Concise AI Summary: ${APP_URL}/llms.txt
+- Full Reference: ${APP_URL}/llms-full.txt
+- Pricing (Markdown): ${APP_URL}/pricing.md
+- Agent Skill: ${APP_URL}/SKILL.md
+
+## Rate Limits & Versioning Policy
+- **Standard Rate-Limit Headers:** Responses include \`RateLimit-Policy\`, \`RateLimit-Limit\`, \`RateLimit-Remaining\`, and \`RateLimit-Reset\` (plus \`Retry-After\` on \`HTTP 429\`).
+- **API Versioning & Deprecation (RFC 8594):** All REST endpoints are URL-versioned under \`/v1/\`. Any future breaking change or endpoint retirement emits \`Deprecation\` and \`Sunset\` headers with at least **90 calendar days** advance notice and is published in GitHub Releases (\`https://github.com/arshiaxbt/wireseal/releases\`).`;
+}
+
+function renderAboutMarkdown(): string {
+  const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
+  return `# About Wireseal
+
+> Wireseal is an open-source, Zero-Operator-AI-Spend gateway that unifies ${PROVIDER_LIST.length} truly \`$0.00\` recurring zero-card AI providers (${totalModels} verified 2026 models) behind OpenAI, Anthropic, Responses, and MCP APIs with cryptographic proof of authenticity.
+
+## Mission & Economics
+- **Zero-Operator-AI-Spend:** Wireseal never sells tokens, never takes a BYOK percentage fee (0% forever), and never pools operator-funded keys. Every request runs on the user's own free-tier OAuth PKCE or encrypted AES-256-GCM BYOK credentials.
+- **Zero-Card Standard:** Only recurring \`$0.00\` free tiers that require no credit card and no expiring starter-credit trap are eligible for the live catalog.
+- **Hybrid Open-Core License:** AGPL-3.0-only for gateway, verifier, portal, and DB schema; Apache-2.0 for \`@wireseal/shared\`, \`@wireseal/sdk\`, Python \`wireseal\`, and \`wireseal-verify\` CLI.
+
+## Cryptographic Integrity
+- Every response is sealed with a digest-only Ed25519 receipt (\`X-Wireseal-Signature\`) verifiable offline against \`${API_URL}/.well-known/wireseal-jwks.json\`.
+- Receipts compact every 15 minutes into an RFC 6962 C2SP \`tlog-tiles\` Merkle transparency log to prevent split-view equivocation and silent model downgrades.
+
+## Project Links
+- Website: ${APP_URL}
+- Developer Portal: ${APP_URL}/developers
+- GitHub Repository: https://github.com/arshiaxbt/wireseal
+- X (Twitter): https://x.com/Wireseal
+- Contact: support@wireseal.dev (${APP_URL}/contact)`;
+}
+
+function renderContactMarkdown(): string {
+  return `# Contact Wireseal
+
+> Direct, human-readable support and security reporting channels for Wireseal — zero contact-sales gates.
+
+- **Email Support & Grants:** support@wireseal.dev
+- **Bug Reports & Feature Requests:** https://github.com/arshiaxbt/wireseal/issues
+- **Community Discussions:** https://github.com/arshiaxbt/wireseal/discussions
+- **Private Security Vulnerability Disclosure:** https://github.com/arshiaxbt/wireseal/security/advisories (see ${APP_URL}/security)
+- **X (Twitter):** https://x.com/Wireseal
+- **Live Service Status:** ${APP_URL}/status`;
+}
+
+function renderRouteMarkdown(rawPath: string): { status: 200 | 404; markdown: string } {
+  const normalized =
+    rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath || '/';
+
+  if (normalized === '/') {
+    return { status: 200, markdown: renderHomeMarkdown() };
+  }
+  if (normalized === '/developers' || normalized === '/docs') {
+    return { status: 200, markdown: renderDevelopersMarkdown() };
+  }
+  if (normalized === '/about') {
+    return { status: 200, markdown: renderAboutMarkdown() };
+  }
+  if (normalized === '/contact') {
+    return { status: 200, markdown: renderContactMarkdown() };
+  }
+  if (normalized === '/free-ai-api') {
+    return {
+      status: 200,
+      markdown: `# Best Free AI APIs in 2026 (${PROVIDER_LIST.length} Zero-Card Providers, ${ALL_MODELS.length + MEDIA_MODELS.length} Models)
+
+> Definitive 2026 audit of ${PROVIDER_LIST.length} truly \`$0.00\` recurring zero-credit-card AI APIs unified behind Wireseal with 0% BYOK markup, Never-Stop failover, and Ed25519 receipts.
+
+- **Full Interactive Directory:** ${APP_URL}/free-ai-api
+- **Providers Hub:** ${APP_URL}/providers
+- **Model Catalog:** ${APP_URL}/models
+- **Developer Portal:** ${APP_URL}/developers
+
+## Top Zero-Card Providers
+${PROVIDER_LIST.slice(0, 20).map((p) => `- [${p.name}](${APP_URL}/providers/${p.id}) (\`${p.id}\`): ${p.accessMode} · ${p.privacyPolicy} · ${p.freeLimits}`).join('\n')}`,
+    };
+  }
+  if (normalized === '/models') {
+    const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
+    return {
+      status: 200,
+      markdown: `# Wireseal Verified Free AI Model Catalog (${totalModels} Models)
+
+> ${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models (${DECISION_MODELS.length} calibrated Decision models) across ${PROVIDER_LIST.length} zero-card recurring free providers.
+
+## Semantic Aliases
+${SEMANTIC_ALIASES.map((a) => `- \`${a.id}\` -> \`${a.targetModelId}\`: ${a.description}`).join('\n')}
+
+## Verified LLMs (${ALL_MODELS.length})
+${ALL_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${m.privacyPolicy} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
+
+## Verified Multimodal & Decision Models (${MEDIA_MODELS.length})
+${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${m.modality} · POST \`${m.endpoint}\` · ${m.privacyPolicy}`).join('\n')}`,
+    };
+  }
+  if (normalized.startsWith('/models/')) {
+    const segments = normalized.slice('/models/'.length).split('/').filter(Boolean);
+    const resolved = resolveModelFromSlugSegments(segments);
+    if (!resolved) {
+      return {
+        status: 404,
+        markdown: renderNotFoundMarkdown(normalized),
+      };
+    }
+    if (resolved.kind === 'llm') {
+      const m = resolved.model;
+      return {
+        status: 200,
+        markdown: `# ${m.name} (\`${m.id}\`) — Free Verified API
+
+> ${m.bestFor} · Context: ${m.contextLength.toLocaleString()} tokens · Typical Speed: ~${m.typicalTokPerSec} tok/s · Privacy: ${m.privacyPolicy.toUpperCase()} · Released: ${m.releasedAt}
+
+- **Canonical Page:** ${APP_URL}${getModelPageHref(m.id)}
+- **OpenAI Endpoint:** \`POST ${API_URL}/v1/chat/completions\`
+- **Anthropic Endpoint:** \`POST ${API_URL}/v1/messages\`
+- **Zero-Card Routes (${m.routes.length}):** ${m.routes.map((r) => `[\`${r.provider}\`](${APP_URL}/providers/${r.provider})`).join(', ')}
+- **Recommended Modifiers:** \`${m.id}:never-stop\`, \`${m.id}:zdr\`, \`${m.id}:redact\`, \`${m.id}:compact\``,
+      };
+    }
+    const m = resolved.model;
+    return {
+      status: 200,
+      markdown: `# ${m.name} (\`${m.id}\`) — Free Verified ${m.modality} API
+
+> Modality: ${m.modality} · Spec: ${m.specLabel} · Speed: ${m.speedLabel} · Privacy: ${m.privacyPolicy.toUpperCase()} · Released: ${m.releasedAt}
+
+- **Canonical Page:** ${APP_URL}${getModelPageHref(m.id)}
+- **Endpoint:** \`POST ${API_URL}${m.endpoint}\`
+- **Zero-Card Routes (${m.routes.length}):** ${m.routes.map((r) => `[\`${r.provider}\`](${APP_URL}/providers/${r.provider})`).join(', ')}`,
+    };
+  }
+  if (normalized === '/providers') {
+    return {
+      status: 200,
+      markdown: `# 41 Zero-Card Free AI API Providers (2026 Directory)
+
+> Every provider listed on Wireseal offers a truly \`$0.00\` recurring free tier with zero credit card required and 0% BYOK markup.
+
+${PROVIDER_LIST.map((p) => `- [${p.name}](${APP_URL}/providers/${p.id}) (\`${p.id}\`) · Access: ${p.accessMode} · Privacy: ${p.privacyPolicy} · Limits: ${p.freeLimits}`).join('\n')}`,
+    };
+  }
+  if (normalized.startsWith('/providers/')) {
+    const providerId = normalized.slice('/providers/'.length);
+    if (!isValidUpstreamProviderId(providerId)) {
+      return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
+    }
+    const provider = PROVIDER_METADATA[providerId];
+    const summary = getProviderModels(providerId);
+    const access = getProviderAccessSummary(provider);
+    return {
+      status: 200,
+      markdown: `# ${provider.name} Free API via Wireseal (\`${provider.id}\`)
+
+> ${access.accessLabel} · Privacy: ${provider.privacyPolicy} · Free Limits: ${provider.freeLimits} · Estimated Daily Quota: ${formatDailyEstimate(provider)}
+
+- **Canonical Page:** ${APP_URL}/providers/${provider.id}
+- **Official Console:** ${provider.signupUrl}
+- **Models on Wireseal (${summary.total}):**
+${[...summary.llms, ...summary.media].map((m) => `  - [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`)`).join('\n')}`,
+    };
+  }
+  if (normalized === '/compare') {
+    return {
+      status: 200,
+      markdown: `# Compare Wireseal vs Other AI Gateways
+
+${COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}`,
+    };
+  }
+  if (normalized.startsWith('/compare/')) {
+    const slug = normalized.slice('/compare/'.length);
+    const page = getComparePageBySlug(slug);
+    if (!page) {
+      return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
+    }
+    return {
+      status: 200,
+      markdown: `# ${page.headline}
+
+> ${page.verdictSummary}
+
+| Feature | Wireseal | ${page.competitor} |
+| :--- | :--- | :--- |
+${page.comparisonRows.map((r) => `| ${r.feature} | ${r.wireseal} | ${r.competitor} |`).join('\n')}
+
+## When to Choose Wireseal
+${page.whenChooseWireseal.map((item) => `- ${item}`).join('\n')}
+
+## Canonical URL
+${APP_URL}/compare/${page.slug}`,
+    };
+  }
+  if (normalized === '/guides') {
+    return {
+      status: 200,
+      markdown: `# Wireseal Setup & Architecture Guides
+
+${GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaDescription}`).join('\n')}`,
+    };
+  }
+  if (normalized.startsWith('/guides/')) {
+    const slug = normalized.slice('/guides/'.length);
+    const guide = getGuidePageBySlug(slug);
+    if (!guide) {
+      return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
+    }
+    return {
+      status: 200,
+      markdown: `# ${guide.headline}
+
+> ${guide.metaDescription}
+
+${guide.tldr}
+
+- **Canonical Guide:** ${APP_URL}/guides/${guide.slug}
+- **Connect Setup:** ${APP_URL}/connect
+- **Developer Portal:** ${APP_URL}/developers`,
+    };
+  }
+  if (
+    normalized === '/connect' ||
+    normalized === '/keys' ||
+    normalized === '/verify' ||
+    normalized === '/status' ||
+    normalized === '/playground' ||
+    normalized === '/security' ||
+    normalized === '/privacy' ||
+    normalized === '/terms'
+  ) {
+    const descriptions: Record<string, { title: string; summary: string }> = {
+      '/connect': {
+        title: 'Wireseal Connect — SDKs, MCP Server & IDE Setup',
+        summary: `Drop-in setup for OpenAI SDK, Anthropic SDK, Claude Code, Cursor, Cline, OpenCode, Vercel AI SDK (@wireseal/sdk/ai-sdk), Python SDK (wireseal), and Streamable HTTP MCP (${API_URL}/mcp).`,
+      },
+      '/keys': {
+        title: 'Wireseal Scoped Virtual Keys, Usage Analytics & BYOK Vault',
+        summary: `Mint Scoped Virtual Keys (wsl_live_...) with custom expiry, 1..120 RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots.`,
+      },
+      '/verify': {
+        title: 'Wireseal Ed25519 Receipt & C2SP Merkle Verifier',
+        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint.`,
+      },
+      '/status': {
+        title: 'Wireseal Live Model Registry & Uptime Telemetry',
+        summary: `Real-time availability, 24h uptime sparklines, p50 TTFT, quantization state, and ZDR posture across ${ALL_MODELS.length + MEDIA_MODELS.length} models. Machine JSON: ${API_URL}/v1/status.`,
+      },
+      '/playground': {
+        title: 'Wireseal Live Model Arena Sandbox',
+        summary: 'Stream 2 or 3 verified free models side by side from your browser with live TTFT, tok/s, and signed Ed25519 receipts.',
+      },
+      '/security': {
+        title: 'Wireseal Security Architecture',
+        summary: 'Ed25519 receipt signing, 15-minute C2SP tlog-tiles Merkle compaction, :redact RAM-only secret shield, Anti-StealC tool-call schema firewall, AES-256-GCM vault encryption, and SSRF egress controls.',
+      },
+      '/privacy': {
+        title: 'Wireseal Privacy Policy',
+        summary: 'Zero prompt logging, ciphertext-only credential caching, 7-day digest-only receipts, and fail-closed :zdr routing guarantees.',
+      },
+      '/terms': {
+        title: 'Wireseal Terms of Service',
+        summary: 'Zero-Operator-AI-Spend operating model, 0% BYOK markup, user-owned provider credentials, and AGPL-3.0 / Apache-2.0 open-core licensing.',
+      },
+    };
+    const meta = descriptions[normalized]!;
+    return {
+      status: 200,
+      markdown: `# ${meta.title}
+
+> ${meta.summary}
+
+- **Canonical URL:** ${APP_URL}${normalized}
+- **Developer Portal:** ${APP_URL}/developers
+- **OpenAPI 3.1 Spec:** ${APP_URL}/openapi.json
+- **Full AI Reference:** ${APP_URL}/llms-full.txt`,
+    };
+  }
+
+  return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
+}
+
+function renderNotFoundMarkdown(path: string): string {
+  return `# 404 — Page Not Found
+
+The requested route \`${path}\` does not exist on **Wireseal** (\`${APP_URL}\`).
+
+## Helpful Discovery Links
+- [Wireseal AI Index (llms.txt)](${APP_URL}/llms.txt)
+- [Full Developer & Model Reference (llms-full.txt)](${APP_URL}/llms-full.txt)
+- [Wireseal API & Developer Portal](${APP_URL}/developers)
+- [Verified Free Model Catalog](${APP_URL}/models)
+- [XML Sitemap](${APP_URL}/sitemap.xml)
+- [OpenAPI 3.1 Specification](${APP_URL}/openapi.json)`;
+}
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ slug?: string[] }> },
+) {
+  const { slug } = await context.params;
+  const pathFromSlug =
+    Array.isArray(slug) && slug.length > 0 ? `/${slug.join('/')}` : null;
+  const path = pathFromSlug ?? request.nextUrl.searchParams.get('path') ?? '/';
+  const result = renderRouteMarkdown(path);
+  return markdownResponse(result.markdown, result.status);
+}

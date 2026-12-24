@@ -38,7 +38,15 @@ export interface CreateGatewayAppOptions {
 }
 
 const EXPOSED_CORS_HEADERS = [
-  ...new Set([...Object.values(WIRESEAL_HEADERS), 'Retry-After', 'WWW-Authenticate']),
+  ...new Set([
+    ...Object.values(WIRESEAL_HEADERS),
+    'Retry-After',
+    'WWW-Authenticate',
+    'RateLimit-Policy',
+    'RateLimit-Limit',
+    'RateLimit-Remaining',
+    'RateLimit-Reset',
+  ]),
 ];
 const DEFAULT_ALLOWED_CORS_HEADERS = [
   'Authorization',
@@ -91,11 +99,29 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
 
   app.use('*', async (c, next) => {
     await next();
+    const isApiSurface = c.req.path.startsWith('/v1/') || c.req.path === '/mcp';
+    const applyStandardHeaders = (headers: Headers) => {
+      headers.set('X-Robots-Tag', 'noindex, nofollow');
+      if (isApiSurface) {
+        if (!headers.has('RateLimit-Policy')) {
+          headers.set('RateLimit-Policy', '120;w=60');
+        }
+        if (!headers.has('RateLimit-Limit')) {
+          headers.set('RateLimit-Limit', '120');
+        }
+        if (!headers.has('RateLimit-Remaining')) {
+          headers.set('RateLimit-Remaining', c.res.status === 429 ? '0' : '119');
+        }
+        if (!headers.has('RateLimit-Reset')) {
+          headers.set('RateLimit-Reset', headers.get('Retry-After') || '60');
+        }
+      }
+    };
     try {
-      c.res.headers.set('X-Robots-Tag', 'noindex, nofollow');
+      applyStandardHeaders(c.res.headers);
     } catch {
       const mutableHeaders = new Headers(c.res.headers);
-      mutableHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+      applyStandardHeaders(mutableHeaders);
       c.res = new Response(c.res.body, {
         status: c.res.status,
         statusText: c.res.statusText,

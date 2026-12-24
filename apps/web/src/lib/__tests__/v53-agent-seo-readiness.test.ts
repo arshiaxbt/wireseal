@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from 'vitest';
+import { NextRequest } from 'next/server';
+import { prefersMarkdownResponse, proxy } from '@/proxy';
+import { GET as getMarkdown } from '@/app/api/markdown/[[...slug]]/route';
+import { GET as getOpenApi } from '@/app/openapi.json/route';
+import { GET as getLlmsTxt } from '@/app/llms.txt/route';
+import { GET as getPricingMd } from '@/app/pricing.md/route';
+import { GET as getSkillMd } from '@/app/SKILL.md/route';
+import { GET as getAiCatalog } from '@/app/.well-known/ai-catalog.json/route';
+import { GET as getMcpRegistryAuth } from '@/app/.well-known/mcp-registry-auth/route';
+
+describe('V5.3 Agent Readiness, GEO & Technical SEO Upgrades', () => {
+  it('negotiates text/markdown only when Accept prefers markdown over HTML', () => {
+    expect(prefersMarkdownResponse('text/markdown')).toBe(true);
+    expect(prefersMarkdownResponse('text/markdown, text/html;q=0.9')).toBe(true);
+    expect(prefersMarkdownResponse('text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8')).toBe(false);
+    expect(prefersMarkdownResponse('text/html, text/markdown;q=0.5')).toBe(false);
+    expect(prefersMarkdownResponse(null)).toBe(false);
+  });
+
+  it('proxy rewrites Accept: text/markdown requests and appends Vary: Accept on HTML', () => {
+    const mdReq = new NextRequest('https://wireseal.dev/developers', {
+      headers: { Accept: 'text/markdown' },
+    });
+    const mdRes = proxy(mdReq);
+    expect(mdRes.headers.get('vary')?.toLowerCase()).toContain('accept');
+    expect(mdRes.headers.get('x-middleware-rewrite')).toContain('/api/markdown/developers');
+
+    const htmlReq = new NextRequest('https://wireseal.dev/', {
+      headers: { Accept: 'text/html' },
+    });
+    const htmlRes = proxy(htmlReq);
+    expect(htmlRes.headers.get('vary')?.toLowerCase()).toContain('accept');
+    expect(htmlRes.headers.get('x-middleware-rewrite')).toBeNull();
+  });
+
+  it('serves rich Markdown 200 on known routes and Markdown 404 on unknown routes', async () => {
+    const homeRes = await getMarkdown(new NextRequest('https://wireseal.dev/api/markdown'), {
+      params: Promise.resolve({}),
+    });
+    expect(homeRes.status).toBe(200);
+    expect(homeRes.headers.get('content-type')).toContain('text/markdown');
+    expect(homeRes.headers.get('vary')).toContain('Accept');
+    const homeBody = await homeRes.text();
+    expect(homeBody).toContain('# Wireseal');
+    expect(homeBody).toContain('https://wireseal.dev/developers');
+
+    const devRes = await getMarkdown(
+      new NextRequest('https://wireseal.dev/api/markdown/developers'),
+      { params: Promise.resolve({ slug: ['developers'] }) },
+    );
+    expect(devRes.status).toBe(200);
+    expect(await devRes.text()).toContain('RFC 8594');
+
+    const notFoundRes = await getMarkdown(
+      new NextRequest('https://wireseal.dev/api/markdown/__does-not-exist-404'),
+      { params: Promise.resolve({ slug: ['__does-not-exist-404'] }) },
+    );
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get('content-type')).toContain('text/markdown');
+    expect(notFoundRes.headers.get('vary')).toContain('Accept');
+    const notFoundBody = await notFoundRes.text();
+    expect(notFoundBody.length).toBeGreaterThan(80);
+    expect(notFoundBody).toContain('https://wireseal.dev/llms.txt');
+    expect(notFoundBody).toContain('https://wireseal.dev/sitemap.xml');
+  });
+
+  it('exposes 100% operationIds, typed responses, ErrorResponse, and OAuth2 scopes in OpenAPI 3.1', async () => {
+    const res = await getOpenApi();
+    expect(res.status).toBe(200);
+    const spec = (await res.json()) as {
+      components: {
+        securitySchemes: Record<string, unknown>;
+        schemas: Record<string, unknown>;
+      };
+      paths: Record<string, Record<string, { operationId?: string; responses: Record<string, { content?: unknown }> }>>;
+      'x-api-versioning'?: { minimumNoticeDays: number };
+    };
+
+    expect(spec.components.securitySchemes.OAuth2).toBeDefined();
+    expect(spec.components.schemas.ErrorResponse).toBeDefined();
+    expect(spec['x-api-versioning']?.minimumNoticeDays).toBe(90);
+
+    const seenOpIds = new Set<string>();
+    let totalOps = 0;
+    for (const methods of Object.values(spec.paths)) {
+      for (const op of Object.values(methods)) {
+        totalOps++;
+        expect(op.operationId).toBeTruthy();
+        expect(seenOpIds.has(op.operationId!)).toBe(false);
+        seenOpIds.add(op.operationId!);
+        for (const resp of Object.values(op.responses)) {
+          expect(resp.content).toBeDefined();
+        }
+        expect(op.responses['400']).toBeDefined();
+        expect(op.responses['429']).toBeDefined();
+        expect(op.responses['500']).toBeDefined();
+      }
+    }
+    expect(totalOps).toBeGreaterThanOrEqual(32);
+  });
+
+  it('serves spec-compliant llms.txt (<200 char blockquote, When to Use, Contact) and machine-readable files', async () => {
+    const llmsRes = await getLlmsTxt();
+    const llmsText = await llmsRes.text();
+    const blockquoteLine = llmsText.split('\n').find((line) => line.startsWith('> ')) ?? '';
+    expect(blockquoteLine.length).toBeGreaterThan(20);
+    expect(blockquoteLine.length - 2).toBeLessThanOrEqual(200);
+    expect(llmsText).toContain('## When to Use Wireseal');
+    expect(llmsText).toContain('## Contact');
+    expect(llmsText).toContain('https://wireseal.dev/developers');
+    expect(llmsText).toContain('https://wireseal.dev/pricing.md');
+    expect(llmsText).toContain('support@wireseal.dev');
+
+    const pricingRes = await getPricingMd();
+    expect(pricingRes.headers.get('content-type')).toContain('text/markdown');
+    expect(await pricingRes.text()).toContain('$0.00');
+
+    const skillRes = await getSkillMd();
+    expect(skillRes.headers.get('content-type')).toContain('text/markdown');
+    expect(await skillRes.text()).toContain('name: wireseal-gateway');
+
+    const catalogRes = await getAiCatalog();
+    const catalog = (await catalogRes.json()) as { resources: Array<{ type: string }> };
+    expect(catalog.resources.map((r) => r.type)).toContain('mcp-server');
+    expect(catalog.resources.map((r) => r.type)).toContain('openapi');
+
+    const authRes = await getMcpRegistryAuth();
+    expect((await authRes.text()).trim()).toMatch(/^v=MCPv1; k=ed25519; p=/);
+  });
+});

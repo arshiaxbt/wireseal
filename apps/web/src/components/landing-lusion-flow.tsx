@@ -74,6 +74,7 @@ const HOME_COMPARISON_ROWS = [
 ] as const;
 
 const HOME_HUB_LINKS = [
+  { href: '/developers', label: 'API & Developer Portal' },
   { href: '/free-ai-api', label: 'Free AI API' },
   { href: '/providers', label: '41 Zero-Card Providers' },
   { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
@@ -1938,9 +1939,39 @@ export function LandingLusionFlow() {
             <span className="lusion-footer-sep" aria-hidden="true">
               ·
             </span>
+            <Link href="/developers" className="lusion-footer-link">
+              API Docs
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <a href="/openapi.json" className="lusion-footer-link">
+              OpenAPI
+            </a>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
             <a href="/llms.txt" className="lusion-footer-link">
               llms.txt
             </a>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <a href="/pricing.md" className="lusion-footer-link">
+              Pricing
+            </a>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/about" className="lusion-footer-link">
+              About
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/contact" className="lusion-footer-link">
+              Contact
+            </Link>
             <span className="lusion-footer-sep" aria-hidden="true">
               ·
             </span>

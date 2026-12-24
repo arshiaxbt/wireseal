@@ -53,12 +53,21 @@ const STATIC_HTML_PATHS = [
   '/verify',
 ];
 
+function canonicalModelPath(modelId) {
+  const segs = modelId
+    .trim()
+    .split('/')
+    .map((s) => s.trim().replace(/:/g, '-'))
+    .filter((s) => s.length > 0);
+  return `/models/${segs.map((s) => encodeURIComponent(s)).join('/')}`;
+}
+
 const ALL_CANONICAL_HTML_PATHS = Array.from(
   new Set([
     ...STATIC_HTML_PATHS,
     ...UPSTREAM_PROVIDER_IDS.map((id) => `/providers/${id}`),
-    ...ALL_MODELS.map((m) => `/models/${m.id}`),
-    ...MEDIA_MODELS.map((m) => `/models/${m.id}`),
+    ...ALL_MODELS.map((m) => canonicalModelPath(m.id)),
+    ...MEDIA_MODELS.map((m) => canonicalModelPath(m.id)),
   ]),
 ).sort();
 

@@ -107,24 +107,9 @@ export default async function KeysPage() {
           />
         </Suspense>
       </div>
-      <section
-        aria-label="Self-serve key onboarding summary"
-        className="mx-auto mt-10 max-w-5xl border-t border-border/70 px-4 py-6 text-xs text-muted-foreground sm:px-6"
-      >
-        <h2 className="text-xs font-semibold text-foreground">
-          How Wireseal Keys &amp; Zero-Markup BYOK Work
-        </h2>
-        <p className="mt-1.5 max-w-[78ch] leading-relaxed">
-          Sign in with GitHub, Email Magic Link, or 1-Click OpenRouter OAuth to issue scoped{' '}
-          <code className="font-mono text-foreground">wsl_live_...</code> virtual keys (expiry
-          1–365d, 1–120 RPM, model allowlists, and default <code className="font-mono">:zdr</code>,{' '}
-          <code className="font-mono">:redact</code>, <code className="font-mono">:compact</code>,
-          or <code className="font-mono">:cache</code> policies). Connect zero-signup remote cloud
-          pools (AI Horde, BlockRun), 1-Click OAuth providers, or up to {MAX_CREDENTIALS_PER_USER}{' '}
-          AES-256-GCM encrypted BYOK free-tier keys — or skip storage completely with stateless{' '}
-          <code className="font-mono text-foreground">X-Provider-Key</code> headers.
-        </p>
-      </section>
+      <p className="mx-auto mt-8 max-w-5xl border-t border-border/60 px-4 py-4 text-[11px] text-muted-foreground sm:px-6">
+        Zero-markup <code className="font-mono">wsl_live_...</code> keys · 2 no-signup pools (AI Horde, BlockRun) · 6 one-click OAuth · {MAX_CREDENTIALS_PER_USER} encrypted BYOK slots or stateless <code className="font-mono">X-Provider-Key</code>.
+      </p>
     </>
   );
 }

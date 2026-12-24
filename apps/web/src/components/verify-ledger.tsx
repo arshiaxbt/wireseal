@@ -504,7 +504,7 @@ export function VerifyLedger({
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-failed">Recent alerts (24h)</h2>
             <p className="text-xs text-muted-foreground">
-              Flagged upstream model-ID mismatches (including provider-side alias slugs that differ from the canonical ID) and blocked undeclared tool calls — every alert is persisted to D1 and signed with Ed25519.
+              Model-ID mismatches (including provider aliases) and blocked undeclared tool calls.
             </p>
           </div>
           <div className="divide-y divide-border">

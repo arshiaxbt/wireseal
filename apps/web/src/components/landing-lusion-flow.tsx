@@ -44,7 +44,7 @@ const HOME_COMPARISON_ROWS = [
   {
     feature: 'BYOK markup',
     wireseal: '0% forever ($0.00)',
-    openrouter: '5% BYOK fee (above 1M req/mo)',
+    openrouter: '5% BYOK fee (above free quota)',
     litellm: 'Self-hosted / paid enterprise',
   },
   {
@@ -54,14 +54,14 @@ const HOME_COMPARISON_ROWS = [
     litellm: 'DIY provider credentials',
   },
   {
-    feature: 'Cryptographic receipts',
-    wireseal: 'Ed25519 + C2SP Merkle log',
+    feature: 'Model proof',
+    wireseal: 'Ed25519 receipts + Merkle log',
     openrouter: 'None',
     litellm: 'None',
   },
   {
-    feature: 'Secret redaction (:redact)',
-    wireseal: 'Built-in reversible edge shield',
+    feature: 'Secret shield (:redact)',
+    wireseal: 'Built-in RAM-only redaction',
     openrouter: 'None',
     litellm: 'Paid / custom guardrails',
   },
@@ -72,6 +72,13 @@ const HOME_COMPARISON_ROWS = [
     litellm: 'External tool integration',
   },
 ] as const;
+
+const HERO_ACCESS_STRIP: Readonly<Record<Locale, readonly [string, string, string]>> = {
+  en: ['2 no-signup pools', '6 1-click OAuth', '33 free BYOK (0% fee)'],
+  fa: ['۲ منبع بدون ثبت‌نام', '۶ اتصال یک‌کلیکی OAuth', '۳۳ کلید رایگان BYOK (۰٪)'],
+  zh: ['2 个免注册云池', '6 个一键 OAuth', '33 个免费 BYOK（0% 加价）'],
+  es: ['2 pools sin registro', '6 OAuth en 1 clic', '33 BYOK gratis (0%)'],
+};
 
 const HOME_HUB_LINKS = [
   { href: '/developers', label: 'API & Developer Portal' },
@@ -1693,6 +1700,13 @@ export function LandingLusionFlow() {
                 {t.landing.getFreeKey}
               </button>
             </div>
+            <p className="mt-4 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground">
+              <span>{HERO_ACCESS_STRIP[locale][0]}</span>
+              <span aria-hidden="true" className="opacity-40">·</span>
+              <span>{HERO_ACCESS_STRIP[locale][1]}</span>
+              <span aria-hidden="true" className="opacity-40">·</span>
+              <span>{HERO_ACCESS_STRIP[locale][2]}</span>
+            </p>
           </div>
         </section>
 
@@ -1793,85 +1807,52 @@ export function LandingLusionFlow() {
           className="pointer-events-auto relative mx-auto w-full max-w-[1040px] px-5 pb-12 pt-4 sm:px-8"
         >
           <div className="rounded-2xl border border-border/80 bg-surface-solid/85 p-6 backdrop-blur-xl sm:p-8">
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-verified">
-                Verified Architecture · V5.0
+                Open-Source Free AI Gateway · V5.0
               </p>
               <h2 className="text-lg font-medium tracking-tight text-foreground sm:text-xl">
-                Open-Source Free AI API Gateway with Cryptographic Proof
+                One Endpoint for 41 Free Zero-Card AI Providers
               </h2>
               <p className="max-w-3xl text-xs leading-relaxed text-secondary-foreground sm:text-[13px]">
                 Wireseal is an{' '}
                 <Link href="/about" className="text-foreground underline underline-offset-4">
-                  open-source, $0.00 recurring AI API gateway
+                  open-source free AI gateway
                 </Link>{' '}
-                (
-                <a
-                  href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-foreground underline underline-offset-4"
-                >
-                  AGPL-3.0 server, Apache-2.0 SDKs &amp; CLI
-                </a>
-                ) unifying{' '}
+                unifying{' '}
                 <Link href="/models" className="text-foreground underline underline-offset-4">
-                  94 verified 2026 models
+                  94 catalog-live 2026 models
                 </Link>{' '}
                 across{' '}
                 <Link href="/free-ai-api" className="text-foreground underline underline-offset-4">
-                  41 zero-credit-card providers
+                  41 zero-card providers
                 </Link>{' '}
-                behind{' '}
-                <Link href="/developers" className="text-foreground underline underline-offset-4">
-                  OpenAI, Anthropic (/v1/messages), Responses, and MCP endpoints
-                </Link>{' '}
-                with{' '}
+                (2 no-signup pools, 6 one-click OAuth &amp; 33 BYOK at{' '}
                 <a href="/pricing.md" className="text-foreground underline underline-offset-4">
-                  0% BYOK markup
+                  0% fee
                 </a>
-                , per-response Ed25519 receipts, and an{' '}
-                <a
-                  href="https://datatracker.ietf.org/doc/html/rfc6962"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-foreground underline underline-offset-4"
-                >
-                  RFC 6962
-                </a>{' '}
-                <a
-                  href="https://c2sp.org/tlog-checkpoint"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-foreground underline underline-offset-4"
-                >
-                  C2SP Merkle transparency log
-                </a>
-                .
-              </p>
-              <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
-                Connect via 1-Click OAuth (OpenRouter, Kilo Gateway, BazaarLink, OrcaRouter,
-                Cloudflare Workers AI, Kado) or AES-256-GCM BYOK vault rotation, compose{' '}
+                ) behind{' '}
+                <Link href="/developers" className="text-foreground underline underline-offset-4">
+                  OpenAI, Anthropic (/v1/messages) &amp; MCP APIs
+                </Link>
+                . Add{' '}
                 <code className="font-mono text-foreground">:zdr</code>,{' '}
                 <code className="font-mono text-foreground">:never-stop</code>,{' '}
-                <code className="font-mono text-foreground">:redact</code>,{' '}
-                <code className="font-mono text-foreground">:compact</code>,{' '}
-                <code className="font-mono text-foreground">:cache</code>, and{' '}
-                <code className="font-mono text-foreground">:online</code> on any model ID, review
-                our{' '}
+                <code className="font-mono text-foreground">:redact</code>, or{' '}
+                <code className="font-mono text-foreground">:online</code> to any model, read our{' '}
                 <Link href="/compare" className="text-foreground underline underline-offset-4">
-                  side-by-side gateway comparisons
-                </Link>
-                , follow the{' '}
+                  comparisons
+                </Link>{' '}
+                and{' '}
                 <Link
                   href="/guides/free-claude-code-api"
                   className="text-foreground underline underline-offset-4"
                 >
-                  Claude Code free API guide
+                  Claude Code guide
                 </Link>
-                , or reach maintainers via{' '}
+                , or reach{' '}
                 <Link href="/contact" className="text-foreground underline underline-offset-4">
-                  direct open-source support
+                  support
                 </Link>
                 .
               </p>

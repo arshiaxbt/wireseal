@@ -44,8 +44,8 @@ export const fa: Messages = {
     themeSwitchTemplate: '{theme}: {current}. تغییر به {next}',
   },
   home: {
-    title: 'مدل‌های رایگان تأییدشده',
-    subtitleTemplate: '{models} مدل رایگان راستی‌آزمایی‌شده · {providers} سرویس‌دهنده بدون کارت بانکی · صفر جایگزینی پنهان.',
+    title: 'مدل‌های رایگان هوش مصنوعی',
+    subtitleTemplate: '{models} مدل رایگان · {providers} سرویس‌دهنده بدون کارت · امضای Ed25519.',
     categoryAll: 'همه',
     categoryFlagship: 'پرچم‌دار',
     categorySubagent: 'ساب‌ایجنت',
@@ -305,7 +305,7 @@ export const fa: Messages = {
     mcpTab: 'سرور MCP',
     zdrHeader: 'هدر فقط ZDR',
     copyCode: 'کپی کد',
-    zeroSilentSwaps: 'صفر جایگزینی پنهان',
+    zeroSilentSwaps: 'امضای Ed25519 · پین مدل',
     testOwnKey: 'تست کلید شما',
     testOwnKeyBadge: 'از سهمیه رایگان خودتان',
     testOwnKeyDesc:
@@ -421,10 +421,10 @@ export const fa: Messages = {
     getFreeKey: 'دریافت کلید رایگان',
     scrollCue: 'اسکرول',
     ch1Eyebrow: '01 · درگاه رایگان AI',
-    ch1Line1: 'هوش مصنوعی رایگان،',
-    ch1Line2: 'مُهرشده',
+    ch1Line1: 'یک کلید برای',
+    ch1Line2: 'همه AI رایگان‌ها',
     ch1Subtitle:
-      'سهمیه‌های رایگان خود را یکپارچه کنید — OAuth یک‌کلیکی، استخرهای بدون ثبت‌نام و BYOK با ۰٪ کارمزد.',
+      'اکانت‌های رایگان OpenRouter، Groq و Google را وصل کنید — سوییچ خودکار در ۴۲۹ با ۰٪ کارمزد.',
     ch2Eyebrow: '02 · Never-Stop',
     ch2Headline: 'جایگزینی خودکار در ۴۲۹',
     ch2Subtitle: 'سوییچ خودکار میان استخرهای رایگان و بدون کارت متصل‌شده شما.',

@@ -44,9 +44,9 @@ export const es: Messages = {
     themeSwitchTemplate: '{theme}: {current}. Cambiar a {next}',
   },
   home: {
-    title: 'Modelos Gratuitos Verificados',
+    title: 'Modelos de IA Gratis',
     subtitleTemplate:
-      '{models} modelos gratis verificados · {providers} proveedores sin tarjeta · 0% cambios silenciosos.',
+      '{models} modelos gratis · {providers} proveedores sin tarjeta · Firma Ed25519.',
     categoryAll: 'Todos',
     categoryFlagship: 'Insignia',
     categorySubagent: 'Subagente',
@@ -306,7 +306,7 @@ export const es: Messages = {
     mcpTab: 'Servidor MCP',
     zdrHeader: 'Cabecera Solo ZDR',
     copyCode: 'Copiar código',
-    zeroSilentSwaps: 'Cero Cambios Silenciosos',
+    zeroSilentSwaps: 'Firma Ed25519 · Modelo fijo',
     testOwnKey: 'Probar tu clave',
     testOwnKeyBadge: 'Usa tu cuota gratuita',
     testOwnKeyDesc:
@@ -422,10 +422,10 @@ export const es: Messages = {
     getFreeKey: 'Clave gratis',
     scrollCue: 'Desliza',
     ch1Eyebrow: '01 · Pasarela IA Gratis',
-    ch1Line1: 'IA gratis,',
-    ch1Line2: 'sellada',
+    ch1Line1: 'Una clave para',
+    ch1Line2: 'toda tu IA gratis',
     ch1Subtitle:
-      'Combina tus planes gratis $0.00 — OAuth en 1 clic, pools sin registro y BYOK sin comisión.',
+      'Conecta tus cuentas gratis de OpenRouter, Groq y Google — failover en 429, 0% comisión.',
     ch2Eyebrow: '02 · Never-Stop',
     ch2Headline: 'Failover automático en 429',
     ch2Subtitle: 'Cambia automáticamente entre tus pools gratuitos sin tarjeta conectados.',

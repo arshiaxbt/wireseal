@@ -44,8 +44,8 @@ export const en: Messages = {
     themeSwitchTemplate: '{theme}: {current}. Switch to {next}',
   },
   home: {
-    title: 'Curated Free Models',
-    subtitleTemplate: '{models} verified free models · {providers} zero-card providers · 0% silent swaps.',
+    title: 'Free AI Models',
+    subtitleTemplate: '{models} free models · {providers} zero-card providers · Ed25519 signed.',
     categoryAll: 'All',
     categoryFlagship: 'Flagship',
     categorySubagent: 'Subagent',
@@ -305,7 +305,7 @@ export const en: Messages = {
     mcpTab: 'MCP Server',
     zdrHeader: 'ZDR-Only Header',
     copyCode: 'Copy Code',
-    zeroSilentSwaps: 'Zero Silent Swaps',
+    zeroSilentSwaps: 'Ed25519 signed · Model pinned',
     testOwnKey: 'Test your key',
     testOwnKeyBadge: 'Uses your own free quota',
     testOwnKeyDesc:
@@ -421,10 +421,10 @@ export const en: Messages = {
     getFreeKey: 'Get Free Key',
     scrollCue: 'Scroll',
     ch1Eyebrow: '01 · Free AI Gateway',
-    ch1Line1: 'Free AI,',
-    ch1Line2: 'sealed',
+    ch1Line1: 'One key for',
+    ch1Line2: 'all your free AI',
     ch1Subtitle:
-      'Stack your own $0.00 free tiers — 1-click OAuth, zero-signup pools & 0% markup BYOK.',
+      'Connect free OpenRouter, Groq & Google accounts — auto-switches on 429s, 0% fee.',
     ch2Eyebrow: '02 · Never-Stop',
     ch2Headline: 'Auto-failover on 429s',
     ch2Subtitle: 'Fail over automatically across your connected zero-card free pools.',

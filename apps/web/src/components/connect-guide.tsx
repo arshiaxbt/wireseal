@@ -370,8 +370,52 @@ function buildSdkShowcaseSnippet(options: {
   readonly apiBase: string;
   readonly apiKey: string;
   readonly zdrHeader: boolean;
+  readonly advanced: boolean;
 }): string {
-  const { tab, baseModelId, apiBase, apiKey, zdrHeader } = options;
+  const { tab, baseModelId, apiBase, apiKey, zdrHeader, advanced } = options;
+
+  if (!advanced) {
+    switch (tab) {
+      case 'ts-sdk':
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${apiBase}/v1",${zdrHeader ? '\n  defaultModifiers: { zdr: true },' : ''}
+});
+
+const { data, meta } = await client.chat.completions.create({
+  model: "${baseModelId}",
+  messages: [{ role: "user", content: "Hello!" }],
+});
+console.log(data.choices[0]?.message.content, meta.receiptId);`;
+
+      case 'ai-sdk':
+        return `import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { generateText } from "ai";
+import { createWireseal } from "@wireseal/sdk/ai-sdk";
+
+const wireseal = createOpenAICompatible({
+  name: "wireseal",
+  ...createWireseal({ apiKey: "${apiKey}", baseURL: "${apiBase}/v1"${zdrHeader ? ', defaultModifiers: { zdr: true }' : ''} }),
+});
+
+const { text } = await generateText({
+  model: wireseal("${baseModelId}"),
+  prompt: "Hello!",
+});`;
+
+      case 'py-sdk':
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${apiBase}/v1")
+res = client.chat_completions(
+    model="${baseModelId}",
+    messages=[{"role": "user", "content": "Hello!"}],${zdrHeader ? '\n    zdr=True,' : ''}
+)
+print(res.data["choices"][0]["message"]["content"])`;
+    }
+  }
 
   switch (tab) {
     case 'ts-sdk':
@@ -483,8 +527,18 @@ function buildCodeSnippet(options: {
   readonly requiresByokHeader: boolean;
   readonly zdrHeader: boolean;
   readonly apiKey: string;
+  readonly advancedSdk?: boolean;
 }): string {
-  const { target, modelId, baseModelId, apiBase, requiresByokHeader, zdrHeader, apiKey } = options;
+  const {
+    target,
+    modelId,
+    baseModelId,
+    apiBase,
+    requiresByokHeader,
+    zdrHeader,
+    apiKey,
+    advancedSdk = false,
+  } = options;
 
   const extraHeadersList: Array<[string, string]> = [];
   if (zdrHeader) {
@@ -504,6 +558,7 @@ function buildCodeSnippet(options: {
         apiBase,
         apiKey,
         zdrHeader,
+        advanced: advancedSdk,
       });
 
     case 'cli': {
@@ -793,6 +848,7 @@ export function ConnectGuide() {
   }, []);
 
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
+  const [showAdvancedSdk, setShowAdvancedSdk] = React.useState(false);
   const [testerOpen, setTesterOpen] = React.useState(false);
   const [headersOpen, setHeadersOpen] = React.useState(false);
   const [userApiKey, setUserApiKey] = React.useState<string>(lastMintedKey ?? '');
@@ -919,7 +975,20 @@ export function ConnectGuide() {
     requiresByokHeader,
     zdrHeader: zdrHeaderEnabled,
     apiKey: snippetApiKey,
+    advancedSdk: showAdvancedSdk,
   });
+  const isSdkTarget = target === 'ts-sdk' || target === 'ai-sdk' || target === 'py-sdk';
+  const zdrEnforcedInSnippet = zdrHeaderEnabled || activeModifiers.includes(':zdr');
+  const selectedAllZdr = Boolean(
+    selectedEntry &&
+      selectedEntry.model.routes.length > 0 &&
+      selectedEntry.model.routes.every((r) => r.privacyPolicy === 'zdr'),
+  );
+  const selectedHasZdr = Boolean(
+    selectedEntry
+      ? selectedEntry.model.routes.some((r) => r.privacyPolicy === 'zdr')
+      : selectedModelId.startsWith('wireseal/'),
+  );
   const providerRoutingSnippet = React.useMemo(
     () =>
       buildProviderRoutingSnippet({
@@ -1764,7 +1833,22 @@ export function ConnectGuide() {
               </span>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
+              {isSdkTarget && (
+                <button
+                  type="button"
+                  aria-pressed={showAdvancedSdk}
+                  onClick={() => setShowAdvancedSdk((prev) => !prev)}
+                  className={cn(
+                    'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                    showAdvancedSdk
+                      ? 'border-border-strong bg-surface text-foreground'
+                      : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                  )}
+                >
+                  {showAdvancedSdk ? 'Simple' : 'Advanced'}
+                </button>
+              )}
               <button
                 type="button"
                 aria-pressed={zdrHeaderEnabled}
@@ -1845,6 +1929,39 @@ export function ConnectGuide() {
               </motion.pre>
             </AnimatePresence>
           </div>
+          {/* Quiet 1-Line Privacy & Failover Notice Inside Code Card */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-surface-solid/40 px-4 py-2 text-[11px]">
+            {zdrEnforcedInSnippet || selectedAllZdr ? (
+              <span className="inline-flex items-center gap-1.5 text-verified">
+                <Shield className="size-3 shrink-0" aria-hidden="true" />
+                <span>Private ZDR · Zero-retention routes only (HTTP 422 if unavailable)</span>
+              </span>
+            ) : (
+              <span className="inline-flex flex-wrap items-center gap-2 text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 text-degraded">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-degraded" />
+                  <span>Default route may train on prompts</span>
+                </span>
+                {selectedHasZdr && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!activeModifiers.includes(':zdr')) {
+                        setActiveModifiers((prev) => [...prev, ':zdr']);
+                      }
+                      setZdrHeaderEnabled(true);
+                    }}
+                    className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                  >
+                    Switch to Private (:zdr)
+                  </button>
+                )}
+              </span>
+            )}
+            <span className={cn('text-[10.5px] text-verified/90', locale === 'en' && 'font-mono')}>
+              {t.connect.zeroSilentSwaps}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -1866,6 +1983,9 @@ export function ConnectGuide() {
                 </Link>
               )}
               {selectedEntry && (() => {
+                const allZdr =
+                  selectedEntry.model.routes.length > 0 &&
+                  selectedEntry.model.routes.every((r) => r.privacyPolicy === 'zdr');
                 const hasZdr = selectedEntry.model.routes.some((r) => r.privacyPolicy === 'zdr');
                 const hasLogsNoTrain =
                   !hasZdr &&
@@ -1877,14 +1997,20 @@ export function ConnectGuide() {
                     dir="ltr"
                     className={cn(
                       'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
-                      hasZdr
+                      allZdr || hasZdr
                         ? 'border-verified-border bg-verified-bg text-verified'
                         : hasLogsNoTrain
                           ? 'border-border bg-surface text-secondary-foreground'
                           : 'border-degraded/45 bg-degraded/10 text-degraded',
                     )}
                   >
-                    {hasZdr ? 'ZDR' : hasLogsNoTrain ? 'Logs · No Train' : 'Non-ZDR / Trains'}
+                    {allZdr
+                      ? 'ZDR'
+                      : hasZdr
+                        ? 'ZDR with :zdr'
+                        : hasLogsNoTrain
+                          ? 'Logs · No Train'
+                          : 'Non-ZDR / Trains'}
                   </span>
                 );
               })()}
@@ -1892,9 +2018,6 @@ export function ConnectGuide() {
           ) : (
             <span>{copy.openAiSignedNote}</span>
           )}
-          <span className={cn('text-[11px] text-verified', locale === 'en' && 'font-mono')}>
-            {t.connect.zeroSilentSwaps}
-          </span>
         </div>
       </section>
 

@@ -256,7 +256,7 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     trafficObservedSigned: 'Traffic Observed · Ed25519 Signed',
     dataSaleBadge: 'Data Licensed',
     dataSaleWarning:
-      'Opt-in data-for-inference pool (CoArena dataset licensing) — never send private or confidential code. Pair with :redact or use a ZDR model.',
+      'CoArena dataset licensing — don’t send private code. Use :redact or a ZDR model.',
   },
   fa: {
     myAccessTab: 'دسترسی من',
@@ -286,7 +286,7 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     trafficObservedSigned: 'ترافیک رصدشده · امضای Ed25519',
     dataSaleBadge: 'داده آموزشی',
     dataSaleWarning:
-      'مسیر غیراختصاصی CoArena (لایسنس دیتاست) — هرگز کد خصوصی یا محرمانه ارسال نکنید. از :redact یا مدل‌های ZDR استفاده کنید.',
+      'مسیر دیتاست CoArena — کد خصوصی ارسال نکنید. از :redact یا مدل ZDR استفاده کنید.',
   },
   zh: {
     myAccessTab: '我的可用',
@@ -316,7 +316,7 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     trafficObservedSigned: '已观测流量 · Ed25519 签名',
     dataSaleBadge: '数据授权',
     dataSaleWarning:
-      '数据换推理渠道（CoArena 数据集授权）——切勿发送私有或机密代码，请配合 :redact 或改用 ZDR 模型。',
+      'CoArena 数据授权通道——切勿发送私有代码，请用 :redact 或 ZDR 模型。',
   },
   es: {
     myAccessTab: 'Mi Acceso',
@@ -346,7 +346,7 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     trafficObservedSigned: 'Tráfico observado · Firma Ed25519',
     dataSaleBadge: 'Licencia de datos',
     dataSaleWarning:
-      'Pool con licencia de dataset (CoArena) — nunca envíes código privado o confidencial. Usa :redact o un modelo ZDR.',
+      'Licencia de datos CoArena — no envíes código privado. Usa :redact o un modelo ZDR.',
   },
 };
 

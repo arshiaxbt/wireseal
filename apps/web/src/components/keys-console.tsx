@@ -849,6 +849,9 @@ export function KeysConsole({
   const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const unlockedPanelRef = React.useRef<HTMLElement | null>(null);
   const oauthSectionRef = React.useRef<HTMLElement | null>(null);
+  const zeroSignupSectionRef = React.useRef<HTMLElement | null>(null);
+  const byokSectionRef = React.useRef<HTMLElement | null>(null);
+  const [quickStartDismissed, setQuickStartDismissed] = React.useState(false);
 
   // Unified Free-Pool Telemetry HUD & Account Identities
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
@@ -4070,6 +4073,65 @@ export function KeysConsole({
                     </AnimatePresence>
                   </section>
 
+                  {/* Minimal 1-Row Quick-Start Strip (Auto-hides once user connects ≥1 provider) */}
+                  {credentials.length === 0 && !quickStartDismissed && (
+                    <div
+                      aria-label="Quick start"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface/50 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                          {locale === 'fa' ? 'شروع سریع:' : locale === 'zh' ? '快速开始：' : locale === 'es' ? 'Inicio rápido:' : 'Quick start:'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            zeroSignupSectionRef.current?.scrollIntoView({
+                              behavior: reduceMotion ? 'auto' : 'smooth',
+                              block: 'start',
+                            })
+                          }
+                          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border bg-background px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-border-strong instrument-press"
+                        >
+                          {locale === 'fa' ? 'تست فوری (بدون کلید)' : locale === 'zh' ? '免密钥试用' : locale === 'es' ? 'Probar sin claves' : 'Try now (0 keys)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            oauthSectionRef.current?.scrollIntoView({
+                              behavior: reduceMotion ? 'auto' : 'smooth',
+                              block: 'start',
+                            })
+                          }
+                          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-verified-border bg-verified-bg/60 px-3 text-[11.5px] font-medium text-verified transition-colors hover:bg-verified-bg instrument-press"
+                        >
+                          {locale === 'fa' ? 'پیشنهادی کدنویسی (OAuth)' : locale === 'zh' ? '编程推荐（一键 OAuth）' : locale === 'es' ? 'Código (OAuth 1-clic)' : 'Coding (1-click OAuth)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setByokFilter('core');
+                            byokSectionRef.current?.scrollIntoView({
+                              behavior: reduceMotion ? 'auto' : 'smooth',
+                              block: 'start',
+                            });
+                          }}
+                          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border bg-background px-3 text-[11.5px] font-medium text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground instrument-press"
+                        >
+                          {locale === 'fa' ? 'کد خصوصی (ZDR)' : locale === 'zh' ? '隐私代码（ZDR）' : locale === 'es' ? 'Código privado (ZDR)' : 'Private code (ZDR)'}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setQuickStartDismissed(true)}
+                        aria-label={ui.dismiss}
+                        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
                   {/* SECTION 1 — 1-CLICK OAUTH CONNECT (Zero Key Copy-Paste!) */}
                   <section ref={oauthSectionRef} className="scroll-mt-6 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4086,10 +4148,6 @@ export function KeysConsole({
                           {ui.oauthSectionSub}
                         </p>
                       </div>
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[10.5px] font-semibold text-verified">
-                        <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
-                        <span>{t.keys.zeroDollarPledgeBadge}</span>
-                      </span>
                     </div>
 
                     <div className="grid gap-3.5 md:grid-cols-2">
@@ -4433,7 +4491,7 @@ export function KeysConsole({
                   </section>
 
                   {/* SECTION 2 — ZERO-SIGNUP REMOTE CLOUD POOLS (AI Horde & BlockRun — Remote GPUs, NOT local!) */}
-                  <section className="space-y-3 border-t border-border pt-6">
+                  <section ref={zeroSignupSectionRef} className="scroll-mt-6 space-y-3 border-t border-border pt-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
@@ -4669,7 +4727,7 @@ export function KeysConsole({
                   </section>
 
                   {/* SECTION 3 — ORGANIZED RECURRING $0.00 BYOK POOLS (Grouped & Collapsible) */}
-                  <section className="space-y-4 border-t border-border pt-6">
+                  <section ref={byokSectionRef} className="scroll-mt-6 space-y-4 border-t border-border pt-6">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
                       <LayoutGroup id="keys-byok-filter-pills">
                         <div

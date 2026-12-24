@@ -21,7 +21,10 @@
     "provider-v2",
     "language-model-v2",
     "ai-gateway",
-    "llm",
+    "free-llm",
+    "free-ai-api",
+    "openrouter-alternative",
+    "llm-router",
     "ed25519",
     "zdr",
     "never-stop"

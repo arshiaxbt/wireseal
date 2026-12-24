@@ -9,6 +9,10 @@ Self-host the Wireseal AI Gateway in **one command with Docker / Node / Bun**, o
 Runs the full OpenAI (`/v1/chat/completions`), Responses (`/v1/responses`), Anthropic (`/v1/messages`), Decisions (`/v1/decisions`), Multimodal, Observatory (`/v1/observatory`), JWKS, and Streamable HTTP MCP (`/mcp`) gateway in a minimal non-root Node 22 Alpine container (`~1.3 MB` standalone bundle, zero `node_modules` at runtime):
 
 ```bash
+# Fastest: run the prebuilt multi-arch image from GHCR (amd64 + arm64)
+docker run -d --name wireseal -p 8787:8787 ghcr.io/arshiaxbt/wireseal:latest
+
+# Or build and run locally with Docker Compose
 git clone https://github.com/arshiaxbt/wireseal.git
 cd wireseal
 docker compose up -d

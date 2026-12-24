@@ -171,12 +171,13 @@ Run automated Pull Request reviews with `:redact` secret scrubbing, optional fai
     wireseal-api-key: ${{ secrets.WIRESEAL_API_KEY }}
 ```
 
-### 1-Click Self-Hosting (Docker · Node · Bun · Cloudflare Free)
+### 1-Click Self-Hosting (Docker · GHCR · Node · Bun · Cloudflare Free)
 
-Run the standalone gateway (`~1.3 MB` bundle, zero `node_modules` at runtime) in one command, or deploy directly to Cloudflare Workers Free (`$0/mo`):
+Run the prebuilt multi-arch container image or build locally with Compose (`~1.3 MB` bundle, zero `node_modules` at runtime), or deploy directly to Cloudflare Workers Free (`$0/mo`):
 
 ```bash
-docker compose up -d && curl http://localhost:8787/health
+docker run -d -p 8787:8787 ghcr.io/arshiaxbt/wireseal:latest
+# or build locally: docker compose up -d
 ```
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arshiaxbt/wireseal/tree/main/apps/gateway) · [Full Docker, Bun & 3-Worker Cloudflare Guide](docs/SELF_HOSTING.md)

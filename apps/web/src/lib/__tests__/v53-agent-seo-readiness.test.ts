@@ -7,6 +7,9 @@ import { GET as getOpenApi } from '@/app/openapi.json/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
 import { GET as getPricingMd } from '@/app/pricing.md/route';
 import { GET as getSkillMd } from '@/app/SKILL.md/route';
+import { GET as getAgentSkillsIndex } from '@/app/.well-known/agent-skills/index.json/route';
+import { GET as getLegacySkillsIndex } from '@/app/.well-known/skills/index.json/route';
+import { GET as getAgentSkillFile } from '@/app/.well-known/agent-skills/wireseal-gateway/SKILL.md/route';
 import { GET as getAiCatalog } from '@/app/.well-known/ai-catalog.json/route';
 import { GET as getMcpRegistryAuth } from '@/app/.well-known/mcp-registry-auth/route';
 
@@ -128,5 +131,26 @@ describe('V5.3 Agent Readiness, GEO & Technical SEO Upgrades', () => {
 
     const authRes = await getMcpRegistryAuth();
     expect((await authRes.text()).trim()).toMatch(/^v=MCPv1; k=ed25519; p=/);
+
+    const [agentSkillsRes, legacySkillsRes, skillFileRes] = await Promise.all([
+      getAgentSkillsIndex(),
+      getLegacySkillsIndex(),
+      getAgentSkillFile(),
+    ]);
+    expect(agentSkillsRes.status).toBe(200);
+    expect(legacySkillsRes.status).toBe(200);
+    expect(skillFileRes.status).toBe(200);
+    const agentIndex = (await agentSkillsRes.json()) as {
+      $schema: string;
+      skills: Array<{ name: string; type: string; url: string; digest: string; description: string }>;
+    };
+    const legacyIndex = (await legacySkillsRes.json()) as typeof agentIndex;
+    expect(agentIndex.$schema).toBe('https://schemas.agentskills.io/discovery/0.2.0/schema.json');
+    expect(agentIndex.skills[0]?.name).toBe('wireseal-gateway');
+    expect(agentIndex.skills[0]?.type).toBe('skill-md');
+    expect(agentIndex.skills[0]?.url).toBe('/.well-known/agent-skills/wireseal-gateway/SKILL.md');
+    expect(agentIndex.skills[0]?.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(legacyIndex).toEqual(agentIndex);
+    expect(await skillFileRes.text()).toContain('name: wireseal-gateway');
   });
 });

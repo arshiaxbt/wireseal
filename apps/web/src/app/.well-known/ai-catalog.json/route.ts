@@ -64,6 +64,7 @@ export async function GET() {
         type: 'agent-skill',
         name: 'Wireseal Setup & Verification Agent Skill',
         url: `${appUrl}/SKILL.md`,
+        index: `${appUrl}/.well-known/agent-skills/index.json`,
       },
       {
         type: 'jwks',

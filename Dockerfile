@@ -31,6 +31,13 @@ RUN pnpm --filter @wireseal/shared build \
 FROM node:22-alpine AS runner
 WORKDIR /app
 
+LABEL org.opencontainers.image.title="Wireseal AI Gateway" \
+      org.opencontainers.image.description="Open-source AI API gateway routing zero-card free providers behind OpenAI, Anthropic, and MCP endpoints with Ed25519 receipts, :redact/:online/:cache, and 0% BYOK markup." \
+      org.opencontainers.image.url="https://wireseal.dev" \
+      org.opencontainers.image.documentation="https://wireseal.dev/developers" \
+      org.opencontainers.image.source="https://github.com/arshiaxbt/wireseal" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8787 \

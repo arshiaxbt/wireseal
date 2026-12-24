@@ -22,7 +22,11 @@
     "c2sp",
     "verification",
     "ai-gateway",
-    "mcp"
+    "free-llm",
+    "free-ai-api",
+    "openrouter-alternative",
+    "mcp-server",
+    "claude-code"
   ],
   "type": "module",
   "main": "./dist/index.js",

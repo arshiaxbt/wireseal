@@ -32,6 +32,7 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Star,
   Trash2,
   X,
   Zap,
@@ -623,6 +624,7 @@ export function KeysConsole({
   const {
     directory,
     apiBaseUrl,
+    githubRepoUrl,
     openProofForModel,
     openCalculator,
     lastMintedKey,
@@ -3500,6 +3502,16 @@ export function KeysConsole({
                               {ui.details}
                             </button>
                           )}
+                          <a
+                            href={githubRepoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="Star Wireseal on GitHub"
+                            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <Star className="size-3" aria-hidden="true" />
+                            <span>Star</span>
+                          </a>
                         </div>
                       ) : activeConnectedProviderCount > 0 ? (
                         <span className="text-muted-foreground">

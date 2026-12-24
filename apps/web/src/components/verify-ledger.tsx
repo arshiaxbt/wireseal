@@ -16,6 +16,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Star,
   Terminal,
   X,
 } from 'lucide-react';
@@ -91,7 +92,7 @@ export function VerifyLedger({
   readonly initialRecentReceipts?: readonly WiresealReceipt[];
 } = {}) {
   const searchParams = useSearchParams();
-  const { directory, apiBaseUrl, openProofForModel } = useWireseal();
+  const { directory, apiBaseUrl, githubRepoUrl, openProofForModel } = useWireseal();
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
@@ -602,6 +603,18 @@ export function VerifyLedger({
                         {t.verify.fullProof}
                         <ArrowUpRight className="size-3" />
                       </button>
+                      {lookupState.status === 'verified' && (
+                        <a
+                          href={githubRepoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Star Wireseal on GitHub"
+                          className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          <Star className="size-3" aria-hidden="true" />
+                          <span>Star</span>
+                        </a>
+                      )}
                     </div>
                   </div>
 

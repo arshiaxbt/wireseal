@@ -84,6 +84,8 @@ const ONE_CLICK_OAUTH_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<Upstr
   'kilo-gateway',
   'bazaarlink',
   'orcarouter',
+  'cloudflare-workers-ai',
+  'kado',
 ]);
 
 function matchesAccessFilter(
@@ -228,7 +230,8 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     filterNoSignup: 'No Signup',
     filterNoSignupTitle: 'Zero-signup remote cloud pools (AI Horde, BlockRun)',
     filterOAuth: '1-Click OAuth',
-    filterOAuthTitle: '1-Click OAuth providers (OpenRouter, Kilo, BazaarLink, OrcaRouter)',
+    filterOAuthTitle:
+      '1-Click OAuth providers (OpenRouter, Kilo, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)',
     filterApiKey: 'API Key',
     filterApiKeyTitle: 'Bring your own free API key (zero-card BYOK providers)',
     filterAccessGroupLabel: 'Filter models by access method and privacy',
@@ -252,7 +255,8 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     filterNoSignup: 'بدون ثبت‌نام',
     filterNoSignupTitle: 'استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun)',
     filterOAuth: 'اتصال یک‌کلیکی',
-    filterOAuthTitle: 'اتصال یک‌کلیکی OAuth (OpenRouter، Kilo، BazaarLink، OrcaRouter)',
+    filterOAuthTitle:
+      'اتصال یک‌کلیکی OAuth (OpenRouter، Kilo، BazaarLink، OrcaRouter، Cloudflare Workers AI، Kado)',
     filterApiKey: 'کلید API',
     filterApiKeyTitle: 'استفاده از کلید API رایگان شخصی (بدون کارت بانکی)',
     filterAccessGroupLabel: 'فیلتر مدل‌ها بر اساس روش دسترسی و حریم خصوصی',
@@ -276,7 +280,8 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     filterNoSignup: '免注册',
     filterNoSignupTitle: '免注册远程云池（AI Horde、BlockRun）',
     filterOAuth: '一键 OAuth',
-    filterOAuthTitle: '一键 OAuth 服务商（OpenRouter、Kilo、BazaarLink、OrcaRouter）',
+    filterOAuthTitle:
+      '一键 OAuth 服务商（OpenRouter、Kilo、BazaarLink、OrcaRouter、Cloudflare Workers AI、Kado）',
     filterApiKey: 'API 密钥',
     filterApiKeyTitle: '自带免费 API 密钥（免卡 BYOK 渠道）',
     filterAccessGroupLabel: '按接入方式与隐私策略筛选模型',
@@ -300,7 +305,8 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     filterNoSignup: 'Sin Registro',
     filterNoSignupTitle: 'Pools remotos sin registro (AI Horde, BlockRun)',
     filterOAuth: 'OAuth 1-Clic',
-    filterOAuthTitle: 'Proveedores OAuth 1-Clic (OpenRouter, Kilo, BazaarLink, OrcaRouter)',
+    filterOAuthTitle:
+      'Proveedores OAuth 1-Clic (OpenRouter, Kilo, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)',
     filterApiKey: 'Clave API',
     filterApiKeyTitle: 'Usa tu propia clave API gratis (proveedores BYOK sin tarjeta)',
     filterAccessGroupLabel: 'Filtrar modelos por método de acceso y privacidad',

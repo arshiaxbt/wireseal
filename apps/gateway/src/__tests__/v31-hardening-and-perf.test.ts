@@ -1557,4 +1557,34 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     expect(req3.status).toBe(401);
     expect(ALL_MODELS.length).toBeGreaterThan(0);
   });
+
+  it('V5.2 SEO: serves explicit Disallow-all /robots.txt and X-Robots-Tag: noindex, nofollow on all gateway responses', async () => {
+    const env = createBaseTestEnv();
+    const app = createGatewayApp({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+
+    const robotsRes = await app.request('http://api.wireseal.dev/robots.txt', {}, env);
+    expect(robotsRes.status).toBe(200);
+    expect(robotsRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(robotsRes.headers.get('cache-control')).toBe('public, max-age=3600');
+    expect(robotsRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await robotsRes.text()).toBe('User-agent: *\nDisallow: /\n');
+
+    const healthRes = await app.request('http://api.wireseal.dev/health', {}, env);
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    const modelsRes = await app.request('http://api.wireseal.dev/v1/models', {}, env);
+    expect(modelsRes.status).toBe(200);
+    expect(modelsRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    const notFoundRes = await app.request('http://api.wireseal.dev/does-not-exist', {}, env);
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+  });
 });

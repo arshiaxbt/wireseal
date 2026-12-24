@@ -35,6 +35,26 @@ const nextConfig: NextConfig = {
       destination: 'https://wireseal.dev/:path*',
       statusCode: 301,
     },
+    {
+      source: '/alternatives/openrouter',
+      destination: '/compare/openrouter-vs-wireseal',
+      statusCode: 301,
+    },
+    {
+      source: '/alternatives/litellm',
+      destination: '/compare/litellm-vs-wireseal',
+      statusCode: 301,
+    },
+    {
+      source: '/alternatives/requesty',
+      destination: '/compare/requesty-vs-wireseal',
+      statusCode: 301,
+    },
+    {
+      source: '/alternatives/portkey',
+      destination: '/compare/portkey-vs-wireseal',
+      statusCode: 301,
+    },
   ],
 };
 

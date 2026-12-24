@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import type { WiresealCloudflareEnv } from '../runtime-env';
+
+const { mockGetCloudflareEnv, mockNextHeadersState } = vi.hoisted(() => ({
+  mockGetCloudflareEnv: vi.fn<() => Promise<WiresealCloudflareEnv | null>>(async () => null),
+  mockNextHeadersState: { current: new Headers() },
+}));
+
+vi.mock('next/headers', () => ({
+  headers: async () => mockNextHeadersState.current,
+}));
+
+vi.mock('../runtime-env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../runtime-env')>();
+  return {
+    ...actual,
+    getCloudflareEnv: () => mockGetCloudflareEnv(),
+  };
+});
+
+import sitemap from '@/app/sitemap';
+import robots from '@/app/robots';
+import nextConfig from '../../../next.config';
+import {
+  getAllCanonicalModelPaths,
+  isCanonicalSlugSegments,
+  resolveModelFromSlugSegments,
+} from '../model-slugs';
+
+const EXPECTED_SITE_LAST_UPDATED_ISO = '2026-12-23T00:00:00.000Z';
+
+const EXPECTED_CORE_PATHS = [
+  '/',
+  '/free-ai-api',
+  '/models',
+  '/providers',
+  '/compare',
+  '/guides',
+  '/connect',
+  '/verify',
+  '/status',
+  '/security',
+  '/privacy',
+  '/terms',
+] as const;
+
+const EXPECTED_COMPARISON_PATHS = [
+  '/compare/openrouter-vs-wireseal',
+  '/compare/litellm-vs-wireseal',
+  '/compare/requesty-vs-wireseal',
+  '/compare/portkey-vs-wireseal',
+] as const;
+
+const EXPECTED_GUIDE_PATHS = [
+  '/guides/free-claude-code-api',
+  '/guides/free-cursor-api',
+  '/guides/free-cline-opencode-api',
+  '/guides/zero-data-retention-free-llm-api',
+] as const;
+
+const EXCLUDED_SITEMAP_PATHS = [
+  '/llms.txt',
+  '/llms-full.txt',
+  '/openapi.json',
+  '/keys',
+  '/playground',
+] as const;
+
+const HOMEPAGE_FLAGSHIP_PATHS = [
+  '/models/openai/gpt-6.2-sol',
+  '/models/deepseek/deepseek-v4.1-flash-1214',
+  '/models/google/gemini-helium',
+  '/models/moonshotai/kimi-k3.1-pro',
+  '/models/z-ai/glm-5.3-free',
+  '/models/qwen/qwen3.8-27b',
+  '/models/google/gemma-4-31b-it-free',
+  '/models/nvidia/nemotron-3.5-super-vl-free',
+] as const;
+
+describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    delete process.env.ENVIRONMENT;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    mockGetCloudflareEnv.mockReset();
+    mockGetCloudflareEnv.mockResolvedValue(null);
+    mockNextHeadersState.current = new Headers({
+      host: 'wireseal.dev',
+    });
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  describe('1. Deterministic sitemap.xml coverage & hygiene', () => {
+    it('returns identical deterministic lastModified across separate calls (never Date.now())', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-25T10:15:30Z'));
+      const first = await sitemap();
+
+      vi.setSystemTime(new Date('2027-01-10T18:45:00Z'));
+      const second = await sitemap();
+
+      expect(first.length).toBe(second.length);
+      expect(first).toEqual(second);
+
+      const byUrl = new Map(first.map((entry) => [entry.url, entry]));
+      expect(byUrl.get('https://wireseal.dev')?.lastModified).toBeInstanceOf(Date);
+      expect((byUrl.get('https://wireseal.dev')?.lastModified as Date).toISOString()).toBe(
+        EXPECTED_SITE_LAST_UPDATED_ISO,
+      );
+      expect((byUrl.get('https://wireseal.dev/free-ai-api')?.lastModified as Date).toISOString()).toBe(
+        EXPECTED_SITE_LAST_UPDATED_ISO,
+      );
+      expect((byUrl.get('https://wireseal.dev/providers/openrouter')?.lastModified as Date).toISOString()).toBe(
+        EXPECTED_SITE_LAST_UPDATED_ISO,
+      );
+    });
+
+    it('excludes non-HTML and auth-interactive paths while including all core, comparison, guide, 41 provider, and 94 model pages', async () => {
+      const entries = await sitemap();
+      const urls = entries.map((entry) => entry.url);
+      const urlSet = new Set(urls);
+
+      // Zero duplicate URLs
+      expect(urlSet.size).toBe(urls.length);
+
+      // Exclusions: non-HTML artifacts & auth/interactive app pages
+      for (const excluded of EXCLUDED_SITEMAP_PATHS) {
+        expect(urlSet.has(`https://wireseal.dev${excluded}`), `must exclude ${excluded}`).toBe(
+          false,
+        );
+      }
+
+      // Core HTML pages
+      for (const path of EXPECTED_CORE_PATHS) {
+        const expectedUrl = path === '/' ? 'https://wireseal.dev' : `https://wireseal.dev${path}`;
+        expect(urlSet.has(expectedUrl), `missing core ${expectedUrl}`).toBe(true);
+      }
+
+      // All 4 comparisons
+      for (const path of EXPECTED_COMPARISON_PATHS) {
+        expect(urlSet.has(`https://wireseal.dev${path}`), `missing comparison ${path}`).toBe(true);
+      }
+
+      // All 4 guides
+      for (const path of EXPECTED_GUIDE_PATHS) {
+        expect(urlSet.has(`https://wireseal.dev${path}`), `missing guide ${path}`).toBe(true);
+      }
+
+      // All 41 zero-card providers
+      expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
+      for (const id of UPSTREAM_PROVIDER_IDS) {
+        expect(
+          urlSet.has(`https://wireseal.dev/providers/${id}`),
+          `missing provider /providers/${id}`,
+        ).toBe(true);
+      }
+
+      // All 94 canonical model pages with real releasedAt lastModified dates
+      const canonicalModels = getAllCanonicalModelPaths();
+      expect(canonicalModels).toHaveLength(ALL_MODELS.length + MEDIA_MODELS.length);
+      expect(canonicalModels).toHaveLength(94);
+      const entryByUrl = new Map(entries.map((entry) => [entry.url, entry]));
+
+      for (const model of canonicalModels) {
+        const expectedUrl = `https://wireseal.dev${model.path}`;
+        const entry = entryByUrl.get(expectedUrl);
+        expect(entry, `missing model ${expectedUrl}`).toBeDefined();
+        expect((entry!.lastModified as Date).toISOString()).toBe(`${model.releasedAt}T00:00:00.000Z`);
+      }
+
+      // Exact expected total count: 12 core + 4 compare + 4 guide + 41 providers + 94 models = 155
+      expect(entries).toHaveLength(
+        EXPECTED_CORE_PATHS.length +
+          EXPECTED_COMPARISON_PATHS.length +
+          EXPECTED_GUIDE_PATHS.length +
+          UPSTREAM_PROVIDER_IDS.length +
+          canonicalModels.length,
+      );
+    });
+
+    it('returns empty sitemap on staging environment or workers.dev host', async () => {
+      process.env.ENVIRONMENT = 'staging';
+      expect(await sitemap()).toEqual([]);
+
+      delete process.env.ENVIRONMENT;
+      mockNextHeadersState.current = new Headers({
+        host: 'wireseal-web-staging.example.workers.dev',
+      });
+      expect(await sitemap()).toEqual([]);
+    });
+  });
+
+  describe('2. robots.txt production & staging rules', () => {
+    it('allows search and AI search bots on production and points to /sitemap.xml', async () => {
+      const result = await robots();
+      expect(result.sitemap).toBe('https://wireseal.dev/sitemap.xml');
+      expect(result.host).toBe('https://wireseal.dev');
+      expect(Array.isArray(result.rules)).toBe(true);
+
+      const rules = Array.isArray(result.rules) ? result.rules : [result.rules];
+      const agents = new Set(rules.map((r) => r.userAgent));
+      for (const bot of ['*', 'Googlebot', 'Bingbot', 'OAI-SearchBot', 'PerplexityBot', 'Claude-SearchBot']) {
+        expect(agents.has(bot), `missing bot rule ${bot}`).toBe(true);
+      }
+      for (const rule of rules) {
+        expect(rule.disallow).toEqual(['/api/', '/oauth/']);
+      }
+    });
+
+    it('disallows all crawling on staging hosts', async () => {
+      process.env.ENVIRONMENT = 'staging';
+      const result = await robots();
+      expect(result.sitemap).toBeUndefined();
+      expect(result.rules).toEqual([{ userAgent: '*', disallow: '/' }]);
+    });
+  });
+
+  describe('3. Canonical redirects, server.json sync & flagship model integrity', () => {
+    it('defines 301 redirects from /alternatives/* to /compare/*-vs-wireseal in next.config.ts', async () => {
+      expect(typeof nextConfig.redirects).toBe('function');
+      const redirects = await nextConfig.redirects!();
+
+      const expectedPairs: ReadonlyArray<readonly [string, string]> = [
+        ['/alternatives/openrouter', '/compare/openrouter-vs-wireseal'],
+        ['/alternatives/litellm', '/compare/litellm-vs-wireseal'],
+        ['/alternatives/requesty', '/compare/requesty-vs-wireseal'],
+        ['/alternatives/portkey', '/compare/portkey-vs-wireseal'],
+      ];
+
+      for (const [source, destination] of expectedPairs) {
+        const match = redirects.find((r) => r.source === source && r.destination === destination);
+        expect(match, `missing 301 redirect ${source} -> ${destination}`).toBeDefined();
+        expect('statusCode' in match! ? match.statusCode : undefined).toBe(301);
+      }
+    });
+
+    it('keeps repo root server.json synced with apps/web/public/server.json at v5.0.0 (94 models, 41 providers)', () => {
+      const rootServerJson = readFileSync(
+        resolve(import.meta.dirname, '../../../../../server.json'),
+        'utf8',
+      );
+      const webPublicServerJson = readFileSync(
+        resolve(import.meta.dirname, '../../../public/server.json'),
+        'utf8',
+      );
+
+      expect(rootServerJson.trim()).toBe(webPublicServerJson.trim());
+      const parsed = JSON.parse(rootServerJson) as { version: string; description: string };
+      expect(parsed.version).toBe('5.0.0');
+      expect(parsed.description).toContain('94');
+      expect(parsed.description).toContain('41');
+    });
+
+    it('ensures every homepage flagship model link resolves canonically', () => {
+      for (const href of HOMEPAGE_FLAGSHIP_PATHS) {
+        const segments = href.replace(/^\/models\//, '').split('/');
+        const resolved = resolveModelFromSlugSegments(segments);
+        expect(resolved, `flagship href failed to resolve: ${href}`).not.toBeNull();
+        expect(isCanonicalSlugSegments(segments, resolved!.model.id)).toBe(true);
+      }
+    });
+  });
+});

@@ -40,6 +40,59 @@ const ORBITAL_MODALITIES: readonly OrbitalModality[] = [
   { ring: 5, label: 'RAG', tone: 'emerald', href: '/models?tab=rag-ocr' },
 ] as const;
 
+const HOME_COMPARISON_ROWS = [
+  {
+    feature: 'BYOK markup',
+    wireseal: '0% forever ($0.00)',
+    openrouter: '5% BYOK fee (above 1M req/mo)',
+    litellm: 'Self-hosted / paid enterprise',
+  },
+  {
+    feature: 'Zero-card free providers',
+    wireseal: '41 recurring (94 models)',
+    openrouter: '1 aggregator (~30 free routes)',
+    litellm: 'DIY provider credentials',
+  },
+  {
+    feature: 'Cryptographic receipts',
+    wireseal: 'Ed25519 + C2SP Merkle log',
+    openrouter: 'None',
+    litellm: 'None',
+  },
+  {
+    feature: 'Secret redaction (:redact)',
+    wireseal: 'Built-in reversible edge shield',
+    openrouter: 'None',
+    litellm: 'Paid / custom guardrails',
+  },
+  {
+    feature: 'Live web search (:online)',
+    wireseal: 'Included ($0.00 modifier)',
+    openrouter: '$4 / 1,000 results',
+    litellm: 'External tool integration',
+  },
+] as const;
+
+const HOME_HUB_LINKS = [
+  { href: '/free-ai-api', label: 'Free AI API' },
+  { href: '/providers', label: '41 Zero-Card Providers' },
+  { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
+  { href: '/compare/litellm-vs-wireseal', label: 'LiteLLM vs Wireseal' },
+  { href: '/guides/free-claude-code-api', label: 'Free Claude Code API' },
+  { href: '/guides/free-cursor-api', label: 'Free Cursor API' },
+] as const;
+
+const HOME_FLAGSHIP_MODELS = [
+  { href: '/models/openai/gpt-6.2-sol', label: 'OpenAI GPT-6.2 Sol' },
+  { href: '/models/deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash' },
+  { href: '/models/google/gemini-helium', label: 'Google Gemini Helium' },
+  { href: '/models/moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' },
+  { href: '/models/z-ai/glm-5.3-free', label: 'Z.ai GLM-5.3' },
+  { href: '/models/qwen/qwen3.8-27b', label: 'Qwen3.8 27B' },
+  { href: '/models/google/gemma-4-31b-it-free', label: 'Google Gemma 4 31B' },
+  { href: '/models/nvidia/nemotron-3.5-super-vl-free', label: 'NVIDIA Nemotron 3.5 Super VL' },
+] as const;
+
 const N = 1860;
 const LANE_COUNT = 7;
 const TRAIL_LEN = 4;
@@ -520,7 +573,9 @@ export function LandingLusionFlow() {
     let reducedMotion = motionMq.matches;
 
     const readScrollRatio = () => {
-      const maxS = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const ch4Top = chapterRefs.current[3]?.offsetTop ?? 0;
+      const maxS = Math.max(1, ch4Top > 0 ? Math.min(ch4Top, docMax) : docMax);
       return clamp(window.scrollY / maxS, 0, 1);
     };
 
@@ -1613,7 +1668,7 @@ export function LandingLusionFlow() {
               <span>{t.landing.ch1Eyebrow}</span>
             </div>
             <h1 className="lusion-headline">
-              {t.landing.ch1Line1}
+              {t.landing.ch1Line1}{' '}
               <br />
               {t.landing.ch1Line2}
               <span className="lusion-emerald-dot">.</span>
@@ -1682,7 +1737,7 @@ export function LandingLusionFlow() {
               <span>{t.landing.ch3Eyebrow}</span>
             </div>
             <h2 className="lusion-headline">
-              {t.landing.ch3Line1}
+              {t.landing.ch3Line1}{' '}
               <br />
               <span className="lusion-nowrap">
                 {t.landing.ch3Line2}
@@ -1712,7 +1767,7 @@ export function LandingLusionFlow() {
               <span>{t.landing.ch4Eyebrow}</span>
             </div>
             <h2 className="lusion-headline">
-              {t.landing.ch4Line1}
+              {t.landing.ch4Line1}{' '}
               <br />
               {t.landing.ch4Line2}
               <span className="lusion-emerald-dot">.</span>
@@ -1725,10 +1780,130 @@ export function LandingLusionFlow() {
               </span>
             </Link>
           </div>
+        </section>
 
-          <footer className="lusion-footer" aria-label="Wireseal links">
+        {/* Minimal Dark/Light-Adaptive SSR Answer-First Summary & Hub Directory */}
+        <section
+          id="overview"
+          aria-label="Wireseal Overview & Directory"
+          className="pointer-events-auto relative mx-auto w-full max-w-[1040px] px-5 pb-12 pt-4 sm:px-8"
+        >
+          <div className="rounded-2xl border border-border/80 bg-surface-solid/85 p-6 backdrop-blur-xl sm:p-8">
+            <div className="space-y-2.5">
+              <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-verified">
+                Verified Architecture · V5.0
+              </p>
+              <h2 className="text-lg font-medium tracking-tight text-foreground sm:text-xl">
+                Open-Source Free AI API Gateway with Cryptographic Proof
+              </h2>
+              <p className="max-w-3xl text-xs leading-relaxed text-secondary-foreground sm:text-[13px]">
+                Wireseal is an open-source, $0.00 recurring AI API gateway (AGPL-3.0 server,
+                Apache-2.0 SDKs &amp; CLI) unifying 94 verified 2026 models across 41
+                zero-credit-card providers behind OpenAI, Anthropic (/v1/messages), Responses, and
+                MCP endpoints with 0% BYOK markup, per-response Ed25519 receipts, and an RFC 6962
+                C2SP Merkle transparency log.
+              </p>
+              <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
+                Connect via 1-Click OAuth (OpenRouter, Kilo Gateway, BazaarLink, OrcaRouter,
+                Cloudflare Workers AI, Kado) or AES-256-GCM BYOK vault rotation, and compose{' '}
+                <code className="font-mono text-foreground">:zdr</code>,{' '}
+                <code className="font-mono text-foreground">:never-stop</code>,{' '}
+                <code className="font-mono text-foreground">:redact</code>,{' '}
+                <code className="font-mono text-foreground">:compact</code>,{' '}
+                <code className="font-mono text-foreground">:cache</code>, and{' '}
+                <code className="font-mono text-foreground">:online</code> on any model ID.
+              </p>
+            </div>
+
+            <div className="mt-6 overflow-x-auto rounded-xl border border-border/70">
+              <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border/70 bg-surface font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                    <th className="px-3.5 py-2.5 font-medium">Capability</th>
+                    <th className="px-3.5 py-2.5 font-semibold text-verified">Wireseal</th>
+                    <th className="px-3.5 py-2.5 font-medium">OpenRouter</th>
+                    <th className="px-3.5 py-2.5 font-medium">LiteLLM</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {HOME_COMPARISON_ROWS.map((row) => (
+                    <tr key={row.feature} className="text-[11.5px]">
+                      <th scope="row" className="px-3.5 py-2 font-medium text-foreground">
+                        {row.feature}
+                      </th>
+                      <td className="px-3.5 py-2 font-medium text-verified">{row.wireseal}</td>
+                      <td className="px-3.5 py-2 text-muted-foreground">{row.openrouter}</td>
+                      <td className="px-3.5 py-2 text-muted-foreground">{row.litellm}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-6 grid gap-5 border-t border-border/70 pt-5 md:grid-cols-2">
+              <div className="space-y-2.5">
+                <h3 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
+                  Guides, Comparisons &amp; Providers
+                </h3>
+                <nav aria-label="Wireseal guides and comparisons" className="flex flex-wrap gap-1.5">
+                  {HOME_HUB_LINKS.map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="rounded-full border border-border/80 bg-surface px-2.5 py-1 text-[11.5px] font-medium text-secondary-foreground transition-colors hover:border-verified/50 hover:text-foreground"
+                    >
+                      {item.label}
+                    </Link>
+                  ))}
+                </nav>
+              </div>
+
+              <div className="space-y-2.5">
+                <h3 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
+                  Flagship Verified Free Models
+                </h3>
+                <nav aria-label="Flagship verified free models" className="flex flex-wrap gap-1.5">
+                  {HOME_FLAGSHIP_MODELS.map((model) => (
+                    <Link
+                      key={model.href}
+                      href={model.href}
+                      className="rounded-full border border-border/80 bg-surface px-2.5 py-1 font-mono text-[11px] text-secondary-foreground transition-colors hover:border-verified/50 hover:text-foreground"
+                    >
+                      {model.label}
+                    </Link>
+                  ))}
+                </nav>
+              </div>
+            </div>
+          </div>
+
+          <footer className="lusion-footer mx-auto" aria-label="Wireseal links">
+            <Link href="/free-ai-api" className="lusion-footer-link">
+              Free AI API
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
             <Link href="/models" className="lusion-footer-link">
               {t.nav.models}
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/providers" className="lusion-footer-link">
+              Providers
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/compare" className="lusion-footer-link">
+              Compare
+            </Link>
+            <span className="lusion-footer-sep" aria-hidden="true">
+              ·
+            </span>
+            <Link href="/guides" className="lusion-footer-link">
+              Guides
             </Link>
             <span className="lusion-footer-sep" aria-hidden="true">
               ·

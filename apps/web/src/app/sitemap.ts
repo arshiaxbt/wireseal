@@ -1,31 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { MetadataRoute } from 'next';
 import { headers } from 'next/headers';
+import { UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { getAllCanonicalModelPaths } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 
 export const dynamic = 'force-dynamic';
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
+const SITE_LAST_UPDATED = new Date('2026-12-23T00:00:00Z');
 
-const ROUTES: ReadonlyArray<{
+const CORE_ROUTES: ReadonlyArray<{
   readonly path: string;
   readonly changeFrequency: MetadataRoute.Sitemap[number]['changeFrequency'];
   readonly priority: number;
 }> = [
-  { path: '/', changeFrequency: 'hourly', priority: 1.0 },
+  { path: '/', changeFrequency: 'daily', priority: 1.0 },
+  { path: '/free-ai-api', changeFrequency: 'weekly', priority: 0.95 },
   { path: '/models', changeFrequency: 'daily', priority: 0.95 },
-  { path: '/status', changeFrequency: 'hourly', priority: 0.9 },
-  { path: '/verify', changeFrequency: 'daily', priority: 0.9 },
-  { path: '/keys', changeFrequency: 'daily', priority: 0.85 },
+  { path: '/providers', changeFrequency: 'weekly', priority: 0.9 },
+  { path: '/compare', changeFrequency: 'weekly', priority: 0.9 },
+  { path: '/guides', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/connect', changeFrequency: 'weekly', priority: 0.85 },
-  { path: '/playground', changeFrequency: 'weekly', priority: 0.8 },
-  { path: '/llms.txt', changeFrequency: 'daily', priority: 0.7 },
-  { path: '/llms-full.txt', changeFrequency: 'daily', priority: 0.7 },
-  { path: '/openapi.json', changeFrequency: 'weekly', priority: 0.7 },
+  { path: '/verify', changeFrequency: 'daily', priority: 0.85 },
+  { path: '/status', changeFrequency: 'hourly', priority: 0.85 },
   { path: '/security', changeFrequency: 'monthly', priority: 0.6 },
   { path: '/privacy', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/terms', changeFrequency: 'monthly', priority: 0.5 },
+];
+
+const COMPARISON_ROUTES: readonly string[] = [
+  '/compare/openrouter-vs-wireseal',
+  '/compare/litellm-vs-wireseal',
+  '/compare/requesty-vs-wireseal',
+  '/compare/portkey-vs-wireseal',
+];
+
+const GUIDE_ROUTES: readonly string[] = [
+  '/guides/free-claude-code-api',
+  '/guides/free-cursor-api',
+  '/guides/free-cline-opencode-api',
+  '/guides/zero-data-retention-free-llm-api',
 ];
 
 function parseModelLastModified(releasedAt: string, fallback: Date): Date {
@@ -56,21 +71,46 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     return [];
   }
 
-  const now = new Date();
-
-  const coreEntries: MetadataRoute.Sitemap = ROUTES.map(({ path, changeFrequency, priority }) => ({
+  const coreEntries: MetadataRoute.Sitemap = CORE_ROUTES.map(({ path, changeFrequency, priority }) => ({
     url: `${rawAppUrl}${path === '/' ? '' : path}`,
-    lastModified: now,
+    lastModified: SITE_LAST_UPDATED,
     changeFrequency,
     priority,
   }));
 
+  const comparisonEntries: MetadataRoute.Sitemap = COMPARISON_ROUTES.map((path) => ({
+    url: `${rawAppUrl}${path}`,
+    lastModified: SITE_LAST_UPDATED,
+    changeFrequency: 'weekly',
+    priority: 0.85,
+  }));
+
+  const guideEntries: MetadataRoute.Sitemap = GUIDE_ROUTES.map((path) => ({
+    url: `${rawAppUrl}${path}`,
+    lastModified: SITE_LAST_UPDATED,
+    changeFrequency: 'weekly',
+    priority: 0.85,
+  }));
+
+  const providerEntries: MetadataRoute.Sitemap = UPSTREAM_PROVIDER_IDS.map((id) => ({
+    url: `${rawAppUrl}/providers/${id}`,
+    lastModified: SITE_LAST_UPDATED,
+    changeFrequency: 'weekly',
+    priority: 0.75,
+  }));
+
   const modelEntries: MetadataRoute.Sitemap = getAllCanonicalModelPaths().map((entry) => ({
     url: `${rawAppUrl}${entry.path}`,
-    lastModified: parseModelLastModified(entry.releasedAt, now),
+    lastModified: parseModelLastModified(entry.releasedAt, SITE_LAST_UPDATED),
     changeFrequency: 'weekly',
     priority: entry.isFlagship ? 0.85 : 0.75,
   }));
 
-  return [...coreEntries, ...modelEntries];
+  return [
+    ...coreEntries,
+    ...comparisonEntries,
+    ...guideEntries,
+    ...providerEntries,
+    ...modelEntries,
+  ];
 }

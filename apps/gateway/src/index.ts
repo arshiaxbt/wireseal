@@ -91,6 +91,17 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
 
   app.use('*', async (c, next) => {
     await next();
+    try {
+      c.res.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    } catch {
+      const mutableHeaders = new Headers(c.res.headers);
+      mutableHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+      c.res = new Response(c.res.body, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers: mutableHeaders,
+      });
+    }
     if (c.req.method === 'OPTIONS') {
       const existing = c.res.headers.get('Access-Control-Allow-Headers');
       if (!existing || existing.trim().length === 0) {
@@ -128,6 +139,12 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   });
 
   const routes = app
+    .get('/robots.txt', (c) =>
+      c.text('User-agent: *\nDisallow: /\n', 200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+      }),
+    )
     .route('/', healthRoute)
     .route('/', modelsRoute)
     .route('/', chatCompletionsRoute)
@@ -152,6 +169,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
         },
         404,
+        { 'X-Robots-Tag': 'noindex, nofollow' },
       );
     }
     return c.json(
@@ -163,6 +181,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         },
       },
       404,
+      { 'X-Robots-Tag': 'noindex, nofollow' },
     );
   });
 
@@ -205,6 +224,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
         },
         500,
+        { 'X-Robots-Tag': 'noindex, nofollow' },
       );
     }
     return c.json(
@@ -216,6 +236,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         },
       },
       500,
+      { 'X-Robots-Tag': 'noindex, nofollow' },
     );
   });
 

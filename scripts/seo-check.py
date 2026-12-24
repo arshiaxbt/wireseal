@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Live Google Search Console + Bing Webmaster telemetry helper.
+
+Reads gitignored credentials from:
+  - /root/freeapi/.env.gsc.json.local (Google Cloud Service Account JSON)
+  - /root/freeapi/.env.seo.local (BING_WEBMASTER_API_KEY)
+Never prints secrets.
+"""
+from __future__ import annotations
+
+import base64
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GSC_JSON_PATH = ROOT / ".env.gsc.json.local"
+SEO_ENV_PATH = ROOT / ".env.seo.local"
+SITE_URL = "https://wireseal.dev/"
+
+
+def load_env_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not path.exists():
+        return out
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def get_gsc_token(sa: dict) -> str:
+    now = int(time.time())
+    hdr = b64u(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claim = b64u(
+        json.dumps(
+            {
+                "iss": sa["client_email"],
+                "scope": "https://www.googleapis.com/auth/webmasters",
+                "aud": "https://oauth2.googleapis.com/token",
+                "iat": now,
+                "exp": now + 3600,
+            }
+        ).encode()
+    )
+    signing_input = f"{hdr}.{claim}".encode()
+    with tempfile.NamedTemporaryFile("w", delete=False) as kf:
+        kf.write(sa["private_key"])
+        kf_path = kf.name
+    try:
+        sig = subprocess.check_output(
+            ["openssl", "dgst", "-sha256", "-sign", kf_path],
+            input=signing_input,
+        )
+    finally:
+        os.unlink(kf_path)
+    jwt_tok = f"{hdr}.{claim}.{b64u(sig)}"
+    req = urllib.request.Request(
+        "https://oauth2.googleapis.com/token",
+        data=urllib.parse.urlencode(
+            {
+                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion": jwt_tok,
+            }
+        ).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read())["access_token"]
+
+
+def gsc_req(token: str, method: str, url: str, body: dict | None = None) -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=25) as r:
+        raw = r.read().decode("utf-8", "ignore")
+        return json.loads(raw) if raw.strip() else {}
+
+
+def run_gsc() -> None:
+    print("=== GOOGLE SEARCH CONSOLE ===")
+    if not GSC_JSON_PATH.exists():
+        print("GSC JSON missing.")
+        return
+    sa = json.loads(GSC_JSON_PATH.read_text(encoding="utf-8"))
+    token = get_gsc_token(sa)
+    sites = gsc_req(token, "GET", "https://www.googleapis.com/webmasters/v3/sites")
+    entries = sites.get("siteEntry", [])
+    print("Properties:", [(e.get("siteUrl"), e.get("permissionLevel")) for e in entries])
+    if not entries:
+        print("No GSC properties visible to service account!")
+        return
+
+    site_url = next((e["siteUrl"] for e in entries if "wireseal.dev" in e.get("siteUrl", "")), entries[0]["siteUrl"])
+    enc = urllib.parse.quote(site_url, safe="")
+
+    sitemaps = gsc_req(token, "GET", f"https://www.googleapis.com/webmasters/v3/sites/{enc}/sitemaps")
+    for sm in sitemaps.get("sitemap", []):
+        print(
+            "Sitemap:",
+            sm.get("path"),
+            "lastSubmitted=", sm.get("lastSubmitted"),
+            "lastDownloaded=", sm.get("lastDownloaded"),
+            "warnings=", sm.get("warnings"),
+            "errors=", sm.get("errors"),
+            "contents=", sm.get("contents"),
+        )
+
+    today = datetime.date.today()
+    start = (today - datetime.timedelta(days=28)).isoformat()
+    end = today.isoformat()
+    analytics = gsc_req(
+        token,
+        "POST",
+        f"https://www.googleapis.com/webmasters/v3/sites/{enc}/searchAnalytics/query",
+        {
+            "startDate": start,
+            "endDate": end,
+            "dimensions": ["query", "page"],
+            "rowLimit": 25,
+        },
+    )
+    rows = analytics.get("rows", [])
+    print(f"Search Analytics ({start}..{end}): {len(rows)} rows")
+    for row in rows[:15]:
+        print("  ", row.get("keys"), f"clicks={row.get('clicks')} imp={row.get('impressions')} pos={row.get('position'):.1f}")
+
+    inspect_urls = [
+        "https://wireseal.dev/",
+        "https://wireseal.dev/developers",
+        "https://wireseal.dev/free-ai-api",
+        "https://wireseal.dev/models",
+        "https://wireseal.dev/compare/openrouter-vs-wireseal",
+        "https://wireseal.dev/guides/free-claude-code-api",
+        "https://wireseal.dev/about",
+    ]
+    for u in inspect_urls:
+        try:
+            insp = gsc_req(
+                token,
+                "POST",
+                "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+                {"inspectionUrl": u, "siteUrl": site_url},
+            )
+            idx = insp.get("inspectionResult", {}).get("indexStatusResult", {})
+            print(
+                f"Inspect {u}: verdict={idx.get('verdict')} | coverage={idx.get('coverageState')} | "
+                f"crawl={idx.get('lastCrawlTime')} | fetch={idx.get('pageFetchState')} | "
+                f"robots={idx.get('robotsTxtState')} | indexing={idx.get('indexingState')} | canonical={idx.get('googleCanonical')}"
+            )
+        except urllib.error.HTTPError as e:
+            print(f"Inspect {u}: HTTP {e.code} {e.read().decode('utf-8', 'ignore')[:200]}")
+
+
+def run_bing(submit_batch: bool = False) -> None:
+    print("\n=== BING WEBMASTER ===")
+    env = load_env_file(SEO_ENV_PATH)
+    key = env.get("BING_WEBMASTER_API_KEY", "")
+    if not key:
+        print("BING_WEBMASTER_API_KEY missing.")
+        return
+
+    site_q = urllib.parse.quote(SITE_URL, safe="")
+    key_q = urllib.parse.quote(key, safe="")
+    for ep in ["GetCrawlStats", "GetRankAndTrafficStats", "GetQueryStats", "GetPageStats", "GetUrlSubmissionQuota"]:
+        url = f"https://ssl.bing.com/webmaster/api.svc/json/{ep}?apikey={key_q}&siteUrl={site_q}"
+        try:
+            with urllib.request.urlopen(url, timeout=15) as r:
+                val = json.loads(r.read()).get("d")
+                if isinstance(val, list):
+                    print(f"{ep}: {len(val)} entries", val[:3] if val else "")
+                else:
+                    print(f"{ep}:", val)
+        except Exception as e:
+            print(f"{ep} ERR:", e)
+
+    if submit_batch:
+        sm_req = urllib.request.Request(
+            "https://wireseal.dev/sitemap.xml",
+            headers={"User-Agent": "WiresealSEO/1.0 (+https://wireseal.dev)"},
+        )
+        sm_xml = urllib.request.urlopen(sm_req, timeout=15).read().decode("utf-8", "ignore")
+        urls = re.findall(r"<loc>(https://wireseal\.dev[^<]*)</loc>", sm_xml)
+        # Prioritize hub, guide, comparison, provider pages first (up to 50 URLs cleanly within 100/day quota)
+        priority = [u for u in urls if "/models/" not in u]
+        model_pages = [u for u in urls if "/models/" in u]
+        batch = (priority + model_pages)[:50]
+        payload = json.dumps({"siteUrl": SITE_URL, "urlList": batch}).encode()
+        req = urllib.request.Request(
+            f"https://ssl.bing.com/webmaster/api.svc/json/SubmitUrlBatch?apikey={key_q}",
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                print(f"SubmitUrlBatch ({len(batch)} URLs): HTTP {r.status} {r.read().decode('utf-8','ignore')[:200]}")
+        except urllib.error.HTTPError as e:
+            print(f"SubmitUrlBatch ERR: HTTP {e.code} {e.read().decode('utf-8','ignore')[:300]}")
+
+
+if __name__ == "__main__":
+    submit = "--submit-bing" in sys.argv
+    run_gsc()
+    run_bing(submit_batch=submit)

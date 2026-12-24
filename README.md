@@ -78,7 +78,7 @@ Two reasons developers avoid free AI tiers — and how Wireseal solves both toge
 | `$0` Edge Cache (`:cache`), `:compact`, zero-key `:online` search | **Yes** | Paid (`$4/1K`) | Cache Only | Redis / Plugin |
 | Scoped Keys (RPM/RPD/TPD, expiry, allowlists) + Broadcast OTLP/Langfuse | **Yes** | Yes | Yes | Yes |
 | BYOK Vault & Markup | **100 slots · `0%`** | `5%` overage | SaaS / Usage | `0%` (VPS) |
-| Self-Host Free Tier | **CF + Neon (`$0/mo`)** | SaaS only | Managed / SaaS | VPS / Docker |
+| Self-Host Free Tier | **Docker / CF + Neon (`$0/mo`)** | SaaS only | Managed / SaaS | VPS / Docker |
 
 **When to use Wireseal vs. OpenRouter/Portkey:**
 - **Use Wireseal** when you want `$0.00` recurring free models across multiple zero-card pools, `0%` BYOK markup, RAM-only secret redaction before calling non-ZDR hosts, or cryptographic proof of which upstream model served your request.
@@ -161,6 +161,26 @@ print(res.data["choices"][0]["message"]["content"])
 print(res.meta.receipt_id, res.meta.served_provider)
 ```
 
+### GitHub Action (`$0.00` Verified PR Code Review)
+
+Run automated Pull Request reviews with `:redact` secret scrubbing, optional fail-closed `:zdr`, and offline Ed25519 receipt verification using [`arshiaxbt/wireseal-action@v1`](https://github.com/arshiaxbt/wireseal-action):
+
+```yaml
+- uses: arshiaxbt/wireseal-action@v1
+  with:
+    wireseal-api-key: ${{ secrets.WIRESEAL_API_KEY }}
+```
+
+### 1-Click Self-Hosting (Docker · Node · Bun · Cloudflare Free)
+
+Run the standalone gateway (`~1.3 MB` bundle, zero `node_modules` at runtime) in one command, or deploy directly to Cloudflare Workers Free (`$0/mo`):
+
+```bash
+docker compose up -d && curl http://localhost:8787/health
+```
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arshiaxbt/wireseal/tree/main/apps/gateway) · [Full Docker, Bun & 3-Worker Cloudflare Guide](docs/SELF_HOSTING.md)
+
 ### Remote MCP Server & Glama Inspector
 
 Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2.1 PKCE + Bearer) or run `npx @wireseal/cli mcp` for local stdio agents. Browse tools and health checks on [Glama](https://glama.ai/mcp/servers/arshiaxbt/wireseal):
@@ -182,7 +202,7 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
 
 - **[Modifiers, Virtual Aliases & Routing](docs/MODIFIERS.md)** — `:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, `:cache`, granular `provider` preferences, and session-sticky prompt caching.
 - **[Cryptography & Transparency Log](docs/CRYPTOGRAPHY.md)** — Ed25519 receipts, RFC 6962 C2SP `tlog-tiles`, JWKS, offline verification, Anti-StealC firewall, and AES-256-GCM vault encryption.
-- **[Self-Hosting Guide](docs/SELF_HOSTING.md)** — Run on Cloudflare Workers Free + [Neon Serverless Postgres](https://neon.com) Free (`$0/mo` up to ~`48K req/day`).
+- **[Self-Hosting Guide](docs/SELF_HOSTING.md)** — 1-command `docker compose up -d`, standalone Node/Bun, or 1-Click Deploy to Cloudflare Workers Free + [Neon Serverless Postgres](https://neon.com) Free (`$0/mo` up to ~`48K req/day`).
 - **[Live Observatory](https://wireseal.dev/observatory)** · **[Changelog](CHANGELOG.md)** · **[Roadmap](ROADMAP.md)** · **[Live Machine Docs (`llms-full.txt`)](https://wireseal.dev/llms-full.txt)**
 
 <picture>

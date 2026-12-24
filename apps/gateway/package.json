@@ -23,6 +23,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "build": "tsc -p tsconfig.json",
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "start:standalone": "node dist-standalone/server.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit",

@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# 1-Command Self-Hosted Wireseal AI Gateway:
+#   docker compose up -d
+# Optional local Postgres (if not using Neon Serverless Postgres):
+#   docker compose --profile postgres up -d
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: wireseal-gateway:local
+    container_name: wireseal-gateway
+    restart: unless-stopped
+    ports:
+      - "${WIRESEAL_PORT:-8787}:8787"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      # Omit WIRESEAL_ED25519_PRIVATE_KEY for instant ephemeral Ed25519 signing,
+      # or pass a base64 PKCS8 Ed25519 private key + ENVIRONMENT=production to pin receipts across restarts.
+      ENVIRONMENT: "${ENVIRONMENT:-}"
+      RECEIPT_STORE_DRIVER: "${RECEIPT_STORE_DRIVER:-memory}"
+      WIRESEAL_ORIGIN: "${WIRESEAL_ORIGIN:-localhost/transparency/v1}"
+      WIRESEAL_ED25519_KEY_ID: "${WIRESEAL_ED25519_KEY_ID:-wireseal-selfhost-v1}"
+      WIRESEAL_ED25519_PRIVATE_KEY: "${WIRESEAL_ED25519_PRIVATE_KEY:-}"
+      WIRESEAL_BYOK_MASTER_KEY: "${WIRESEAL_BYOK_MASTER_KEY:-}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+      WEB_APP_URL: "${WEB_APP_URL:-http://localhost:3000}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    container_name: wireseal-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: wireseal
+      POSTGRES_USER: wireseal
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-wireseal_local_dev}"
+    ports:
+      - "5432:5432"
+    volumes:
+      - wireseal_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wireseal -d wireseal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  wireseal_pg_data:

@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1.7
+# SPDX-License-Identifier: AGPL-3.0-only
+# Multi-stage self-hosted Wireseal AI Gateway (Node 22 Alpine, non-root, zero node_modules at runtime)
+
+FROM node:22-alpine AS builder
+WORKDIR /workspace
+
+RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY packages/sdk/package.json packages/sdk/
+COPY packages/ai-sdk-provider/package.json packages/ai-sdk-provider/
+COPY packages/verify-cli/package.json packages/verify-cli/
+COPY packages/cli/package.json packages/cli/
+COPY apps/gateway/package.json apps/gateway/
+COPY apps/verifier/package.json apps/verifier/
+COPY apps/web/package.json apps/web/
+
+RUN pnpm install --frozen-lockfile
+
+COPY packages/shared packages/shared
+COPY packages/db packages/db
+COPY apps/gateway apps/gateway
+
+RUN pnpm --filter @wireseal/shared build \
+  && pnpm --filter @wireseal/db build \
+  && pnpm --filter @wireseal/gateway run build:standalone
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8787 \
+    RECEIPT_STORE_DRIVER=memory
+
+COPY --from=builder --chown=node:node /workspace/apps/gateway/dist-standalone/server.mjs /app/server.mjs
+
+USER node
+EXPOSE 8787
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8787/health >/dev/null 2>&1 || exit 1
+
+CMD ["node", "/app/server.mjs"]

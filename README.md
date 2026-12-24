@@ -143,6 +143,14 @@ npx --package=wireseal-verify wireseal init --client claude-code
 npx --package=wireseal-verify wireseal mcp
 ```
 
+### MCP Server Directory & Inspector (Glama)
+
+Connect directly via Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2.1 PKCE + Bearer) or browse tools, inspect the quality score, and test the server online with [MCP Inspector](https://glama.ai/mcp/inspector) via our [Glama MCP Server Listing](https://glama.ai/mcp/servers/arshiaxbt/wireseal) and [Glama Connector](https://glama.ai/mcp/connectors/dev.wireseal/gateway):
+
+<a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/arshiaxbt/wireseal/badge" alt="Wireseal MCP server" />
+</a>
+
 Verify receipts offline, inspect the C2SP Merkle log for split-view equivocation, or audit an upstream provider for silent swaps — **no signup and zero runtime npm dependencies** (`Node >= 20`):
 
 ```bash

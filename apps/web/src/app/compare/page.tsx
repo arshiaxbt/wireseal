@@ -257,7 +257,7 @@ export default function CompareIndexPage() {
           </a>
           {' · '}
           <a
-            href="https://docs.litellm.ai/docs/proxy/enterprise"
+            href="https://docs.litellm.ai/docs/proxy/quick_start"
             target="_blank"
             rel="noopener noreferrer"
             className="underline underline-offset-4 hover:text-foreground"
@@ -275,7 +275,7 @@ export default function CompareIndexPage() {
           </a>
           {' · '}
           <a
-            href="https://portkey.ai/pricing"
+            href="https://portkey.ai/docs"
             target="_blank"
             rel="noopener noreferrer"
             className="underline underline-offset-4 hover:text-foreground"

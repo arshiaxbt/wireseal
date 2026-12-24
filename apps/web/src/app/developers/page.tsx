@@ -245,6 +245,13 @@ export default function DevelopersPage() {
               gateway comparisons
             </Link>
             ,{' '}
+            <Link
+              href="/guides/free-claude-code-api"
+              className="text-foreground underline underline-offset-4"
+            >
+              Claude Code free API setup
+            </Link>
+            ,{' '}
             <Link href="/about" className="text-foreground underline underline-offset-4">
               about Wireseal
             </Link>

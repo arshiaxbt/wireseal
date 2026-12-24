@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
-import Script from 'next/script';
 import { cookies, headers } from 'next/headers';
 import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
 import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
@@ -284,7 +283,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
 
 const CLARITY_PROJECT_ID = 'zxsqx9ilvs';
-const CLARITY_INIT_SCRIPT = `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i+"?ref=bwt";y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_PROJECT_ID}");`;
+const CLARITY_STUB_SCRIPT = `window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments);};`;
 
 export default async function RootLayout({
   children,
@@ -376,9 +375,10 @@ export default async function RootLayout({
           <LazyOverlays />
         </AppProviders>
         {isProdPublicHost && (
-          <Script id="ms-clarity" strategy="afterInteractive">
-            {CLARITY_INIT_SCRIPT}
-          </Script>
+          <>
+            <script dangerouslySetInnerHTML={{ __html: CLARITY_STUB_SCRIPT }} />
+            <script async src={`https://www.clarity.ms/tag/${CLARITY_PROJECT_ID}?ref=bwt`} />
+          </>
         )}
       </body>
     </html>

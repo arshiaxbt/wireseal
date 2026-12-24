@@ -56,7 +56,7 @@ const COMPETITOR_SOURCE_URLS: Readonly<Record<string, { readonly label: string; 
   },
   'litellm-vs-wireseal': {
     label: 'LiteLLM Official Proxy & Enterprise Documentation',
-    url: 'https://docs.litellm.ai/docs/proxy/enterprise',
+    url: 'https://docs.litellm.ai/docs/proxy/quick_start',
   },
   'requesty-vs-wireseal': {
     label: 'Requesty Official Platform Documentation',
@@ -64,7 +64,7 @@ const COMPETITOR_SOURCE_URLS: Readonly<Record<string, { readonly label: string; 
   },
   'portkey-vs-wireseal': {
     label: 'Portkey Official Pricing & Enterprise Plans',
-    url: 'https://portkey.ai/pricing',
+    url: 'https://portkey.ai/docs',
   },
 };
 

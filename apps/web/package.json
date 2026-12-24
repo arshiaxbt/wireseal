@@ -26,7 +26,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "lint": "tsc --noEmit",
-    "cf:build": "opennextjs-cloudflare build && node scripts/scrub-open-next-env.mjs",
+    "cf:build": "opennextjs-cloudflare build && node scripts/scrub-open-next-env.mjs && node scripts/wrap-open-next-edge-cache.mjs",
     "deploy:staging": "pnpm run cf:build && sh -c 'if [ -f wrangler.staging.local.jsonc ]; then exec wrangler deploy -c wrangler.staging.local.jsonc --env staging; else exec wrangler deploy --env staging; fi'",
     "deploy:prod": "pnpm run cf:build && sh -c 'if [ -f wrangler.production.local.jsonc ]; then exec wrangler deploy -c wrangler.production.local.jsonc --env production; else exec wrangler deploy --env production; fi'"
   },

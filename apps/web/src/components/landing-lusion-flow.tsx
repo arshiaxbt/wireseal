@@ -1862,6 +1862,13 @@ export function LandingLusionFlow() {
                 <Link href="/compare" className="text-foreground underline underline-offset-4">
                   side-by-side gateway comparisons
                 </Link>
+                , follow the{' '}
+                <Link
+                  href="/guides/free-claude-code-api"
+                  className="text-foreground underline underline-offset-4"
+                >
+                  Claude Code free API guide
+                </Link>
                 , or reach maintainers via{' '}
                 <Link href="/contact" className="text-foreground underline underline-offset-4">
                   direct open-source support
@@ -1906,7 +1913,7 @@ export function LandingLusionFlow() {
               </a>
               {' · '}
               <a
-                href="https://docs.litellm.ai/docs/proxy/enterprise"
+                href="https://docs.litellm.ai/docs/proxy/quick_start"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline underline-offset-4 hover:text-foreground"

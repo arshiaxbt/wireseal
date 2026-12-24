@@ -2084,7 +2084,6 @@ export function LandingLusionFlow() {
                   <li><Link href="/keys" className="hover:text-foreground">{t.nav.keys}</Link></li>
                   <li><Link href="/connect" className="hover:text-foreground">{t.nav.connect}</Link></li>
                   <li><Link href="/verify" className="hover:text-foreground">{t.nav.verify}</Link></li>
-                  <li><Link href="/playground" className="hover:text-foreground">{t.nav.arena}</Link></li>
                   <li><Link href="/status" className="hover:text-foreground">{t.nav.status}</Link></li>
                 </ul>
               </div>

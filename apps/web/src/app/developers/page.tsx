@@ -70,9 +70,9 @@ export default function DevelopersPage() {
           <p className="text-sm font-semibold text-foreground group-hover:text-verified">SDKs, IDEs &amp; MCP →</p>
           <p className="mt-0.5 text-xs text-muted-foreground">Claude Code, Cursor, TS &amp; Python</p>
         </Link>
-        <Link href="/playground" className="group bg-background px-3.5 py-3.5">
-          <p className="text-sm font-semibold text-foreground group-hover:text-verified">Live Arena →</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">Stream 2–3 models side by side</p>
+        <Link href="/verify" className="group bg-background px-3.5 py-3.5">
+          <p className="text-sm font-semibold text-foreground group-hover:text-verified">Verify Receipts →</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Offline Ed25519 &amp; Merkle proofs</p>
         </Link>
         <a href="/openapi.json" className="group bg-background px-3.5 py-3.5">
           <p className="font-mono text-sm font-semibold text-foreground group-hover:text-verified">openapi.json →</p>

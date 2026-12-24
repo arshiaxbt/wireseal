@@ -130,7 +130,7 @@ function renderDevelopersMarkdown(): string {
 - **Anthropic Messages API (Claude Code):** \`${API_URL}/v1/messages\` (\`x-api-key: wsl_live_...\`, \`anthropic-version: 2023-06-01\`)
 - **Streamable HTTP MCP Endpoint:** \`${API_URL}/mcp\` (OAuth 2.1 PKCE + Bearer)
 - **Self-Serve Key Generation:** ${APP_URL}/keys (Scoped Virtual Keys, expiry \`1..365d\`, \`1..120 RPM\`, model allowlists, auto-modifiers)
-- **Live Browser Sandbox:** ${APP_URL}/playground
+- **Verified Model Catalog:** ${APP_URL}/models
 - **Zero-Auth Public Endpoints:** \`GET ${API_URL}/v1/models\`, \`GET ${API_URL}/v1/status\`, \`GET ${API_URL}/.well-known/wireseal-jwks.json\`, \`GET ${API_URL}/v1/transparency/checkpoint\`
 
 ## Quickstart (cURL)
@@ -513,7 +513,6 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
   if (
     normalized === '/verify' ||
     normalized === '/status' ||
-    normalized === '/playground' ||
     normalized === '/security' ||
     normalized === '/privacy' ||
     normalized === '/terms'
@@ -526,10 +525,6 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/status': {
         title: 'Wireseal Live Model Registry & Uptime Telemetry',
         summary: `Real-time availability, 24h uptime sparklines, p50 TTFT, quantization state, and ZDR posture across ${ALL_MODELS.length + MEDIA_MODELS.length} models. Machine JSON: ${API_URL}/v1/status.`,
-      },
-      '/playground': {
-        title: 'Wireseal Live Model Arena Sandbox',
-        summary: 'Stream 2 or 3 verified free models side by side from your browser with live TTFT, tok/s, and signed Ed25519 receipts.',
       },
       '/security': {
         title: 'Wireseal Security Architecture',

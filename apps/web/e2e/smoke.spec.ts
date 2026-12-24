@@ -5,7 +5,7 @@ const SMOKE_ROUTES = [
   '/',
   '/models',
   '/keys',
-  '/playground',
+  '/connect',
   '/verify',
   '/observatory',
   '/free-tts-api',
@@ -90,6 +90,13 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
       expect(pageErrors, `Uncaught pageerror(s) on ${route}`).toEqual([]);
     });
   }
+
+  test('redirects retired /playground route cleanly to /models', async ({ page }) => {
+    const response = await page.goto('/playground', { waitUntil: 'domcontentloaded' });
+    expect(response).toBeTruthy();
+    expect(response!.status()).toBeLessThan(400);
+    expect(new URL(page.url()).pathname).toBe('/models');
+  });
 
   test('activates Persian (fa) locale cleanly with valid direction & zero horizontal overflow', async ({
     page,

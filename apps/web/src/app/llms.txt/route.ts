@@ -93,7 +93,6 @@ export async function GET() {
     `- [Ed25519 & C2SP Merkle Verifier](${appUrl}/verify): Offline browser WebCrypto receipt verifier, Merkle inclusion proof checker, and silent-swap drift telemetry.`,
     `- [Live Telemetry Observatory](${appUrl}/observatory): Real-time free-AI speed, p50 TTFT, uptime, and 429 reliability leaderboard across zero-card providers.`,
     `- [Live Model Status & Uptime](${appUrl}/status): Real-time availability, 24h uptime sparklines, p50 TTFT, and quantization status.`,
-    `- [Live Model Arena Sandbox](${appUrl}/playground): Stream 2–3 verified free models side by side from your browser with signed receipts.`,
     '',
     '## Multimodal & Model-Family Hubs',
     ...MULTIMODAL_HUB_LIST.map(

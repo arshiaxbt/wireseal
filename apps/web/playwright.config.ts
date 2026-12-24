@@ -28,7 +28,7 @@ export default defineConfig({
   webServer: process.env.E2E_SKIP_WEBSERVER
     ? undefined
     : {
-        command: 'pnpm --filter @wireseal/web start -- -H 127.0.0.1 -p 3000',
+        command: 'pnpm --filter @wireseal/web exec next start -H 127.0.0.1 -p 3000',
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,

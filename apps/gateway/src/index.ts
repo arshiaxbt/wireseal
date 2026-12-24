@@ -164,10 +164,25 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     await next();
   });
 
+  const GLAMA_CLAIM_PAYLOAD = {
+    $schema: 'https://glama.ai/mcp/schemas/connector.json',
+    claim: 'glama_claim_TPlw5UFM_rNn6jzRbkwOncu6vVgVNPIL',
+  } as const;
+
   const routes = app
     .get('/robots.txt', (c) =>
       c.text('User-agent: *\nDisallow: /\n', 200, {
         'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+      }),
+    )
+    .get('/.well-known/glama.json', (c) =>
+      c.json(GLAMA_CLAIM_PAYLOAD, 200, {
+        'Cache-Control': 'public, max-age=3600',
+      }),
+    )
+    .get('/mcp/.well-known/glama.json', (c) =>
+      c.json(GLAMA_CLAIM_PAYLOAD, 200, {
         'Cache-Control': 'public, max-age=3600',
       }),
     )

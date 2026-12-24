@@ -16,13 +16,13 @@
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #f5f5f7;
   --text-secondary: #a1a4ae;
-  --text-muted: #727684;
+  --text-muted: #7c8191;
   --cta-primary: #ffffff;
   --cta-primary-ink: #050608;
   --spot-color: rgba(255, 255, 255, 0.045);
 
-  /* Syntax tokens (restrained monochrome + surgical emerald) */
-  --tok-comment: #666a77;
+  /* Syntax tokens (restrained monochrome + surgical emerald, WCAG AA verified) */
+  --tok-comment: #787d8d;
   --tok-string: #34d399;
   --tok-keyword: #f5f5f7;
   --tok-key: #c7cbd6;
@@ -67,14 +67,14 @@
   --cta-primary-ink: #ffffff;
   --spot-color: rgba(9, 9, 11, 0.032);
 
-  --tok-comment: #8b8f9c;
+  --tok-comment: #636775;
   --tok-string: #047857;
   --tok-keyword: #09090b;
   --tok-key: #3f424c;
   --tok-flag: #475569;
-  --tok-url: #059669;
+  --tok-url: #047857;
 
-  --status-verified: #059669;
+  --status-verified: #047857;
   --status-verified-bg: rgba(16, 185, 129, 0.09);
   --status-verified-border: rgba(16, 185, 129, 0.26);
   --status-degraded: #92400e;
@@ -164,9 +164,18 @@
 
 /* Persian (FA): Unlayered so Vazirmatn overrides Tailwind's .font-sans utility,
    while keeping page geometry strictly LTR and letting Persian text flow RTL in place. */
+html[lang="fa"] {
+  --font-mono: var(--font-geist-mono), var(--font-vazirmatn), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 html[lang="fa"] body {
   font-family: var(--font-vazirmatn), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   text-align: left;
+}
+
+/* Chromium tears Persian cursive shaping whenever letter-spacing > 0 is applied */
+html[lang="fa"] :not([dir="ltr"]) {
+  letter-spacing: 0 !important;
 }
 
 html[lang="fa"] :is(h1, h2, h3, h4, p, label, li, button, a, span, summary, input, textarea, th, td) {
@@ -200,54 +209,7 @@ html[lang="fa"] [dir="ltr"] {
   transform: scale(0.97);
 }
 
-/* 1px Restrained Platinum Border-Beam around the Interactive Seal Visualizer */
-@keyframes beamOrbit {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.platinum-beam {
-  position: relative;
-  overflow: hidden;
-}
-
-.platinum-beam::before {
-  content: "";
-  position: absolute;
-  inset: -165%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    transparent 300deg,
-    rgba(255, 255, 255, 0.46) 334deg,
-    rgba(16, 185, 129, 0.52) 350deg,
-    transparent 360deg
-  );
-  animation: beamOrbit 6s linear infinite;
-  pointer-events: none;
-}
-
-[data-theme="light"] .platinum-beam::before {
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    transparent 300deg,
-    rgba(17, 19, 24, 0.25) 334deg,
-    rgba(16, 185, 129, 0.48) 350deg,
-    transparent 360deg
-  );
-}
-
-.platinum-beam > .beam-content {
-  position: relative;
-  z-index: 1;
-}
-
-/* Optical SVG Routing Packets & Rotating Seal Halo */
+/* Optical SVG Routing Packets & Living Emerald Seal Dot */
 @keyframes packetFlow {
   from {
     stroke-dashoffset: 180;
@@ -262,42 +224,9 @@ html[lang="fa"] [dir="ltr"] {
   animation: packetFlow 1.7s linear infinite;
 }
 
-.packet-med {
-  stroke-dasharray: 18 162;
-  animation: packetFlow 2.35s linear infinite;
-}
-
 .packet-surge {
   stroke-dasharray: 44 136;
   animation: packetFlow 0.7s linear infinite;
-}
-
-@keyframes haloOrbit {
-  from {
-    stroke-dashoffset: 0;
-  }
-  to {
-    stroke-dashoffset: -189;
-  }
-}
-
-.spin-halo {
-  animation: haloOrbit 12s linear infinite;
-}
-
-/* Brand Logo Draw & Living Emerald Seal Dot */
-@keyframes wireDraw {
-  from {
-    stroke-dashoffset: 90;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-.logo-wire {
-  stroke-dasharray: 90;
-  animation: wireDraw 850ms var(--ease-out) both;
 }
 
 @keyframes sealBreathe {
@@ -312,28 +241,6 @@ html[lang="fa"] [dir="ltr"] {
 
 .seal-breathe {
   animation: sealBreathe 2.3s var(--ease-out) infinite;
-}
-
-/* Brand Sticky Ribbon Top Shimmer Trace */
-@keyframes ribbonGlide {
-  0% {
-    transform: translateX(-100%);
-    opacity: 0;
-  }
-  25% {
-    opacity: 1;
-  }
-  75% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(320%);
-    opacity: 0;
-  }
-}
-
-.ribbon-trace {
-  animation: ribbonGlide 3.6s var(--ease-out) infinite;
 }
 
 /* Crisp Entrances — never scale(0), always GPU-composited */
@@ -532,6 +439,12 @@ html[dir="rtl"] .bar-fill-scale {
   opacity: 1;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .row-compare-action {
+    opacity: 0.8;
+  }
+}
+
 /* Precision Row — Optical Pointer Spotlight + Left Emerald Edge Tick (hover-gated, zero React re-renders) */
 .precision-row-header {
   position: relative;
@@ -693,14 +606,9 @@ html[dir="rtl"] .bar-fill-scale {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .platinum-beam::before,
   .packet-fast,
-  .packet-med,
   .packet-surge,
-  .spin-halo,
-  .logo-wire,
   .seal-breathe,
-  .ribbon-trace,
   .verify-sweep {
     animation: none !important;
   }

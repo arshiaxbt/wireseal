@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { cn } from '@/lib/utils';
 
 export function WiresealLogo({
   size = 32,
@@ -15,7 +14,7 @@ export function WiresealLogo({
       viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
-      className={cn('shrink-0', className)}
+      className={className ? `shrink-0 ${className}` : 'shrink-0'}
     >
       {/* L5 · Stepped Harness Seal: two precision-machined interlocking brackets */}
       <path d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z" fill="currentColor" />

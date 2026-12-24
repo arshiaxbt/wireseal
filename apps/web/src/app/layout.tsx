@@ -2,10 +2,10 @@
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
-import { MAX_CREDENTIALS_PER_USER } from '@wireseal/shared/models';
+import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import './globals.css';
-import { getWiresealDirectoryData, toSlimDirectoryPayload } from '@/lib/wireseal-data';
-import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/public-env';
 import {
   DEFAULT_LOCALE,
   getLocaleDirection,
@@ -62,7 +62,8 @@ export async function generateMetadata(): Promise<Metadata> {
   ]);
 
   const rawAppUrl = (runtimeAppUrl || getPublicAppUrl() || PRODUCTION_APP_URL).replace(/\/+$/, '');
-  const reqHost = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host') || '';
+  // Strictly read trusted Host header (never untrusted client X-Forwarded-Host -> prevents cache poisoning)
+  const reqHost = reqHeaders.get('host') || '';
   const staging = isStagingEnvironment(envName ?? '', rawAppUrl, reqHost);
 
   const canonicalBase = staging ? rawAppUrl : rawAppUrl || PRODUCTION_APP_URL;
@@ -105,9 +106,6 @@ export async function generateMetadata(): Promise<Metadata> {
     creator: 'Wireseal',
     publisher: 'Wireseal',
     category: 'technology',
-    alternates: {
-      canonical: '/',
-    },
     robots: staging
       ? {
           index: false,
@@ -286,7 +284,12 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
 
 const CLARITY_PROJECT_ID = 'zxsqx9ilvs';
-const CLARITY_STUB_SCRIPT = `window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments);};`;
+const CLARITY_DEFERRED_SCRIPT = `(function(){var loaded=false;function load(){if(loaded)return;loaded=true;window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments);};var s=document.createElement('script');s.async=true;s.src='https://www.clarity.ms/tag/${CLARITY_PROJECT_ID}?ref=bwt';document.head.appendChild(s);}if('requestIdleCallback' in window){window.requestIdleCallback(load,{timeout:3500});}else{window.addEventListener('load',function(){setTimeout(load,1500);},{once:true});}})();`;
+
+const TOTAL_MODEL_COUNT = ALL_MODELS.length + MEDIA_MODELS.length;
+const TOTAL_PROVIDER_COUNT = PROVIDER_LIST.length;
+const DEFAULT_FLAGSHIP_MODEL_ID =
+  ALL_MODELS.find((m) => m.accessMode === 'openrouter-free')?.id ?? 'z-ai/glm-5.3:free';
 
 export default async function RootLayout({
   children,
@@ -295,7 +298,6 @@ export default async function RootLayout({
 }>) {
   const [
     cookieStore,
-    fullDirectory,
     turnstileSiteKey,
     runtimeApiBaseUrl,
     runtimeAppUrl,
@@ -304,7 +306,6 @@ export default async function RootLayout({
     reqHeaders,
   ] = await Promise.all([
     cookies(),
-    getWiresealDirectoryData(),
     readRuntimeEnvVar('NEXT_PUBLIC_TURNSTILE_SITE_KEY'),
     readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
     readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
@@ -317,13 +318,12 @@ export default async function RootLayout({
   const dir = getLocaleDirection(locale);
   const messages = getServerMessages(locale);
 
-  // Send compact dynamic-only directory state over RSC Flight (eliminates ~89% static/duplicate payload)
-  const slimDirectory = toSlimDirectoryPayload(fullDirectory);
   const effectiveApiBaseUrl = (runtimeApiBaseUrl || getPublicApiBaseUrl()).replace(/\/+$/, '');
   const effectiveGithubUrl = (runtimeGithubUrl || 'https://github.com/arshiaxbt/wireseal').trim();
 
   const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
-  const reqHost = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host') || '';
+  // Strictly read trusted Host header (never untrusted client X-Forwarded-Host -> prevents cache poisoning)
+  const reqHost = reqHeaders.get('host') || '';
   const isProdPublicHost =
     !isStagingEnvironment(envName ?? '', rawAppUrl, reqHost) &&
     (rawAppUrl === PRODUCTION_APP_URL || reqHost.toLowerCase() === 'wireseal.dev');
@@ -361,12 +361,14 @@ export default async function RootLayout({
       >
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <AppProviders
-          slimDirectory={slimDirectory}
           initialLocale={locale}
-          initialMessages={messages}
+          initialMessages={locale === 'en' ? undefined : messages}
           apiBaseUrl={effectiveApiBaseUrl}
           githubRepoUrl={effectiveGithubUrl}
           turnstileSiteKey={turnstileSiteKey ?? null}
+          modelCount={TOTAL_MODEL_COUNT}
+          providerCount={TOTAL_PROVIDER_COUNT}
+          defaultModelId={DEFAULT_FLAGSHIP_MODEL_ID}
         >
           <a
             href="#main-content"
@@ -378,10 +380,7 @@ export default async function RootLayout({
           <LazyOverlays />
         </AppProviders>
         {isProdPublicHost && (
-          <>
-            <script dangerouslySetInnerHTML={{ __html: CLARITY_STUB_SCRIPT }} />
-            <script async src={`https://www.clarity.ms/tag/${CLARITY_PROJECT_ID}?ref=bwt`} />
-          </>
+          <script dangerouslySetInnerHTML={{ __html: CLARITY_DEFERRED_SCRIPT }} />
         )}
       </body>
     </html>

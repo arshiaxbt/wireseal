@@ -219,13 +219,52 @@ function formatMarkdownResults(query: string, results: ReadonlyArray<SearchDoc &
   return `${lines.join('\n').trim()}\n`;
 }
 
+function prefersJsonSearchResponse(acceptHeader: string | null): boolean {
+  if (!acceptHeader) return false;
+  const parts = acceptHeader.toLowerCase().split(',');
+  let jsonQ = -1;
+  let jsonIdx = -1;
+  let mdQ = -1;
+  let mdIdx = -1;
+  let htmlQ = -1;
+  let htmlIdx = -1;
+
+  for (let i = 0; i < parts.length; i++) {
+    const raw = parts[i]?.trim();
+    if (!raw) continue;
+    const pieces = raw.split(';').map((s) => s.trim());
+    const type = pieces[0] ?? '';
+    let q = 1;
+    for (const p of pieces.slice(1)) {
+      if (p.startsWith('q=')) {
+        const parsed = Number.parseFloat(p.slice(2));
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (type === 'application/json' && q > jsonQ) {
+      jsonQ = q;
+      jsonIdx = i;
+    } else if (type === 'text/markdown' && q > mdQ) {
+      mdQ = q;
+      mdIdx = i;
+    } else if ((type === 'text/html' || type === 'application/xhtml+xml') && q > htmlQ) {
+      htmlQ = q;
+      htmlIdx = i;
+    }
+  }
+
+  if (jsonQ <= 0) return false;
+  if (mdQ > jsonQ || (mdQ === jsonQ && mdIdx >= 0 && mdIdx < jsonIdx)) return false;
+  if (htmlQ > jsonQ || (htmlQ === jsonQ && htmlIdx >= 0 && htmlIdx < jsonIdx)) return false;
+  return true;
+}
+
 function buildSearchResponse(request: NextRequest, rawQuery: string, rawLimit: string | null) {
   const parsedLimit = Number.parseInt(rawLimit ?? '8', 10);
   const limit = Number.isFinite(parsedLimit) ? Math.min(20, Math.max(1, parsedLimit)) : 8;
   const results = runSearch(rawQuery, limit);
-  const accept = (request.headers.get('accept') ?? '').toLowerCase();
 
-  if (accept.includes('application/json') && !accept.includes('text/markdown')) {
+  if (prefersJsonSearchResponse(request.headers.get('accept'))) {
     return NextResponse.json(
       {
         query: rawQuery,

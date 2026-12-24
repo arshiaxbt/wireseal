@@ -32,15 +32,20 @@ export async function verifyTurnstileToken(
 ): Promise<TurnstileVerificationResult> {
   const secretKey = await readRuntimeEnvVar('TURNSTILE_SECRET_KEY');
   if (!secretKey) {
-    const runtimeEnv = await readRuntimeEnvVar('ENVIRONMENT');
-    const vercelEnv = await readRuntimeEnvVar('VERCEL_ENV');
-    const offlineDemo = await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO');
-    const isProduction = runtimeEnv === 'production' || vercelEnv === 'production';
-    if (isProduction && offlineDemo !== 'true') {
+    const runtimeEnv = (await readRuntimeEnvVar('ENVIRONMENT'))?.trim().toLowerCase();
+    const vercelEnv = (await readRuntimeEnvVar('VERCEL_ENV'))?.trim().toLowerCase();
+    const offlineDemo = (await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO'))?.trim().toLowerCase();
+    const isDeployedEnv =
+      runtimeEnv === 'production' ||
+      runtimeEnv === 'staging' ||
+      vercelEnv === 'production' ||
+      vercelEnv === 'preview' ||
+      process.env.NODE_ENV === 'production';
+    if (isDeployedEnv && offlineDemo !== 'true') {
       return {
         ok: false,
         mode: 'missing-secret',
-        error: 'Turnstile secret key is required in production',
+        error: 'Turnstile secret key is required in deployed environments',
       };
     }
     return { ok: true, mode: 'dev-bypass' };

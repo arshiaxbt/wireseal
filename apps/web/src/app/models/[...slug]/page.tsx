@@ -37,15 +37,8 @@ import {
 } from '@/lib/model-slugs';
 import { getWiresealDirectoryData, type EnrichedModelEntry } from '@/lib/wireseal-data';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
-import {
-  formatContextLength,
-  formatModalitiesLabel,
-  formatPrivacyPolicyBadge,
-  formatProviderShort,
-  getModelDirectOAuthStart,
-  getPublicApiBaseUrl,
-  getPublicAppUrl,
-} from '@/lib/utils';
+import { formatContextLength, formatModalitiesLabel, formatPrivacyPolicyBadge, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 import { BRAND_META, BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
 import { ModelDetailSnippets } from '@/components/model-detail-snippets';
@@ -889,7 +882,9 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 {spec.value}
               </dd>
               {spec.detail && (
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{spec.detail}</p>
+                <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                  {spec.detail}
+                </p>
               )}
             </div>
           ))}
@@ -1053,6 +1048,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 <li key={peer.id} className="bg-background">
                   <Link
                     href={getModelPageHref(peer.id)}
+                    prefetch={false}
                     className="group flex h-full flex-col justify-between gap-3 p-4 transition-colors duration-150 hover:bg-surface"
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -1133,6 +1129,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 <li key={peer.id} className="bg-background">
                   <Link
                     href={getModelPageHref(peer.id)}
+                    prefetch={false}
                     className="group flex h-full flex-col justify-between gap-2.5 p-4 transition-colors duration-150 hover:bg-surface"
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px]">

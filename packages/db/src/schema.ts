@@ -131,6 +131,7 @@ export interface ApiKeyMetadata {
   readonly cacheEnabled?: boolean;
   readonly scopePreset?: ApiKeyScopePreset;
   readonly allowedModels?: readonly string[];
+  readonly oauthScopes?: readonly string[];
   readonly [key: string]: unknown;
 }
 
@@ -191,6 +192,31 @@ export function isApiKeyCompactEnabled(metadata: ApiKeyMetadataInput): boolean {
 
 export function isApiKeyCacheEnabled(metadata: ApiKeyMetadataInput): boolean {
   return parseApiKeyMetadata(metadata).cacheEnabled === true;
+}
+
+export function getApiKeyOAuthScopes(metadata: ApiKeyMetadataInput): readonly string[] | undefined {
+  const parsed = parseApiKeyMetadata(metadata);
+  const rawScopes = parsed.oauthScopes ?? (typeof parsed.scope === 'string' ? parsed.scope.split(/\s+/) : undefined);
+  if (!Array.isArray(rawScopes)) return undefined;
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of rawScopes) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().toLowerCase();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+export function hasApiKeyInferenceScope(oauthScopes: readonly string[] | undefined): boolean {
+  if (!oauthScopes || oauthScopes.length === 0) {
+    return true;
+  }
+  return oauthScopes.some(
+    (s) => s === 'mcp:inference' || s === 'inference:write' || s === 'inference' || s === '*',
+  );
 }
 
 export function getApiKeyScopePreset(metadata: ApiKeyMetadataInput): ApiKeyScopePreset {

@@ -24,7 +24,15 @@ export {
   type McpBridgeResult,
 } from './commands/mcp.js';
 export {
+  runDoctor,
+  formatDoctorResult,
+  type DoctorCommandOptions,
+  type DoctorCheckItem,
+  type DoctorResult,
+} from './commands/doctor.js';
+export {
   runReceiptVerification,
+  runReceiptVerificationWithRetry,
   formatReceiptResult,
   type ReceiptCommandOptions,
   type ReceiptVerificationResult,

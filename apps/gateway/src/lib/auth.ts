@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  closeWiresealDb,
   createHyperdriveDb,
   createNeonHttpDb,
   getApiKeyAllowedModels,
+  getApiKeyOAuthScopes,
   getApiKeyScopePreset,
+  hasApiKeyInferenceScope,
   isApiKeyCacheEnabled,
   isApiKeyCompactEnabled,
   isApiKeyRedactEnabled,
@@ -73,6 +76,7 @@ export interface AuthenticatedPrincipal {
   readonly zdrOnly: boolean;
   readonly scopePreset?: ApiKeyScopePreset;
   readonly allowedModels?: readonly string[];
+  readonly oauthScopes?: readonly string[];
   readonly redactSecrets?: boolean;
   readonly compactContext?: boolean;
   readonly cacheEnabled?: boolean;
@@ -82,6 +86,10 @@ export interface AuthenticatedPrincipal {
   readonly statelessProviderKey?: string;
   readonly statelessProviderAuth?: StatelessProviderAuth;
   readonly preferredProvider?: UpstreamProviderId;
+}
+
+export function hasInferenceScope(principal: AuthenticatedPrincipal): boolean {
+  return hasApiKeyInferenceScope(principal.oauthScopes);
 }
 
 export interface CachedApiKeyRecord {
@@ -94,6 +102,7 @@ export interface CachedApiKeyRecord {
   readonly zdrOnly?: boolean;
   readonly scopePreset?: ApiKeyScopePreset;
   readonly allowedModels?: readonly string[];
+  readonly oauthScopes?: readonly string[];
   readonly redactSecrets?: boolean;
   readonly compactContext?: boolean;
   readonly cacheEnabled?: boolean;
@@ -361,6 +370,7 @@ async function lookupApiKeyInPostgres(
 
     const scopePreset = getApiKeyScopePreset(row.metadata);
     const allowedModels = getApiKeyAllowedModels(row.metadata);
+    const oauthScopes = getApiKeyOAuthScopes(row.metadata);
     const hasExplicitScopeInMetadata =
       typeof row.metadata === 'string' &&
       (row.metadata.includes('"scopePreset"') || row.metadata.includes('"allowedModels"'));
@@ -379,6 +389,7 @@ async function lookupApiKeyInPostgres(
           ? { scopePreset }
           : {}),
         ...(allowedModels.length > 0 ? { allowedModels } : {}),
+        ...(oauthScopes ? { oauthScopes } : {}),
         ...(isApiKeyRedactEnabled(row.metadata) ? { redactSecrets: true } : {}),
         ...(isApiKeyCompactEnabled(row.metadata) ? { compactContext: true } : {}),
         ...(isApiKeyCacheEnabled(row.metadata) ? { cacheEnabled: true } : {}),
@@ -386,6 +397,8 @@ async function lookupApiKeyInPostgres(
     };
   } catch {
     return { status: 'error' };
+  } finally {
+    await closeWiresealDb(db);
   }
 }
 
@@ -412,6 +425,8 @@ async function flushApiKeyUsageEntryToNeon(
     return 'flushed';
   } catch {
     return 'failed';
+  } finally {
+    await closeWiresealDb(db);
   }
 }
 
@@ -452,25 +467,40 @@ export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<num
   pendingApiKeyUsage.clear();
 
   const db = openPostgresDb(env);
-  const sqlClient = getSqlClientFromDb(db);
-  if (!sqlClient) return 0;
-
-  let flushed = 0;
-  for (const entry of entries) {
-    if (entry.delta <= 0) continue;
-    try {
-      const lastDate = new Date(entry.lastRequestMs);
-      await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
-      setBoundedMapEntry(
-        lastFlushedApiKeyUsageAt,
-        entry.apiKeyId,
-        entry.lastRequestMs,
-        API_KEY_USAGE_MAX_BUFFER_ENTRIES,
-      );
-      flushed++;
-    } catch {
+  if (!db) {
+    for (const entry of entries) {
       restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
     }
+    return 0;
+  }
+
+  let flushed = 0;
+  try {
+    const sqlClient = getSqlClientFromDb(db);
+    if (!sqlClient) {
+      for (const entry of entries) {
+        restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
+      }
+      return 0;
+    }
+    for (const entry of entries) {
+      if (entry.delta <= 0) continue;
+      try {
+        const lastDate = new Date(entry.lastRequestMs);
+        await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+        setBoundedMapEntry(
+          lastFlushedApiKeyUsageAt,
+          entry.apiKeyId,
+          entry.lastRequestMs,
+          API_KEY_USAGE_MAX_BUFFER_ENTRIES,
+        );
+        flushed++;
+      } catch {
+        restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
+      }
+    }
+  } finally {
+    await closeWiresealDb(db);
   }
   return flushed;
 }
@@ -855,6 +885,9 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
         ...(record.allowedModels && record.allowedModels.length > 0
           ? { allowedModels: record.allowedModels }
           : {}),
+        ...(record.oauthScopes && record.oauthScopes.length > 0
+          ? { oauthScopes: record.oauthScopes }
+          : {}),
         ...(record.redactSecrets === true ? { redactSecrets: true } : {}),
         ...(record.compactContext === true ? { compactContext: true } : {}),
         ...(record.cacheEnabled === true ? { cacheEnabled: true } : {}),
@@ -1220,20 +1253,78 @@ async function performOAuthTokenRefresh(options: {
 
   // Atomically re-encrypt and persist the rotated envelope BEFORE returning so single-use refresh tokens are never lost!
   const reEncrypted = await encryptSecret(JSON.stringify(refreshedEnvelope), masterKey, aad);
-  const db = openPostgresDb(env);
-  const sqlClient = getSqlClientFromDb(db);
-  if (sqlClient) {
-    const updatedAtDate = new Date(nowMs);
-    const nextExpiresAtDate = rowExpiresAt ? new Date(refreshedEnvelope.expiresAtMs) : null;
-    await sqlClient`UPDATE user_provider_credentials SET ciphertext = ${reEncrypted.ciphertext}, iv = ${reEncrypted.iv}, auth_tag = ${reEncrypted.authTag}, expires_at = ${nextExpiresAtDate}, updated_at = ${updatedAtDate} WHERE user_id = ${userId} AND provider = ${envelope.provider} AND key_label = ${keyLabel}`;
+  const updatedAtDate = new Date(nowMs);
+  const nextExpiresAtDate = rowExpiresAt ? new Date(refreshedEnvelope.expiresAtMs) : null;
+  const nextExpiresAtIso = nextExpiresAtDate ? nextExpiresAtDate.toISOString() : null;
+
+  let pgPersisted = false;
+  for (let attempt = 0; attempt < 2 && !pgPersisted; attempt++) {
+    const db = openPostgresDb(env);
+    if (!db) break;
+    try {
+      const sqlClient = getSqlClientFromDb(db);
+      if (!sqlClient) break;
+      await sqlClient`UPDATE user_provider_credentials SET ciphertext = ${reEncrypted.ciphertext}, iv = ${reEncrypted.iv}, auth_tag = ${reEncrypted.authTag}, expires_at = ${nextExpiresAtDate}, updated_at = ${updatedAtDate} WHERE user_id = ${userId} AND provider = ${envelope.provider} AND key_label = ${keyLabel}`;
+      pgPersisted = true;
+    } catch (err) {
+      if (attempt === 1) {
+        console.error(
+          '[wireseal-gateway] OAuth refresh Postgres persistence failed after retry; preserving rotated ciphertext in cache/KV:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    } finally {
+      await closeWiresealDb(db);
+    }
   }
 
-  // Invalidate isolate RAM cache and KV `creds:v1:<userId>` so subsequent requests read the freshly rotated ciphertext.
-  invalidateEncryptedCredsIsolateCache(userId);
-  if (env.GATEWAY_KV) {
-    await env.GATEWAY_KV.delete(`${KV_ENCRYPTED_CREDS_PREFIX}${userId}`).catch(() => {
-      // Non-fatal KV invalidation error
-    });
+  const credsKvKey = `${KV_ENCRYPTED_CREDS_PREFIX}${userId}`;
+  if (pgPersisted) {
+    // Invalidate isolate RAM cache and KV `creds:v1:<userId>` so subsequent requests read the freshly rotated ciphertext.
+    invalidateEncryptedCredsIsolateCache(userId);
+    if (env.GATEWAY_KV) {
+      await env.GATEWAY_KV.delete(credsKvKey).catch(() => {
+        // Non-fatal KV invalidation error
+      });
+    }
+  } else {
+    // Preserve the rotated single-use refresh token ciphertext in isolate RAM + KV so it survives transient Postgres outages!
+    const existingRows =
+      encryptedCredsIsolateCache.get(userId)?.rows ??
+      (env.GATEWAY_KV
+        ? await env.GATEWAY_KV
+            .get<EncryptedCredentialsKvEnvelope>(credsKvKey, 'json')
+            .then((v) => (v && v.version === 1 && Array.isArray(v.rows) ? v.rows : null))
+            .catch(() => null)
+        : null);
+    if (existingRows) {
+      const patchedRows = existingRows.map((r) =>
+        r.provider === envelope.provider && r.keyLabel === keyLabel
+          ? {
+              ...r,
+              ciphertext: reEncrypted.ciphertext,
+              iv: reEncrypted.iv,
+              authTag: reEncrypted.authTag,
+              expiresAt: nextExpiresAtIso,
+            }
+          : r,
+      );
+      setBoundedMapEntry(
+        encryptedCredsIsolateCache,
+        userId,
+        { rows: patchedRows, cachedAtMs: nowMs },
+        ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
+      );
+      if (env.GATEWAY_KV) {
+        await env.GATEWAY_KV
+          .put(
+            credsKvKey,
+            JSON.stringify({ version: 1, rows: patchedRows } satisfies EncryptedCredentialsKvEnvelope),
+            { expirationTtl: ENCRYPTED_CREDS_KV_TTL_SECONDS },
+          )
+          .catch(() => {});
+      }
+    }
   }
 
   return refreshedEnvelope;
@@ -1491,9 +1582,14 @@ export async function resolveAllUserProviderCredentials(options: {
       if (encryptedRows === null) {
         const db = openPostgresDb(env);
         if (db) {
-          const rows = await db.query.userProviderCredentials.findMany({
-            where: (table, { eq }) => eq(table.userId, principal.userId),
-          });
+          let rows: Awaited<ReturnType<typeof db.query.userProviderCredentials.findMany>>;
+          try {
+            rows = await db.query.userProviderCredentials.findMany({
+              where: (table, { eq }) => eq(table.userId, principal.userId),
+            });
+          } finally {
+            await closeWiresealDb(db);
+          }
 
           // Silently skip any legacy/retired provider rows (e.g. pollinations-byop, sambanova, z-ai,
           // tripo3d, assemblyai, jina) so existing Neon rows never break credential loading.
@@ -1597,17 +1693,23 @@ export async function resolveAllUserProviderCredentials(options: {
 
           const oauthEnvelope = parseStoredOAuthEnvelope(trimmedPlaintext);
           if (oauthEnvelope) {
-            const effectiveToken = await resolveOAuthEnvelopeToken({
-              userId: principal.userId,
-              keyLabel,
-              envelope: oauthEnvelope,
-              rowExpiresAt: row.expiresAt,
-              aad: matchedAad,
-              masterKey,
-              env,
-              fetchImpl,
-              nowMs,
-            });
+            // Isolate per-row OAuth refresh failures so one unhealthy provider never aborts the entire vault load!
+            let effectiveToken: string | null = null;
+            try {
+              effectiveToken = await resolveOAuthEnvelopeToken({
+                userId: principal.userId,
+                keyLabel,
+                envelope: oauthEnvelope,
+                rowExpiresAt: row.expiresAt,
+                aad: matchedAad,
+                masterKey,
+                env,
+                fetchImpl,
+                nowMs,
+              });
+            } catch {
+              effectiveToken = null;
+            }
             if (!effectiveToken) return null;
             return {
               provider,

@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { ShieldCheck, Zap } from 'lucide-react';
 import { useWireseal } from './app-providers';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 type SnippetTab = 'curl' | 'typescript' | 'python';
@@ -460,7 +458,6 @@ export function ModelDetailSnippets({
   initialApiBaseUrl,
 }: ModelDetailSnippetsProps) {
   const { apiBaseUrl, lastMintedKey } = useWireseal();
-  const reduceMotion = useReducedMotion();
 
   const [activeTab, setActiveTab] = React.useState<SnippetTab>('curl');
   const [neverStopEnabled, setNeverStopEnabled] = React.useState(false);
@@ -575,75 +572,50 @@ export function ModelDetailSnippets({
 
       <div className="overflow-hidden rounded-xl border border-border bg-inset">
         <div className="flex items-center justify-between gap-3 border-b border-border px-4">
-          <LayoutGroup id={`model-snippets-${modelId}`}>
-            <div
-              role="tablist"
-              aria-label="API code snippet language"
-              className="no-scrollbar flex items-center gap-5 overflow-x-auto"
-            >
-              {tabs.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={cn(
-                      'relative shrink-0 cursor-pointer whitespace-nowrap py-3 text-xs font-medium transition-colors duration-150',
-                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {tab.label}
-                    {active && (
-                      <motion.span
-                        layoutId="model-detail-snippet-indicator"
-                        aria-hidden="true"
-                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </LayoutGroup>
+          <div
+            role="tablist"
+            aria-label="API code snippet language"
+            className="no-scrollbar flex items-center gap-5 overflow-x-auto"
+          >
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'relative shrink-0 cursor-pointer whitespace-nowrap py-3 text-xs font-medium transition-colors duration-150',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {tab.label}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
           <CopyButton value={snippet} label="Copy" copiedLabel="Copied" />
         </div>
 
         <div className="overflow-x-auto p-4">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.pre
-              key={`${activeTab}:${effectiveModelId}`}
-              dir="ltr"
-              initial={
-                reduceMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, transform: 'translateY(3px)' }
-              }
-              animate={{
-                opacity: 1,
-                transform: 'translateY(0px)',
-                transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-              }}
-              exit={
-                reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.06 } }
-                  : {
-                      opacity: 0,
-                      transform: 'translateY(-2px)',
-                      transition: { duration: 0.11, ease: EASE_OUT },
-                    }
-              }
-              className="font-mono text-[12px] leading-relaxed text-secondary-foreground"
-            >
-              <code>
-                <HighlightedCode code={snippet} />
-              </code>
-            </motion.pre>
-          </AnimatePresence>
+          <pre
+            key={`${activeTab}:${effectiveModelId}`}
+            dir="ltr"
+            className="panel-enter font-mono text-[12px] leading-relaxed text-secondary-foreground"
+          >
+            <code>
+              <HighlightedCode code={snippet} />
+            </code>
+          </pre>
         </div>
 
         {kind === 'llm' && (

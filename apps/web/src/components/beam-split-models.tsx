@@ -49,13 +49,8 @@ import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta 
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
-import {
-  cn,
-  formatContextLength,
-  formatModelMaker,
-  formatProviderShort,
-  isRetiredProvider,
-} from '@/lib/utils';
+import { cn, formatContextLength, formatModelMaker, isRetiredProvider } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 const LazyCompareDrawer = dynamic(
   () => import('./compare-drawer').then((mod) => ({ default: mod.CompareDrawer })),
@@ -667,6 +662,7 @@ export function BeamSplitModels() {
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
+  const deferredSearchQuery = React.useDeferredValue(searchQuery);
   const [sortKey, setSortKey] = React.useState<SortKey | null>(null);
   const [sortDir, setSortDir] = React.useState<SortDir>('desc');
   const [showAllModels, setShowAllModels] = React.useState(false);
@@ -696,6 +692,70 @@ export function BeamSplitModels() {
   const initialActiveModelIdRef = React.useRef<string>(activeModelId);
   const copyTimerRef = React.useRef<number | null>(null);
   const sweepTimerRef = React.useRef<number | null>(null);
+  const rowRectCacheRef = React.useRef<WeakMap<HTMLElement, DOMRect>>(new WeakMap());
+
+  React.useEffect(() => {
+    rowRectCacheRef.current = new WeakMap();
+  }, [expandedId]);
+
+  React.useEffect(() => {
+    const invalidate = () => {
+      rowRectCacheRef.current = new WeakMap();
+    };
+    window.addEventListener('scroll', invalidate, { passive: true });
+    window.addEventListener('resize', invalidate, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', invalidate);
+      window.removeEventListener('resize', invalidate);
+    };
+  }, []);
+
+  const handleRowPointerEnter = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (reduceMotion) return;
+      rowRectCacheRef.current.set(e.currentTarget, e.currentTarget.getBoundingClientRect());
+    },
+    [reduceMotion],
+  );
+
+  const handleRowPointerMove = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (reduceMotion) return;
+      const el = e.currentTarget;
+      let rect = rowRectCacheRef.current.get(el);
+      if (!rect) {
+        rect = el.getBoundingClientRect();
+        rowRectCacheRef.current.set(el, rect);
+      }
+      el.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+      el.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    },
+    [reduceMotion],
+  );
+
+  const handleTabListKeyDown = React.useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      e.key !== 'ArrowRight' &&
+      e.key !== 'ArrowLeft' &&
+      e.key !== 'Home' &&
+      e.key !== 'End'
+    ) {
+      return;
+    }
+    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    if (tabs.length === 0) return;
+    const currentIndex = tabs.findIndex((tab) => tab === document.activeElement);
+    if (currentIndex < 0) return;
+    e.preventDefault();
+    let nextIndex = currentIndex;
+    if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = tabs.length - 1;
+    const targetTab = tabs[nextIndex];
+    targetTab?.focus();
+    targetTab?.click();
+  }, []);
 
   // Silently fetch connected credentials on mount (401/offline = logged out, zero console errors)
   React.useEffect(() => {
@@ -921,7 +981,7 @@ export function BeamSplitModels() {
 
   const filteredMediaModels = React.useMemo(() => {
     if (!isMediaTab(category)) return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return MEDIA_MODELS.filter((m) => {
       if (m.tabGroup !== category) return false;
       if (
@@ -951,12 +1011,12 @@ export function BeamSplitModels() {
       }
       return true;
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, searchQuery, zdrOnly, accessFilter]);
+  }, [category, deferredSearchQuery, zdrOnly, accessFilter]);
 
-  // Inline cross-tab search across ALL 48 Decision & Multimodal models when searching on LLM/All tabs
+  // Inline cross-tab search across ALL Decision & Multimodal models when searching on LLM/All tabs
   const inlineMediaMatches = React.useMemo(() => {
     if (isMediaTab(category) || category === 'my-access') return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     if (!q) return [];
     return MEDIA_MODELS.filter((m) => {
       if (
@@ -984,11 +1044,11 @@ export function BeamSplitModels() {
         )
       );
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, searchQuery, zdrOnly, accessFilter]);
+  }, [category, deferredSearchQuery, zdrOnly, accessFilter]);
 
   const filteredUnlockedLlms = React.useMemo(() => {
     if (!isMyAccessView || unlockedLlmModels.length === 0) return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return unlockedLlmModels
       .filter((entry) => {
         if (
@@ -1019,11 +1079,11 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [isMyAccessView, unlockedLlmModels, searchQuery, zdrOnly, accessFilter]);
+  }, [isMyAccessView, unlockedLlmModels, deferredSearchQuery, zdrOnly, accessFilter]);
 
   const filteredUnlockedMedia = React.useMemo(() => {
     if (!isMyAccessView || unlockedMediaModels.length === 0) return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return unlockedMediaModels
       .filter((m) => {
         if (
@@ -1055,7 +1115,7 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [isMyAccessView, unlockedMediaModels, searchQuery, zdrOnly, accessFilter]);
+  }, [isMyAccessView, unlockedMediaModels, deferredSearchQuery, zdrOnly, accessFilter]);
 
   const myAccessLlmGroups = React.useMemo(
     () => groupModelsByBrand(filteredUnlockedLlms),
@@ -1076,7 +1136,7 @@ export function BeamSplitModels() {
 
   const filteredModels = React.useMemo(() => {
     if (isMediaTab(category) || category === 'my-access') return [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return allModels
       .filter((entry) => {
         if (category === 'flagship') {
@@ -1119,10 +1179,10 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [allModels, category, searchQuery, zdrOnly, accessFilter]);
+  }, [allModels, category, deferredSearchQuery, zdrOnly, accessFilter]);
 
   const isDefaultUnfilteredView =
-    category === 'all' && !zdrOnly && accessFilter === null && searchQuery.trim() === '';
+    category === 'all' && !zdrOnly && accessFilter === null && deferredSearchQuery.trim() === '';
   const isSortedFlatView = sortKey !== null;
 
   const featuredModels = React.useMemo(
@@ -1232,6 +1292,34 @@ export function BeamSplitModels() {
         return;
       }
 
+      if (activeMediaView) {
+        if (filteredMediaModels.length === 0) return;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          const curIdx = filteredMediaModels.findIndex((m) => m.id === expandedId);
+          const next =
+            filteredMediaModels[curIdx < 0 ? 0 : (curIdx + 1) % filteredMediaModels.length];
+          if (next) {
+            setExpandedId(next.id);
+            setCodeOpenFor(null);
+          }
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          const curIdx = filteredMediaModels.findIndex((m) => m.id === expandedId);
+          const prev =
+            filteredMediaModels[
+              curIdx < 0
+                ? filteredMediaModels.length - 1
+                : (curIdx - 1 + filteredMediaModels.length) % filteredMediaModels.length
+            ];
+          if (prev) {
+            setExpandedId(prev.id);
+            setCodeOpenFor(null);
+          }
+        }
+        return;
+      }
+
       if (navigableModels.length === 0) return;
 
       if (event.key === 'ArrowDown') {
@@ -1273,10 +1361,12 @@ export function BeamSplitModels() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    activeMediaView,
     activeModelId,
     chainOpen,
     compareOpen,
     expandedId,
+    filteredMediaModels,
     keyModalModel,
     navigableModels,
     openKeyModal,
@@ -1489,14 +1579,10 @@ export function BeamSplitModels() {
           isOpen ? 'border-border-strong' : 'border-border/80',
         )}
       >
-        {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero React Re-renders) */}
+        {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero Layout Thrash) */}
         <div
-          onPointerMove={(e) => {
-            if (reduceMotion) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-            e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-          }}
+          onPointerEnter={handleRowPointerEnter}
+          onPointerMove={handleRowPointerMove}
           className={cn(
             'precision-row-header flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
             isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
@@ -1520,32 +1606,34 @@ export function BeamSplitModels() {
                   className="shrink-0 text-muted-foreground"
                 />
               )}
-              <div className="flex min-w-0 items-baseline gap-2.5 sm:gap-3.5">
-                <span
-                  dir="ltr"
-                  className={cn(
-                    'truncate text-[13.5px] tracking-[-0.01em] text-foreground sm:text-[14px]',
-                    isOpen ? 'font-semibold' : 'font-medium',
-                  )}
-                >
-                  {displayName}
-                </span>
-                {isUnlocked && (
+              <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2.5 md:gap-3.5">
+                <div className="flex min-w-0 items-baseline gap-2">
                   <span
-                    data-unlocked-indicator="true"
-                    title={ui.unlockedBadge}
-                    className="inline-flex shrink-0 self-center items-center gap-1 font-mono text-[10px] font-medium text-verified"
+                    dir="ltr"
+                    className={cn(
+                      'truncate text-[13.5px] tracking-[-0.01em] text-foreground sm:text-[14px]',
+                      isOpen ? 'font-semibold' : 'font-medium',
+                    )}
                   >
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
-                    <span className="hidden sm:inline">{ui.unlockedBadge}</span>
-                    <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
+                    {displayName}
                   </span>
-                )}
+                  {isUnlocked && (
+                    <span
+                      data-unlocked-indicator="true"
+                      title={ui.unlockedBadge}
+                      className="inline-flex shrink-0 self-center items-center gap-1 font-mono text-[10px] font-medium text-verified"
+                    >
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
+                      <span className="hidden sm:inline">{ui.unlockedBadge}</span>
+                      <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
+                    </span>
+                  )}
+                </div>
                 {model.complianceGate === 'data-sale-optin' && (
                   <span
                     data-compliance-gate="data-sale-optin"
                     title={ui.dataSaleWarning}
-                    className="inline-flex shrink-0 self-center items-center rounded border border-degraded/50 bg-degraded/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-degraded"
+                    className="inline-flex w-fit shrink-0 items-center rounded border border-degraded/50 bg-degraded/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-degraded sm:self-center sm:text-[9.5px]"
                   >
                     {ui.dataSaleBadge}
                   </span>
@@ -1557,7 +1645,7 @@ export function BeamSplitModels() {
                   {model.bestFor}
                 </span>
                 {!entry.liveAvailable && (
-                  <span className="shrink-0 font-mono text-[10px] text-failed">
+                  <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
                     {t.common.offline}
                   </span>
                 )}
@@ -1572,7 +1660,7 @@ export function BeamSplitModels() {
                 {uniquePools.length}{' '}
                 {uniquePools.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
-              <span className="w-9 text-right text-secondary-foreground sm:w-16">{ctxLabel}</span>
+              <span className="w-11 text-right text-secondary-foreground sm:w-16">{ctxLabel}</span>
               <span className="w-12 text-right text-muted-foreground sm:w-16">
                 {model.typicalTokPerSec} t/s
               </span>
@@ -1628,9 +1716,8 @@ export function BeamSplitModels() {
               )}
             </span>
 
-            <button
-              type="button"
-              aria-label={isOpen ? `Collapse ${model.name}` : `Expand ${model.name}`}
+            <span
+              aria-hidden="true"
               onClick={() => {
                 setActiveModelId(model.id);
                 setExpandedId((prev) => (prev === model.id ? null : model.id));
@@ -1649,7 +1736,7 @@ export function BeamSplitModels() {
                   transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                 }}
               />
-            </button>
+            </span>
           </div>
         </div>
 
@@ -2112,12 +2199,8 @@ export function BeamSplitModels() {
       >
         {/* Precision Row Header (Matches LLM Row Pointer Spotlight + Left Emerald Tick) */}
         <div
-          onPointerMove={(e) => {
-            if (reduceMotion) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-            e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-          }}
+          onPointerEnter={handleRowPointerEnter}
+          onPointerMove={handleRowPointerMove}
           className={cn(
             'precision-row-header group flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
             isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
@@ -2204,9 +2287,8 @@ export function BeamSplitModels() {
                 </button>
               )}
             </span>
-            <button
-              type="button"
-              aria-label={isOpen ? `Collapse ${media.name}` : `Expand ${media.name}`}
+            <span
+              aria-hidden="true"
               onClick={() => {
                 setExpandedId(isOpen ? null : media.id);
                 setCodeOpenFor(null);
@@ -2224,7 +2306,7 @@ export function BeamSplitModels() {
                   transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                 }}
               />
-            </button>
+            </span>
           </div>
         </div>
 
@@ -2573,6 +2655,7 @@ export function BeamSplitModels() {
                 <div
                   role="tablist"
                   aria-label="Filter models by category"
+                  onKeyDown={handleTabListKeyDown}
                   className="no-scrollbar flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden pr-8 md:pr-0"
                 >
                   {LLM_CATEGORIES.map((cat) => {
@@ -2583,6 +2666,7 @@ export function BeamSplitModels() {
                         key={cat.id}
                         type="button"
                         role="tab"
+                        tabIndex={active ? 0 : -1}
                         aria-selected={active}
                         data-my-access-tab={isMyAccess ? 'true' : undefined}
                         onClick={() => {
@@ -2632,6 +2716,7 @@ export function BeamSplitModels() {
                         key={cat.id}
                         type="button"
                         role="tab"
+                        tabIndex={active ? 0 : -1}
                         aria-selected={active}
                         data-media-tab={cat.id}
                         onClick={() => {
@@ -3244,11 +3329,14 @@ export function BeamSplitModels() {
                   aria-pressed={sortKey === 'context'}
                   onClick={() => handleSortClick('context')}
                   className={cn(
-                    'group inline-flex w-9 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1',
+                    'group inline-flex w-11 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1',
                     sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
                   )}
                 >
-                  <span>{t.home.sortContext}</span>
+                  <span className="sm:hidden" aria-hidden="true">
+                    Ctx
+                  </span>
+                  <span className="sr-only sm:not-sr-only">{t.home.sortContext}</span>
                   {renderSortIcon('context')}
                 </button>
 

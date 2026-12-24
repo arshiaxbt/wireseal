@@ -4,8 +4,8 @@
   --lusion-bg: #050608;
   --lusion-bg-rgb: 5, 6, 8;
   --lusion-ink: #f5f5f7;
-  --lusion-ink-soft: rgba(226, 230, 240, 0.72);
-  --lusion-ink-muted: rgba(161, 166, 180, 0.56);
+  --lusion-ink-soft: rgba(226, 230, 240, 0.78);
+  --lusion-ink-muted: rgba(176, 182, 198, 0.78);
   --lusion-hairline: rgba(255, 255, 255, 0.09);
   --lusion-hairline-strong: rgba(255, 255, 255, 0.18);
   --lusion-glass: rgba(8, 9, 13, 0.62);
@@ -39,12 +39,12 @@
   --lusion-bg: #ffffff;
   --lusion-bg-rgb: 255, 255, 255;
   --lusion-ink: #09090b;
-  --lusion-ink-soft: rgba(24, 26, 32, 0.68);
-  --lusion-ink-muted: rgba(71, 77, 92, 0.62);
+  --lusion-ink-soft: rgba(24, 26, 32, 0.76);
+  --lusion-ink-muted: rgba(71, 77, 92, 0.86);
   --lusion-hairline: rgba(9, 9, 11, 0.09);
   --lusion-hairline-strong: rgba(9, 9, 11, 0.18);
   --lusion-glass: rgba(255, 255, 255, 0.78);
-  --lusion-emerald: #059669;
+  --lusion-emerald: #047857;
   --lusion-emerald-bright: #10b981;
   --lusion-emerald-soft: rgba(5, 150, 105, 0.10);
   --lusion-pill-bg: #09090b;
@@ -168,6 +168,14 @@ html[lang="fa"] .lusion-root {
   );
   pointer-events: none;
   z-index: -1;
+  transition: background-color 180ms var(--lusion-ease-out), border-color 180ms var(--lusion-ease-out);
+}
+
+.lusion-topbar[data-over-overview="true"]::before {
+  background: rgba(var(--lusion-bg-rgb), 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--lusion-hairline);
 }
 
 .lusion-brand {
@@ -527,10 +535,20 @@ html[lang="zh"] .lusion-headline {
   white-space: nowrap;
 }
 
-.lusion-emerald-dot {
+.lusion-emerald-dot,
+html[lang="fa"] .lusion-emerald-dot {
   color: var(--lusion-emerald);
   -webkit-text-fill-color: var(--lusion-emerald);
   unicode-bidi: normal;
+}
+
+.lusion-chapter-rail {
+  transition: opacity 220ms var(--lusion-ease-out);
+}
+
+.lusion-chapter-rail[data-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .lusion-subtitle {
@@ -599,7 +617,7 @@ html[lang="zh"] .lusion-headline {
   align-items: center;
   gap: 8px;
   pointer-events: none;
-  opacity: 0.72;
+  opacity: 1;
   transition: opacity 280ms var(--lusion-ease-out), transform 280ms var(--lusion-ease-out);
 }
 

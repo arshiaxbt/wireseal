@@ -60,21 +60,21 @@ export default function DevelopersPage() {
         </p>
       </header>
 
-      {/* Hairline Quick-Nav Strip (zero boxed 4-card grid) */}
-      <nav aria-label="Developer shortcuts" className="grid grid-cols-2 divide-y divide-border border-b border-border pb-6 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-        <Link href="/keys" className="group py-2 pe-4">
+      {/* Hairline Quick-Nav Strip (crisp 1px seams, zero boxed 4-card grid) */}
+      <nav aria-label="Developer shortcuts" className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
+        <Link href="/keys" className="group bg-background px-3.5 py-3.5">
           <p className="text-sm font-semibold text-foreground group-hover:text-verified">API Keys &amp; BYOK →</p>
           <p className="mt-0.5 text-xs text-muted-foreground">Scoped keys, 1-Click OAuth &amp; usage</p>
         </Link>
-        <Link href="/connect" className="group py-2 sm:px-4">
+        <Link href="/connect" className="group bg-background px-3.5 py-3.5">
           <p className="text-sm font-semibold text-foreground group-hover:text-verified">SDKs, IDEs &amp; MCP →</p>
           <p className="mt-0.5 text-xs text-muted-foreground">Claude Code, Cursor, TS &amp; Python</p>
         </Link>
-        <Link href="/playground" className="group py-2 pe-4 sm:px-4">
+        <Link href="/playground" className="group bg-background px-3.5 py-3.5">
           <p className="text-sm font-semibold text-foreground group-hover:text-verified">Live Arena →</p>
           <p className="mt-0.5 text-xs text-muted-foreground">Stream 2–3 models side by side</p>
         </Link>
-        <a href="/openapi.json" className="group py-2 sm:ps-4">
+        <a href="/openapi.json" className="group bg-background px-3.5 py-3.5">
           <p className="font-mono text-sm font-semibold text-foreground group-hover:text-verified">openapi.json →</p>
           <p className="mt-0.5 text-xs text-muted-foreground">OpenAPI 3.1 typed schemas</p>
         </a>

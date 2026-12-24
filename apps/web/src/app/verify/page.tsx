@@ -3,7 +3,8 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { getWiresealDirectoryData } from '@/lib/wireseal-data';
+import { getWiresealDirectoryData, toSlimDirectoryPayload } from '@/lib/wireseal-data';
+import { DirectoryProvider } from '@/components/directory-provider';
 import { VerifyLedger } from '@/components/verify-ledger';
 
 export const dynamic = 'force-dynamic';
@@ -60,6 +61,7 @@ export const metadata: Metadata = {
 
 export default async function VerifyPage() {
   const directory = await getWiresealDirectoryData();
+  const slimDirectory = toSlimDirectoryPayload(directory);
 
   return (
     <>
@@ -67,13 +69,15 @@ export default async function VerifyPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
-      <Suspense
-        fallback={
-          <div className="p-8 text-xs text-muted-foreground">Loading Authenticity Center...</div>
-        }
-      >
-        <VerifyLedger initialRecentReceipts={directory.recentReceipts} />
-      </Suspense>
+      <DirectoryProvider slimDirectory={slimDirectory}>
+        <Suspense
+          fallback={
+            <div className="p-8 text-xs text-muted-foreground">Loading Authenticity Center...</div>
+          }
+        >
+          <VerifyLedger initialRecentReceipts={directory.recentReceipts} />
+        </Suspense>
+      </DirectoryProvider>
     </>
   );
 }

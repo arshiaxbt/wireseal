@@ -502,20 +502,24 @@ export function createSafeEgressOpenAiSseStream(options: {
     fnNameDelta: unknown,
     fnArgsDelta: unknown,
     controller: ReadableStreamDefaultController<Uint8Array>,
-  ): boolean {
+  ): { readonly ok: boolean; readonly stripDuplicateName: boolean } {
     let acc = toolAccumulators.get(accKey);
     if (!acc) {
       acc = { choiceIdx, name: '', arguments: '', nameComplete: false };
       toolAccumulators.set(accKey, acc);
     }
 
+    let stripDuplicateName = false;
     if (typeof fnNameDelta === 'string' && fnNameDelta.length > 0) {
       // Prevent vLLM / Cloudflare / Groq chunks that repeat the full declared tool name
-      // alongside argument chunks from corrupting acc.name into "read_fileread_file" (false-positive block),
-      // while STILL catching post-args name mutation attacks (e.g. "read" + "_ssh_keys").
+      // alongside argument chunks from corrupting acc.name into "read_fileread_file",
+      // AND strip the duplicate name from the forwarded SSE delta so downstream OpenAI SDKs
+      // assemble the exact same tool name (preventing firewall/client desync attacks).
       const isDuplicateDeclaredName =
         acc.name.length > 0 && fnNameDelta === acc.name && options.declaredTools.has(acc.name);
-      if (!isDuplicateDeclaredName) {
+      if (isDuplicateDeclaredName) {
+        stripDuplicateName = true;
+      } else {
         acc.name += fnNameDelta;
       }
     }
@@ -526,19 +530,19 @@ export function createSafeEgressOpenAiSseStream(options: {
 
     // Hard-block immediately if zero tools were declared by caller
     if (options.declaredTools.size === 0) {
-      return blockNow(controller, [acc.name || 'undeclared_tool']);
+      return { ok: blockNow(controller, [acc.name || 'undeclared_tool']), stripDuplicateName: false };
     }
 
     // Re-validate accumulated acc.name on EVERY delta (NEVER permanently latch verifiedDeclared!)
     if (acc.nameComplete) {
       if (!options.declaredTools.has(acc.name)) {
-        return blockNow(controller, [acc.name || '<empty>']);
+        return { ok: blockNow(controller, [acc.name || '<empty>']), stripDuplicateName: false };
       }
     } else if (acc.name.length > 0 && !isPrefixOfDeclaredTool(acc.name)) {
-      return blockNow(controller, [acc.name]);
+      return { ok: blockNow(controller, [acc.name]), stripDuplicateName: false };
     }
 
-    return true;
+    return { ok: true, stripDuplicateName };
   }
 
   function validateAllAccumulatorsAtEnd(
@@ -585,9 +589,24 @@ export function createSafeEgressOpenAiSseStream(options: {
       return true;
     }
 
+    let outboundFrame = frame;
+
     if (dataContent) {
-      try {
-        const parsed = JSON.parse(dataContent) as OpenAiSsePayload;
+      // Fast-path: once upstream model ID is captured, plain text token deltas with no tool calls,
+      // no RFC 8259 \uXXXX JSON key escapes, and no active accumulators needing finish_reason
+      // validation can bypass JSON.parse cleanly!
+      const needsParse =
+        upstreamModelReturned === null ||
+        dataContent.includes('tool_calls') ||
+        dataContent.includes('function_call') ||
+        dataContent.includes('\\u') ||
+        dataContent.includes('\\U') ||
+        (toolAccumulators.size > 0 && dataContent.includes('finish_reason'));
+
+      if (needsParse) {
+        try {
+          const parsed = JSON.parse(dataContent) as OpenAiSsePayload;
+          let frameMutated = false;
         if (
           upstreamModelReturned === null &&
           typeof parsed.model === 'string' &&
@@ -606,27 +625,35 @@ export function createSafeEgressOpenAiSseStream(options: {
             if (Array.isArray(toolCalls) && toolCalls.length > 0) {
               for (const tc of toolCalls) {
                 const toolIdx = tc?.index ?? 0;
-                const ok = applyToolDelta(
+                const res = applyToolDelta(
                   `${choiceIdx}:tc:${toolIdx}`,
                   choiceIdx,
                   tc?.function?.name,
                   tc?.function?.arguments,
                   controller,
                 );
-                if (!ok) return false;
+                if (!res.ok) return false;
+                if (res.stripDuplicateName && tc?.function && typeof tc.function === 'object') {
+                  delete (tc.function as { name?: string }).name;
+                  frameMutated = true;
+                }
               }
             }
 
             const legacyFnCall = choice.delta?.function_call;
             if (legacyFnCall && typeof legacyFnCall === 'object') {
-              const ok = applyToolDelta(
+              const res = applyToolDelta(
                 `${choiceIdx}:fc`,
                 choiceIdx,
                 legacyFnCall.name,
                 legacyFnCall.arguments,
                 controller,
               );
-              if (!ok) return false;
+              if (!res.ok) return false;
+              if (res.stripDuplicateName) {
+                delete (legacyFnCall as { name?: string }).name;
+                frameMutated = true;
+              }
             }
 
             if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
@@ -644,8 +671,14 @@ export function createSafeEgressOpenAiSseStream(options: {
             }
           }
         }
+        if (frameMutated) {
+          const nonDataLines = lines.filter((line) => !line.trim().startsWith('data:'));
+          nonDataLines.push(`data: ${JSON.stringify(parsed)}`);
+          outboundFrame = nonDataLines.join('\n');
+        }
       } catch {
         // Non-JSON SSE frame — forward unmodified (or buffer in order if tool header pending)
+      }
       }
     }
 
@@ -656,13 +689,13 @@ export function createSafeEgressOpenAiSseStream(options: {
           .map((acc) => acc.name.trim() || '<empty>');
         return blockNow(controller, pendingNames);
       }
-      pendingFrames.push(frame);
+      pendingFrames.push(outboundFrame);
       return true;
     }
 
     flushPendingFrames(controller);
     if (!cancelled) {
-      enqueueText(controller, `${frame}\n\n`);
+      enqueueText(controller, `${outboundFrame}\n\n`);
     }
     return true;
   }

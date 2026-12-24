@@ -28,7 +28,7 @@ import {
   type BlindPromptCase,
   type ParsedChatResponse,
 } from '../lib/probes.js';
-import { runReceiptVerification } from './receipt.js';
+import { runReceiptVerificationWithRetry } from './receipt.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const SUPPORTED_DIFF_PROVIDERS = [
@@ -620,7 +620,7 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
     let receiptSignatureValid: boolean | null = null;
     if (wireseal.receiptId && wireseal.ok) {
       receiptsChecked++;
-      const receiptResult = await runReceiptVerification({
+      const receiptResult = await runReceiptVerificationWithRetry({
         receiptId: wireseal.receiptId,
         apiBaseUrl: apiBase,
         fetchFn,

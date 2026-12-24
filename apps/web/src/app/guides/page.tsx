@@ -129,7 +129,7 @@ export default function GuidesIndexPage() {
                 <td className="py-3 pe-3">
                   <Link
                     href="/guides/free-claude-code-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-emerald-500"
+                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
                   >
                     Free Claude Code API
                   </Link>
@@ -137,7 +137,7 @@ export default function GuidesIndexPage() {
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
                   {SEO_API_URL}/v1/messages
                 </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-emerald-500">
+                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
                   wireseal/never-stop:redact:compact
                 </td>
                 <td className="py-3 ps-3 text-muted-foreground">
@@ -148,7 +148,7 @@ export default function GuidesIndexPage() {
                 <td className="py-3 pe-3">
                   <Link
                     href="/guides/free-cursor-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-emerald-500"
+                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
                   >
                     Free Cursor IDE API
                   </Link>
@@ -156,7 +156,7 @@ export default function GuidesIndexPage() {
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
                   {SEO_API_URL}/v1
                 </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-emerald-500">
+                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
                   wireseal/never-stop:redact
                 </td>
                 <td className="py-3 ps-3 text-muted-foreground">
@@ -167,7 +167,7 @@ export default function GuidesIndexPage() {
                 <td className="py-3 pe-3">
                   <Link
                     href="/guides/free-cline-opencode-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-emerald-500"
+                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
                   >
                     Cline, OpenCode, Roo &amp; Aider
                   </Link>
@@ -175,7 +175,7 @@ export default function GuidesIndexPage() {
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
                   {SEO_API_URL}/v1 + /mcp
                 </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-emerald-500">
+                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
                   wireseal/never-stop:compact:redact
                 </td>
                 <td className="py-3 ps-3 text-muted-foreground">
@@ -186,7 +186,7 @@ export default function GuidesIndexPage() {
                 <td className="py-3 pe-3">
                   <Link
                     href="/guides/zero-data-retention-free-llm-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-emerald-500"
+                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
                   >
                     Zero Data Retention (ZDR) LLMs
                   </Link>
@@ -194,7 +194,7 @@ export default function GuidesIndexPage() {
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
                   {SEO_API_URL}/v1 (:zdr)
                 </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-emerald-500">
+                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
                   deepseek/deepseek-v4.1-flash-1214:zdr:redact
                 </td>
                 <td className="py-3 ps-3 text-muted-foreground">
@@ -221,15 +221,15 @@ export default function GuidesIndexPage() {
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-[10px] text-emerald-500">
+                  <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-[10px] text-verified">
                     {guide.categoryBadge}
                   </span>
                   <ArrowUpRight
-                    className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-emerald-500"
+                    className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-verified"
                     aria-hidden="true"
                   />
                 </div>
-                <h3 className="text-base font-semibold text-foreground group-hover:text-emerald-500">
+                <h3 className="text-base font-semibold text-foreground group-hover:text-verified">
                   {guide.shortTitle}
                 </h3>
                 <p className="text-xs leading-relaxed text-secondary-foreground">
@@ -287,7 +287,7 @@ export default function GuidesIndexPage() {
         </div>
         <Link
           href="/keys"
-          className="inline-flex items-center gap-1.5 font-medium text-emerald-500 hover:underline"
+          className="inline-flex items-center gap-1.5 font-medium text-verified hover:underline"
         >
           <KeyRound className="size-3.5" aria-hidden="true" />
           <span>Get your $0.00 key</span>

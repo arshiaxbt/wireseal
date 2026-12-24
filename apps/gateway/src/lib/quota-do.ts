@@ -1299,41 +1299,47 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           count++;
         }
 
-        // Batch-insert buffered recent non-PII request logs and enforce strict 50-row cap per user
+        // Batch-insert buffered recent non-PII request logs in <=6-row sub-batches
+        // (6 * 16 = 96 bound vars <= Cloudflare DO SQLite's hard 100-parameter limit!)
+        // and enforce strict 50-row cap per user.
+        const MAX_LOG_ROWS_PER_INSERT = 6;
         for (const [logUserId, entries] of this.pendingRecentLogs.entries()) {
           if (entries.length === 0) continue;
-          const placeholders: string[] = [];
-          const bindings: unknown[] = [];
-          for (const entry of entries) {
-            placeholders.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-            bindings.push(
-              entry.timestampMs,
-              entry.userId,
-              entry.apiKeyId,
-              entry.modelRequested,
-              entry.modelServed,
-              entry.provider,
-              entry.status,
-              entry.latencyMs,
-              entry.promptTokens,
-              entry.completionTokens,
-              entry.cachedTokens,
-              entry.cacheHit ? 1 : 0,
-              entry.failovers,
-              entry.redactedCount,
-              entry.webSearchSources,
-              entry.receiptId,
+          for (let i = 0; i < entries.length; i += MAX_LOG_ROWS_PER_INSERT) {
+            const batch = entries.slice(i, i + MAX_LOG_ROWS_PER_INSERT);
+            const placeholders: string[] = [];
+            const bindings: unknown[] = [];
+            for (const entry of batch) {
+              placeholders.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+              bindings.push(
+                entry.timestampMs,
+                entry.userId,
+                entry.apiKeyId,
+                entry.modelRequested,
+                entry.modelServed,
+                entry.provider,
+                entry.status,
+                entry.latencyMs,
+                entry.promptTokens,
+                entry.completionTokens,
+                entry.cachedTokens,
+                entry.cacheHit ? 1 : 0,
+                entry.failovers,
+                entry.redactedCount,
+                entry.webSearchSources,
+                entry.receiptId,
+              );
+            }
+            this.sql.exec(
+              `INSERT INTO recent_request_logs (
+                 timestamp_ms, user_id, api_key_id, model_requested, model_served, provider,
+                 status, latency_ms, prompt_tokens, completion_tokens, cached_tokens,
+                 cache_hit, failovers, redacted_count, web_search_sources, receipt_id
+               ) VALUES ${placeholders.join(', ')}`,
+              ...bindings,
             );
+            count++;
           }
-          this.sql.exec(
-            `INSERT INTO recent_request_logs (
-               timestamp_ms, user_id, api_key_id, model_requested, model_served, provider,
-               status, latency_ms, prompt_tokens, completion_tokens, cached_tokens,
-               cache_hit, failovers, redacted_count, web_search_sources, receipt_id
-             ) VALUES ${placeholders.join(', ')}`,
-            ...bindings,
-          );
-          count++;
 
           this.sql.exec(
             `DELETE FROM recent_request_logs

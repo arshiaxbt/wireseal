@@ -62,7 +62,16 @@ function normalizeAiSdkBaseUrl(raw?: string): string {
   while (value.endsWith('/')) {
     value = value.slice(0, -1);
   }
-  return value || DEFAULT_WIRESEAL_BASE_URL;
+  if (!value) return DEFAULT_WIRESEAL_BASE_URL;
+  try {
+    const parsed = new URL(value);
+    if (parsed.pathname === '/' || parsed.pathname === '') {
+      return `${parsed.origin}/v1`;
+    }
+  } catch {
+    // Keep non-URL relative strings untouched
+  }
+  return value;
 }
 
 /**

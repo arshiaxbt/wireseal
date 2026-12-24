@@ -16,6 +16,7 @@ import {
   Shield,
   ShieldCheck,
   Terminal,
+  X,
 } from 'lucide-react';
 import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
@@ -32,13 +33,8 @@ import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import {
-  cn,
-  formatModelMaker,
-  formatProviderShort,
-  formatRelativeTime,
-  truncateMiddle,
-} from '@/lib/utils';
+import { cn, formatModelMaker, formatRelativeTime, truncateMiddle } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 type AccessFilter = 'all' | 'openrouter-free' | 'free-byok';
 
@@ -99,7 +95,30 @@ export function VerifyLedger({
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const deferredSearchQuery = React.useDeferredValue(searchQuery);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [rowStates, setRowStates] = React.useState<Record<string, RowCheckState>>({});
+
+  React.useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [cryptoTab, setCryptoTab] = React.useState<'jwks' | 'checkpoint'>('jwks');
   const [auditToolsOpen, setAuditToolsOpen] = React.useState(false);
   const [simModelId, setSimModelId] = React.useState<string>(() => {
@@ -128,7 +147,7 @@ export function VerifyLedger({
   const [refreshingRadar, setRefreshingRadar] = React.useState(false);
 
   const filteredModels = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return directory.models.filter((entry) => {
       if (accessFilter !== 'all' && entry.model.accessMode !== accessFilter) return false;
       if (!q) return true;
@@ -145,7 +164,7 @@ export function VerifyLedger({
         )
       );
     });
-  }, [directory.models, accessFilter, searchQuery]);
+  }, [directory.models, accessFilter, deferredSearchQuery]);
 
   const lookupSeqRef = React.useRef(0);
   const lookupAbortRef = React.useRef<AbortController | null>(null);
@@ -591,17 +610,34 @@ export function VerifyLedger({
           </LayoutGroup>
 
           <div className="flex items-center gap-2 pb-2.5">
-            <Search className="size-3.5 text-muted-foreground" />
+            <Search className="size-3.5 text-muted-foreground" aria-hidden="true" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (searchQuery) setSearchQuery('');
+                  else e.currentTarget.blur();
+                }
+              }}
               aria-label="Filter verified models"
               placeholder={formatMessage(t.verify.filterModelsPlaceholder, {
                 count: directory.models.length,
               })}
               className="w-48 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear filter"
+                className="cursor-pointer text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
 

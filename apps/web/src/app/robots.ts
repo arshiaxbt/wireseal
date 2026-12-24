@@ -40,7 +40,8 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
     process.env.NEXT_PUBLIC_APP_URL ||
     PRODUCTION_APP_URL
   ).replace(/\/+$/, '');
-  const reqHost = (reqHeaders.get('x-forwarded-host') || reqHeaders.get('host') || '').toLowerCase();
+  // Strictly read trusted Host header (never untrusted client X-Forwarded-Host -> prevents cache poisoning)
+  const reqHost = (reqHeaders.get('host') || '').trim().toLowerCase();
 
   const isStaging =
     (envName ?? process.env.ENVIRONMENT ?? '').trim().toLowerCase() === 'staging' ||
@@ -58,6 +59,13 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
     };
   }
 
+  let bareHost = 'wireseal.dev';
+  try {
+    bareHost = new URL(rawAppUrl).host;
+  } catch {
+    bareHost = 'wireseal.dev';
+  }
+
   return {
     rules: [
       {
@@ -72,6 +80,6 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
       })),
     ],
     sitemap: `${rawAppUrl}/sitemap.xml`,
-    host: rawAppUrl,
+    host: bareHost,
   };
 }

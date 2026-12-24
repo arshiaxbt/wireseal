@@ -740,7 +740,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
 Base URL: https://router.requesty.ai/v1
 API Key:  rqsty_YOUR_KEY
 Model:    nvidia/nemotron-3-ultra-550b-a55b:free`,
-    migrationAfterLabel: 'After (Wireseal — Requesty + 40 more zero-card pools + :compact)',
+    migrationAfterLabel: 'After (Wireseal — Requesty + every other zero-card pool + :compact)',
     migrationAfterCode: `# Cline / Roo Code / OpenAI Compatible settings
 Base URL: https://api.wireseal.dev/v1
 API Key:  wsl_live_YOUR_KEY
@@ -756,7 +756,7 @@ Model:    wireseal/never-stop:compact:redact
       {
         question: 'How does Wireseal compare to Requesty for Cline, Roo Code, and Cursor?',
         answer:
-          'Both work seamlessly via OpenAI-compatible endpoints. Requesty is great for managed paid-credit budgets; Wireseal wins on $0.00 recurring multi-pool stacking, 0% BYOK markup, open-source auditability, :compact prompt compaction, :redact secret scrubbing, and Ed25519 receipts.',
+          'Both work cleanly via OpenAI-compatible endpoints. Requesty is great for managed paid-credit budgets; Wireseal wins on $0.00 recurring multi-pool stacking, 0% BYOK markup, open-source auditability, :compact prompt compaction, :redact secret scrubbing, and Ed25519 receipts.',
       },
       {
         question: 'Does Wireseal charge any fee when routing through my own keys?',
@@ -1141,7 +1141,7 @@ z-ai/glm-5.3:free:zdr:redact`,
         modifier: ':never-stop',
         title: 'Zero interrupted Composer runs on 429s',
         detail:
-          'Single free providers throttle fast during multi-file edits. wireseal/never-stop:redact seamlessly rotates across your connected pools without forcing you to switch models in Cursor settings.',
+          'Single free providers throttle fast during multi-file edits. wireseal/never-stop:redact automatically rotates across your connected pools without forcing you to switch models in Cursor settings.',
       },
       {
         modifier: ':zdr',

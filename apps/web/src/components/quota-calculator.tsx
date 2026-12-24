@@ -251,23 +251,23 @@ export function QuotaCalculator({
         </div>
       )}
 
-      {/* 4 Honest Engineering Capacity Metrics (Hairline Divided Strip + Spring Counters) */}
-      <div className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-        <div className="py-3 pe-3">
+      {/* 4 Honest Engineering Capacity Metrics (Crisp 1px Grid Seams + Spring Counters) */}
+      <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
+        <div className="bg-background px-3 py-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.estReqDay}</div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
             <AnimatedNumber value={metrics.dailyRequests} format={formatCompact} />
           </div>
         </div>
 
-        <div className="py-3 sm:px-3">
+        <div className="bg-background px-3 py-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.estTokDay}</div>
           <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
             <AnimatedNumber value={metrics.dailyTokens} format={formatCompact} />
           </div>
         </div>
 
-        <div className="py-3 pe-3 sm:px-3">
+        <div className="bg-background px-3 py-3">
           <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
           <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
             <span
@@ -280,12 +280,12 @@ export function QuotaCalculator({
               <AnimatedNumber value={metrics.zdrSharePct} format={(n) => `${Math.round(n)}%`} />
             </span>
             <span dir="ltr" className="text-[10px] text-muted-foreground">
-              {metrics.zdrProviderCount}/{selectedProviders.length}
+              reqs · {metrics.zdrProviderCount}/{selectedProviders.length} ZDR pools
             </span>
           </div>
         </div>
 
-        <div className="py-3 sm:ps-3">
+        <div className="bg-background px-3 py-3">
           <div className="text-[10.5px] text-muted-foreground">
             {t.calculator.agentSessionsDay}
           </div>
@@ -342,7 +342,7 @@ export function QuotaCalculator({
             {t.calculator.providersLabel} ({selectedProviders.length}/{activeProviders.length})
           </span>
         </div>
-        <div className="grid gap-1.5 sm:grid-cols-2">
+        <div className={cn('grid gap-1.5 sm:grid-cols-2', compact && 'max-h-52 overflow-y-auto pe-1')}>
           {activeProviders.map((provider) => {
             const checked = selectedProviders.includes(provider.id);
             return (

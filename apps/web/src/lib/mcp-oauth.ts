@@ -864,33 +864,12 @@ export async function registerDynamicMcpClient(
   const exp = nowMs + MCP_CLIENT_TTL_MS;
 
   const kv = await resolveKv(options);
+  // Prefer stateless AES-256-GCM sealed client_id (`mcp_c1_...`) whenever vault master key is
+  // configured -> ZERO Cloudflare KV writes on unauthenticated Dynamic Client Registration!
+  const masterKey = await getVaultMasterKey(Boolean(options?.allowDemoFallback));
   let clientId: string;
 
-  if (kv) {
-    clientId = `mcp_client_${randomBase64Url(24)}`;
-    const record: StoredMcpClientRecord = {
-      v: 1,
-      clientId,
-      clientName,
-      redirectUris: validatedUris,
-      tokenEndpointAuthMethod: 'none',
-      scope,
-      issuedAt,
-      exp,
-    };
-    await kv.put(`${MCP_CLIENT_KV_PREFIX}${clientId}`, JSON.stringify(record), {
-      expirationTtl: MCP_CLIENT_TTL_SECONDS,
-    });
-  } else {
-    const masterKey = await getVaultMasterKey(Boolean(options?.allowDemoFallback));
-    if (!masterKey) {
-      return {
-        ok: false,
-        status: 503,
-        error: 'server_error',
-        error_description: 'OAuth client registry is temporarily unavailable.',
-      };
-    }
+  if (masterKey) {
     const sealedPayload = {
       v: 1 as const,
       n: clientName,
@@ -918,6 +897,28 @@ export async function registerDynamicMcpClient(
       exp,
     };
     setBoundedMap(getLocalClientsMap(), clientId, localRecord);
+  } else if (kv) {
+    clientId = `mcp_client_${randomBase64Url(24)}`;
+    const record: StoredMcpClientRecord = {
+      v: 1,
+      clientId,
+      clientName,
+      redirectUris: validatedUris,
+      tokenEndpointAuthMethod: 'none',
+      scope,
+      issuedAt,
+      exp,
+    };
+    await kv.put(`${MCP_CLIENT_KV_PREFIX}${clientId}`, JSON.stringify(record), {
+      expirationTtl: MCP_CLIENT_TTL_SECONDS,
+    });
+  } else {
+    return {
+      ok: false,
+      status: 503,
+      error: 'server_error',
+      error_description: 'OAuth client registry is temporarily unavailable.',
+    };
   }
 
   return {
@@ -1455,6 +1456,7 @@ export interface MintMcpApiKeyInput {
   readonly isDemo: boolean;
   readonly clientName: string;
   readonly zdrOnly: boolean;
+  readonly scope: string;
   readonly kv: CloudflareKvBinding | null;
   readonly allowDemo: boolean;
 }
@@ -1472,7 +1474,14 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
   const keyId = `key_${randomBase64Url(10)}`;
   const now = new Date();
   const keyName = `MCP · ${input.clientName}`.slice(0, 64);
-  const serializedMetadata = input.zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null;
+  const oauthScopes = input.scope
+    .split(/\s+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const serializedMetadata = serializeApiKeyMetadata({
+    ...(input.zdrOnly ? { zdrOnly: true } : {}),
+    ...(oauthScopes.length > 0 ? { oauthScopes } : {}),
+  });
 
   if (!input.isDemo) {
     const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
@@ -1531,6 +1540,7 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
             expiresAt: null,
             rateLimitMax: 120,
             zdrOnly: input.zdrOnly,
+            ...(oauthScopes.length > 0 ? { oauthScopes } : {}),
           }),
           { expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS },
         )
@@ -1832,6 +1842,7 @@ export async function exchangeMcpAuthorizationCode(
     isDemo: ticket.isDemo,
     clientName: ticket.clientName,
     zdrOnly: ticket.zdrOnly,
+    scope: ticket.scope,
     kv,
     allowDemo,
   });

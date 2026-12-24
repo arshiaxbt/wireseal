@@ -24,7 +24,7 @@ import {
   validateToolCallSchema,
   type BlindPromptCase,
 } from '../lib/probes.js';
-import { runReceiptVerification } from './receipt.js';
+import { runReceiptVerificationWithRetry } from './receipt.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export interface ProbeCommandOptions {
@@ -205,7 +205,7 @@ export async function runProbe(options: ProbeCommandOptions): Promise<ProbeResul
     let requestHashMatches: boolean | null = null;
 
     if (receiptId && res.ok) {
-      const receiptCheck = await runReceiptVerification({
+      const receiptCheck = await runReceiptVerificationWithRetry({
         receiptId,
         apiBaseUrl: apiBase,
         fetchFn,

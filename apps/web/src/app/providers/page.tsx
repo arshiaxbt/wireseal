@@ -208,27 +208,27 @@ export default async function ProvidersDirectoryPage() {
           </div>
         </div>
 
-        {/* Hairline KPI Strip (matches /status) */}
-        <dl className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="py-3.5 pe-4">
+        {/* Hairline KPI Strip (crisp 1px grid seams) */}
+        <dl className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Zero-Card Providers</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
               {allProviders.length}
             </dd>
           </div>
-          <div className="py-3.5 sm:px-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Instant Connect</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
               {oauthCount} OAuth · {zeroSignupCount} Keyless
             </dd>
           </div>
-          <div className="py-3.5 pe-4 sm:px-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Zero Data Retention</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
               {zdrCount} ZDR
             </dd>
           </div>
-          <div className="py-3.5 sm:ps-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Verified Models</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
               {totalModels}
@@ -325,7 +325,7 @@ export default async function ProvidersDirectoryPage() {
                                 <BrandIcon brandKey={brandKey} size={14} />
                               </span>
                               <div className="min-w-0">
-                                <div className="font-semibold text-foreground transition-colors group-hover:text-emerald-500">
+                                <div className="font-semibold text-foreground transition-colors group-hover:text-verified">
                                   {provider.name}
                                 </div>
                                 <div className="font-mono text-[10px] text-muted-foreground">
@@ -345,7 +345,7 @@ export default async function ProvidersDirectoryPage() {
                           </td>
                           <td className="whitespace-nowrap px-3 py-3">
                             {access.isZdr ? (
-                              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                              <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                                 <ShieldCheck className="size-3" aria-hidden="true" />
                                 <span>ZDR</span>
                               </span>
@@ -363,7 +363,7 @@ export default async function ProvidersDirectoryPage() {
                             <Link
                               href={detailHref}
                               prefetch={false}
-                              className="hover:text-emerald-500 hover:underline"
+                              className="hover:text-verified hover:underline"
                             >
                               {models.total}
                             </Link>
@@ -371,6 +371,7 @@ export default async function ProvidersDirectoryPage() {
                           <td className="whitespace-nowrap py-3 ps-3 text-end">
                             <Link
                               href={`/keys?provider=${encodeURIComponent(provider.id)}`}
+                              prefetch={false}
                               className="inline-flex items-center gap-1 rounded-md border border-border bg-transparent px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface"
                             >
                               <span>Connect</span>
@@ -391,7 +392,7 @@ export default async function ProvidersDirectoryPage() {
       {/* Compact Cross-Links Footer */}
       <section aria-labelledby="explore-more-heading" className="space-y-3 border-t border-border pt-8">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-3.5 text-emerald-500" aria-hidden="true" />
+          <Sparkles className="size-3.5 text-verified" aria-hidden="true" />
           <h2 id="explore-more-heading" className="text-sm font-semibold text-foreground">
             Continue Exploring Wireseal
           </h2>
@@ -403,7 +404,7 @@ export default async function ProvidersDirectoryPage() {
             className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-emerald-500">
+              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
                 Free AI API Hub
               </span>
               <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -418,7 +419,7 @@ export default async function ProvidersDirectoryPage() {
             className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-emerald-500">
+              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
                 All {totalModels} Verified Models
               </span>
               <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -433,7 +434,7 @@ export default async function ProvidersDirectoryPage() {
             className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-emerald-500">
+              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
                 OpenRouter vs Wireseal
               </span>
               <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -448,7 +449,7 @@ export default async function ProvidersDirectoryPage() {
             className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-emerald-500">
+              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
                 Free Claude Code API Guide
               </span>
               <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />

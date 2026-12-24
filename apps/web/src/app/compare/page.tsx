@@ -130,17 +130,17 @@ export default function CompareIndexPage() {
               <tr className="bg-verified-bg/30">
                 <td className="whitespace-nowrap py-3.5 pe-3">
                   <span className="font-semibold text-foreground">Wireseal (v5.0)</span>
-                  <span className="ms-1.5 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] text-emerald-500">
+                  <span className="ms-1.5 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] text-verified">
                     AGPL / Apache
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-3 py-3.5 font-mono font-semibold text-emerald-500">
+                <td className="whitespace-nowrap px-3 py-3.5 font-mono font-semibold text-verified">
                   0% forever
                 </td>
                 <td className="px-3 py-3.5 text-foreground">
                   Zero-card recurring pools + auto-failover
                 </td>
-                <td className="whitespace-nowrap px-3 py-3.5 font-mono text-emerald-500">
+                <td className="whitespace-nowrap px-3 py-3.5 font-mono text-verified">
                   Ed25519 + 15m C2SP
                 </td>
                 <td className="px-3 py-3.5 font-mono text-[11px] text-foreground">
@@ -156,7 +156,7 @@ export default function CompareIndexPage() {
                   <td className="whitespace-nowrap py-3.5 pe-3">
                     <Link
                       href={`/compare/${comp.slug}`}
-                      className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-emerald-500"
+                      className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
                     >
                       {comp.competitor}
                     </Link>
@@ -268,11 +268,11 @@ export default function CompareIndexPage() {
                     {comp.competitorCategory}
                   </span>
                   <ArrowUpRight
-                    className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-emerald-500"
+                    className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-verified"
                     aria-hidden="true"
                   />
                 </div>
-                <h3 className="text-base font-semibold text-foreground group-hover:text-emerald-500">
+                <h3 className="text-base font-semibold text-foreground group-hover:text-verified">
                   Wireseal vs {comp.competitor}
                 </h3>
                 <p className="text-xs leading-relaxed text-secondary-foreground">
@@ -334,7 +334,7 @@ export default function CompareIndexPage() {
             Verify Ed25519 Receipts
           </Link>
         </div>
-        <Link href="/keys" className="font-medium text-emerald-500 hover:underline">
+        <Link href="/keys" className="font-medium text-verified hover:underline">
           Start free at /keys →
         </Link>
       </footer>

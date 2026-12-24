@@ -594,13 +594,13 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(writeQueries).toHaveLength(0);
 
       // Fire 30s DO alarm() -> flushes ALL dirty deltas in ONE batched pass
-      // (1 user_day + 1 legacy telemetry + 2 providers + V5.0 daily/model/batched-logs/35d-prune + V5.1 hourly upsert & 48h prune = 14 statements, still 0 hot-path writes!)
+      // (1 user_day + 1 legacy telemetry + 2 providers + V5.0 daily/model/9×<=6-row-logs (<=96 params <= Cloudflare DO 100-param limit)/35d-prune + V5.1 hourly upsert & 48h prune = 22 statements, still 0 hot-path writes!)
       await coordinator.alarm();
-      expect(writeQueries.length).toBe(14);
+      expect(writeQueries.length).toBe(22);
 
       // Second alarm with clean state executes 0 writes
       await coordinator.alarm();
-      expect(writeQueries.length).toBe(14);
+      expect(writeQueries.length).toBe(22);
 
       // Cold restart: instantiate a brand-new QuotaCoordinatorDO over the same SQLite database
       const restarted = new QuotaCoordinatorDO(state, env);

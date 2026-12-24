@@ -5,6 +5,7 @@ import {
   type ModelSlugModifiers,
   type ProofTier,
   type QuotaSource,
+  type ToolCallSafety,
 } from '@wireseal/shared';
 import { getEdgeCache } from '../env.js';
 import type { AuthenticatedPrincipal } from './auth.js';
@@ -30,6 +31,7 @@ export interface CachedEdgeResponseEntry {
   readonly upstreamProvider: string;
   readonly proofTier: ProofTier;
   readonly quotaSource: QuotaSource;
+  readonly toolCallSafety?: ToolCallSafety;
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
   readonly cachedAtMs: number;
@@ -68,7 +70,7 @@ export function parseEdgeCacheTtlSeconds(headers: Headers): number {
 export function resolveEdgeCacheDecision(options: {
   readonly headers: Headers;
   readonly modifiers?: Pick<ModelSlugModifiers, 'cache'>;
-  readonly principal?: Pick<AuthenticatedPrincipal, 'cacheEnabled'>;
+  readonly principal?: Pick<AuthenticatedPrincipal, 'cacheEnabled' | 'isLiveProof'>;
   readonly temperature?: number | null;
   readonly isDeterministicEndpoint?: boolean;
   readonly zdrOnly: boolean;
@@ -120,6 +122,7 @@ export function resolveEdgeCacheDecision(options: {
   const mustBypass =
     options.zdrOnly ||
     options.stream ||
+    options.principal?.isLiveProof === true ||
     (options.redactActive && options.redactedCount > 0) ||
     options.onlineActive;
 
@@ -157,11 +160,29 @@ function canonicalizeForHash(value: unknown): unknown {
   return sorted;
 }
 
+export function buildPrincipalCacheScopeKey(
+  principal: Pick<
+    AuthenticatedPrincipal,
+    'scopePreset' | 'allowedModels' | 'zdrOnly' | 'preferredProvider'
+  >,
+): string {
+  const parts: string[] = [];
+  if (principal.scopePreset) parts.push(`preset:${principal.scopePreset}`);
+  if (principal.allowedModels && principal.allowedModels.length > 0) {
+    parts.push(`models:${[...principal.allowedModels].sort().join(',')}`);
+  }
+  if (principal.zdrOnly) parts.push('zdr:1');
+  if (principal.preferredProvider) parts.push(`pref:${principal.preferredProvider}`);
+  return parts.join('|');
+}
+
 export async function computeEdgeCacheUrl(options: {
   readonly userId: string;
   readonly endpoint: string;
   readonly canonicalModel: string;
   readonly normalizedBody: unknown;
+  readonly providerPrefs?: unknown;
+  readonly scopeKey?: string;
 }): Promise<string> {
   const canonical = JSON.stringify(
     canonicalizeForHash({
@@ -169,6 +190,8 @@ export async function computeEdgeCacheUrl(options: {
       endpoint: options.endpoint,
       canonicalModel: options.canonicalModel,
       normalizedBody: options.normalizedBody,
+      ...(options.providerPrefs !== undefined ? { providerPrefs: options.providerPrefs } : {}),
+      ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
     }),
   );
   const digest = await sha256Hex(canonical);

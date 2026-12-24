@@ -17,8 +17,8 @@ import {
 } from '@wireseal/shared/media-models';
 import type { BrandKey } from '@/components/brand-icon';
 
-export const SEO_LAST_UPDATED_LABEL = 'December 23, 2026';
-export const SEO_LAST_UPDATED_ISO = '2026-12-23';
+export const SEO_LAST_UPDATED_LABEL = 'December 24, 2026';
+export const SEO_LAST_UPDATED_ISO = '2026-12-24';
 
 export type ProviderGroup =
   | 'oauth'

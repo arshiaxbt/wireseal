@@ -19,6 +19,26 @@ import {
   type VerifierLiveProofRpcResponse,
 } from '@/lib/runtime-env';
 
+const LIVE_PROOF_RATE_WINDOW_MS = 60_000;
+const LIVE_PROOF_MAX_PER_WINDOW = 6;
+const liveProofRateHits = new Map<string, number[]>();
+
+function isLiveProofRateLimited(key: string, nowMs: number): boolean {
+  const cutoff = nowMs - LIVE_PROOF_RATE_WINDOW_MS;
+  const recent = (liveProofRateHits.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= LIVE_PROOF_MAX_PER_WINDOW) {
+    liveProofRateHits.set(key, recent);
+    return true;
+  }
+  recent.push(nowMs);
+  if (liveProofRateHits.size > 1024) {
+    const oldest = liveProofRateHits.keys().next().value;
+    if (oldest !== undefined) liveProofRateHits.delete(oldest);
+  }
+  liveProofRateHits.set(key, recent);
+  return false;
+}
+
 const LiveProofRequestSchema = z.object({
   modelId: z.string().min(1).max(200),
   prompt: z.string().min(1).max(1200).optional(),
@@ -100,6 +120,7 @@ async function callVerifierServiceBinding(input: {
   readonly nonce: string;
   readonly upstreamOverride?: UpstreamProviderId;
   readonly providerApiKey: string;
+  readonly skipGlobalStatusMutation?: boolean;
 }): Promise<
   | { readonly ok: true; readonly data: VerifierLiveProofRpcResponse }
   | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string }
@@ -118,6 +139,7 @@ async function callVerifierServiceBinding(input: {
       nonce: input.nonce,
       ...(input.upstreamOverride ? { upstreamOverride: input.upstreamOverride } : {}),
       providerApiKey: input.providerApiKey,
+      ...(input.skipGlobalStatusMutation ? { skipGlobalStatusMutation: true } : {}),
     });
     if (res && res.receipt) {
       return { ok: true, data: res };
@@ -145,6 +167,7 @@ async function callVerifierInternalHttp(input: {
   readonly nonce: string;
   readonly upstreamOverride?: UpstreamProviderId;
   readonly providerApiKey: string;
+  readonly skipGlobalStatusMutation?: boolean;
 }): Promise<
   | { readonly ok: true; readonly data: VerifierLiveProofRpcResponse }
   | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string }
@@ -174,6 +197,7 @@ async function callVerifierInternalHttp(input: {
         ...(input.prompt ? { prompt: input.prompt } : {}),
         nonce: input.nonce,
         ...(input.upstreamOverride ? { upstreamOverride: input.upstreamOverride } : {}),
+        ...(input.skipGlobalStatusMutation ? { skipGlobalStatusMutation: true } : {}),
       }),
       signal: AbortSignal.timeout(22_000),
     });
@@ -236,6 +260,28 @@ export async function POST(request: Request) {
   );
   const supportedProviders = Array.from(allowedProviders);
 
+  const requestUrl = new URL(request.url);
+  const reqHeaders = await headers();
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const isSignedInActor = Boolean(actor && !actor.isDemo);
+
+  const rateLimitKey = isSignedInActor
+    ? `usr:${actor!.userId}`
+    : `ip:${
+        request.headers.get('cf-connecting-ip')?.trim() ||
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+        'anon'
+      }`;
+  if (isLiveProofRateLimited(rateLimitKey, Date.now())) {
+    return NextResponse.json(
+      {
+        error: 'Too many live proof requests. Please wait a minute and retry.',
+        code: 'rate_limit_exceeded',
+      },
+      { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } },
+    );
+  }
+
   // Strict $0 Operator-AI-Spend enforcement:
   // Resolve caller's ephemeral RAM-only `X-Provider-Key` header OR signed-in user's decrypted vault key.
   let providerApiKey: string | null = null;
@@ -249,20 +295,15 @@ export async function POST(request: Request) {
         inferProviderForKey(headerProviderKey, allowedProviders) ??
         resolved.model.routes[0]?.provider;
     }
-  } else {
-    const requestUrl = new URL(request.url);
-    const reqHeaders = await headers();
-    const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
-    if (actor) {
-      const vaultCred = await decryptUserProviderCredentialForModel(
-        actor,
-        resolved.model,
-        parsed.data.upstreamOverride,
-      );
-      if (vaultCred) {
-        providerApiKey = vaultCred.apiKey;
-        targetProvider = vaultCred.provider;
-      }
+  } else if (actor) {
+    const vaultCred = await decryptUserProviderCredentialForModel(
+      actor,
+      resolved.model,
+      parsed.data.upstreamOverride,
+    );
+    if (vaultCred) {
+      providerApiKey = vaultCred.apiKey;
+      targetProvider = vaultCred.provider;
     }
   }
 
@@ -279,6 +320,8 @@ export async function POST(request: Request) {
   }
 
   const prompt = parsed.data.prompt?.trim() || undefined;
+  // Never allow custom prompts or unauthenticated callers to overwrite global models:status:latest trust scores or exhaust KV write quota!
+  const skipGlobalStatusMutation = Boolean(prompt) || !isSignedInActor;
 
   // 1. Prefer zero-hop Cloudflare VERIFIER Service Binding (`VERIFIER.runLiveProof(...)`)
   const bindingOutcome = await callVerifierServiceBinding({
@@ -287,6 +330,7 @@ export async function POST(request: Request) {
     nonce: parsed.data.nonce,
     upstreamOverride: targetProvider,
     providerApiKey,
+    skipGlobalStatusMutation,
   });
 
   if (bindingOutcome) {
@@ -322,6 +366,7 @@ export async function POST(request: Request) {
     nonce: parsed.data.nonce,
     upstreamOverride: targetProvider,
     providerApiKey,
+    skipGlobalStatusMutation,
   });
 
   if (httpOutcome) {

@@ -11,7 +11,7 @@ import {
   type OpenAiChatCompletion,
 } from './upstreams/index.js';
 
-export type StructuredOutputHeaderStatus = 'native' | 'validated' | 'repaired';
+export type StructuredOutputHeaderStatus = 'native' | 'validated' | 'repaired' | 'failed';
 
 export interface ExtractedJsonSchemaSpec {
   readonly name: string;
@@ -192,12 +192,19 @@ function matchesSchemaType(value: unknown, expectedType: string): boolean {
   }
 }
 
+const MAX_SCHEMA_VALIDATION_DEPTH = 32;
+
 function validateNode(
   value: unknown,
   schema: Record<string, unknown>,
   path: string,
   errors: string[],
+  depth = 0,
 ): void {
+  if (depth > MAX_SCHEMA_VALIDATION_DEPTH) {
+    errors.push(`${path}: maximum JSON schema nesting depth (${MAX_SCHEMA_VALIDATION_DEPTH}) exceeded`);
+    return;
+  }
   if (value === null && schema.nullable === true) {
     return;
   }
@@ -255,7 +262,13 @@ function validateNode(
           typeof propSchema === 'object' &&
           !Array.isArray(propSchema)
         ) {
-          validateNode(obj[key], propSchema as Record<string, unknown>, `${path}.${key}`, errors);
+          validateNode(
+            obj[key],
+            propSchema as Record<string, unknown>,
+            `${path}.${key}`,
+            errors,
+            depth + 1,
+          );
         }
       }
     }
@@ -274,7 +287,7 @@ function validateNode(
       const addSchema = schema.additionalProperties as Record<string, unknown>;
       for (const key of Object.keys(obj)) {
         if (!props || !Object.prototype.hasOwnProperty.call(props, key)) {
-          validateNode(obj[key], addSchema, `${path}.${key}`, errors);
+          validateNode(obj[key], addSchema, `${path}.${key}`, errors, depth + 1);
         }
       }
     }
@@ -284,7 +297,7 @@ function validateNode(
   if (Array.isArray(value) && schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
     const itemSchema = schema.items as Record<string, unknown>;
     for (let i = 0; i < value.length; i++) {
-      validateNode(value[i], itemSchema, `${path}[${i}]`, errors);
+      validateNode(value[i], itemSchema, `${path}[${i}]`, errors, depth + 1);
     }
   }
 }
@@ -464,12 +477,12 @@ export async function enforceStructuredOutput(options: {
   if (parsedInitial.ok) {
     return {
       completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
-      status: 'validated',
+      status: 'failed',
     };
   }
 
   return {
     completion: options.completion,
-    status: isNativeProvider ? 'native' : 'validated',
+    status: 'failed',
   };
 }

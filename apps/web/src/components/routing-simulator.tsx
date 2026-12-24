@@ -7,7 +7,8 @@ import type { UpstreamRoute } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatProviderShort } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 export interface RoutingSimulatorProps {
   readonly entry: EnrichedModelEntry;
@@ -114,9 +115,9 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
   const boxFill = dark ? '#18181E' : '#F4F4F5';
   const edgeFill = dark ? '#101116' : '#FFFFFF';
   const strokeMuted = dark ? 'rgba(244,244,246,0.16)' : 'rgba(17,18,22,0.16)';
-  const emerald = '#10B981';
-  const red = '#EF4444';
-  const amber = '#EAB308';
+  const emerald = 'var(--status-verified)';
+  const red = 'var(--status-failed)';
+  const amber = 'var(--status-degraded)';
   const edgeAccent =
     simState.outcome === 'zdr-blocked' || simState.outcome === 'strict-429' ? red : emerald;
 
@@ -340,9 +341,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
             const subFill = isTripped || isZdrRejected
               ? red
               : isActive
-                ? dark
-                  ? '#10B981'
-                  : '#047857'
+                ? emerald
                 : dark
                   ? '#A1A1AA'
                   : '#52525B';

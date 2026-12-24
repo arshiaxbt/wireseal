@@ -52,9 +52,62 @@ export async function POST(request: Request) {
     );
   }
 
+  const MAX_AUTHORIZE_BODY_BYTES = 16 * 1024;
+  const declaredLen = Number.parseInt(request.headers.get('content-length') ?? '', 10);
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_AUTHORIZE_BODY_BYTES) {
+    return NextResponse.json(
+      {
+        error: 'invalid_request',
+        error_description: 'Authorization request payload exceeds 16 KiB limit.',
+      },
+      { status: 413, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
   let body: unknown;
   try {
-    body = await request.json();
+    const reader = request.body?.getReader();
+    let rawText: string;
+    if (!reader) {
+      rawText = await request.text();
+      if (new TextEncoder().encode(rawText).byteLength > MAX_AUTHORIZE_BODY_BYTES) {
+        return NextResponse.json(
+          {
+            error: 'invalid_request',
+            error_description: 'Authorization request payload exceeds 16 KiB limit.',
+          },
+          { status: 413, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+    } else {
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > MAX_AUTHORIZE_BODY_BYTES) {
+          await reader.cancel().catch(() => {});
+          return NextResponse.json(
+            {
+              error: 'invalid_request',
+              error_description: 'Authorization request payload exceeds 16 KiB limit.',
+            },
+            { status: 413, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      rawText = new TextDecoder().decode(merged);
+    }
+    body = JSON.parse(rawText);
   } catch {
     return NextResponse.json(
       {

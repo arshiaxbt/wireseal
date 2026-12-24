@@ -26,12 +26,8 @@ import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_OUT } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
-import {
-  cn,
-  formatModelMaker,
-  formatProviderName,
-  formatProviderShort,
-} from '@/lib/utils';
+import { cn, formatModelMaker } from '@/lib/utils';
+import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 
 interface PaletteAction {
   readonly id: string;
@@ -57,14 +53,16 @@ export function CommandPalette() {
     themePreference,
     setThemePreference,
   } = useWireseal();
-  const { locale, setLocale } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const reduceMotion = useReducedMotion();
 
   const [query, setQuery] = React.useState('');
+  const deferredQuery = React.useDeferredValue(query);
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const listboxId = 'wireseal-command-listbox';
 
   useDialogFocusTrap(dialogRef, paletteOpen, { initialFocusRef: inputRef });
 
@@ -91,7 +89,7 @@ export function CommandPalette() {
       {
         id: 'nav-models',
         group: 'Navigate',
-        label: `Models (${totalModelsCount} Free Models)`,
+        label: t.nav.models,
         hint: '/models',
         keywords: `directory models catalog compare beam split free ${totalModelsCount} frontier flagship decision image audio 3d rag`,
         icon: ArrowRight,
@@ -109,7 +107,7 @@ export function CommandPalette() {
       {
         id: 'nav-keys',
         group: 'Navigate',
-        label: `API Keys & Free Providers`,
+        label: t.nav.keys,
         hint: '/keys',
         keywords:
           'api keys wsl_live auth github magic link oauth pkce byok openrouter nim google groq kilo cloudflare requesty cohere vaaya clod freeinference harvard orcarouter bazaarlink nous amd rocm modelscope elevenlabs cartesia inworld fish-audio coarena gpt-6 kado aihorde blockrun munito tokenrouter dl-new kitani tokenharbor zro waterfall llmtr gonka runcrate routeway merkium charon neptune opentyphoon typhoon plugsky malibu synap402 moondream mimo',
@@ -119,7 +117,7 @@ export function CommandPalette() {
       {
         id: 'nav-verify',
         group: 'Navigate',
-        label: 'Verify Authenticity & Receipts',
+        label: t.nav.verify,
         hint: '/verify',
         keywords: 'verify merkle audit jwks ed25519 receipt lookup cli',
         icon: ShieldCheck,
@@ -128,7 +126,7 @@ export function CommandPalette() {
       {
         id: 'nav-connect',
         group: 'Navigate',
-        label: 'Connect (Python, JS, Cursor, Claude Code, cURL)',
+        label: t.nav.connect,
         hint: '/connect',
         keywords:
           'connect setup python javascript cursor claude code cline kilo openwebui n8n anthropic curl test key init',
@@ -138,7 +136,7 @@ export function CommandPalette() {
       {
         id: 'nav-arena',
         group: 'Navigate',
-        label: 'Compare Models Side by Side',
+        label: t.nav.arena,
         hint: '/playground',
         keywords: 'arena playground compare side by side stream blind ab ttft receipts',
         icon: Columns2,
@@ -147,7 +145,7 @@ export function CommandPalette() {
       {
         id: 'nav-status',
         group: 'Navigate',
-        label: `Live Status (${directory.models.length} LLMs · ${totalModelsCount} Catalog)`,
+        label: t.nav.status,
         hint: '/status',
         keywords:
           'status registry live uptime quantization zdr limits reset schedule table sparkline',
@@ -157,7 +155,7 @@ export function CommandPalette() {
       {
         id: 'action-calculator',
         group: 'Quick Actions',
-        label: 'Free Quota Calculator',
+        label: t.calculator.title,
         hint: 'Calc',
         keywords: 'quota calculator capacity daily requests tokens zdr agent sessions',
         icon: Calculator,
@@ -166,8 +164,8 @@ export function CommandPalette() {
       ...SUPPORTED_LOCALES.map((code) => ({
         id: `action-lang-${code}`,
         group: 'Quick Actions' as const,
-        label: `Language: ${LOCALE_META[code].nativeName} (${LOCALE_META[code].shortLabel})`,
-        hint: locale === code ? 'Active' : code.toUpperCase(),
+        label: `${t.nav.language}: ${LOCALE_META[code].nativeName} (${LOCALE_META[code].shortLabel})`,
+        hint: locale === code ? '✓' : code.toUpperCase(),
         keywords: `language locale i18n ${code} ${LOCALE_META[code].nativeName} rtl persian farsi chinese spanish english`,
         icon: Globe,
         run: () => setLocale(code),
@@ -175,8 +173,8 @@ export function CommandPalette() {
       {
         id: 'action-copy-base',
         group: 'Quick Actions',
-        label: `Copy Base URL (${baseUrl})`,
-        hint: 'Clipboard',
+        label: `${t.common.copy} Base URL (${baseUrl})`,
+        hint: 'API',
         keywords: 'copy endpoint url base openai',
         icon: Copy,
         run: () => {
@@ -186,8 +184,8 @@ export function CommandPalette() {
       {
         id: 'action-theme-system',
         group: 'Quick Actions',
-        label: 'Theme: System (Follow OS)',
-        hint: themePreference === 'system' ? 'Active' : 'Auto',
+        label: `${t.nav.theme}: ${t.nav.themeSystem}`,
+        hint: themePreference === 'system' ? '✓' : 'Auto',
         keywords: 'theme system os auto follow appearance dark light',
         icon: Monitor,
         run: () => setThemePreference('system'),
@@ -195,8 +193,8 @@ export function CommandPalette() {
       {
         id: 'action-theme-dark',
         group: 'Quick Actions',
-        label: 'Theme: Dark Mode',
-        hint: themePreference === 'dark' ? 'Active' : 'Dark',
+        label: `${t.nav.theme}: ${t.nav.themeDark}`,
+        hint: themePreference === 'dark' ? '✓' : 'Dark',
         keywords: 'theme dark night mode appearance',
         icon: Moon,
         run: () => setThemePreference('dark'),
@@ -204,8 +202,8 @@ export function CommandPalette() {
       {
         id: 'action-theme-light',
         group: 'Quick Actions',
-        label: 'Theme: Light Mode',
-        hint: themePreference === 'light' ? 'Active' : 'Light',
+        label: `${t.nav.theme}: ${t.nav.themeLight}`,
+        hint: themePreference === 'light' ? '✓' : 'Light',
         keywords: 'theme light day mode appearance',
         icon: Sun,
         run: () => setThemePreference('light'),
@@ -213,12 +211,12 @@ export function CommandPalette() {
       {
         id: 'action-copy-cli',
         group: 'Quick Actions',
-        label: 'Copy Verifier CLI (npx wireseal-verify log-verify)',
+        label: `${t.common.copy} CLI (npx wireseal-verify doctor)`,
         hint: 'CLI',
-        keywords: 'cli terminal verify receipt offline',
+        keywords: 'cli terminal verify receipt offline doctor',
         icon: Terminal,
         run: () => {
-          void navigator.clipboard?.writeText('npx wireseal-verify log-verify');
+          void navigator.clipboard?.writeText('npx wireseal-verify doctor');
         },
       },
     ];
@@ -312,7 +310,6 @@ export function CommandPalette() {
   }, [
     apiBaseUrl,
     directory.models,
-    directory.providers.length,
     totalModelsCount,
     openKeyModal,
     openProofForModel,
@@ -323,22 +320,55 @@ export function CommandPalette() {
     setActiveModelId,
     themePreference,
     setThemePreference,
+    t,
   ]);
 
-  const filtered = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return actions;
-    return actions.filter(
+  const { filtered, totalMatches } = React.useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) {
+      // Curated default view: Navigate + Quick Actions + top 6 Featured Models (avoid 200-item dump)
+      const navItems = actions.filter((a) => a.group === 'Navigate');
+      const quickItems = actions.filter((a) => a.group === 'Quick Actions');
+      const featuredKeys = actions.filter((a) => a.group === 'Get Key').slice(0, 6);
+      const curated = [...navItems, ...featuredKeys, ...quickItems];
+      return { filtered: curated, totalMatches: actions.length };
+    }
+    const matches = actions.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.keywords.toLowerCase().includes(q) ||
         (item.hint?.toLowerCase().includes(q) ?? false),
     );
-  }, [actions, query]);
+    return { filtered: matches.slice(0, 48), totalMatches: matches.length };
+  }, [actions, deferredQuery]);
+
+  const activeItem = filtered[selectedIndex];
+  const activeOptionId = activeItem ? `cmd-opt-${activeItem.id}` : undefined;
+
+  const groupedFiltered = React.useMemo(() => {
+    const groups: Array<{
+      readonly group: PaletteAction['group'];
+      readonly items: Array<{ readonly item: PaletteAction; readonly flatIdx: number }>;
+    }> = [];
+    const map = new Map<
+      PaletteAction['group'],
+      Array<{ readonly item: PaletteAction; readonly flatIdx: number }>
+    >();
+    filtered.forEach((item, flatIdx) => {
+      let bucket = map.get(item.group);
+      if (!bucket) {
+        bucket = [];
+        map.set(item.group, bucket);
+        groups.push({ group: item.group, items: bucket });
+      }
+      bucket.push({ item, flatIdx });
+    });
+    return groups;
+  }, [filtered]);
 
   React.useEffect(() => {
     setSelectedIndex(0);
-  }, [query]);
+  }, [deferredQuery]);
 
   function executeItem(item: PaletteAction | undefined) {
     if (!item) return;
@@ -360,6 +390,7 @@ export function CommandPalette() {
       executeItem(filtered[selectedIndex]);
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       setPaletteOpen(false);
     }
   }
@@ -417,15 +448,28 @@ export function CommandPalette() {
             className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
           >
         <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
-          <Search className="size-4 shrink-0 text-muted-foreground" />
+          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            aria-label="Search models, providers, or routes"
-            placeholder={`Search ${totalModelsCount} verified free models, providers, or routes...`}
+            aria-label={t.nav.search}
+            placeholder={
+              locale === 'fa'
+                ? 'جستجوی مدل‌ها، ارائه‌دهندگان یا مسیرها...'
+                : locale === 'zh'
+                  ? '搜索免费模型、提供商或路由...'
+                  : locale === 'es'
+                    ? 'Buscar modelos gratuitos, proveedores o rutas...'
+                    : 'Search verified free models, providers, or routes...'
+            }
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -433,44 +477,77 @@ export function CommandPalette() {
           </kbd>
         </div>
 
-        <div ref={listRef} className="max-h-80 overflow-y-auto py-1.5">
+        <div
+          id={listboxId}
+          ref={listRef}
+          role="listbox"
+          aria-label={t.nav.search}
+          className="max-h-80 overflow-y-auto py-1.5"
+        >
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-              No matching commands or models.
+              {locale === 'fa'
+                ? 'هیچ دستور یا مدلی پیدا نشد.'
+                : locale === 'zh'
+                  ? '没有匹配的命令或模型。'
+                  : locale === 'es'
+                    ? 'No hay comandos o modelos coincidentes.'
+                    : 'No matching commands or models.'}
             </div>
           ) : (
-            filtered.map((item, idx) => {
-              const Icon = item.icon;
-              const isSelected = idx === selectedIndex;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-cmd-index={idx}
-                  onMouseEnter={() => setSelectedIndex(idx)}
-                  onClick={() => executeItem(item)}
-                  className={cn(
-                    'flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-start text-xs',
-                    isSelected ? 'bg-surface-hover text-foreground' : 'text-secondary-foreground',
-                  )}
+            groupedFiltered.map((section) => (
+              <div key={section.group} role="group" aria-label={section.group}>
+                <div
+                  aria-hidden="true"
+                  className="px-4 pb-1 pt-2 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
                 >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{item.label}</span>
-                  </span>
-                  {item.hint && (
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {item.hint}
-                    </span>
-                  )}
-                </button>
-              );
-            })
+                  {section.group}
+                </div>
+                {section.items.map(({ item, flatIdx }) => {
+                  const Icon = item.icon;
+                  const isSelected = flatIdx === selectedIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`cmd-opt-${item.id}`}
+                      type="button"
+                      tabIndex={-1}
+                      role="option"
+                      aria-selected={isSelected}
+                      data-cmd-index={flatIdx}
+                      onMouseEnter={() => setSelectedIndex(flatIdx)}
+                      onClick={() => executeItem(item)}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-start text-xs',
+                        isSelected
+                          ? 'bg-surface-hover text-foreground'
+                          : 'text-secondary-foreground',
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate font-medium">{item.label}</span>
+                      </span>
+                      {item.hint && (
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                          {item.hint}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
           )}
         </div>
 
             <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
-              <span>↑↓ Navigate · ↵ Select · {filtered.length} matches</span>
+              <span>
+                ↑↓ · ↵ ·{' '}
+                {deferredQuery.trim()
+                  ? `${filtered.length}${totalMatches > filtered.length ? ` / ${totalMatches}` : ''}`
+                  : `${filtered.length} quick · ${totalMatches} total`}
+              </span>
               <span className="font-mono">Wireseal Command</span>
             </div>
           </motion.div>

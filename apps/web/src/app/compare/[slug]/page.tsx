@@ -153,9 +153,9 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
           </div>
         </div>
 
-        <dl className="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <dl className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
           {page.tldrStats.map((stat) => (
-            <div key={stat.label} className="py-3.5 pe-4 lg:px-4 lg:first:ps-0 lg:last:pe-0">
+            <div key={stat.label} className="bg-background px-3.5 py-3.5">
               <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
               <dd className="mt-1.5 space-y-1 text-xs">
                 <div className="font-mono font-semibold text-verified">
@@ -192,7 +192,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
                 <th className="w-[24%] py-2.5 pe-3 text-start font-medium">Dimension</th>
-                <th className="w-[38%] px-3 py-2.5 text-start font-medium text-emerald-500">
+                <th className="w-[38%] px-3 py-2.5 text-start font-medium text-verified">
                   Wireseal (v5.0)
                 </th>
                 <th className="w-[38%] py-2.5 ps-3 text-start font-medium">{page.competitor}</th>
@@ -292,12 +292,12 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-3 rounded-xl border border-verified-border bg-surface p-5">
-            <h3 className="text-sm font-semibold text-emerald-500">Choose Wireseal when...</h3>
+            <h3 className="text-sm font-semibold text-verified">Choose Wireseal when...</h3>
             <ul className="space-y-2.5 text-xs leading-relaxed text-secondary-foreground">
               {page.whenChooseWireseal.map((point) => (
                 <li key={point} className="flex items-start gap-2">
                   <span
-                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
+                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-verified"
                     aria-hidden="true"
                   />
                   <span>{point}</span>
@@ -332,7 +332,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
             id="migration-heading"
             className="flex items-center gap-2 text-base font-semibold text-foreground"
           >
-            <Terminal className="size-4 text-emerald-500" aria-hidden="true" />
+            <Terminal className="size-4 text-verified" aria-hidden="true" />
             <span>{page.migrationTitle}</span>
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">{page.migrationNote}</p>
@@ -353,7 +353,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
 
           <div className="overflow-hidden rounded-xl border border-verified-border bg-inset">
             <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
-              <span className="font-mono text-[11px] font-medium text-emerald-500">
+              <span className="font-mono text-[11px] font-medium text-verified">
                 {page.migrationAfterLabel}
               </span>
               <CopyButton value={page.migrationAfterCode} label="Copy" copiedLabel="Copied" />
@@ -395,7 +395,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
             More Gateway Comparisons &amp; Resources
           </h2>
           <div className="flex flex-wrap items-center gap-4 text-xs">
-            <Link href="/keys" className="font-medium text-emerald-500 hover:underline">
+            <Link href="/keys" className="font-medium text-verified hover:underline">
               Mint Free Key (/keys)
             </Link>
             <Link href="/free-ai-api" className="text-muted-foreground hover:text-foreground">
@@ -415,7 +415,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
               className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground group-hover:text-emerald-500">
+                <span className="text-xs font-semibold text-foreground group-hover:text-verified">
                   Wireseal vs {sib.competitor}
                 </span>
                 <ArrowUpRight

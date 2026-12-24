@@ -1849,16 +1849,27 @@ export const MEDIA_SEMANTIC_ALIASES: readonly MediaSemanticAlias[] = [
   },
 ] as const;
 
-const MEDIA_MODELS_BY_ID = new Map<string, WiresealMediaModel>(
-  MEDIA_MODELS.map((m) => [m.id, m]),
-);
+let _mediaModelsById: Map<string, WiresealMediaModel> | null = null;
+let _mediaAliasesById: Map<string, MediaSemanticAlias> | null = null;
 
-const MEDIA_ALIASES_BY_ID = new Map<string, MediaSemanticAlias>(
-  MEDIA_SEMANTIC_ALIASES.map((a) => [a.id, a]),
-);
+function getMediaModelsByIdMap(): Map<string, WiresealMediaModel> {
+  if (!_mediaModelsById) {
+    _mediaModelsById = new Map<string, WiresealMediaModel>(MEDIA_MODELS.map((m) => [m.id, m]));
+  }
+  return _mediaModelsById;
+}
+
+function getMediaAliasesByIdMap(): Map<string, MediaSemanticAlias> {
+  if (!_mediaAliasesById) {
+    _mediaAliasesById = new Map<string, MediaSemanticAlias>(
+      MEDIA_SEMANTIC_ALIASES.map((a) => [a.id, a]),
+    );
+  }
+  return _mediaAliasesById;
+}
 
 export function getMediaModelById(id: string): WiresealMediaModel | undefined {
-  return MEDIA_MODELS_BY_ID.get(id.trim());
+  return getMediaModelsByIdMap().get(id.trim());
 }
 
 export function resolveMediaModelOrAlias(id: string): {
@@ -1866,13 +1877,13 @@ export function resolveMediaModelOrAlias(id: string): {
   readonly alias: MediaSemanticAlias | null;
 } | null {
   const trimmed = id.trim();
-  const alias = MEDIA_ALIASES_BY_ID.get(trimmed);
+  const alias = getMediaAliasesByIdMap().get(trimmed);
   if (alias) {
-    const target = MEDIA_MODELS_BY_ID.get(alias.targetModelId);
+    const target = getMediaModelsByIdMap().get(alias.targetModelId);
     if (!target) return null;
     return { model: target, alias };
   }
-  const direct = MEDIA_MODELS_BY_ID.get(trimmed);
+  const direct = getMediaModelsByIdMap().get(trimmed);
   if (!direct) return null;
   return { model: direct, alias: null };
 }

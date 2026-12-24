@@ -3,7 +3,12 @@
 
 import * as React from 'react';
 import dynamic from 'next/dynamic';
-import { useWireseal } from './app-providers';
+import { useWireseal, useWiresealCore } from './app-providers';
+
+const LazyDirectoryProvider = dynamic(
+  () => import('./directory-provider').then((mod) => ({ default: mod.DirectoryProvider })),
+  { ssr: false },
+);
 
 const LazyGetKeyModal = dynamic(
   () => import('./get-key-modal').then((mod) => ({ default: mod.GetKeyModal })),
@@ -25,51 +30,62 @@ const LazyQuotaCalculatorModal = dynamic(
   { ssr: false },
 );
 
+const OVERLAY_EXIT_UNMOUNT_MS = 240;
+
+function useOverlayMounted(open: boolean): boolean {
+  const [mounted, setMounted] = React.useState(open);
+
+  React.useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setMounted(false), OVERLAY_EXIT_UNMOUNT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  return open || mounted;
+}
+
 /**
- * Conditionally mounts global overlays ONLY when opened so GetKeyModal (which imports
- * better-auth client), ProofDrawer, CommandPalette, and QuotaCalculatorModal
- * are completely excluded from initial route bundles (`/`, `/status`, `/verify`, `/connect`).
+ * Conditionally mounts global overlays ONLY when opened so GetKeyModal (better-auth),
+ * ProofDrawer, CommandPalette, QuotaCalculatorModal, and the static fallback catalog
+ * are completely excluded from initial route bundles (`/`, `/models/[...slug]`, SEO pages).
+ * Unmounts cleanly after exit animation finishes so cross-route navigation to `/` never
+ * pulls the catalog chunk back in while overlays are closed.
  */
 export function LazyOverlays() {
-  const { keyModalModel, proofTarget, paletteOpen, calculatorOpen } = useWireseal();
-  const [keyModalMounted, setKeyModalMounted] = React.useState(false);
-  const [proofDrawerMounted, setProofDrawerMounted] = React.useState(false);
+  const { keyModalOpen, proofTargetOpen, paletteOpen, calculatorOpen } = useWireseal();
+  const core = useWiresealCore();
+  const showKeyModal = useOverlayMounted(keyModalOpen);
+  const showProofDrawer = useOverlayMounted(proofTargetOpen);
+  const showPalette = useOverlayMounted(paletteOpen);
+  const showCalculator = useOverlayMounted(calculatorOpen);
 
-  React.useEffect(() => {
-    if (keyModalModel) setKeyModalMounted(true);
-  }, [keyModalModel]);
+  // Lock whether this open session needs the static fallback DirectoryProvider when an overlay
+  // first opens so late-registering route providers never reparent/remount an active modal!
+  const needsFallbackRef = React.useRef(false);
+  const anyVisible = showKeyModal || showProofDrawer || showPalette || showCalculator;
+  if (!anyVisible) {
+    needsFallbackRef.current = false;
+    return null;
+  }
+  if (!needsFallbackRef.current && core.registeredDirectorySlice === null) {
+    needsFallbackRef.current = true;
+  }
 
-  React.useEffect(() => {
-    if (proofTarget) setProofDrawerMounted(true);
-  }, [proofTarget]);
-
-  // Silent idle preload ONLY for lightweight CommandPalette (never GetKeyModal/better-auth!)
-  React.useEffect(() => {
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof win.requestIdleCallback === 'function') {
-      const id = win.requestIdleCallback(
-        () => {
-          void import('./command-palette');
-        },
-        { timeout: 4000 },
-      );
-      return () => win.cancelIdleCallback?.(id);
-    }
-    const timer = setTimeout(() => {
-      void import('./command-palette');
-    }, 3500);
-    return () => clearTimeout(timer);
-  }, []);
-
-  return (
+  const overlays = (
     <>
-      {(keyModalModel !== null || keyModalMounted) && <LazyGetKeyModal />}
-      {(proofTarget !== null || proofDrawerMounted) && <LazyProofDrawer />}
-      {paletteOpen && <LazyCommandPalette />}
-      {calculatorOpen && <LazyQuotaCalculatorModal />}
+      {showKeyModal && <LazyGetKeyModal />}
+      {showProofDrawer && <LazyProofDrawer />}
+      {showPalette && <LazyCommandPalette />}
+      {showCalculator && <LazyQuotaCalculatorModal />}
     </>
   );
+
+  if (!needsFallbackRef.current) {
+    return overlays;
+  }
+
+  return <LazyDirectoryProvider registerGlobally={false}>{overlays}</LazyDirectoryProvider>;
 }

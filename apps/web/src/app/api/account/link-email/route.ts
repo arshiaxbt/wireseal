@@ -11,6 +11,32 @@ import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-sto
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' } as const;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
+const LINK_EMAIL_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LINK_EMAIL_PER_USER = 5;
+const MAX_LINK_EMAIL_PER_TARGET = 3;
+const linkEmailUserHits = new Map<string, number[]>();
+const linkEmailTargetHits = new Map<string, number[]>();
+
+function recordAndCheckRateLimit(
+  bucket: Map<string, number[]>,
+  key: string,
+  maxHits: number,
+  nowMs: number,
+): boolean {
+  const cutoff = nowMs - LINK_EMAIL_WINDOW_MS;
+  const recent = (bucket.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= maxHits) {
+    bucket.set(key, recent);
+    return true;
+  }
+  recent.push(nowMs);
+  if (bucket.size > 1024) {
+    const oldest = bucket.keys().next().value;
+    if (oldest !== undefined) bucket.delete(oldest);
+  }
+  bucket.set(key, recent);
+  return false;
+}
 
 const BLOCKED_LINK_EMAIL_DOMAINS = [
   'oauth.wireseal.dev',
@@ -94,6 +120,20 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { ok: true, demo: true, email: normalizedEmail },
       { status: 200, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const nowRateMs = Date.now();
+  if (
+    recordAndCheckRateLimit(linkEmailUserHits, actor.userId, MAX_LINK_EMAIL_PER_USER, nowRateMs) ||
+    recordAndCheckRateLimit(linkEmailTargetHits, normalizedEmail, MAX_LINK_EMAIL_PER_TARGET, nowRateMs)
+  ) {
+    return NextResponse.json(
+      {
+        error: 'rate_limit_exceeded',
+        message: 'Too many email link requests. Please wait a few minutes and try again.',
+      },
+      { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': '900' } },
     );
   }
 

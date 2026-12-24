@@ -209,6 +209,9 @@ export function createReceiptHashingStream(options: {
       if (!trimmed.startsWith('data:')) continue;
       const payload = trimmed.slice(5).trim();
       if (!payload || payload === '[DONE]') continue;
+      // Fast-path: 99%+ of SSE text-delta frames carry no usage object — skip JSON.parse,
+      // while guarding against RFC 8259 \uXXXX JSON key escapes (e.g. "\u0075sage").
+      if (!payload.includes('"usage"') && !payload.includes('\\u') && !payload.includes('\\U')) continue;
 
       try {
         const parsed = JSON.parse(payload) as Record<string, unknown>;

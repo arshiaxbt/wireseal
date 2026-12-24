@@ -28,7 +28,8 @@ import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
-import { cn, formatProviderShort } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 const DEFAULT_PANE_MODELS = [
   'google/gemini-helium',

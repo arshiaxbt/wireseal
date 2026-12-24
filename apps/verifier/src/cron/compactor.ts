@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHyperdriveDb, createNeonHttpDb, createReceiptStore } from '@wireseal/db';
+import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
   computeTrustScore,
@@ -64,7 +64,8 @@ const PLUGSKY_MODELS_API_URL = 'https://api.plugsky.com/v1/models';
 const MALIBU_MODELS_API_URL = 'https://api.malibu.tech/v1/models';
 const SYNAP402_MODELS_API_URL = 'https://synap402.com/v1/models';
 const MOONDREAM_MODELS_API_URL = 'https://api.moondream.ai/v1/models';
-const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 4000;
+const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 2000;
+const LIGHTWEIGHT_CATALOG_CONCURRENCY = 5;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STALENESS_CAP_MINUTES = 60;
@@ -565,28 +566,31 @@ async function fetchLightweightLiveCatalogFallback(
     },
   ];
 
-  await Promise.all(
-    targets.map(async (target) => {
-      try {
-        const res = await fetchFn(target.url, {
-          method: 'GET',
-          headers: { Accept: 'application/json', ...(target.headers ?? {}) },
-          signal: AbortSignal.timeout(LIGHTWEIGHT_CATALOG_TIMEOUT_MS),
-        });
-        if (!res.ok) return;
-        const json = (await res.json()) as unknown;
-        const ids = target.extract(json);
-        if (ids.length > 0) {
-          providers.set(target.provider, {
-            ids: new Set(ids),
-            liveChecked: true,
+  for (let i = 0; i < targets.length; i += LIGHTWEIGHT_CATALOG_CONCURRENCY) {
+    const batch = targets.slice(i, i + LIGHTWEIGHT_CATALOG_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (target) => {
+        try {
+          const res = await fetchFn(target.url, {
+            method: 'GET',
+            headers: { Accept: 'application/json', ...(target.headers ?? {}) },
+            signal: AbortSignal.timeout(LIGHTWEIGHT_CATALOG_TIMEOUT_MS),
           });
+          if (!res.ok) return;
+          const json = (await res.json()) as unknown;
+          const ids = target.extract(json);
+          if (ids.length > 0) {
+            providers.set(target.provider, {
+              ids: new Set(ids),
+              liveChecked: true,
+            });
+          }
+        } catch {
+          // Non-fatal network/timeout fallback per provider
         }
-      } catch {
-        // Non-fatal network/timeout fallback per provider
-      }
-    }),
-  );
+      }),
+    );
+  }
 
   return { providers, modelLiveOverrides, quantizations };
 }
@@ -794,6 +798,7 @@ async function loadQuarantineIncidentsForCompaction(
       : null;
 
   if (!db || typeof db.query?.modelQuarantineEvents?.findMany !== 'function') {
+    await closeWiresealDb(db);
     return { ok: true, incidents: [] };
   }
 
@@ -815,6 +820,8 @@ async function loadQuarantineIncidentsForCompaction(
     return { ok: true, incidents };
   } catch {
     return { ok: false };
+  } finally {
+    await closeWiresealDb(db);
   }
 }
 

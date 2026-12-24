@@ -19,6 +19,7 @@ import {
   formatLogVerifyResult,
   runLogVerification,
 } from './commands/log-verify.js';
+import { formatDoctorResult, runDoctor } from './commands/doctor.js';
 import { formatProbeResult, runProbe } from './commands/probe.js';
 import {
   formatDiffResult,
@@ -43,6 +44,7 @@ const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup, MCP Bri
 
 Usage:
   wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
+  wireseal doctor [--api URL] [--api-key KEY] [--json]
   wireseal mcp [--gateway URL] [--api-key KEY]
   wireseal-verify receipt <receipt-id> [--api URL] [--json]
   wireseal-verify log-verify [--api URL] [--state-file PATH] [--json]
@@ -217,6 +219,19 @@ export async function runCli(
           fetchFn: io.fetchFn,
         });
         io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatProbeResult(result, noColor));
+        return result.ok ? 0 : 1;
+      }
+
+      case 'doctor': {
+        const result = await runDoctor({
+          apiBaseUrl,
+          apiKey,
+          cwd: io.cwd ?? process.cwd(),
+          homeDir: io.homeDir ?? env['HOME'] ?? env['USERPROFILE'],
+          env,
+          fetchFn: io.fetchFn,
+        });
+        io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatDoctorResult(result, noColor));
         return result.ok ? 0 : 1;
       }
 

@@ -13,7 +13,8 @@ import {
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatProviderShort, isRetiredProvider } from '@/lib/utils';
+import { cn, isRetiredProvider } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 export interface PoolHudCredentialItem {
   readonly id: string;

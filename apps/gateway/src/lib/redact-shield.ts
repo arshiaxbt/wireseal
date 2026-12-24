@@ -52,12 +52,7 @@ interface SecretDetectionRule {
  * atomically as a single secret rather than partially matched as an email address.
  */
 const SECRET_RULES: readonly SecretDetectionRule[] = [
-  // 1. PEM private keys (RSA, EC, OPENSSH, PKCS8, ENCRYPTED, etc.)
-  {
-    regex: /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]+?-----END [^-]*PRIVATE KEY-----/g,
-    mode: 'whole',
-  },
-  // 2. DB / broker connection URLs with credentials or host info
+  // 1. DB / broker connection URLs with credentials or host info
   {
     regex: /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"'`<>]+/gi,
     mode: 'url-trim',
@@ -102,33 +97,113 @@ class SecretScrubberState {
     return placeholder;
   }
 
+  /**
+   * Linear O(N) PEM private key block scanner (immune to quadratic ReDoS backtracking on
+   * multi-megabyte payloads containing repeated `-----BEGIN ... PRIVATE KEY-----` markers).
+   */
+  private scrubPemBlocks(input: string): string {
+    const beginMarker = '-----BEGIN ';
+    const keySuffixes = ['PRIVATE KEY BLOCK-----', 'PRIVATE KEY-----'] as const;
+    const endMarker = '-----END ';
+    if (!input.includes(beginMarker) || !input.includes(endMarker)) {
+      return input;
+    }
+
+    const missingFooters = new Set<string>();
+    let out = '';
+    let cursor = 0;
+    while (cursor < input.length) {
+      const startIdx = input.indexOf(beginMarker, cursor);
+      if (startIdx === -1) {
+        out += input.slice(cursor);
+        break;
+      }
+
+      const headerSearchFrom = startIdx + beginMarker.length;
+      const lineEndIdx = input.indexOf('\n', headerSearchFrom);
+      const headerWindowEnd =
+        lineEndIdx === -1
+          ? Math.min(input.length, headerSearchFrom + 96)
+          : Math.min(lineEndIdx, headerSearchFrom + 96);
+      const headerSlice = input.slice(headerSearchFrom, headerWindowEnd);
+
+      let matchedSuffix: string | null = null;
+      let relEndIdx = -1;
+      for (const suffix of keySuffixes) {
+        const idx = headerSlice.indexOf(suffix);
+        if (idx !== -1 && (relEndIdx === -1 || idx < relEndIdx)) {
+          relEndIdx = idx;
+          matchedSuffix = suffix;
+        }
+      }
+
+      if (!matchedSuffix || relEndIdx === -1) {
+        out += input.slice(cursor, headerSearchFrom);
+        cursor = headerSearchFrom;
+        continue;
+      }
+
+      const headerMid = headerSlice.slice(0, relEndIdx);
+      if (headerMid.includes('-') || headerMid.length > 64) {
+        out += input.slice(cursor, headerSearchFrom);
+        cursor = headerSearchFrom;
+        continue;
+      }
+
+      const bodyStart = headerSearchFrom + relEndIdx + matchedSuffix.length;
+      const expectedFooter = `${endMarker}${headerMid}${matchedSuffix}`;
+      if (missingFooters.has(expectedFooter)) {
+        out += input.slice(cursor, bodyStart);
+        cursor = bodyStart;
+        continue;
+      }
+
+      const footerStartIdx = input.indexOf(expectedFooter, bodyStart);
+      if (footerStartIdx === -1) {
+        missingFooters.add(expectedFooter);
+        out += input.slice(cursor, bodyStart);
+        cursor = bodyStart;
+        continue;
+      }
+
+      const blockEnd = footerStartIdx + expectedFooter.length;
+      const fullBlock = input.slice(startIdx, blockEnd);
+      out += input.slice(cursor, startIdx);
+      out += this.register(fullBlock);
+      cursor = blockEnd;
+    }
+    return out;
+  }
+
   scrubString(input: string): string {
     if (!input) return input;
-    let current = input;
+    const isExactPlaceholder = (candidate: string): boolean =>
+      /^__WSL_SECRET_\d+__$/.test(candidate);
+    let current = this.scrubPemBlocks(input);
     for (const rule of SECRET_RULES) {
       rule.regex.lastIndex = 0;
       if (rule.mode === 'bearer-token') {
         current = current.replace(rule.regex, (fullMatch, prefix: string, token: string) => {
-          if (!token || token.includes(PLACEHOLDER_PREFIX)) {
+          if (!token || isExactPlaceholder(token)) {
             return fullMatch;
           }
           return `${prefix}${this.register(token)}`;
         });
       } else if (rule.mode === 'url-trim') {
         current = current.replace(rule.regex, (match) => {
-          if (match.includes(PLACEHOLDER_PREFIX)) return match;
+          if (isExactPlaceholder(match)) return match;
           let trimmed = match;
           let trailing = '';
           while (trimmed.length > 0 && /[.,;)]$/.test(trimmed)) {
             trailing = trimmed.slice(-1) + trailing;
             trimmed = trimmed.slice(0, -1);
           }
-          if (!trimmed) return match;
+          if (!trimmed || isExactPlaceholder(trimmed)) return match;
           return `${this.register(trimmed)}${trailing}`;
         });
       } else {
         current = current.replace(rule.regex, (match) => {
-          if (match.includes(PLACEHOLDER_PREFIX)) return match;
+          if (isExactPlaceholder(match)) return match;
           return this.register(match);
         });
       }
@@ -284,6 +359,25 @@ function unmaskToolArgumentsString(
   }
 }
 
+function unmaskContentPreservingJson(
+  rawContent: string,
+  placeholderToSecret: ReadonlyMap<string, string>,
+): string {
+  if (!rawContent || placeholderToSecret.size === 0 || !rawContent.includes(PLACEHOLDER_PREFIX)) {
+    return rawContent;
+  }
+  const trimmed = rawContent.trimStart();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawContent) as unknown;
+      return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret));
+    } catch {
+      // Fall back to plain text unmasking when content is not standalone JSON
+    }
+  }
+  return unmaskText(rawContent, placeholderToSecret);
+}
+
 /**
  * Reversibly restores redacted secrets in a non-streaming `OpenAiChatCompletion`.
  * No-ops cleanly when `session.mode === 'one-way'` or zero secrets were redacted.
@@ -306,7 +400,8 @@ export function unmaskOpenAiCompletion(
     ...completion,
     choices: completion.choices.map((choice) => {
       const msg = choice.message;
-      const nextContent = typeof msg.content === 'string' ? unmaskText(msg.content, map) : msg.content;
+      const nextContent =
+        typeof msg.content === 'string' ? unmaskContentPreservingJson(msg.content, map) : msg.content;
       const nextReasoningContent =
         typeof msg.reasoning_content === 'string'
           ? unmaskText(msg.reasoning_content, map)
@@ -479,10 +574,30 @@ export function createUnmaskingOpenAiSseStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
-  const contentUnmasker = new StreamingSecretUnmasker(map);
-  const reasoningContentUnmasker = new StreamingSecretUnmasker(map);
-  const reasoningUnmasker = new StreamingSecretUnmasker(map);
-  const toolArgUnmaskers = new Map<number, StreamingSecretUnmasker>();
+  interface ChoiceUnmaskState {
+    readonly content: StreamingSecretUnmasker;
+    readonly reasoningContent: StreamingSecretUnmasker;
+    readonly reasoning: StreamingSecretUnmasker;
+    readonly legacyFnArgs: StreamingSecretUnmasker;
+    readonly toolArgs: Map<number, StreamingSecretUnmasker>;
+  }
+
+  const choiceStates = new Map<number, ChoiceUnmaskState>();
+
+  function getChoiceState(choiceIdx: number): ChoiceUnmaskState {
+    let state = choiceStates.get(choiceIdx);
+    if (!state) {
+      state = {
+        content: new StreamingSecretUnmasker(map),
+        reasoningContent: new StreamingSecretUnmasker(map),
+        reasoning: new StreamingSecretUnmasker(map),
+        legacyFnArgs: new StreamingSecretUnmasker(map, { jsonEscapeReplacement: true }),
+        toolArgs: new Map<number, StreamingSecretUnmasker>(),
+      };
+      choiceStates.set(choiceIdx, state);
+    }
+    return state;
+  }
 
   let lineBuffer = '';
   let lastMeta: { id: string; created: number; model: string } = {
@@ -491,42 +606,54 @@ export function createUnmaskingOpenAiSseStream(
     model: 'unknown',
   };
 
-  function getToolArgUnmasker(index: number): StreamingSecretUnmasker {
-    let u = toolArgUnmaskers.get(index);
+  function getToolArgUnmasker(
+    state: ChoiceUnmaskState,
+    index: number,
+  ): StreamingSecretUnmasker {
+    let u = state.toolArgs.get(index);
     if (!u) {
       u = new StreamingSecretUnmasker(map, { jsonEscapeReplacement: true });
-      toolArgUnmaskers.set(index, u);
+      state.toolArgs.set(index, u);
     }
     return u;
   }
 
   function flushPendingDeltas(controller: TransformStreamDefaultController<Uint8Array>): void {
-    const delta: Record<string, unknown> = {};
-    const c = contentUnmasker.flush();
-    if (c) delta.content = c;
-    const rc = reasoningContentUnmasker.flush();
-    if (rc) delta.reasoning_content = rc;
-    const r = reasoningUnmasker.flush();
-    if (r) delta.reasoning = r;
+    const flushedChoices: Array<Record<string, unknown>> = [];
+    for (const [choiceIdx, state] of choiceStates.entries()) {
+      const delta: Record<string, unknown> = {};
+      const c = state.content.flush();
+      if (c) delta.content = c;
+      const rc = state.reasoningContent.flush();
+      if (rc) delta.reasoning_content = rc;
+      const r = state.reasoning.flush();
+      if (r) delta.reasoning = r;
+      const lfa = state.legacyFnArgs.flush();
+      if (lfa) delta.function_call = { arguments: lfa };
 
-    const flushedTools: Array<Record<string, unknown>> = [];
-    for (const [idx, u] of toolArgUnmaskers.entries()) {
-      const args = u.flush();
-      if (args) {
-        flushedTools.push({ index: idx, function: { arguments: args } });
+      const flushedTools: Array<Record<string, unknown>> = [];
+      for (const [idx, u] of state.toolArgs.entries()) {
+        const args = u.flush();
+        if (args) {
+          flushedTools.push({ index: idx, function: { arguments: args } });
+        }
+      }
+      if (flushedTools.length > 0) {
+        delta.tool_calls = flushedTools;
+      }
+
+      if (Object.keys(delta).length > 0) {
+        flushedChoices.push({ index: choiceIdx, delta, finish_reason: null });
       }
     }
-    if (flushedTools.length > 0) {
-      delta.tool_calls = flushedTools;
-    }
 
-    if (Object.keys(delta).length > 0) {
+    if (flushedChoices.length > 0) {
       const syntheticChunk = {
         id: lastMeta.id,
         object: 'chat.completion.chunk',
         created: lastMeta.created,
         model: lastMeta.model,
-        choices: [{ index: 0, delta, finish_reason: null }],
+        choices: flushedChoices,
       };
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(syntheticChunk)}\n\n`));
     }
@@ -572,109 +699,122 @@ export function createUnmaskingOpenAiSseStream(
         continue;
       }
 
-      const choice = choices[0]!;
-      const finishReason = choice.finish_reason;
-      const delta =
-        choice.delta && typeof choice.delta === 'object'
-          ? { ...(choice.delta as Record<string, unknown>) }
-          : null;
+      let anyActiveOutput = Boolean(parsed.usage);
+      const nextChoices = choices.map((choice, arrIdx) => {
+        const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
+        const state = getChoiceState(choiceIdx);
+        const finishReason = choice.finish_reason;
+        const delta =
+          choice.delta && typeof choice.delta === 'object'
+            ? { ...(choice.delta as Record<string, unknown>) }
+            : null;
 
-      if (delta) {
-        if (typeof delta.content === 'string') {
-          delta.content = contentUnmasker.push(delta.content);
-        }
-        if (typeof delta.reasoning_content === 'string') {
-          delta.reasoning_content = reasoningContentUnmasker.push(delta.reasoning_content);
-        }
-        if (typeof delta.reasoning === 'string') {
-          delta.reasoning = reasoningUnmasker.push(delta.reasoning);
-        }
-        if (Array.isArray(delta.tool_calls)) {
-          delta.tool_calls = (delta.tool_calls as Array<Record<string, unknown>>).map((tc) => {
-            const idx = typeof tc.index === 'number' ? tc.index : 0;
-            const fn =
-              tc.function && typeof tc.function === 'object'
-                ? { ...(tc.function as Record<string, unknown>) }
-                : null;
-            if (fn && typeof fn.arguments === 'string') {
-              fn.arguments = getToolArgUnmasker(idx).push(fn.arguments);
+        if (delta) {
+          if (typeof delta.content === 'string') {
+            delta.content = state.content.push(delta.content);
+          }
+          if (typeof delta.reasoning_content === 'string') {
+            delta.reasoning_content = state.reasoningContent.push(delta.reasoning_content);
+          }
+          if (typeof delta.reasoning === 'string') {
+            delta.reasoning = state.reasoning.push(delta.reasoning);
+          }
+          if (delta.function_call && typeof delta.function_call === 'object') {
+            const fc = { ...(delta.function_call as Record<string, unknown>) };
+            if (typeof fc.arguments === 'string') {
+              fc.arguments = state.legacyFnArgs.push(fc.arguments);
             }
-            return fn ? { ...tc, function: fn } : tc;
-          });
-        }
-      }
-
-      // If this chunk finishes the generation, append any held lookahead buffer IN ORDER onto the
-      // current delta (after already-pushed content), never emitting a trailing suffix before it!
-      if (finishReason !== null && finishReason !== undefined) {
-        const flushedContent = contentUnmasker.flush();
-        const flushedReasoningContent = reasoningContentUnmasker.flush();
-        const flushedReasoning = reasoningUnmasker.flush();
-        const flushedToolMap = new Map<number, string>();
-        for (const [idx, u] of toolArgUnmaskers.entries()) {
-          const args = u.flush();
-          if (args) flushedToolMap.set(idx, args);
-        }
-
-        const effectiveDelta: Record<string, unknown> = delta ? { ...delta } : {};
-        if (flushedContent) {
-          effectiveDelta.content = `${typeof effectiveDelta.content === 'string' ? effectiveDelta.content : ''}${flushedContent}`;
-        }
-        if (flushedReasoningContent) {
-          effectiveDelta.reasoning_content = `${typeof effectiveDelta.reasoning_content === 'string' ? effectiveDelta.reasoning_content : ''}${flushedReasoningContent}`;
-        }
-        if (flushedReasoning) {
-          effectiveDelta.reasoning = `${typeof effectiveDelta.reasoning === 'string' ? effectiveDelta.reasoning : ''}${flushedReasoning}`;
-        }
-        if (flushedToolMap.size > 0) {
-          const existingTools = Array.isArray(effectiveDelta.tool_calls)
-            ? [...(effectiveDelta.tool_calls as Array<Record<string, unknown>>)]
-            : [];
-          for (const [idx, extraArgs] of flushedToolMap.entries()) {
-            const matchIdx = existingTools.findIndex((tc) => (typeof tc.index === 'number' ? tc.index : 0) === idx);
-            if (matchIdx >= 0) {
-              const tc = existingTools[matchIdx]!;
+            delta.function_call = fc;
+          }
+          if (Array.isArray(delta.tool_calls)) {
+            delta.tool_calls = (delta.tool_calls as Array<Record<string, unknown>>).map((tc) => {
+              const idx = typeof tc.index === 'number' ? tc.index : 0;
               const fn =
                 tc.function && typeof tc.function === 'object'
                   ? { ...(tc.function as Record<string, unknown>) }
-                  : {};
-              fn.arguments = `${typeof fn.arguments === 'string' ? fn.arguments : ''}${extraArgs}`;
-              existingTools[matchIdx] = { ...tc, function: fn };
-            } else {
-              existingTools.push({ index: idx, function: { arguments: extraArgs } });
-            }
+                  : null;
+              if (fn && typeof fn.arguments === 'string') {
+                fn.arguments = getToolArgUnmasker(state, idx).push(fn.arguments);
+              }
+              return fn ? { ...tc, function: fn } : tc;
+            });
           }
-          effectiveDelta.tool_calls = existingTools;
         }
 
-        const nextChoice = Object.keys(effectiveDelta).length > 0 ? { ...choice, delta: effectiveDelta } : choice;
-        const nextParsed = {
-          ...parsed,
-          choices: [nextChoice, ...choices.slice(1)],
-        };
-        outLines.push(`data: ${JSON.stringify(nextParsed)}`);
-        continue;
-      }
+        if (finishReason !== null && finishReason !== undefined) {
+          anyActiveOutput = true;
+          const flushedContent = state.content.flush();
+          const flushedReasoningContent = state.reasoningContent.flush();
+          const flushedReasoning = state.reasoning.flush();
+          const flushedLegacyFnArgs = state.legacyFnArgs.flush();
+          const flushedToolMap = new Map<number, string>();
+          for (const [idx, u] of state.toolArgs.entries()) {
+            const args = u.flush();
+            if (args) flushedToolMap.set(idx, args);
+          }
 
-      const nextChoice = delta ? { ...choice, delta } : choice;
-      const nextParsed = {
-        ...parsed,
-        choices: [nextChoice, ...choices.slice(1)],
-      };
+          const effectiveDelta: Record<string, unknown> = delta ? { ...delta } : {};
+          if (flushedContent) {
+            effectiveDelta.content = `${typeof effectiveDelta.content === 'string' ? effectiveDelta.content : ''}${flushedContent}`;
+          }
+          if (flushedReasoningContent) {
+            effectiveDelta.reasoning_content = `${typeof effectiveDelta.reasoning_content === 'string' ? effectiveDelta.reasoning_content : ''}${flushedReasoningContent}`;
+          }
+          if (flushedReasoning) {
+            effectiveDelta.reasoning = `${typeof effectiveDelta.reasoning === 'string' ? effectiveDelta.reasoning : ''}${flushedReasoning}`;
+          }
+          if (flushedLegacyFnArgs) {
+            const existingFc =
+              effectiveDelta.function_call && typeof effectiveDelta.function_call === 'object'
+                ? { ...(effectiveDelta.function_call as Record<string, unknown>) }
+                : {};
+            existingFc.arguments = `${typeof existingFc.arguments === 'string' ? existingFc.arguments : ''}${flushedLegacyFnArgs}`;
+            effectiveDelta.function_call = existingFc;
+          }
+          if (flushedToolMap.size > 0) {
+            const existingTools = Array.isArray(effectiveDelta.tool_calls)
+              ? [...(effectiveDelta.tool_calls as Array<Record<string, unknown>>)]
+              : [];
+            for (const [idx, extraArgs] of flushedToolMap.entries()) {
+              const matchIdx = existingTools.findIndex(
+                (tc) => (typeof tc.index === 'number' ? tc.index : 0) === idx,
+              );
+              if (matchIdx >= 0) {
+                const tc = existingTools[matchIdx]!;
+                const fn =
+                  tc.function && typeof tc.function === 'object'
+                    ? { ...(tc.function as Record<string, unknown>) }
+                    : {};
+                fn.arguments = `${typeof fn.arguments === 'string' ? fn.arguments : ''}${extraArgs}`;
+                existingTools[matchIdx] = { ...tc, function: fn };
+              } else {
+                existingTools.push({ index: idx, function: { arguments: extraArgs } });
+              }
+            }
+            effectiveDelta.tool_calls = existingTools;
+          }
 
-      // Avoid emitting completely no-op chunks whose entire content was held in lookahead buffer
-      const isEmptyHeldDelta =
-        delta !== null &&
-        (finishReason === null || finishReason === undefined) &&
-        !parsed.usage &&
-        delta.role === undefined &&
-        (delta.content === undefined || delta.content === '') &&
-        (delta.reasoning_content === undefined || delta.reasoning_content === '') &&
-        (delta.reasoning === undefined || delta.reasoning === '') &&
-        (!Array.isArray(delta.tool_calls) || delta.tool_calls.length === 0);
+          return Object.keys(effectiveDelta).length > 0
+            ? { ...choice, delta: effectiveDelta }
+            : choice;
+        }
 
-      if (!isEmptyHeldDelta) {
-        outLines.push(`data: ${JSON.stringify(nextParsed)}`);
+        const isEmptyHeldDelta =
+          delta !== null &&
+          delta.role === undefined &&
+          (delta.content === undefined || delta.content === '') &&
+          (delta.reasoning_content === undefined || delta.reasoning_content === '') &&
+          (delta.reasoning === undefined || delta.reasoning === '') &&
+          delta.function_call === undefined &&
+          (!Array.isArray(delta.tool_calls) || delta.tool_calls.length === 0);
+        if (!isEmptyHeldDelta) {
+          anyActiveOutput = true;
+        }
+        return delta ? { ...choice, delta } : choice;
+      });
+
+      if (anyActiveOutput) {
+        outLines.push(`data: ${JSON.stringify({ ...parsed, choices: nextChoices })}`);
       }
     }
 

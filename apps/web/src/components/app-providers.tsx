@@ -2,132 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
-import { MotionConfig } from 'motion/react';
-import {
-  ALL_MODELS,
-  ELITE_MODELS,
-  OPTIONAL_BYOK_MODELS,
-  PROVIDER_LIST,
-  SEMANTIC_ALIASES,
-  type UpstreamProviderId,
-  type WiresealModel,
-} from '@wireseal/shared/models';
-import {
-  resolveMediaModelOrAlias,
-  type WiresealMediaModel,
-} from '@wireseal/shared/media-models';
-import type { PassiveModelMetrics } from '@wireseal/shared';
-import type { QuotaSource, WiresealReceipt } from '@wireseal/shared/headers';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type {
   EnrichedModelEntry,
-  SlimWiresealDirectoryPayload,
   WiresealDirectoryPayload,
 } from '@/lib/wireseal-data';
 import { DEFAULT_LOCALE, type Locale, type Messages } from '@/lib/i18n';
 import { I18nProvider } from '@/lib/i18n/context';
-import { getPublicApiBaseUrl } from '@/lib/utils';
-
-const ELITE_MODEL_ID_SET = new Set(ELITE_MODELS.map((m) => m.id));
-const OPTIONAL_BYOK_MODEL_ID_SET = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
-const ALIASES_BY_MODEL_ID = new Map<string, readonly string[]>();
-for (const alias of SEMANTIC_ALIASES) {
-  const existing = ALIASES_BY_MODEL_ID.get(alias.targetModelId);
-  ALIASES_BY_MODEL_ID.set(
-    alias.targetModelId,
-    existing ? [...existing, alias.id] : [alias.id],
-  );
-}
-
-function deriveClientQuotaInfo(
-  model: WiresealModel,
-  activeProviderOverride?: UpstreamProviderId,
-): {
-  readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOK';
-  readonly quotaSource: QuotaSource;
-} {
-  const activeProvider: UpstreamProviderId =
-    activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
-  if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
-  }
-  if (activeProvider === 'bazaarlink') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-bazaarlink' };
-  }
-  if (activeProvider === 'orcarouter') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
-  }
-  if (activeProvider === 'kilo-gateway') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-kilo' };
-  }
-  if (activeProvider === 'cloudflare-workers-ai') {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-cloudflare' };
-  }
-  if (activeProvider === 'kado') {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-kado' };
-  }
-  if (activeProvider === 'aihorde' || activeProvider === 'blockrun') {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
-  }
-  return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
-}
-
-const EMPTY_PASSIVE_METRICS: PassiveModelMetrics = {
-  observedCalls24h: 0,
-  successCount24h: 0,
-  rateLimit429Count24h: 0,
-  p50TtftMs: null,
-  p50TokPerSec: null,
-  modelMatchPct: null,
-  toolSafetyPct: null,
-  silentSwapCount24h: 0,
-  toolBlockCount24h: 0,
-  lastObservedAt: null,
-};
-
-function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirectoryPayload {
-  const stateById = new Map(slim.modelStates.map((s) => [s.id, s]));
-  const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
-    const state = stateById.get(model.id);
-    const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
-      model,
-      state?.activeProvider,
-    );
-    return {
-      id: model.id,
-      modelId: model.id,
-      model,
-      aliasIds: ALIASES_BY_MODEL_ID.get(model.id) ?? [],
-      activeProvider,
-      quotaBadge,
-      quotaSource,
-      liveAvailable: state?.liveAvailable ?? true,
-      verificationState: state?.verificationState ?? 'catalog-live',
-      trustScore: state?.trustScore ?? null,
-      passive: state?.passive ?? EMPTY_PASSIVE_METRICS,
-      hourly24h: state?.hourly24h ?? [],
-      quantization: state?.quantization ?? null,
-      latestReceiptId: state?.latestReceiptId ?? null,
-      latestReceiptAt: state?.latestReceiptAt ?? null,
-      latestReceipt: state?.latestReceipt ?? null,
-    };
-  }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-
-  return {
-    source: slim.source,
-    generatedAt: slim.generatedAt,
-    keyId: slim.keyId,
-    jwks: slim.jwks,
-    checkpoint: slim.checkpoint,
-    models,
-    eliteModels: models.filter((e) => ELITE_MODEL_ID_SET.has(e.model.id)),
-    optionalByokModels: models.filter((e) => OPTIONAL_BYOK_MODEL_ID_SET.has(e.model.id)),
-    providers: PROVIDER_LIST,
-    aliases: SEMANTIC_ALIASES,
-    incidents: slim.incidents,
-    recentReceipts: [],
-  };
-}
+import { getPublicApiBaseUrl } from '@/lib/public-env';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 export type ThemeMode = 'dark' | 'light';
@@ -137,8 +19,77 @@ export interface ProofDrawerTarget {
   readonly overrideReceipt?: WiresealReceipt;
 }
 
-interface WiresealContextValue {
+export interface KeyModalRequest {
+  readonly modelId?: string;
+}
+
+export interface ProofTargetRequest {
+  readonly modelId: string;
+  readonly overrideReceipt?: WiresealReceipt;
+}
+
+export interface ResolvedDirectorySlice {
   readonly directory: WiresealDirectoryPayload;
+  readonly keyModalModel: EnrichedModelEntry | null;
+  readonly proofTarget: ProofDrawerTarget | null;
+}
+
+const EMPTY_DIRECTORY: WiresealDirectoryPayload = {
+  source: 'static-catalog',
+  generatedAt: '',
+  keyId: null,
+  jwks: { keys: [] },
+  checkpoint: null,
+  models: [],
+  eliteModels: [],
+  optionalByokModels: [],
+  providers: [],
+  aliases: [],
+  incidents: [],
+  recentReceipts: [],
+};
+
+interface WiresealCoreContextValue {
+  readonly apiBaseUrl: string;
+  readonly githubRepoUrl: string;
+  readonly turnstileSiteKey: string | null;
+  readonly modelCount: number;
+  readonly providerCount: number;
+  readonly theme: ThemeMode;
+  readonly themePreference: ThemePreference;
+  readonly setThemePreference: (
+    pref: ThemePreference,
+    origin?: { readonly x: number; readonly y: number },
+  ) => void;
+  readonly cycleTheme: (origin?: { readonly x: number; readonly y: number }) => void;
+  readonly toggleTheme: (origin?: { readonly x: number; readonly y: number }) => void;
+  readonly zdrOnly: boolean;
+  readonly setZdrOnly: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly activeModelId: string;
+  readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
+  readonly keyModalRequest: KeyModalRequest | null;
+  readonly openKeyModal: (modelId?: string) => void;
+  readonly closeKeyModal: () => void;
+  readonly proofTargetRequest: ProofTargetRequest | null;
+  readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
+  readonly closeProof: () => void;
+  readonly mintedReceiptsByModel: Readonly<Record<string, WiresealReceipt>>;
+  readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
+  readonly paletteOpen: boolean;
+  readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly calculatorOpen: boolean;
+  readonly openCalculator: () => void;
+  readonly closeCalculator: () => void;
+  readonly lastMintedKey: string | null;
+  readonly setLastMintedKey: (key: string | null) => void;
+  readonly registeredDirectorySlice: ResolvedDirectorySlice | null;
+  readonly registerDirectorySlice: (slice: ResolvedDirectorySlice | null) => void;
+}
+
+export interface WiresealContextValue {
+  readonly directory: WiresealDirectoryPayload;
+  readonly modelCount: number;
+  readonly providerCount: number;
   readonly apiBaseUrl: string;
   readonly githubRepoUrl: string;
   readonly turnstileSiteKey: string | null;
@@ -155,9 +106,11 @@ interface WiresealContextValue {
   readonly activeModelId: string;
   readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
   readonly keyModalModel: EnrichedModelEntry | null;
+  readonly keyModalOpen: boolean;
   readonly openKeyModal: (modelId?: string) => void;
   readonly closeKeyModal: () => void;
   readonly proofTarget: ProofDrawerTarget | null;
+  readonly proofTargetOpen: boolean;
   readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
   readonly closeProof: () => void;
   /** Updates in-memory model receipts immediately across `/verify`, `/status`, and `/models` after a live BYOK proof. */
@@ -172,7 +125,8 @@ interface WiresealContextValue {
   readonly setLastMintedKey: (key: string | null) => void;
 }
 
-const WiresealContext = React.createContext<WiresealContextValue | null>(null);
+const WiresealCoreContext = React.createContext<WiresealCoreContextValue | null>(null);
+export const DirectorySliceContext = React.createContext<ResolvedDirectorySlice | null>(null);
 
 function resolveThemeMode(pref: ThemePreference): ThemeMode {
   if (pref === 'dark' || pref === 'light') return pref;
@@ -194,101 +148,44 @@ function applyThemeToDocument(pref: ThemePreference, resolved: ThemeMode, persis
   }
 }
 
-function applyMintedReceiptToEntry(
-  entry: EnrichedModelEntry,
-  mintedByModel: Record<string, WiresealReceipt>,
-): EnrichedModelEntry {
-  const minted = mintedByModel[entry.model.id];
-  if (!minted) return entry;
-
-  const nextObservedCalls = Math.max(1, entry.passive.observedCalls24h);
-  const nextVerificationState =
-    entry.verificationState === 'challenge-verified'
-      ? 'challenge-verified'
-      : 'traffic-observed';
-
-  return {
-    ...entry,
-    liveAvailable: true,
-    verificationState: nextVerificationState,
-    passive: {
-      ...entry.passive,
-      observedCalls24h: nextObservedCalls,
-      lastObservedAt: minted.issuedAt,
-      p50TtftMs: entry.passive.p50TtftMs ?? minted.ttftMs ?? null,
-    },
-    latestReceiptId: minted.receiptId,
-    latestReceiptAt: minted.issuedAt,
-    latestReceipt: minted,
-  };
-}
-
 export function AppProviders({
-  directory: initialDirectoryProp,
-  slimDirectory,
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
   apiBaseUrl: initialApiBaseUrl,
   githubRepoUrl = 'https://github.com/arshiaxbt/wireseal',
   turnstileSiteKey = null,
+  modelCount = 94,
+  providerCount = 41,
+  defaultModelId = 'openai/gpt-6.2-sol',
   children,
 }: {
-  readonly directory?: WiresealDirectoryPayload;
-  readonly slimDirectory?: SlimWiresealDirectoryPayload;
   readonly initialLocale?: Locale;
   readonly initialMessages?: Messages;
   readonly apiBaseUrl?: string;
   readonly githubRepoUrl?: string;
   readonly turnstileSiteKey?: string | null;
+  readonly modelCount?: number;
+  readonly providerCount?: number;
+  readonly defaultModelId?: string;
   readonly children: React.ReactNode;
 }) {
   const apiBaseUrl = initialApiBaseUrl ?? getPublicApiBaseUrl();
-  const initialDirectory = React.useMemo<WiresealDirectoryPayload>(() => {
-    if (initialDirectoryProp) return initialDirectoryProp;
-    if (slimDirectory) return hydrateSlimDirectory(slimDirectory);
-    throw new Error('AppProviders requires either directory or slimDirectory');
-  }, [initialDirectoryProp, slimDirectory]);
-  const defaultModelId =
-    initialDirectory.models[0]?.model.id ?? initialDirectory.eliteModels[0]?.model.id ?? '';
   const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
   const [theme, setTheme] = React.useState<ThemeMode>('dark');
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
-  const [keyModalModel, setKeyModalModel] = React.useState<EnrichedModelEntry | null>(null);
-  const [proofTarget, setProofTarget] = React.useState<ProofDrawerTarget | null>(null);
+  const [keyModalRequest, setKeyModalRequest] = React.useState<KeyModalRequest | null>(null);
+  const [proofTargetRequest, setProofTargetRequest] = React.useState<ProofTargetRequest | null>(
+    null,
+  );
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [calculatorOpen, setCalculatorOpen] = React.useState(false);
   const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
   const [mintedReceiptsByModel, setMintedReceiptsByModel] = React.useState<
     Record<string, WiresealReceipt>
   >({});
-
-  const directory = React.useMemo<WiresealDirectoryPayload>(() => {
-    const mintedEntries = Object.values(mintedReceiptsByModel);
-    if (mintedEntries.length === 0) {
-      return initialDirectory;
-    }
-
-    const models = initialDirectory.models.map((entry) =>
-      applyMintedReceiptToEntry(entry, mintedReceiptsByModel),
-    );
-    const byId = new Map(models.map((m) => [m.model.id, m]));
-    const mapSubset = (subset: readonly EnrichedModelEntry[]) =>
-      subset.map((entry) => byId.get(entry.model.id) ?? entry);
-
-    const existingIds = new Set(initialDirectory.recentReceipts.map((r) => r.receiptId));
-    const newlyMinted = mintedEntries
-      .filter((r) => !existingIds.has(r.receiptId))
-      .sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
-
-    return {
-      ...initialDirectory,
-      models,
-      eliteModels: mapSubset(initialDirectory.eliteModels),
-      optionalByokModels: mapSubset(initialDirectory.optionalByokModels),
-      recentReceipts: [...newlyMinted, ...initialDirectory.recentReceipts],
-    };
-  }, [initialDirectory, mintedReceiptsByModel]);
+  const [registeredDirectorySlice, setRegisteredDirectorySlice] =
+    React.useState<ResolvedDirectorySlice | null>(null);
 
   React.useEffect(() => {
     const rawPref = document.documentElement.dataset.themePref;
@@ -383,123 +280,26 @@ export function AppProviders({
     [themePreference, setThemePreference],
   );
 
-  const toggleTheme = cycleTheme;
-
-  const allModels = React.useMemo(
-    () =>
-      directory.models.length > 0
-        ? directory.models
-        : [...directory.eliteModels, ...directory.optionalByokModels],
-    [directory.models, directory.eliteModels, directory.optionalByokModels],
-  );
-
-function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
-  const adaptedModel: WiresealModel = {
-    id: media.id,
-    name: media.name,
-    family: media.family,
-    bestFor: media.bestFor,
-    category:
-      media.modality === 'decision'
-        ? 'reasoning'
-        : media.isSubagent
-          ? 'fast'
-          : 'vision',
-    scores: { reasoning: media.powerScore, coding: media.powerScore, speed: media.powerScore },
-    typicalTokPerSec: 100,
-    accessMode: media.accessMode,
-    resetSchedule: media.resetSchedule,
-    contextLength: 131_072,
-    maxOutputTokens: 8192,
-    license: media.license,
-    releasedAt: media.releasedAt,
-    popularityRank: 100 + media.popularityRank,
-    isFeaturedTop: Boolean(media.isFlagship),
-    isElite: media.accessMode === 'openrouter-free',
-    isFlagship: Boolean(media.isFlagship),
-    isSubagent: Boolean(media.isSubagent),
-    supportsLogprobs: false,
-    supportsTools: false,
-    supportsVision: media.modality === 'image' || media.modality === 'ocr',
-    inputModalities:
-      media.modality === 'image' || media.modality === 'ocr'
-        ? ['text', 'image']
-        : media.modality.startsWith('audio')
-          ? ['text', 'audio']
-          : ['text'],
-    privacyPolicy: media.privacyPolicy,
-    ...(media.complianceGate ? { complianceGate: media.complianceGate } : {}),
-    probeTrack: 'track-b-behavioral',
-    routes: media.routes.map((r) => ({
-      ...r,
-      supportsLogprobs: false,
-      probeTrack: 'track-b-behavioral' as const,
-    })),
-    description: media.description,
-  };
-  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(adaptedModel);
-  return {
-    id: media.id,
-    modelId: media.id,
-    model: adaptedModel,
-    aliasIds: [],
-    activeProvider,
-    quotaBadge,
-    quotaSource,
-    liveAvailable: true,
-    verificationState: 'catalog-live',
-    trustScore: null,
-    passive: EMPTY_PASSIVE_METRICS,
-    hourly24h: [],
-    quantization: null,
-    latestReceiptId: null,
-    latestReceiptAt: null,
-    latestReceipt: null,
-  };
-}
-
-  const resolveEntry = React.useCallback(
-    (modelId?: string): EnrichedModelEntry | undefined => {
-      const targetId = modelId ?? activeModelId;
-      const llm =
-        allModels.find((m) => m.model.id === targetId) ??
-        allModels.find((m) => m.aliasIds.includes(targetId));
-      if (llm) return llm;
-      const mediaMatch = resolveMediaModelOrAlias(targetId);
-      if (mediaMatch) return adaptMediaModelToEntry(mediaMatch.model);
-      return allModels[0];
-    },
-    [allModels, activeModelId],
-  );
-
-  const openKeyModal = React.useCallback(
-    (modelId?: string) => {
-      const found = resolveEntry(modelId);
-      if (found) {
-        setKeyModalModel(found);
-      }
-    },
-    [resolveEntry],
-  );
+  const openKeyModal = React.useCallback((modelId?: string) => {
+    setKeyModalRequest({ ...(modelId ? { modelId } : {}) });
+  }, []);
 
   const closeKeyModal = React.useCallback(() => {
-    setKeyModalModel(null);
+    setKeyModalRequest(null);
   }, []);
 
   const openProofForModel = React.useCallback(
     (modelId: string, overrideReceipt?: WiresealReceipt) => {
-      const found = resolveEntry(modelId);
-      if (!found) return;
-      setProofTarget({
-        modelEntry: found,
+      setProofTargetRequest({
+        modelId,
         ...(overrideReceipt ? { overrideReceipt } : {}),
       });
     },
-    [resolveEntry],
+    [],
   );
 
   const closeProof = React.useCallback(() => {
-    setProofTarget(null);
+    setProofTargetRequest(null);
   }, []);
 
   const openCalculator = React.useCallback(() => {
@@ -545,39 +345,41 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
           setPaletteOpen(false);
         } else if (calculatorOpen) {
           setCalculatorOpen(false);
-        } else if (keyModalModel) {
-          setKeyModalModel(null);
-        } else if (proofTarget) {
-          setProofTarget(null);
+        } else if (keyModalRequest) {
+          setKeyModalRequest(null);
+        } else if (proofTargetRequest) {
+          setProofTargetRequest(null);
         }
       }
     }
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [paletteOpen, calculatorOpen, keyModalModel, proofTarget]);
+  }, [paletteOpen, calculatorOpen, keyModalRequest, proofTargetRequest]);
 
-  const value = React.useMemo<WiresealContextValue>(
+  const coreValue = React.useMemo<WiresealCoreContextValue>(
     () => ({
-      directory,
       apiBaseUrl,
       githubRepoUrl,
       turnstileSiteKey,
+      modelCount,
+      providerCount,
       theme,
       themePreference,
       setThemePreference,
       cycleTheme,
-      toggleTheme,
+      toggleTheme: cycleTheme,
       zdrOnly,
       setZdrOnly,
       activeModelId,
       setActiveModelId,
-      keyModalModel,
+      keyModalRequest,
       openKeyModal,
       closeKeyModal,
-      proofTarget,
+      proofTargetRequest,
       openProofForModel,
       closeProof,
+      mintedReceiptsByModel,
       onReceiptMinted,
       paletteOpen,
       setPaletteOpen,
@@ -586,47 +388,92 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
       closeCalculator,
       lastMintedKey,
       setLastMintedKey,
+      registeredDirectorySlice,
+      registerDirectorySlice: setRegisteredDirectorySlice,
     }),
     [
-      directory,
       apiBaseUrl,
       githubRepoUrl,
       turnstileSiteKey,
+      modelCount,
+      providerCount,
       theme,
       themePreference,
       setThemePreference,
       cycleTheme,
-      toggleTheme,
       zdrOnly,
       activeModelId,
-      keyModalModel,
+      keyModalRequest,
       openKeyModal,
       closeKeyModal,
-      proofTarget,
+      proofTargetRequest,
       openProofForModel,
       closeProof,
+      mintedReceiptsByModel,
       onReceiptMinted,
       paletteOpen,
       calculatorOpen,
       openCalculator,
       closeCalculator,
       lastMintedKey,
+      registeredDirectorySlice,
     ],
   );
 
   return (
     <I18nProvider initialLocale={initialLocale} initialMessages={initialMessages}>
-      <WiresealContext.Provider value={value}>
-        <MotionConfig reducedMotion="user">{children}</MotionConfig>
-      </WiresealContext.Provider>
+      <WiresealCoreContext.Provider value={coreValue}>{children}</WiresealCoreContext.Provider>
     </I18nProvider>
   );
 }
 
-export function useWireseal(): WiresealContextValue {
-  const ctx = React.useContext(WiresealContext);
+export function useWiresealCore(): WiresealCoreContextValue {
+  const ctx = React.useContext(WiresealCoreContext);
   if (!ctx) {
-    throw new Error('useWireseal must be used inside AppProviders');
+    throw new Error('useWiresealCore must be used inside AppProviders');
   }
   return ctx;
+}
+
+export function useWireseal(): WiresealContextValue {
+  const core = useWiresealCore();
+  const scopedSlice = React.useContext(DirectorySliceContext);
+  const activeSlice = scopedSlice ?? core.registeredDirectorySlice;
+
+  return React.useMemo<WiresealContextValue>(
+    () => ({
+      directory: activeSlice?.directory ?? EMPTY_DIRECTORY,
+      modelCount: core.modelCount,
+      providerCount: core.providerCount,
+      apiBaseUrl: core.apiBaseUrl,
+      githubRepoUrl: core.githubRepoUrl,
+      turnstileSiteKey: core.turnstileSiteKey,
+      theme: core.theme,
+      themePreference: core.themePreference,
+      setThemePreference: core.setThemePreference,
+      cycleTheme: core.cycleTheme,
+      toggleTheme: core.toggleTheme,
+      zdrOnly: core.zdrOnly,
+      setZdrOnly: core.setZdrOnly,
+      activeModelId: core.activeModelId,
+      setActiveModelId: core.setActiveModelId,
+      keyModalModel: activeSlice?.keyModalModel ?? null,
+      keyModalOpen: core.keyModalRequest !== null,
+      openKeyModal: core.openKeyModal,
+      closeKeyModal: core.closeKeyModal,
+      proofTarget: activeSlice?.proofTarget ?? null,
+      proofTargetOpen: core.proofTargetRequest !== null,
+      openProofForModel: core.openProofForModel,
+      closeProof: core.closeProof,
+      onReceiptMinted: core.onReceiptMinted,
+      paletteOpen: core.paletteOpen,
+      setPaletteOpen: core.setPaletteOpen,
+      calculatorOpen: core.calculatorOpen,
+      openCalculator: core.openCalculator,
+      closeCalculator: core.closeCalculator,
+      lastMintedKey: core.lastMintedKey,
+      setLastMintedKey: core.setLastMintedKey,
+    }),
+    [core, activeSlice],
+  );
 }

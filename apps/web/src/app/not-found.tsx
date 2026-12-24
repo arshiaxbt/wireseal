@@ -4,7 +4,11 @@ import { WiresealLogo } from '@/components/wireseal-logo';
 
 export default function NotFound() {
   return (
-    <main className="flex min-h-[72dvh] w-full items-center justify-center px-6 py-16">
+    <div
+      role="region"
+      aria-label="Page not found"
+      className="flex min-h-[72dvh] w-full items-center justify-center px-6 py-16"
+    >
       <div className="panel-enter w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center backdrop-blur-xl">
         <div className="mx-auto mb-5 flex w-fit items-center justify-center">
           <WiresealLogo size={40} className="text-foreground" />
@@ -32,6 +36,6 @@ export default function NotFound() {
           </Link>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

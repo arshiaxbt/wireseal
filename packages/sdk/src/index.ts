@@ -1057,7 +1057,16 @@ function normalizeBaseUrl(raw?: string): string {
   while (value.endsWith('/')) {
     value = value.slice(0, -1);
   }
-  return value || DEFAULT_WIRESEAL_BASE_URL;
+  if (!value) return DEFAULT_WIRESEAL_BASE_URL;
+  try {
+    const parsed = new URL(value);
+    if (parsed.pathname === '/' || parsed.pathname === '') {
+      return `${parsed.origin}/v1`;
+    }
+  } catch {
+    // Keep non-URL relative strings untouched
+  }
+  return value;
 }
 
 function parseRetryAfter(value: string | null): number | null {
@@ -1267,6 +1276,7 @@ export class Wireseal {
 
     let timeoutController: AbortController | undefined;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let onExternalAbort: (() => void) | undefined;
     let signal = options.signal;
 
     const cleanupTimeout = () => {
@@ -1274,11 +1284,15 @@ export class Wireseal {
         clearTimeout(timeoutId);
         timeoutId = undefined;
       }
+      if (options.signal && onExternalAbort) {
+        options.signal.removeEventListener('abort', onExternalAbort);
+        onExternalAbort = undefined;
+      }
     };
 
     if (typeof this.timeoutMs === 'number' && this.timeoutMs > 0) {
       timeoutController = new AbortController();
-      const onExternalAbort = () => timeoutController?.abort(options.signal?.reason);
+      onExternalAbort = () => timeoutController?.abort(options.signal?.reason);
       if (options.signal) {
         if (options.signal.aborted) {
           timeoutController.abort(options.signal.reason);
@@ -1478,7 +1492,7 @@ export class Wireseal {
   ): Promise<WiresealResult<ModelsListResponse>> {
     const search = new URLSearchParams();
     if (params?.modality) search.set('modality', params.modality);
-    if (params?.tab) search.set('tab', params.tab);
+    if (params?.tab) search.set('tab_group', params.tab);
     if (params?.include_media !== undefined) {
       search.set('include_media', String(params.include_media));
     }

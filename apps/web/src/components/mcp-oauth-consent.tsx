@@ -144,7 +144,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': 'Run Verified Free AI Inference',
     },
     scopeDescs: {
-      'mcp:read': 'List 94 live $0.00 recurring models, inspect pool health, and verify Ed25519 receipts.',
+      'mcp:read': 'List live $0.00 recurring models, inspect pool health, and verify Ed25519 receipts.',
       'mcp:inference': 'Route completions through your encrypted BYOK / OAuth vault ($0 markup).',
     },
     zdrTitle: 'Enforce ZDR-Only',
@@ -195,7 +195,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': 'اجرای مدل‌های رایگان تاییدشده',
     },
     scopeDescs: {
-      'mcp:read': 'مشاهده ۹۴ مدل زنده و رایگان دوره‌ای، وضعیت سهمیه‌ها و تایید امضای Ed25519.',
+      'mcp:read': 'مشاهده مدل‌های زنده و رایگان دوره‌ای، وضعیت سهمیه‌ها و تایید امضای Ed25519.',
       'mcp:inference': 'اجرای درخواست‌ها از طریق خزانه رمزنگاری‌شده شما (بدون کارمزد).',
     },
     zdrTitle: 'الزام حالت ZDR-Only',
@@ -243,7 +243,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': '调用已验证免费 AI 推理',
     },
     scopeDescs: {
-      'mcp:read': '列出 94 个真正 $0.00 循环免费模型、查看池健康度并核验 Ed25519 回执。',
+      'mcp:read': '列出实时真正 $0.00 循环免费模型、查看池健康度并核验 Ed25519 回执。',
       'mcp:inference': '通过你的加密 BYOK / OAuth 保险库路由免费推理（零加价）。',
     },
     zdrTitle: '强制仅限 ZDR',
@@ -293,7 +293,7 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
       'mcp:inference': 'Ejecutar inferencia IA gratuita verificada',
     },
     scopeDescs: {
-      'mcp:read': 'Listar 94 modelos en vivo $0.00 recurrentes, estado de pools y verificar firmas Ed25519.',
+      'mcp:read': 'Listar modelos en vivo $0.00 recurrentes, estado de pools y verificar firmas Ed25519.',
       'mcp:inference': 'Enrutar inferencia mediante tu bóveda cifrada BYOK / OAuth (0% margen).',
     },
     zdrTitle: 'Exigir solo ZDR',

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  closeWiresealDb,
   createHyperdriveDb,
   createNeonHttpDb,
   createReceiptStore,
@@ -860,20 +861,31 @@ function createEventId(prefix: string): string {
 }
 
 export function createNeonTelemetryWriter(env: VerifierEnv): TelemetryDbWriter | null {
-  let db: WiresealDb | null = null;
-  if (env.NEON_HD?.connectionString) {
-    db = createHyperdriveDb(env.NEON_HD.connectionString, { maxConnections: 2 });
-  } else if (env.DATABASE_URL?.trim()) {
-    db = createNeonHttpDb(env.DATABASE_URL.trim());
-  }
-  if (!db) return null;
+  const hasHyperdrive = Boolean(env.NEON_HD?.connectionString);
+  const hasDatabaseUrl = Boolean(env.DATABASE_URL?.trim());
+  if (!hasHyperdrive && !hasDatabaseUrl) return null;
+
+  const openDb = (): WiresealDb =>
+    hasHyperdrive
+      ? createHyperdriveDb(env.NEON_HD!.connectionString, { maxConnections: 2 })
+      : createNeonHttpDb(env.DATABASE_URL!.trim());
 
   return {
     async insertProbeRun(row) {
-      await db.insert(modelProbeRuns).values(row);
+      const db = openDb();
+      try {
+        await db.insert(modelProbeRuns).values(row);
+      } finally {
+        await closeWiresealDb(db);
+      }
     },
     async insertQuarantineEvent(row) {
-      await db.insert(modelQuarantineEvents).values(row);
+      const db = openDb();
+      try {
+        await db.insert(modelQuarantineEvents).values(row);
+      } finally {
+        await closeWiresealDb(db);
+      }
       // Invalidate the 6h quarantine KV cache so the next compaction/read reflects the event immediately
       const kv = env.GATEWAY_KV as { delete?: (key: string) => Promise<void> } | undefined;
       if (typeof kv?.delete === 'function') {

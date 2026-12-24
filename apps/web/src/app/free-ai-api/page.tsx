@@ -24,11 +24,8 @@ import {
   SEO_UPDATED_LABEL,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
-import {
-  formatContextLength,
-  formatModalitiesLabel,
-  formatProviderShort,
-} from '@/lib/utils';
+import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
 
@@ -158,26 +155,26 @@ export default function FreeAiApiPillarPage() {
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="py-3.5 pe-4">
+        <dl className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Cost &amp; Markup</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
               $0.00 · 0%
             </dd>
           </div>
-          <div className="py-3.5 sm:px-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Zero-Card Pools</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
               {STATS.providerCount} Providers
             </dd>
           </div>
-          <div className="py-3.5 pe-4 sm:px-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">ZDR Free Pools</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
               {STATS.zdrProviders.length} ZDR
             </dd>
           </div>
-          <div className="py-3.5 sm:ps-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Protocols</dt>
             <dd className="mt-1 font-mono text-lg font-semibold text-foreground">
               OpenAI · Claude · MCP
@@ -280,7 +277,7 @@ export default function FreeAiApiPillarPage() {
                           <BrandIcon brandKey={brandKey} size={12} />
                         </span>
                         <span className="min-w-0">
-                          <span className="block font-semibold text-foreground group-hover:text-emerald-500">
+                          <span className="block font-semibold text-foreground group-hover:text-verified">
                             {model.name}
                           </span>
                           <code
@@ -306,6 +303,7 @@ export default function FreeAiApiPillarPage() {
                       {primaryProvider && (
                         <Link
                           href={`/providers/${primaryProvider}`}
+                          prefetch={false}
                           className="ms-1.5 text-[10px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground"
                         >
                           ({formatProviderShort(primaryProvider)}
@@ -315,7 +313,7 @@ export default function FreeAiApiPillarPage() {
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       {hasZdr ? (
-                        <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                        <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                           ZDR (:zdr)
                         </span>
                       ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
@@ -385,7 +383,7 @@ export default function FreeAiApiPillarPage() {
                         <Link
                           href={`/providers/${provider.id}`}
                           prefetch={false}
-                          className="font-semibold text-foreground transition-colors hover:text-emerald-500"
+                          className="font-semibold text-foreground transition-colors hover:text-verified"
                         >
                           {provider.name}
                         </Link>
@@ -407,7 +405,7 @@ export default function FreeAiApiPillarPage() {
                       <span
                         className={
                           provider.oauthSupported
-                            ? 'inline-flex rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500'
+                            ? 'inline-flex rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified'
                             : 'inline-flex rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground'
                         }
                       >
@@ -422,7 +420,7 @@ export default function FreeAiApiPillarPage() {
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       {provider.privacyPolicy === 'zdr' ? (
-                        <span className="inline-flex rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                        <span className="inline-flex rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                           ZDR
                         </span>
                       ) : provider.privacyPolicy === 'upstream-logs-no-train' ? (
@@ -471,7 +469,7 @@ export default function FreeAiApiPillarPage() {
             >
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-emerald-500">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-verified">
                     Gateway Comparison
                   </span>
                   <ArrowUpRight
@@ -479,7 +477,7 @@ export default function FreeAiApiPillarPage() {
                     aria-hidden="true"
                   />
                 </div>
-                <h3 className="text-sm font-semibold text-foreground group-hover:text-emerald-500">
+                <h3 className="text-sm font-semibold text-foreground group-hover:text-verified">
                   Wireseal vs {comp.competitor}
                 </h3>
                 <p className="text-xs leading-relaxed text-muted-foreground">
@@ -505,7 +503,7 @@ export default function FreeAiApiPillarPage() {
                     aria-hidden="true"
                   />
                 </div>
-                <h3 className="text-sm font-semibold text-foreground group-hover:text-emerald-500">
+                <h3 className="text-sm font-semibold text-foreground group-hover:text-verified">
                   {guide.shortTitle}
                 </h3>
                 <p className="text-xs leading-relaxed text-muted-foreground">

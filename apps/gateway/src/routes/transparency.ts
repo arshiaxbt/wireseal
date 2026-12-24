@@ -68,6 +68,7 @@ export const transparencyRoute = new Hono<AppEnv>()
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'public, max-age=30, s-maxage=30',
+            Vary: 'Accept',
           },
         })
       : new Response(checkpoint.note, {
@@ -75,6 +76,7 @@ export const transparencyRoute = new Hono<AppEnv>()
           headers: {
             'Content-Type': 'text/plain; charset=utf-8',
             'Cache-Control': 'public, max-age=30, s-maxage=30',
+            Vary: 'Accept',
           },
         });
 
@@ -103,7 +105,9 @@ export const transparencyRoute = new Hono<AppEnv>()
     }
 
     const edgeCache = getEdgeCache();
-    const cacheKey = new Request(c.req.url, { method: 'GET' });
+    const cleanTileUrl = new URL(c.req.url);
+    cleanTileUrl.search = '';
+    const cacheKey = new Request(cleanTileUrl.toString(), { method: 'GET' });
     if (edgeCache) {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {

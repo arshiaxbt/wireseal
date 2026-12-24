@@ -40,16 +40,8 @@ import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { McpConnectShowcase } from './mcp-connect-showcase';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
-import {
-  cn,
-  formatContextLength,
-  formatModelMaker,
-  formatModelUnlockHint,
-  formatProviderShort,
-  getModelDirectOAuthStart,
-  isModelOAuthAccessible,
-  truncateMiddle,
-} from '@/lib/utils';
+import { cn, formatContextLength, formatModelMaker, truncateMiddle } from '@/lib/utils';
+import { formatModelUnlockHint, formatProviderShort, getModelDirectOAuthStart, isModelOAuthAccessible } from '@/lib/catalog-utils';
 
 type ConnectTarget =
   | 'ts-sdk'
@@ -212,7 +204,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
     baseUrlLabel: 'Base URL',
     keyReady: 'کلید آماده',
-    directSectionTitle: 'API مستقیم، SDKها و IDEها',
+    directSectionTitle: 'اتصال مستقیم API، SDKها و IDEها',
     groupCodeCli: 'SDK، کد و CLI',
     groupIdesApps: 'IDEها و ابزارها',
     modelLabel: 'مدل',
@@ -233,7 +225,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     sdkZeroDepBadge: '0 deps · Apache-2.0',
     sdkInstallLabel: 'نصب',
     modifiersTitle: 'پسوندها و مسیریابی',
-    routingCardTitle: 'JSON مسیریابی provider',
+    routingCardTitle: 'تنظیمات JSON مسیریابی provider',
     modDescZdr: 'بدون ذخیره و آموزش',
     modDescFast: 'کمترین تأخیر',
     modDescFallback: 'تلاش مجدد روی مسیر دیگر',

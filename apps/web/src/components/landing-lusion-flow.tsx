@@ -26,52 +26,222 @@ interface PolyInfo {
 
 interface OrbitalModality {
   readonly ring: number;
-  readonly label: string;
+  readonly label: Readonly<Record<Locale, string>>;
   readonly tone: 'silver' | 'emerald';
   readonly href: string;
 }
 
 const ORBITAL_MODALITIES: readonly OrbitalModality[] = [
-  { ring: 0, label: 'LLM', tone: 'silver', href: '/models' },
-  { ring: 1, label: 'Decision', tone: 'emerald', href: '/models?tab=decision' },
-  { ring: 2, label: 'Image', tone: 'silver', href: '/models?tab=image' },
-  { ring: 3, label: 'Audio', tone: 'emerald', href: '/models?tab=audio' },
-  { ring: 4, label: '3D', tone: 'silver', href: '/models?tab=3d-video' },
-  { ring: 5, label: 'RAG', tone: 'emerald', href: '/models?tab=rag-ocr' },
+  { ring: 0, label: { en: 'LLM', fa: 'مدل زبانی', zh: '大语言模型', es: 'LLM' }, tone: 'silver', href: '/models' },
+  { ring: 1, label: { en: 'Decision', fa: 'تصمیم‌گیری', zh: '决策模型', es: 'Decisión' }, tone: 'emerald', href: '/models?tab=decision' },
+  { ring: 2, label: { en: 'Image', fa: 'تصویر', zh: '图像生成', es: 'Imagen' }, tone: 'silver', href: '/models?tab=image' },
+  { ring: 3, label: { en: 'Audio', fa: 'صدا', zh: '音频语音', es: 'Audio' }, tone: 'emerald', href: '/models?tab=audio' },
+  { ring: 4, label: { en: '3D', fa: 'سه‌بعدی', zh: '3D 建模', es: '3D' }, tone: 'silver', href: '/models?tab=3d-video' },
+  { ring: 5, label: { en: 'RAG', fa: 'جستجوی معنایی', zh: '向量检索', es: 'RAG' }, tone: 'emerald', href: '/models?tab=rag-ocr' },
 ] as const;
 
-const HOME_COMPARISON_ROWS = [
-  {
-    feature: 'BYOK markup',
-    wireseal: '0% forever ($0.00)',
-    openrouter: '5% BYOK fee (above free quota)',
-    litellm: 'Self-hosted / paid enterprise',
+interface OverviewStrings {
+  readonly heading: string;
+  readonly subheading: string;
+  readonly colCapability: string;
+  readonly colWireseal: string;
+  readonly colOpenRouter: string;
+  readonly colLiteLLM: string;
+  readonly rows: readonly {
+    readonly feature: string;
+    readonly wireseal: string;
+    readonly openrouter: string;
+    readonly litellm: string;
+  }[];
+  readonly colPlatform: string;
+  readonly colFlagship: string;
+  readonly colGuides: string;
+  readonly colResources: string;
+  readonly pricingLabel: string;
+}
+
+const OVERVIEW_COPY: Readonly<Record<Locale, OverviewStrings>> = {
+  en: {
+    heading: 'One endpoint for free AI providers',
+    subheading: 'Zero-card free pools · 0% BYOK markup · Ed25519 receipts',
+    colCapability: 'Capability',
+    colWireseal: 'Wireseal',
+    colOpenRouter: 'OpenRouter',
+    colLiteLLM: 'LiteLLM',
+    rows: [
+      {
+        feature: 'BYOK markup',
+        wireseal: '0% forever ($0.00)',
+        openrouter: '5% BYOK fee (above free quota)',
+        litellm: 'Self-hosted / paid enterprise',
+      },
+      {
+        feature: 'Zero-card free providers',
+        wireseal: 'Recurring zero-card pools + auto-failover',
+        openrouter: '1 aggregator (capped free routes)',
+        litellm: 'DIY provider credentials',
+      },
+      {
+        feature: 'Model proof',
+        wireseal: 'Ed25519 receipts + Merkle log',
+        openrouter: 'None',
+        litellm: 'None',
+      },
+      {
+        feature: 'Secret shield (:redact)',
+        wireseal: 'Built-in RAM-only redaction',
+        openrouter: 'None',
+        litellm: 'Paid / custom guardrails',
+      },
+      {
+        feature: 'Live web search (:online)',
+        wireseal: 'Included ($0.00 modifier)',
+        openrouter: '$4 / 1,000 results',
+        litellm: 'External tool integration',
+      },
+    ],
+    colPlatform: 'Platform',
+    colFlagship: 'Flagship Models',
+    colGuides: 'Guides & Compare',
+    colResources: 'Resources',
+    pricingLabel: 'Pricing (0% Fee)',
   },
-  {
-    feature: 'Zero-card free providers',
-    wireseal: 'Recurring zero-card pools + auto-failover',
-    openrouter: '1 aggregator (capped free routes)',
-    litellm: 'DIY provider credentials',
+  fa: {
+    heading: 'یک اندپوینت واحد برای ارائه‌دهندگان رایگان هوش مصنوعی',
+    subheading: 'منابع بدون کارت بانکی · ۰٪ کارمزد BYOK · رسیدهای رمزنگاری Ed25519',
+    colCapability: 'قابلیت',
+    colWireseal: 'Wireseal',
+    colOpenRouter: 'OpenRouter',
+    colLiteLLM: 'LiteLLM',
+    rows: [
+      {
+        feature: 'کارمزد BYOK',
+        wireseal: '۰٪ همیشگی (رایگان)',
+        openrouter: '۵٪ کارمزد BYOK',
+        litellm: 'نیاز به میزبانی شخصی / سازمانی',
+      },
+      {
+        feature: 'منابع رایگان بدون کارت',
+        wireseal: 'چندین منبع رایگان + سوئیچ خودکار',
+        openrouter: 'یک تجمیع‌کننده (سهمیه محدود)',
+        litellm: 'تنظیم دستی تک‌تک ارائه‌دهندگان',
+      },
+      {
+        feature: 'اثبات اصالت مدل',
+        wireseal: 'رسید Ed25519 + لاگ شفافیت مرکل',
+        openrouter: 'ندارد',
+        litellm: 'ندارد',
+      },
+      {
+        feature: 'سپر محرمانگی (:redact)',
+        wireseal: 'حذف خودکار کلیدها در حافظه RAM',
+        openrouter: 'ندارد',
+        litellm: 'نیازمند ماژول پولی / دستی',
+      },
+      {
+        feature: 'جستجوی زنده وب (:online)',
+        wireseal: 'رایگان (داخلی)',
+        openrouter: '۴ دلار به ازای ۱۰۰۰ جستجو',
+        litellm: 'نیازمند ابزار جداگانه',
+      },
+    ],
+    colPlatform: 'پلتفرم',
+    colFlagship: 'مدل‌های پرچم‌دار',
+    colGuides: 'راهنماها و مقایسه',
+    colResources: 'منابع توسعه‌دهندگان',
+    pricingLabel: 'تعرفه (۰٪ کارمزد)',
   },
-  {
-    feature: 'Model proof',
-    wireseal: 'Ed25519 receipts + Merkle log',
-    openrouter: 'None',
-    litellm: 'None',
+  zh: {
+    heading: '一个端点，统一免卡免费 AI 提供商',
+    subheading: '免卡免费配额池 · 0% BYOK 加价 · Ed25519 加密回执',
+    colCapability: '能力',
+    colWireseal: 'Wireseal',
+    colOpenRouter: 'OpenRouter',
+    colLiteLLM: 'LiteLLM',
+    rows: [
+      {
+        feature: 'BYOK 加价',
+        wireseal: '永久 0%（$0.00）',
+        openrouter: '5% BYOK 抽成',
+        litellm: '自托管 / 付费企业版',
+      },
+      {
+        feature: '免卡免费提供商',
+        wireseal: '多池聚合 + 自动故障转移',
+        openrouter: '单一聚合器（限额较紧）',
+        litellm: '自行配置各提供商密钥',
+      },
+      {
+        feature: '模型真实性证明',
+        wireseal: 'Ed25519 回执 + Merkle 透明日志',
+        openrouter: '无',
+        litellm: '无',
+      },
+      {
+        feature: '密钥脱敏 (:redact)',
+        wireseal: '内置纯内存可逆脱敏',
+        openrouter: '无',
+        litellm: '付费 / 自定义护栏',
+      },
+      {
+        feature: '实时联网搜索 (:online)',
+        wireseal: '免费内置 ($0.00)',
+        openrouter: '$4 / 1,000 次结果',
+        litellm: '需外部工具集成',
+      },
+    ],
+    colPlatform: '平台',
+    colFlagship: '旗舰模型',
+    colGuides: '指南与对比',
+    colResources: '开发者资源',
+    pricingLabel: '定价（0% 加价）',
   },
-  {
-    feature: 'Secret shield (:redact)',
-    wireseal: 'Built-in RAM-only redaction',
-    openrouter: 'None',
-    litellm: 'Paid / custom guardrails',
+  es: {
+    heading: 'Un solo endpoint para proveedores de IA gratis',
+    subheading: 'Pools gratis sin tarjeta · 0% margen BYOK · Recibos Ed25519',
+    colCapability: 'Capacidad',
+    colWireseal: 'Wireseal',
+    colOpenRouter: 'OpenRouter',
+    colLiteLLM: 'LiteLLM',
+    rows: [
+      {
+        feature: 'Comisión BYOK',
+        wireseal: '0% para siempre ($0.00)',
+        openrouter: '5% tarifa BYOK',
+        litellm: 'Autoalojado / plan de pago',
+      },
+      {
+        feature: 'Proveedores gratis sin tarjeta',
+        wireseal: 'Múltiples pools + conmutación automática',
+        openrouter: '1 agregador (rutas limitadas)',
+        litellm: 'Configuración manual por proveedor',
+      },
+      {
+        feature: 'Prueba de modelo',
+        wireseal: 'Recibos Ed25519 + log Merkle',
+        openrouter: 'Ninguna',
+        litellm: 'Ninguna',
+      },
+      {
+        feature: 'Escudo de secretos (:redact)',
+        wireseal: 'Redacción integrada solo en RAM',
+        openrouter: 'Ninguna',
+        litellm: 'De pago / personalizado',
+      },
+      {
+        feature: 'Búsqueda web en vivo (:online)',
+        wireseal: 'Incluida ($0.00)',
+        openrouter: '$4 / 1,000 resultados',
+        litellm: 'Integración externa',
+      },
+    ],
+    colPlatform: 'Plataforma',
+    colFlagship: 'Modelos Insignia',
+    colGuides: 'Guías y Comparativas',
+    colResources: 'Recursos',
+    pricingLabel: 'Precios (0% tarifa)',
   },
-  {
-    feature: 'Live web search (:online)',
-    wireseal: 'Included ($0.00 modifier)',
-    openrouter: '$4 / 1,000 results',
-    litellm: 'External tool integration',
-  },
-] as const;
+};
 
 const HERO_ACCESS_STRIP: Readonly<Record<Locale, readonly [string, string, string]>> = {
   en: ['No-signup pools', '1-click OAuth', 'Free BYOK (0% fee)'],
@@ -324,6 +494,9 @@ export function LandingLusionFlow() {
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const scrollCueRef = React.useRef<HTMLDivElement | null>(null);
+  const overviewRef = React.useRef<HTMLElement | null>(null);
+  const topbarRef = React.useRef<HTMLElement | null>(null);
+  const chapterRailRef = React.useRef<HTMLElement | null>(null);
   const chapterRefs = React.useRef<(HTMLElement | null)[]>([null, null, null, null]);
   const chapterInnerRefs = React.useRef<(HTMLDivElement | null)[]>([null, null, null, null]);
   const railDotRefs = React.useRef<(HTMLButtonElement | null)[]>([null, null, null, null]);
@@ -558,16 +731,26 @@ export function LandingLusionFlow() {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, width <= 640 ? 1.5 : 2);
+    let activeN = width <= 640 ? 640 : width <= 1024 ? 1150 : N;
+    let cachedMaxScroll = 1;
+
+    const recomputeScrollBounds = () => {
+      const docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const ch4Top = chapterRefs.current[3]?.offsetTop ?? 0;
+      cachedMaxScroll = Math.max(1, ch4Top > 0 ? Math.min(ch4Top, docMax) : docMax);
+    };
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, width <= 640 ? 1.5 : 2);
+      activeN = width <= 640 ? 640 : width <= 1024 ? 1150 : N;
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       trailReady.fill(0);
+      recomputeScrollBounds();
     };
     resize();
 
@@ -582,17 +765,14 @@ export function LandingLusionFlow() {
 
     const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reducedMotion = motionMq.matches;
+    let overviewOccludesCanvas = false;
 
-    const readScrollRatio = () => {
-      const docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      const ch4Top = chapterRefs.current[3]?.offsetTop ?? 0;
-      const maxS = Math.max(1, ch4Top > 0 ? Math.min(ch4Top, docMax) : docMax);
-      return clamp(window.scrollY / maxS, 0, 1);
-    };
+    const readScrollRatio = () => clamp(window.scrollY / cachedMaxScroll, 0, 1);
 
     let targetScroll = readScrollRatio();
     let scrollProgress = targetScroll;
     let scrollVelocity = 0;
+    let lastTypographyScroll = -1;
 
     let pointerActive = false;
     let pointerDown = false;
@@ -613,6 +793,8 @@ export function LandingLusionFlow() {
     const trailSilSoft: number[] = [];
 
     const updateChapterTypography = (s: number) => {
+      if (Math.abs(s - lastTypographyScroll) < 0.0004) return;
+      lastTypographyScroll = s;
       let activeIdx = 0;
       let bestDist = Infinity;
 
@@ -1067,7 +1249,7 @@ export function LandingLusionFlow() {
         ctx.globalCompositeOperation = 'lighter';
       }
 
-      for (let i = 0; i < N; i++) {
+      for (let i = 0; i < activeN; i++) {
         const seed = pSeed[i] ?? 0;
 
         // Target 0: 3D Extruded Wireseal L5 Stepped Harness Seal
@@ -1364,7 +1546,7 @@ export function LandingLusionFlow() {
     };
 
     const tick = (now: number) => {
-      if (disposed || document.hidden || reducedMotion) {
+      if (disposed || document.hidden || reducedMotion || overviewOccludesCanvas) {
         rafId = null;
         return;
       }
@@ -1378,11 +1560,47 @@ export function LandingLusionFlow() {
         renderFrame(performance.now(), true);
         return;
       }
-      if (!document.hidden && rafId === null) {
+      if (!document.hidden && !overviewOccludesCanvas && rafId === null) {
         lastNow = performance.now();
         rafId = window.requestAnimationFrame(tick);
       }
     };
+
+    let overviewObserver: IntersectionObserver | null = null;
+    let overviewResizeObserver: ResizeObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined' && overviewRef.current) {
+      overviewObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          const hideRail =
+            entry.isIntersecting &&
+            (entry.intersectionRatio > 0.12 || entry.boundingClientRect.top <= 80);
+          chapterRailRef.current?.setAttribute('data-hidden', hideRail ? 'true' : 'false');
+          topbarRef.current?.setAttribute('data-over-overview', hideRail ? 'true' : 'false');
+          const occluded =
+            entry.isIntersecting &&
+            (entry.boundingClientRect.top <= 4 || entry.intersectionRatio > 0.75);
+          if (occluded !== overviewOccludesCanvas) {
+            overviewOccludesCanvas = occluded;
+            if (occluded && rafId !== null) {
+              window.cancelAnimationFrame(rafId);
+              rafId = null;
+            } else if (!occluded) {
+              startLoop();
+            }
+          }
+        },
+        { threshold: [0, 0.12, 0.4, 0.75, 0.95] },
+      );
+      overviewObserver.observe(overviewRef.current);
+    }
+    if (typeof ResizeObserver !== 'undefined' && overviewRef.current) {
+      overviewResizeObserver = new ResizeObserver(() => {
+        recomputeScrollBounds();
+      });
+      overviewResizeObserver.observe(overviewRef.current);
+    }
 
     themeSyncRef.current = (nextDark: boolean) => {
       isDark = nextDark;
@@ -1396,6 +1614,7 @@ export function LandingLusionFlow() {
     };
 
     const onScroll = () => {
+      targetScroll = readScrollRatio();
       if (reducedMotion) {
         renderFrame(performance.now(), true);
       }
@@ -1456,6 +1675,8 @@ export function LandingLusionFlow() {
     return () => {
       disposed = true;
       themeSyncRef.current = null;
+      overviewObserver?.disconnect();
+      overviewResizeObserver?.disconnect();
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
@@ -1525,6 +1746,8 @@ export function LandingLusionFlow() {
     `${t.landing.ch4Eyebrow}: ${t.landing.ch4Line1} ${t.landing.ch4Line2}`,
   ] as const;
 
+  const overviewCopy = OVERVIEW_COPY[locale] ?? OVERVIEW_COPY.en;
+
   return (
     <div className="lusion-root" dir="ltr">
       {/* Fixed Living Lusion/Stripe Spring-Physics Particle & Silk Trail Canvas */}
@@ -1534,7 +1757,7 @@ export function LandingLusionFlow() {
       <div className="lusion-orbital-labels">
         {ORBITAL_MODALITIES.map((mod, idx) => (
           <Link
-            key={mod.label}
+            key={mod.href}
             href={mod.href}
             ref={(el) => {
               orbitLabelRefs.current[idx] = el;
@@ -1546,13 +1769,13 @@ export function LandingLusionFlow() {
             aria-hidden="true"
           >
             <span className="lusion-orbit-label-dot" aria-hidden="true" />
-            <span>{mod.label}</span>
+            <span>{mod.label[locale] ?? mod.label.en}</span>
           </Link>
         ))}
       </div>
 
       {/* Minimal Floating Top Bar */}
-      <header className="lusion-topbar">
+      <header ref={topbarRef} className="lusion-topbar" data-over-overview="false">
         <a
           className="lusion-brand"
           href="#chapter-1"
@@ -1635,7 +1858,7 @@ export function LandingLusionFlow() {
       </header>
 
       {/* Quiet Chapter Progress Rail */}
-      <nav className="lusion-chapter-rail" aria-label="Chapters">
+      <nav ref={chapterRailRef} className="lusion-chapter-rail" aria-label="Chapters">
         {chapterAriaLabels.map((label, idx) => (
           <button
             key={idx}
@@ -1700,13 +1923,17 @@ export function LandingLusionFlow() {
                 {t.landing.getFreeKey}
               </button>
             </div>
-            <p className="mt-4 flex flex-wrap items-center justify-start gap-x-2.5 gap-y-1 pb-6 font-mono text-[11px] text-muted-foreground sm:pb-0">
-              <span>{HERO_ACCESS_STRIP[locale][0]}</span>
-              <span aria-hidden="true" className="opacity-40">·</span>
-              <span>{HERO_ACCESS_STRIP[locale][1]}</span>
-              <span aria-hidden="true" className="opacity-40">·</span>
-              <span>{HERO_ACCESS_STRIP[locale][2]}</span>
-            </p>
+            <ul className="mt-4 flex flex-wrap items-center justify-start gap-x-4 gap-y-1.5 pb-6 font-mono text-[11px] text-muted-foreground sm:pb-0">
+              {HERO_ACCESS_STRIP[locale].map((label) => (
+                <li key={label} className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="size-1 shrink-0 rounded-full bg-verified/70"
+                  />
+                  <span>{label}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </section>
 
@@ -1803,6 +2030,7 @@ export function LandingLusionFlow() {
         {/* Clean Full-Bleed Architectural Overview & 4-Column Footer Directory (zero floating pill soup over particles) */}
         <section
           id="overview"
+          ref={overviewRef}
           aria-label="Wireseal Overview & Directory"
           className="pointer-events-auto relative z-20 w-full border-t border-border bg-background"
         >
@@ -1810,25 +2038,25 @@ export function LandingLusionFlow() {
             <div className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-3">
                 <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
-                  One endpoint for free AI providers
+                  {overviewCopy.heading}
                 </h2>
-                <p className="text-xs text-muted-foreground">
-                  Zero-card free pools · 0% BYOK markup · Ed25519 receipts
-                </p>
+                <p className="text-xs text-muted-foreground">{overviewCopy.subheading}</p>
               </div>
 
               <div className="overflow-x-auto border-y border-border">
                 <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                      <th className="py-2.5 pe-4 font-medium">Capability</th>
-                      <th className="px-4 py-2.5 font-semibold text-verified">Wireseal</th>
-                      <th className="px-4 py-2.5 font-medium">OpenRouter</th>
-                      <th className="py-2.5 ps-4 font-medium">LiteLLM</th>
+                      <th className="py-2.5 pe-4 font-medium">{overviewCopy.colCapability}</th>
+                      <th className="px-4 py-2.5 font-semibold text-verified">
+                        {overviewCopy.colWireseal}
+                      </th>
+                      <th className="px-4 py-2.5 font-medium">{overviewCopy.colOpenRouter}</th>
+                      <th className="py-2.5 ps-4 font-medium">{overviewCopy.colLiteLLM}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {HOME_COMPARISON_ROWS.map((row) => (
+                    {overviewCopy.rows.map((row) => (
                       <tr key={row.feature} className="text-xs">
                         <th scope="row" className="py-2.5 pe-4 font-medium text-foreground">
                           {row.feature}
@@ -1849,7 +2077,7 @@ export function LandingLusionFlow() {
             >
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  Platform
+                  {overviewCopy.colPlatform}
                 </h3>
                 <ul className="space-y-1.5 text-secondary-foreground">
                   <li><Link href="/models" className="hover:text-foreground">{t.nav.models}</Link></li>
@@ -1863,7 +2091,7 @@ export function LandingLusionFlow() {
 
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  Flagship Models
+                  {overviewCopy.colFlagship}
                 </h3>
                 <ul className="space-y-1.5 text-secondary-foreground">
                   {HOME_FLAGSHIP_MODELS.map((model) => (
@@ -1878,7 +2106,7 @@ export function LandingLusionFlow() {
 
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  Guides &amp; Compare
+                  {overviewCopy.colGuides}
                 </h3>
                 <ul className="space-y-1.5 text-secondary-foreground">
                   {HOME_HUB_LINKS.map((item) => (
@@ -1893,12 +2121,12 @@ export function LandingLusionFlow() {
 
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  Resources
+                  {overviewCopy.colResources}
                 </h3>
                 <ul className="space-y-1.5 text-secondary-foreground">
                   <li><a href="/openapi.json" className="hover:text-foreground">OpenAPI 3.1</a></li>
                   <li><a href="/llms.txt" className="hover:text-foreground">llms.txt</a></li>
-                  <li><a href="/pricing.md" className="hover:text-foreground">Pricing (0% Fee)</a></li>
+                  <li><a href="/pricing.md" className="hover:text-foreground">{overviewCopy.pricingLabel}</a></li>
                   <li><Link href="/security" className="hover:text-foreground">{t.common.security}</Link></li>
                   <li><Link href="/privacy" className="hover:text-foreground">{t.common.privacy}</Link></li>
                   <li><Link href="/terms" className="hover:text-foreground">{t.common.terms}</Link></li>

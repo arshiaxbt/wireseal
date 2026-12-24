@@ -32,7 +32,8 @@ import {
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { CopyButton } from './copy-button';
-import { cn, formatProviderShort } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 export interface ComboBuilderProps {
   readonly authHeaders: () => HeadersInit;

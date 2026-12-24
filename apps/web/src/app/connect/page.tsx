@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { ConnectGuide } from '@/components/connect-guide';
+import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 
@@ -57,13 +58,15 @@ export default function ConnectPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
-      <Suspense
-        fallback={
-          <div className="p-8 text-xs text-muted-foreground">Loading Connect Guide...</div>
-        }
-      >
-        <ConnectGuide />
-      </Suspense>
+      <ServerDirectoryProvider>
+        <Suspense
+          fallback={
+            <div className="p-8 text-xs text-muted-foreground">Loading Connect Guide...</div>
+          }
+        >
+          <ConnectGuide />
+        </Suspense>
+      </ServerDirectoryProvider>
     </>
   );
 }

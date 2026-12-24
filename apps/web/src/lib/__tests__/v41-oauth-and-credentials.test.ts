@@ -7,7 +7,8 @@ import {
   parseStoredOAuthEnvelope,
   serializeStoredOAuthEnvelope,
 } from '../credentials-store';
-import { formatModelMaker, formatPrivacyPolicyBadge, getModelDirectOAuthStart } from '../utils';
+import { formatModelMaker, formatPrivacyPolicyBadge } from '../utils';
+import { getModelDirectOAuthStart } from '../catalog-utils';
 import { getModelById } from '@wireseal/shared/models';
 import { GET as getKiloCimd } from '@/app/oauth/kilo-client.json/route';
 import { GET as bazaarlinkStart } from '@/app/api/oauth/bazaarlink/start/route';

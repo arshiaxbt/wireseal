@@ -20,6 +20,7 @@ export interface VerifierLiveProofRpcRequest {
   readonly providerApiKey?: string;
   readonly maxTokens?: number;
   readonly includeToolCheck?: boolean;
+  readonly skipGlobalStatusMutation?: boolean;
 }
 
 export interface VerifierLiveProofRpcResponse {

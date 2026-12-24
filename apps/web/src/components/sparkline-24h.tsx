@@ -164,14 +164,19 @@ export function Sparkline24h({
                 width={barW}
                 height={idleH}
                 rx={1}
-                fill={liveAvailable ? 'currentColor' : '#EF4444'}
+                fill={liveAvailable ? 'currentColor' : 'var(--status-failed)'}
                 fillOpacity={liveAvailable ? 0.14 : 0.25}
               />
             );
           }
 
           const pct = slot.okRate;
-          const fill = pct >= 0.98 ? '#10B981' : pct >= 0.85 ? '#EAB308' : '#EF4444';
+          const fill =
+            pct >= 0.98
+              ? 'var(--status-verified)'
+              : pct >= 0.85
+                ? 'var(--status-degraded)'
+                : 'var(--status-failed)';
           const barH = Math.max(isCompact ? 8 : 12, Math.round((svgH - 4) * Math.max(0.35, pct)));
           return (
             <rect

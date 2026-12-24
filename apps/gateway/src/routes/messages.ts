@@ -20,7 +20,7 @@ import {
   mapAnthropicRequestedModel,
   openAiToAnthropicResponse,
 } from '../lib/anthropic-translator.js';
-import { authenticateRequest, incrementApiKeyUsageAsync } from '../lib/auth.js';
+import { authenticateRequest, hasInferenceScope, incrementApiKeyUsageAsync } from '../lib/auth.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   compactNormalizedChatRequest,
@@ -28,12 +28,14 @@ import {
   type CompactionResult,
 } from '../lib/context-compactor.js';
 import {
+  buildPrincipalCacheScopeKey,
   computeEdgeCacheUrl,
   readEdgeResponseCache,
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
 import {
+  acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
   recordUserCompletedCall,
   releaseQuotaAndRecordCall,
@@ -153,14 +155,70 @@ function estimateTokens(rawBody: string, maxTokens: number): number {
 
 export const messagesRoute = new Hono<AppEnv>()
   .post('/v1/messages/count_tokens', async (c) => {
+    const runtime = c.get('runtime');
     const auth = await authenticateRequest(c);
     if (!auth.ok) {
       return anthropicErrorResponse(auth.status, 'authentication_error', auth.message, null, auth.code);
     }
+    if (!hasInferenceScope(auth.principal)) {
+      return anthropicErrorResponse(
+        403,
+        'permission_error',
+        'This OAuth token only has read-only MCP scopes (mcp:read). Re-authorize with mcp:inference to count tokens or run completions.',
+        null,
+        'insufficient_scope',
+      );
+    }
+
+    const countQuota = await acquireQuotaLease(c.env, {
+      userId: auth.principal.userId,
+      ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
+      modelId: 'count_tokens',
+      estimatedTokens: 0,
+      ttlMs: 10_000,
+      quotaSource: auth.principal.statelessProviderAuth ?? 'byok',
+      nowMs: runtime.now(),
+      limits: {
+        ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+        ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+        ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+      },
+    });
+    if (!countQuota.allowed) {
+      return anthropicErrorResponse(
+        429,
+        'rate_limit_error',
+        `Quota exceeded (${countQuota.reason}). Retry after ${countQuota.retryAfterSeconds}s.`,
+        countQuota.retryAfterSeconds,
+        countQuota.reason,
+      );
+    }
+    safeWaitUntil(
+      c,
+      releaseQuotaLease(c.env, {
+        userId: auth.principal.userId,
+        leaseId: countQuota.leaseId,
+        actualTokens: 0,
+      }),
+    );
+
+    const rawBodyResult = await readBoundedRequestText(c);
+    if (!rawBodyResult.ok && rawBodyResult.reason === 'too_large') {
+      return anthropicErrorResponse(
+        413,
+        'invalid_request_error',
+        'Request body exceeds the 8 MB maximum size limit.',
+        null,
+        'payload_too_large',
+      );
+    }
 
     let parsedJson: unknown;
     try {
-      parsedJson = await c.req.json();
+      if (!rawBodyResult.ok) {
+        throw new Error('Failed to read request body');
+      }
+      parsedJson = JSON.parse(rawBodyResult.text) as unknown;
     } catch {
       return anthropicErrorResponse(
         400,
@@ -192,6 +250,15 @@ export const messagesRoute = new Hono<AppEnv>()
     const auth = await authenticateRequest(c);
     if (!auth.ok) {
       return anthropicErrorResponse(auth.status, 'authentication_error', auth.message, null, auth.code);
+    }
+    if (!hasInferenceScope(auth.principal)) {
+      return anthropicErrorResponse(
+        403,
+        'permission_error',
+        'This OAuth token is restricted to read-only scope (mcp:read) and cannot invoke inference endpoints.',
+        null,
+        'insufficient_scope',
+      );
     }
 
     const rawBodyResult = await readBoundedRequestText(c);
@@ -337,19 +404,70 @@ export const messagesRoute = new Hono<AppEnv>()
         userId: auth.principal.userId,
         endpoint: '/v1/messages',
         canonicalModel: parsedSlug.baseModelId,
+        providerPrefs,
+        scopeKey: buildPrincipalCacheScopeKey(auth.principal),
         normalizedBody: {
           ...openAiReq,
           model: parsedSlug.baseModelId,
         },
       });
-      const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+      const cachedHit =
+        rawCachedHit &&
+        (() => {
+          const servedModelObj = getModelById(rawCachedHit.modelServed);
+          if (servedModelObj && !isWiresealModelAllowedByPrincipal(auth.principal, servedModelObj)) {
+            return false;
+          }
+          if (
+            providerPrefs?.only &&
+            providerPrefs.only.length > 0 &&
+            !providerPrefs.only.includes(rawCachedHit.upstreamProvider as never)
+          ) {
+            return false;
+          }
+          if (
+            providerPrefs?.ignore &&
+            providerPrefs.ignore.includes(rawCachedHit.upstreamProvider as never)
+          ) {
+            return false;
+          }
+          return true;
+        })()
+          ? rawCachedHit
+          : null;
       if (cachedHit) {
+        const hitQuota = await acquireQuotaLease(c.env, {
+          userId: auth.principal.userId,
+          ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
+          modelId: cachedHit.modelServed,
+          estimatedTokens: 0,
+          ttlMs: 10_000,
+          quotaSource: cachedHit.quotaSource,
+          nowMs: runtime.now(),
+          limits: {
+            ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+            ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+            ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+          },
+        });
+        if (!hitQuota.allowed) {
+          return anthropicErrorResponse(
+            429,
+            'rate_limit_error',
+            `Quota exceeded (${hitQuota.reason}). Retry after ${hitQuota.retryAfterSeconds}s.`,
+            hitQuota.retryAfterSeconds,
+            hitQuota.reason,
+          );
+        }
+
         const receiptId = generateReceiptId();
         const [requestSha256, responseSha256] = await Promise.all([
           requestSha256Promise,
           sha256Hex(cachedHit.bodyText),
         ]);
         const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+        const cachedToolSafety = cachedHit.toolCallSafety ?? 'no-tools';
         let signedReceipt;
         try {
           signedReceipt = await createSignedWiresealReceipt({
@@ -369,17 +487,34 @@ export const messagesRoute = new Hono<AppEnv>()
             ttftMs: latencyMs,
             latencyMs,
             issuedAtIso: new Date(runtime.now()).toISOString(),
-            toolCallSafety: 'no-tools',
+            toolCallSafety: cachedToolSafety,
             zdrEnforced: false,
             failoverCount: 0,
             attemptedProviders: [cachedHit.upstreamProvider],
           });
         } catch (err) {
+          safeWaitUntil(
+            c,
+            releaseQuotaLease(c.env, {
+              userId: auth.principal.userId,
+              leaseId: hitQuota.leaseId,
+              actualTokens: 0,
+            }),
+          );
           if (err instanceof SigningKeyUnavailableError) {
             return anthropicErrorResponse(503, 'api_error', err.message, null, 'signing_key_unavailable');
           }
           throw err;
         }
+
+        const hitShouldPersist = shouldPersistReceiptForRequest({
+          headers: c.req.raw.headers,
+          isPlayground: auth.principal.isPlayground,
+          isLiveProof: auth.principal.isLiveProof,
+          receiptId: signedReceipt.receiptId,
+          sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
+        });
+        const hitReceiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
         const wiresealHeaders = buildWiresealHeaders({
           receiptId: signedReceipt.receiptId,
@@ -392,7 +527,7 @@ export const messagesRoute = new Hono<AppEnv>()
           failoverCount: 0,
           attemptedProviders: [cachedHit.upstreamProvider],
           zdrEnforced: false,
-          toolCallSafety: 'no-tools',
+          toolCallSafety: cachedToolSafety,
           ...(mappedFrom ? { mappedFrom } : {}),
           cacheStatus: 'HIT',
           ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
@@ -402,14 +537,17 @@ export const messagesRoute = new Hono<AppEnv>()
                 compactedRatio: compactionStats.compactedRatio,
               }
             : {}),
+          receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
           signature: signedReceipt.signature,
         });
 
         safeWaitUntil(
           c,
           Promise.allSettled([
-            recordUserCompletedCall(c.env, {
+            releaseQuotaAndRecordCall(c.env, {
               userId: auth.principal.userId,
+              leaseId: hitQuota.leaseId,
+              actualTokens: 0,
               modelId: cachedHit.modelServed,
               modelRequested: mappedFrom ?? effectiveModel,
               provider: cachedHit.upstreamProvider,
@@ -422,6 +560,11 @@ export const messagesRoute = new Hono<AppEnv>()
               redactedCount: redactSession?.redactedCount ?? 0,
               receiptId: signedReceipt.receiptId,
               nowMs: runtime.now(),
+            }),
+            persistReceiptIfRequested({
+              shouldPersist: hitShouldPersist,
+              receiptStore: hitReceiptStore,
+              receipt: signedReceipt,
             }),
             incrementApiKeyUsageAsync({
               env: c.env,
@@ -705,21 +848,25 @@ export const messagesRoute = new Hono<AppEnv>()
       });
 
       if (cacheDecision.active && edgeCacheUrl && !isIncident) {
-        await writeEdgeResponseCache(
-          edgeCacheUrl,
-          {
-            bodyText: responseBodyText,
-            contentType: 'application/json; charset=utf-8',
-            modelServed: routed.servedModelId,
-            upstreamProvider: routed.candidate.route.provider,
-            proofTier: routed.candidate.proofTier,
-            quotaSource: routed.candidate.quotaSource,
-            promptTokens,
-            completionTokens,
-          },
-          cacheDecision.ttlSeconds,
-          runtime.now(),
-        ).catch(() => {});
+        safeWaitUntil(
+          c,
+          writeEdgeResponseCache(
+            edgeCacheUrl,
+            {
+              bodyText: responseBodyText,
+              contentType: 'application/json; charset=utf-8',
+              modelServed: routed.servedModelId,
+              upstreamProvider: routed.candidate.route.provider,
+              proofTier: routed.candidate.proofTier,
+              quotaSource: routed.candidate.quotaSource,
+              toolCallSafety: toolInspection.status,
+              promptTokens,
+              completionTokens,
+            },
+            cacheDecision.ttlSeconds,
+            runtime.now(),
+          ).catch(() => {}),
+        );
       }
 
       safeWaitUntil(

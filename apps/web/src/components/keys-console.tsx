@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
@@ -55,21 +56,28 @@ import { BrandIcon, getModelBrandKey, type BrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
-import { ComboBuilder } from './combo-builder';
-import { UsageDashboard } from './usage-dashboard';
-import { TurnstileWidget } from './turnstile-widget';
 import { EN_KEYS_UI } from './keys-console-locales/en';
+
+const ComboBuilder = dynamic(
+  () => import('./combo-builder').then((m) => ({ default: m.ComboBuilder })),
+  { ssr: false },
+);
+
+const UsageDashboard = dynamic(
+  () => import('./usage-dashboard').then((m) => ({ default: m.UsageDashboard })),
+  { ssr: false },
+);
+
+const TurnstileWidget = dynamic(
+  () => import('./turnstile-widget').then((m) => ({ default: m.TurnstileWidget })),
+  { ssr: false },
+);
 import type { ComplianceItem, KeysUiStrings } from './keys-console-locales/types';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import {
-  cn,
-  formatProviderName,
-  formatProviderShort,
-  formatRelativeTime,
-  isRetiredProvider,
-} from '@/lib/utils';
+import { cn, formatRelativeTime, isRetiredProvider } from '@/lib/utils';
+import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 
 type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
 type KeyExpiryDays = 1 | 7 | 30 | 90 | null;
@@ -2646,9 +2654,10 @@ export function KeysConsole({
                             </code>
                             <CopyButton
                               value={revealedKey}
+                              variant="primary"
                               label={ui.copyKey}
                               copiedLabel={t.common.copied}
-                              className="shrink-0 rounded-full border-transparent bg-primary px-3 text-primary-foreground hover:opacity-90"
+                              className="shrink-0 rounded-full px-3"
                             />
                           </div>
 
@@ -5558,6 +5567,12 @@ function UnlockedModelsInspector({
                           type="text"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              if (searchQuery) setSearchQuery('');
+                              else e.currentTarget.blur();
+                            }
+                          }}
                           aria-label={ui.unlockedSearchAria}
                           placeholder={ui.unlockedSearchPlaceholder}
                           className="h-8 w-full rounded-lg border border-border bg-background/60 pe-7 ps-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"

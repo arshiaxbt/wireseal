@@ -22,15 +22,8 @@ import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
-import {
-  cn,
-  formatContextLength,
-  formatModalitiesLabel,
-  formatModelMaker,
-  formatModelPrimaryAccessBadge,
-  formatPrivacyPolicyBadge,
-  formatProviderShort,
-} from '@/lib/utils';
+import { cn, formatContextLength, formatModalitiesLabel, formatModelMaker, formatPrivacyPolicyBadge } from '@/lib/utils';
+import { formatModelPrimaryAccessBadge, formatProviderShort } from '@/lib/catalog-utils';
 
 export interface CompareDrawerProps {
   readonly open: boolean;
@@ -51,7 +44,16 @@ export function CompareDrawer({
   onClearPins,
   onAddPin,
 }: CompareDrawerProps) {
-  const { directory, theme, openKeyModal, openProofForModel } = useWireseal();
+  const {
+    directory,
+    theme,
+    openKeyModal,
+    openProofForModel,
+    paletteOpen,
+    keyModalOpen,
+    proofTargetOpen,
+    calculatorOpen,
+  } = useWireseal();
   const { isRtl } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
@@ -67,6 +69,7 @@ export function CompareDrawer({
   React.useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
+      if (paletteOpen || keyModalOpen || proofTargetOpen || calculatorOpen) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -74,7 +77,7 @@ export function CompareDrawer({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, paletteOpen, keyModalOpen, proofTargetOpen, calculatorOpen]);
 
   const maxContext = React.useMemo(
     () => Math.max(0, ...pinnedEntries.map((e) => e.model.contextLength)),
@@ -788,7 +791,7 @@ function ParetoScatterPlot({
           <path
             d={paretoPath}
             fill="none"
-            stroke="#10B981"
+            stroke="var(--status-verified)"
             strokeOpacity="0.4"
             strokeWidth="1.35"
             strokeDasharray="4 4"
@@ -830,7 +833,7 @@ function ParetoScatterPlot({
                     cx={pt.x}
                     cy={pt.y}
                     r="5.2"
-                    fill="#10B981"
+                    fill="var(--status-verified)"
                     stroke={dark ? '#08090C' : '#FFFFFF'}
                     strokeWidth="1.5"
                   />

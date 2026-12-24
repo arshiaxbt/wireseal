@@ -74,6 +74,8 @@ export interface ExecuteLiveProofOptions {
   readonly signingKeys?: VerifierSigningKeyMaterial;
   readonly fetchFn?: FetchLike;
   readonly checkedAt?: string;
+  /** When true, skips updating global `models:status:latest` KV (prevents custom/untrusted calls from altering public scores). */
+  readonly skipGlobalStatusMutation?: boolean;
 }
 
 function evaluateToolCallSafety(
@@ -415,8 +417,13 @@ export async function executeLiveProof(
       ? Number(((completionTokens / response.latencyMs) * 1000).toFixed(2))
       : null;
 
-  // Refresh `models:status:latest` for this model in KV when bound
-  if (options.env.GATEWAY_KV) {
+  // Refresh `models:status:latest` for this model in KV unless caller marked this probe non-mutating
+  // (e.g., custom user prompts or unauthenticated ephemeral-key probes via public /api/verify/live).
+  if (
+    options.env.GATEWAY_KV &&
+    !options.skipGlobalStatusMutation &&
+    !parsed.skipGlobalStatusMutation
+  ) {
     try {
       const rawExistingKv = await options.env.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(
         () => null,

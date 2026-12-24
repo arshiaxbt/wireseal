@@ -4518,8 +4518,22 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
   },
 ] as const;
 
-const MODEL_BY_ID = new Map<string, WiresealModel>(ALL_MODELS.map((m) => [m.id, m]));
-const ALIAS_BY_ID = new Map<string, SemanticAlias>(SEMANTIC_ALIASES.map((a) => [a.id, a]));
+let _modelById: Map<string, WiresealModel> | null = null;
+let _aliasById: Map<string, SemanticAlias> | null = null;
+
+function getModelByIdMap(): Map<string, WiresealModel> {
+  if (!_modelById) {
+    _modelById = new Map<string, WiresealModel>(ALL_MODELS.map((m) => [m.id, m]));
+  }
+  return _modelById;
+}
+
+function getAliasByIdMap(): Map<string, SemanticAlias> {
+  if (!_aliasById) {
+    _aliasById = new Map<string, SemanticAlias>(SEMANTIC_ALIASES.map((a) => [a.id, a]));
+  }
+  return _aliasById;
+}
 
 export interface ResolvedModelResult {
   readonly requestedId: string;
@@ -4530,11 +4544,11 @@ export interface ResolvedModelResult {
 }
 
 export function getModelById(modelId: string): WiresealModel | undefined {
-  return MODEL_BY_ID.get(modelId.trim());
+  return getModelByIdMap().get(modelId.trim());
 }
 
 export function getAliasById(aliasId: string): SemanticAlias | undefined {
-  return ALIAS_BY_ID.get(aliasId.trim());
+  return getAliasByIdMap().get(aliasId.trim());
 }
 
 export function resolveModelOrAlias(modelOrAlias: string): ResolvedModelResult | null {
@@ -4545,9 +4559,9 @@ export function resolveModelOrAlias(modelOrAlias: string): ResolvedModelResult |
   const lookupId = parsed.baseModelId;
   if (!lookupId) return null;
 
-  const alias = ALIAS_BY_ID.get(lookupId);
+  const alias = getAliasByIdMap().get(lookupId);
   if (alias) {
-    const target = MODEL_BY_ID.get(alias.targetModelId);
+    const target = getModelByIdMap().get(alias.targetModelId);
     if (!target) return null;
     return {
       requestedId: normalized,
@@ -4558,7 +4572,7 @@ export function resolveModelOrAlias(modelOrAlias: string): ResolvedModelResult |
     };
   }
 
-  const direct = MODEL_BY_ID.get(lookupId);
+  const direct = getModelByIdMap().get(lookupId);
   if (!direct) return null;
 
   return {
@@ -4595,19 +4609,19 @@ export function getNeverStopChainForModel(
   const parsed = parseModelSlugModifiers(trimmed);
   const zdrOnly = options.zdrOnly === true || parsed.modifiers.zdr;
 
-  const alias = ALIAS_BY_ID.get(parsed.baseModelId);
+  const alias = getAliasByIdMap().get(parsed.baseModelId);
   if (alias) {
     const cascade = [alias.targetModelId, ...alias.fallbackModelIds];
     const filtered = zdrOnly
       ? cascade.filter((id) => {
-          const m = MODEL_BY_ID.get(id);
+          const m = getModelByIdMap().get(id);
           return Boolean(m?.routes.some((r) => r.privacyPolicy === 'zdr'));
         })
       : cascade;
     return filtered.length > 0 ? filtered : cascade;
   }
 
-  const target = MODEL_BY_ID.get(parsed.baseModelId);
+  const target = getModelByIdMap().get(parsed.baseModelId);
   if (!target) {
     return [parsed.baseModelId];
   }

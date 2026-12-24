@@ -9,6 +9,7 @@ import {
   readRuntimeEnvVar,
 } from '@/lib/credentials-store';
 import { KeysConsole } from '@/components/keys-console';
+import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -98,13 +99,15 @@ export default async function KeysPage() {
             </div>
           }
         >
-          <KeysConsole
-            isDatabaseConfigured={isDatabaseConfigured}
-            isGithubOAuthConfigured={isGithubOAuthConfigured}
-            isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
-            localDemoAllowed={localDemoAllowed}
-            initialDemoSignedIn={initialDemoSignedIn}
-          />
+          <ServerDirectoryProvider>
+            <KeysConsole
+              isDatabaseConfigured={isDatabaseConfigured}
+              isGithubOAuthConfigured={isGithubOAuthConfigured}
+              isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
+              localDemoAllowed={localDemoAllowed}
+              initialDemoSignedIn={initialDemoSignedIn}
+            />
+          </ServerDirectoryProvider>
         </Suspense>
       </div>
     </>

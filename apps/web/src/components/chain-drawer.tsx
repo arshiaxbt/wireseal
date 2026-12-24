@@ -25,7 +25,8 @@ import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { HighlightedCode } from './code-highlight';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
-import { cn, formatProviderShort } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 type SnippetLang = 'any' | 'python' | 'js' | 'curl';
 
@@ -124,7 +125,16 @@ export interface ChainDrawerProps {
 }
 
 export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps) {
-  const { directory, apiBaseUrl, lastMintedKey, openKeyModal } = useWireseal();
+  const {
+    directory,
+    apiBaseUrl,
+    lastMintedKey,
+    openKeyModal,
+    paletteOpen,
+    keyModalOpen,
+    proofTargetOpen,
+    calculatorOpen,
+  } = useWireseal();
   const { isRtl, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
@@ -178,6 +188,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   React.useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
+      if (paletteOpen || keyModalOpen || proofTargetOpen || calculatorOpen) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -185,7 +196,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, paletteOpen, keyModalOpen, proofTargetOpen, calculatorOpen]);
 
   const modelById = React.useMemo(
     () => new Map<string, EnrichedModelEntry>(directory.models.map((e) => [e.model.id, e])),
@@ -334,7 +345,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     transition: { duration: 0.19, ease: EASE_DRAWER },
                   }
             }
-            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col overflow-x-hidden border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
@@ -504,8 +515,11 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                 className="shrink-0 text-foreground"
                               />
                               <div className="min-w-0">
-                                <div className="flex items-baseline gap-2">
-                                  <span dir="ltr" className="truncate text-xs font-semibold text-foreground">
+                                <div className="flex min-w-0 items-baseline gap-2">
+                                  <span
+                                    dir="ltr"
+                                    className="max-w-[58%] shrink-0 truncate text-xs font-semibold text-foreground"
+                                  >
                                     {entry.model.name}
                                   </span>
                                   {(() => {
@@ -535,7 +549,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                   })()}
                                   <span
                                     dir="ltr"
-                                    className="hidden truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
+                                    className="hidden min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
                                   >
                                     {pools.join(' · ')}
                                   </span>

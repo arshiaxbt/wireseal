@@ -22,13 +22,8 @@ import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { TurnstileWidget } from './turnstile-widget';
 import { EASE_OUT } from '@/lib/motion';
-import {
-  formatContextLength,
-  formatModelUnlockHint,
-  formatProviderName,
-  formatProviderShort,
-  getModelDirectOAuthStart,
-} from '@/lib/utils';
+import { formatContextLength } from '@/lib/utils';
+import { formatModelUnlockHint, formatProviderName, formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 
 interface ModalKeySummary {
   readonly id: string;
@@ -435,9 +430,10 @@ function GetKeyModalDialog({
                   </code>
                   <CopyButton
                     value={mintedKey}
+                    variant="primary"
                     label="Copy"
                     copiedLabel="Copied"
-                    className="shrink-0 border-transparent bg-primary text-primary-foreground hover:opacity-90"
+                    className="shrink-0"
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground">

@@ -70,8 +70,18 @@ async function loadCurrentCatalog() {
   const modelsMod = await import(pathToFileURL(modelsModPath).href);
   const mediaMod = await import(pathToFileURL(mediaModPath).href);
   const routesByProvider = new Map();
+  const zdrMismatches = [];
   for (const model of modelsMod.ALL_MODELS) {
     for (const route of model.routes) {
+      const providerPolicy = modelsMod.PROVIDER_METADATA?.[route.provider]?.privacyPolicy;
+      if (providerPolicy && route.privacyPolicy !== providerPolicy) {
+        zdrMismatches.push({
+          wiresealId: model.id,
+          provider: route.provider,
+          routePolicy: route.privacyPolicy,
+          providerPolicy,
+        });
+      }
       const list = routesByProvider.get(route.provider) ?? [];
       list.push({
         wiresealId: model.id,
@@ -84,6 +94,15 @@ async function loadCurrentCatalog() {
   }
   for (const model of mediaMod.MEDIA_MODELS) {
     for (const route of model.routes) {
+      const providerPolicy = modelsMod.PROVIDER_METADATA?.[route.provider]?.privacyPolicy;
+      if (providerPolicy && route.privacyPolicy !== providerPolicy) {
+        zdrMismatches.push({
+          wiresealId: model.id,
+          provider: route.provider,
+          routePolicy: route.privacyPolicy,
+          providerPolicy,
+        });
+      }
       const list = routesByProvider.get(route.provider) ?? [];
       list.push({
         wiresealId: model.id,
@@ -99,6 +118,7 @@ async function loadCurrentCatalog() {
     mediaCount: mediaMod.MEDIA_MODELS.length,
     providerCount: modelsMod.PROVIDER_LIST.length,
     routesByProvider,
+    zdrMismatches,
   };
 }
 
@@ -112,7 +132,8 @@ async function scanOpenRouter(existingRoutes) {
     const id = String(row.id ?? '');
     const promptZero = isZeroPrice(row?.pricing?.prompt);
     const compZero = isZeroPrice(row?.pricing?.completion);
-    if (promptZero && compZero && (id.endsWith(':free') || row?.pricing?.request === '0' || !row?.pricing?.request)) {
+    const reqFree = !row?.pricing?.request || isZeroPrice(row?.pricing?.request);
+    if (promptZero && compZero && (id.endsWith(':free') || reqFree)) {
       liveFreeIds.add(id);
     }
   }
@@ -121,8 +142,7 @@ async function scanOpenRouter(existingRoutes) {
   const paidFlips = [];
   const retired = [];
 
-  const llmRoutes = existingRoutes.filter((r) => r.kind === 'llm');
-  for (const route of llmRoutes) {
+  for (const route of existingRoutes) {
     const row = byId.get(route.upstreamModelId);
     if (!row) {
       retired.push(route);
@@ -130,7 +150,8 @@ async function scanOpenRouter(existingRoutes) {
     }
     const promptZero = isZeroPrice(row?.pricing?.prompt);
     const compZero = isZeroPrice(row?.pricing?.completion);
-    if (!promptZero || !compZero) {
+    const reqFree = !row?.pricing?.request || isZeroPrice(row?.pricing?.request);
+    if (!promptZero || !compZero || !reqFree) {
       paidFlips.push({
         ...route,
         promptPrice: row?.pricing?.prompt,
@@ -276,6 +297,45 @@ async function scanOptionalKeyedProvider(providerId, url, envVar, existingRoutes
   };
 }
 
+async function scanPublicOpenAiProvider(providerId, url, existingRoutes, extraHeaders = {}) {
+  const payload = await fetchJson(url, extraHeaders);
+  const rows = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
+  const byId = new Map(rows.map((r) => [String(r?.id ?? r), r]));
+  const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
+  const retired = existingRoutes.filter((r) => !byId.has(r.upstreamModelId));
+  const isFreeCandidateRow = (row) => {
+    if (!row || typeof row !== 'object') return true;
+    const pricing = row.pricing;
+    if (pricing && typeof pricing === 'object') {
+      return (
+        isZeroPrice(pricing.prompt ?? pricing.input) &&
+        isZeroPrice(pricing.completion ?? pricing.output) &&
+        isZeroPrice(pricing.request)
+      );
+    }
+    if ('input_cost' in row || 'output_cost' in row) {
+      return isZeroPrice(row.input_cost) && isZeroPrice(row.output_cost);
+    }
+    return true;
+  };
+  const freeRows = rows.filter(isFreeCandidateRow);
+  const newModels = freeRows
+    .map((r) => String(r?.id ?? r ?? ''))
+    .filter((id) => id && !existingSet.has(id) && !isNoisySuggestion(id))
+    .slice(0, 15)
+    .map((id) => ({ id, name: id, contextLength: 0, created: null }));
+
+  return {
+    provider: providerId,
+    ok: true,
+    liveFreeCount: freeRows.length,
+    trackedCount: existingRoutes.length,
+    newModels,
+    retired,
+    paidFlips: [],
+  };
+}
+
 function formatMarkdown(summary) {
   const lines = [
     `# Wireseal Free Model Catalog Scan (${summary.scannedAt.slice(0, 10)})`,
@@ -284,9 +344,23 @@ function formatMarkdown(summary) {
     `- **Providers scanned:** ${summary.results.filter((r) => r.ok).length}/${summary.results.length}`,
     `- **Paid-flip alerts:** ${summary.totals.paidFlips}`,
     `- **Retired upstream routes:** ${summary.totals.retired}`,
+    `- **ZDR policy mismatches:** ${summary.zdrMismatches?.length ?? 0}`,
     `- **Candidate new free models:** ${summary.totals.newModels}`,
     '',
   ];
+
+  if (Array.isArray(summary.zdrMismatches) && summary.zdrMismatches.length > 0) {
+    lines.push(
+      '## ZDR Policy Parity Warnings',
+      '',
+      '| Wireseal ID | Provider | Route Policy | Provider Metadata Policy |',
+      '| :--- | :--- | :--- | :--- |',
+      ...summary.zdrMismatches.map(
+        (m) => `| \`${m.wiresealId}\` | \`${m.provider}\` | \`${m.routePolicy}\` | \`${m.providerPolicy}\` |`,
+      ),
+      '',
+    );
+  }
 
   const paidFlipRows = summary.results.flatMap((r) =>
     r.paidFlips.map((item) => `| \`${r.provider}\` | \`${item.wiresealId}\` | \`${item.upstreamModelId}\` | prompt=${item.promptPrice}, completion=${item.completionPrice} |`),
@@ -328,38 +402,107 @@ async function main() {
   const catalog = await loadCurrentCatalog();
 
   const tasks = [
-    () => scanOpenRouter(catalog.routesByProvider.get('openrouter') ?? []),
-    () => scanKiloGateway(catalog.routesByProvider.get('kilo-gateway') ?? []),
-    () => scanBlockRun(catalog.routesByProvider.get('blockrun') ?? []),
-    () =>
-      scanOptionalKeyedProvider(
-        'groq',
-        'https://api.groq.com/openai/v1/models',
-        'GROQ_API_KEY',
-        catalog.routesByProvider.get('groq') ?? [],
-        (id) => !id.includes('whisper'),
-      ),
-    () =>
-      scanOptionalKeyedProvider(
-        'nvidia-nim',
-        'https://integrate.api.nvidia.com/v1/models',
-        'NVIDIA_API_KEY',
-        catalog.routesByProvider.get('nvidia-nim') ?? [],
-      ),
+    { provider: 'openrouter', run: () => scanOpenRouter(catalog.routesByProvider.get('openrouter') ?? []) },
+    { provider: 'kilo-gateway', run: () => scanKiloGateway(catalog.routesByProvider.get('kilo-gateway') ?? []) },
+    { provider: 'blockrun', run: () => scanBlockRun(catalog.routesByProvider.get('blockrun') ?? []) },
+    {
+      provider: 'nvidia-nim',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'nvidia-nim',
+          'https://integrate.api.nvidia.com/v1/models',
+          catalog.routesByProvider.get('nvidia-nim') ?? [],
+        ),
+    },
+    {
+      provider: 'requesty',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'requesty',
+          'https://router.requesty.ai/v1/models',
+          catalog.routesByProvider.get('requesty') ?? [],
+        ),
+    },
+    {
+      provider: 'orcarouter',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'orcarouter',
+          'https://api.orcarouter.ai/v1/models',
+          catalog.routesByProvider.get('orcarouter') ?? [],
+        ),
+    },
+    {
+      provider: 'bazaarlink',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'bazaarlink',
+          'https://api.bazaarlink.ai/v1/models',
+          catalog.routesByProvider.get('bazaarlink') ?? [],
+        ),
+    },
+    {
+      provider: 'aihorde',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'aihorde',
+          'https://oai.aihorde.net/v1/models',
+          catalog.routesByProvider.get('aihorde') ?? [],
+          { 'Client-Agent': 'wireseal-scanner:1.0:https://wireseal.dev' },
+        ),
+    },
+    {
+      provider: 'waterfall',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'waterfall',
+          'https://api.getwaterfall.org/v1/models',
+          catalog.routesByProvider.get('waterfall') ?? [],
+        ),
+    },
+    {
+      provider: 'llmtr',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'llmtr',
+          'https://llmtr.com/v1/models',
+          catalog.routesByProvider.get('llmtr') ?? [],
+        ),
+    },
+    {
+      provider: 'routeway',
+      run: () =>
+        scanPublicOpenAiProvider(
+          'routeway',
+          'https://api.routeway.ai/v1/models',
+          catalog.routesByProvider.get('routeway') ?? [],
+        ),
+    },
+    {
+      provider: 'groq',
+      run: () =>
+        scanOptionalKeyedProvider(
+          'groq',
+          'https://api.groq.com/openai/v1/models',
+          'GROQ_API_KEY',
+          catalog.routesByProvider.get('groq') ?? [],
+          (id) => !id.includes('whisper'),
+        ),
+    },
   ];
 
   const results = [];
-  for (const run of tasks) {
+  for (const task of tasks) {
     try {
-      const r = await run();
+      const r = await task.run();
       if (r) results.push(r);
     } catch (err) {
       results.push({
-        provider: 'unknown',
+        provider: task.provider,
         ok: false,
         error: err instanceof Error ? err.message : String(err),
         liveFreeCount: 0,
-        trackedCount: 0,
+        trackedCount: (catalog.routesByProvider.get(task.provider) ?? []).length,
         newModels: [],
         retired: [],
         paidFlips: [],
@@ -374,6 +517,7 @@ async function main() {
       mediaCount: catalog.mediaCount,
       providerCount: catalog.providerCount,
     },
+    zdrMismatches: catalog.zdrMismatches,
     totals: {
       paidFlips: results.reduce((s, r) => s + r.paidFlips.length, 0),
       retired: results.reduce((s, r) => s + r.retired.length, 0),

@@ -103,9 +103,11 @@ const CACHEABLE_EXACT_HTML = new Set([
   "/",
   "/about",
   "/contact",
+  "/connect",
   "/developers",
   "/free-ai-api",
   "/models",
+  "/playground",
   "/providers",
   "/compare",
   "/guides",
@@ -116,6 +118,20 @@ const CACHEABLE_EXACT_HTML = new Set([
   "/verify",
 ]);
 
+const STATIC_SEO_LONG_TTL_PATHS = new Set([
+  "/about",
+  "/contact",
+  "/connect",
+  "/developers",
+  "/free-ai-api",
+  "/providers",
+  "/compare",
+  "/guides",
+  "/privacy",
+  "/terms",
+  "/security",
+]);
+
 const CACHEABLE_PREFIXES = [
   "/models/",
   "/providers/",
@@ -124,34 +140,91 @@ const CACHEABLE_PREFIXES = [
   "/.well-known/",
 ];
 
+const SUPPORTED_LANG_SET = new Set(["en", "fa", "zh", "es"]);
+const TRACKING_PARAM_SET = new Set([
+  "ref",
+  "gclid",
+  "fbclid",
+  "msclkid",
+  "srsltid",
+  "mc_cid",
+  "mc_eid",
+]);
+
 const EDGE_TTL_SECONDS = 300;
+const STATIC_SEO_TTL_SECONDS = 1800;
 const CACHE_VERSION = ${JSON.stringify(cacheVersion)};
 const inFlight = new Map();
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
 
-function prefersJson(acceptHeader) {
-  if (!acceptHeader) return false;
-  const lower = acceptHeader.toLowerCase();
-  if (!lower.includes("application/json")) return false;
+function isTrackingParam(name) {
+  const lower = name.toLowerCase();
+  return lower.startsWith("utm_") || TRACKING_PARAM_SET.has(lower);
+}
+
+function hasNonTrackingSearchParams(url) {
+  for (const key of url.searchParams.keys()) {
+    if (!isTrackingParam(key)) return true;
+  }
+  return false;
+}
+
+function stripTrackingParams(url) {
+  const clean = new URL(url.toString());
+  const toDelete = [];
+  for (const key of clean.searchParams.keys()) {
+    if (isTrackingParam(key)) toDelete.push(key);
+  }
+  for (const key of toDelete) {
+    clean.searchParams.delete(key);
+  }
+  return clean;
+}
+
+function parseAcceptMetrics(acceptHeader) {
   let jsonQ = -1;
+  let jsonIdx = -1;
   let mdQ = -1;
+  let mdIdx = -1;
   let htmlQ = -1;
-  for (const raw of lower.split(",")) {
-    const parts = raw.trim().split(";").map((s) => s.trim());
-    const type = parts[0] || "";
+  let htmlIdx = -1;
+  if (!acceptHeader) {
+    return { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx };
+  }
+  const parts = acceptHeader.toLowerCase().split(",");
+  for (let i = 0; i < parts.length; i++) {
+    const raw = parts[i].trim();
+    if (!raw) continue;
+    const pieces = raw.split(";").map((s) => s.trim());
+    const type = pieces[0] || "";
     let q = 1;
-    for (const p of parts.slice(1)) {
+    for (const p of pieces.slice(1)) {
       if (p.startsWith("q=")) {
         const parsed = Number.parseFloat(p.slice(2));
         if (Number.isFinite(parsed)) q = parsed;
       }
     }
-    if (type === "application/json" && q > jsonQ) jsonQ = q;
-    if (type === "text/markdown" && q > mdQ) mdQ = q;
-    if ((type === "text/html" || type === "application/xhtml+xml") && q > htmlQ) htmlQ = q;
+    if (type === "application/json" && q > jsonQ) {
+      jsonQ = q;
+      jsonIdx = i;
+    } else if (type === "text/markdown" && q > mdQ) {
+      mdQ = q;
+      mdIdx = i;
+    } else if ((type === "text/html" || type === "application/xhtml+xml") && q > htmlQ) {
+      htmlQ = q;
+      htmlIdx = i;
+    }
   }
-  return jsonQ > 0 && jsonQ >= mdQ && jsonQ >= htmlQ;
+  return { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx };
+}
+
+function prefersJson(acceptHeader) {
+  const { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx } = parseAcceptMetrics(acceptHeader);
+  if (jsonQ <= 0) return false;
+  if (mdQ > jsonQ || (mdQ === jsonQ && mdIdx >= 0 && mdIdx < jsonIdx)) return false;
+  if (htmlQ > jsonQ || (htmlQ === jsonQ && htmlIdx >= 0 && htmlIdx < jsonIdx)) return false;
+  return true;
 }
 
 function originForbidsCaching(cacheControl) {
@@ -161,32 +234,30 @@ function originForbidsCaching(cacheControl) {
 }
 
 function prefersMarkdown(acceptHeader) {
-  if (!acceptHeader) return false;
-  const lower = acceptHeader.toLowerCase();
-  if (!lower.includes("text/markdown")) return false;
-  let mdQ = -1;
-  let htmlQ = -1;
-  for (const raw of lower.split(",")) {
-    const parts = raw.trim().split(";").map((s) => s.trim());
-    const type = parts[0] || "";
-    let q = 1;
-    for (const p of parts.slice(1)) {
-      if (p.startsWith("q=")) {
-        const parsed = Number.parseFloat(p.slice(2));
-        if (Number.isFinite(parsed)) q = parsed;
-      }
+  const { mdQ, mdIdx, htmlQ, htmlIdx } = parseAcceptMetrics(acceptHeader);
+  if (mdQ <= 0) return false;
+  if (htmlQ < 0) return true;
+  if (mdQ > htmlQ) return true;
+  return mdQ === htmlQ && mdIdx < htmlIdx;
+}
+
+function extractValidatedLangCookie(cookieHeader) {
+  if (!cookieHeader) return "en";
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith("wireseal-lang=")) {
+      const val = trimmed.slice("wireseal-lang=".length).trim().toLowerCase();
+      return SUPPORTED_LANG_SET.has(val) ? val : "en";
     }
-    if (type === "text/markdown" && q > mdQ) mdQ = q;
-    if ((type === "text/html" || type === "application/xhtml+xml") && q > htmlQ) htmlQ = q;
   }
-  return mdQ > 0 && (htmlQ < 0 || mdQ >= htmlQ);
+  return "en";
 }
 
 function isCacheablePublicGet(request, url) {
   if (request.method !== "GET") return false;
   if (url.hostname !== "wireseal.dev") return false;
-  const { pathname, search } = url;
-  if (pathname !== "/.well-known/search" && search && search.length > 0) return false;
+  const { pathname } = url;
+  if (pathname !== "/.well-known/search" && hasNonTrackingSearchParams(url)) return false;
 
   const pathOk =
     CACHEABLE_EXACT_HTML.has(pathname) ||
@@ -199,6 +270,7 @@ function isCacheablePublicGet(request, url) {
     h.has("rsc") ||
     h.has("next-router-state-tree") ||
     h.has("next-router-prefetch") ||
+    h.has("next-router-segment-prefetch") ||
     h.has("next-url") ||
     h.has("next-action") ||
     h.has("authorization")
@@ -207,16 +279,35 @@ function isCacheablePublicGet(request, url) {
   }
 
   const cookie = h.get("cookie") || "";
-  if (
-    cookie.includes("better-auth") ||
-    cookie.includes("wireseal-lang") ||
-    cookie.includes("wireseal_session")
-  ) {
+  if (cookie.includes("better-auth") || cookie.includes("wireseal_session")) {
     return false;
   }
 
   return true;
 }
+
+function sanitizeInboundRequest(request, url, overrideUrl) {
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  const needsHostFix =
+    Boolean(forwardedHost) && forwardedHost.trim().toLowerCase() !== url.host.toLowerCase();
+  if (!needsHostFix && !overrideUrl) {
+    return request;
+  }
+  const cleanHeaders = new Headers(request.headers);
+  if (needsHostFix) {
+    cleanHeaders.set("x-forwarded-host", url.host);
+  }
+  return overrideUrl
+    ? new Request(overrideUrl, {
+        method: request.method,
+        headers: cleanHeaders,
+        redirect: request.redirect,
+      })
+    : new Request(request, { headers: cleanHeaders });
+}
+
+const FULL_HTML_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://*.clarity.ms https://c.bing.com; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 function maybeFastHeadResponse(request, url) {
   if (request.method !== "HEAD") return null;
@@ -228,15 +319,20 @@ function maybeFastHeadResponse(request, url) {
       pathname === "/.well-known/search" && prefersJson(request.headers.get("accept"))
         ? "application/json; charset=utf-8"
         : SPECIAL_CT[pathname];
+    const specialHeaders = {
+      "Content-Type": specialContentType,
+      "Cache-Control": "public, s-maxage=300, max-age=60",
+      "Access-Control-Allow-Origin": "*",
+      "X-Content-Type-Options": "nosniff",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "X-Wireseal-Edge-Cache": "HEAD-FAST",
+    };
+    if (pathname === "/.well-known/search") {
+      specialHeaders["Vary"] = "Accept";
+    }
     return new Response(null, {
       status: 200,
-      headers: {
-        "Content-Type": specialContentType,
-        "Cache-Control": "public, s-maxage=300, max-age=60",
-        "X-Content-Type-Options": "nosniff",
-        "Vary": "Accept",
-        "X-Wireseal-Edge-Cache": "HEAD-FAST",
-      },
+      headers: specialHeaders,
     });
   }
 
@@ -246,11 +342,13 @@ function maybeFastHeadResponse(request, url) {
       status: 200,
       headers: {
         "Content-Type": wantsMd ? "text/markdown; charset=utf-8" : "text/html; charset=utf-8",
-        "Cache-Control": "public, s-maxage=300, max-age=60",
+        "Cache-Control": "public, max-age=0, s-maxage=0, must-revalidate",
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "strict-origin-when-cross-origin",
         "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Content-Security-Policy": FULL_HTML_CSP,
         "Vary": "Accept",
         "X-Wireseal-Edge-Cache": "HEAD-FAST",
       },
@@ -275,29 +373,87 @@ function patchNoModuleDefer(bodyBuf, contentType) {
   return patched === html ? bodyBuf : textEncoder.encode(patched).buffer;
 }
 
+function responseMatchesCacheFormat(pathname, fmt, contentType) {
+  const ct = (contentType || "").toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(SPECIAL_CT, pathname)) {
+    if (pathname === "/.well-known/search") {
+      if (fmt === "json") return ct.includes("application/json");
+      return ct.includes("text/markdown") || ct.includes("text/plain");
+    }
+    return true;
+  }
+  if (fmt === "md") return ct.includes("text/markdown");
+  if (fmt === "json") return ct.includes("application/json");
+  return ct.includes("text/html");
+}
+
+function resolveEdgeTtlSeconds(pathname) {
+  if (
+    STATIC_SEO_LONG_TTL_PATHS.has(pathname) ||
+    pathname.startsWith("/models/") ||
+    pathname.startsWith("/providers/") ||
+    pathname.startsWith("/compare/") ||
+    pathname.startsWith("/guides/")
+  ) {
+    return STATIC_SEO_TTL_SECONDS;
+  }
+  return EDGE_TTL_SECONDS;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const safeRequest = sanitizeInboundRequest(request, url, null);
+
+    // 0. Never cache transient non-200 /_next/static/* misses during Workers Assets rollout
+    if (url.pathname.startsWith("/_next/static/")) {
+      const staticResp = await innerWorker.fetch(safeRequest, env, ctx);
+      if (staticResp.status !== 200) {
+        const noStoreHeaders = new Headers(staticResp.headers);
+        noStoreHeaders.set("Cache-Control", "no-store");
+        return new Response(staticResp.body, {
+          status: staticResp.status,
+          statusText: staticResp.statusText,
+          headers: noStoreHeaders,
+        });
+      }
+      return staticResp;
+    }
 
     // 1. Ultra-fast 0.05ms HEAD response for all known canonical routes (zero SSR CPU!)
-    const fastHead = maybeFastHeadResponse(request, url);
+    const fastHead = maybeFastHeadResponse(safeRequest, url);
     if (fastHead) {
       return fastHead;
     }
 
-    // 2. Bypass edge cache for authenticated, non-English, RSC, API, or staging requests
-    if (!isCacheablePublicGet(request, url)) {
-      return innerWorker.fetch(request, env, ctx);
+    // 2. Bypass edge cache for authenticated, RSC, API, or staging requests
+    if (!isCacheablePublicGet(safeRequest, url)) {
+      return innerWorker.fetch(safeRequest, env, ctx);
     }
 
-    const acceptHeader = request.headers.get("accept");
-    const fmt = prefersMarkdown(acceptHeader)
-      ? "md"
-      : prefersJson(acceptHeader)
-        ? "json"
-        : "html";
-    const keyUrl = new URL(url.toString());
+    const acceptHeader = safeRequest.headers.get("accept");
+    const isSpecialRoute = Object.prototype.hasOwnProperty.call(SPECIAL_CT, url.pathname);
+    const fmt =
+      url.pathname === "/.well-known/search"
+        ? prefersJson(acceptHeader)
+          ? "json"
+          : "md"
+        : isSpecialRoute
+          ? "raw"
+          : prefersMarkdown(acceptHeader)
+            ? "md"
+            : "html";
+    const lang = extractValidatedLangCookie(safeRequest.headers.get("cookie") || "");
+    const cleanRequestUrl = stripTrackingParams(url);
+    const originFetchRequest =
+      cleanRequestUrl.toString() !== url.toString()
+        ? sanitizeInboundRequest(request, url, cleanRequestUrl.toString())
+        : safeRequest;
+    const keyUrl = new URL(cleanRequestUrl.toString());
     keyUrl.searchParams.set("__ws_fmt", fmt);
+    if (lang !== "en") {
+      keyUrl.searchParams.set("__ws_lang", lang);
+    }
     keyUrl.searchParams.set("__ws_v", CACHE_VERSION);
     const cacheKey = new Request(keyUrl.toString(), { method: "GET" });
     const cache = caches.default;
@@ -325,7 +481,7 @@ export default {
     let pending = inFlight.get(coalesceKey);
     if (!pending) {
       pending = (async () => {
-        const resp = await innerWorker.fetch(request, env, ctx);
+        const resp = await innerWorker.fetch(originFetchRequest, env, ctx);
         const rawBuf = await resp.arrayBuffer();
         const headers = new Headers(resp.headers);
         const ct = headers.get("content-type") || "";
@@ -339,13 +495,16 @@ export default {
             url.pathname.startsWith("/providers/") ||
             url.pathname.startsWith("/compare/") ||
             url.pathname.startsWith("/guides/"));
+        const formatMatches = responseMatchesCacheFormat(url.pathname, fmt, ct);
         const canEdgeCache =
           resp.status === 200 &&
+          formatMatches &&
           !headers.has("set-cookie") &&
           (isAllowlistedPublicHtml || !originForbidsCaching(originCc));
 
         if (canEdgeCache) {
-          const cacheStoreCc = \`public, s-maxage=\${EDGE_TTL_SECONDS}, max-age=60, stale-while-revalidate=3600\`;
+          const ttlSeconds = resolveEdgeTtlSeconds(url.pathname);
+          const cacheStoreCc = \`public, s-maxage=\${ttlSeconds}, max-age=60, stale-while-revalidate=3600\`;
           if (!headers.has("vary")) {
             headers.set("Vary", "Accept");
           }
@@ -390,7 +549,7 @@ export default {
         headers: outHeaders,
       });
     } catch {
-      return innerWorker.fetch(request, env, ctx);
+      return innerWorker.fetch(safeRequest, env, ctx);
     }
   },
 };

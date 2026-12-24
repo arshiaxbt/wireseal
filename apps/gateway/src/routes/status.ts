@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
+import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   ALL_MODELS,
   createEmptyPassiveModelMetrics,
@@ -19,7 +19,7 @@ import {
   safeWaitUntil,
   type AppEnv,
 } from '../env.js';
-import { authenticateRequest, verifyInternalSecretHeader } from '../lib/auth.js';
+import { authenticateRequest, hasInferenceScope, verifyInternalSecretHeader } from '../lib/auth.js';
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
@@ -97,6 +97,8 @@ async function fetchQuarantineIncidentsFromPostgres(
   } catch {
     // Non-fatal: D1 incidents still served cleanly
     return [];
+  } finally {
+    await closeWiresealDb(db);
   }
 }
 
@@ -580,6 +582,19 @@ export const statusRoute = new Hono<AppEnv>()
             },
           },
           401,
+        );
+      }
+      if (!hasInferenceScope(auth.principal)) {
+        return c.json(
+          {
+            error: {
+              message:
+                'This OAuth token is restricted to read-only MCP scopes (mcp:read) and cannot modify provider cooldowns.',
+              type: 'permission_error',
+              code: 'insufficient_scope',
+            },
+          },
+          403,
         );
       }
       if (parsed.data.userId && parsed.data.userId !== auth.principal.userId) {

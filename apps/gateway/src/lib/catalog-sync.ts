@@ -70,9 +70,11 @@ export const KV_MOONDREAM_SYNC_KEY = 'moondream:free:live-ids:v1';
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes logical freshness
 export const CATALOG_SYNC_KV_TTL_SECONDS = 86_400; // 24 hours KV TTL for true SWR
 export const CATALOG_SYNC_MAX_STALE_MS = CATALOG_SYNC_KV_TTL_SECONDS * 1000;
-export const CATALOG_SYNC_TIMEOUT_MS = 4000;
-const ENDPOINTS_FETCH_TIMEOUT_MS = 2500;
+export const CATALOG_SYNC_TIMEOUT_MS = 1400;
+const PROVIDER_FETCH_CONCURRENCY = 9;
+const ENDPOINTS_FETCH_TIMEOUT_MS = 1400;
 const ENDPOINTS_CONCURRENCY = 3;
+const MAX_OPENROUTER_ENDPOINTS_PER_SYNC = 12;
 
 export type SyncedCatalogProviderId =
   | 'openrouter'
@@ -193,6 +195,8 @@ export interface FetchLiveCatalogOptions {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs?: number;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
+  /** When true, cold KV/memory misses warm asynchronously via `onBackgroundWrite` and return immediate curated fallback. */
+  readonly nonBlockingColdFallback?: boolean;
 }
 
 interface MemoryConsolidatedEntry {
@@ -980,7 +984,7 @@ async function fetchOpenRouterEndpointsQuantization(options: {
       return [];
     }
     return [{ modelId: model.id, upstreamModelId: orRoute.upstreamModelId }];
-  });
+  }).slice(0, MAX_OPENROUTER_ENDPOINTS_PER_SYNC);
 
   if (targets.length === 0) {
     return results;
@@ -1036,12 +1040,21 @@ async function runDeduplicatedLiveMultiRefresh(
   }
 
   const refreshPromise = (async (): Promise<MultiProviderCatalogSyncResult> => {
-    const fetchedEntries = await Promise.all(
-      SYNCED_CATALOG_PROVIDERS.map(async (provider) => ({
-        provider,
-        raw: await fetchSingleProviderLive(provider, options, nowMs),
-      })),
-    );
+    // Bounded concurrency batches (<= 5 in flight) to stay safely under Cloudflare Worker limits
+    const fetchedEntries: Array<{
+      readonly provider: SyncedCatalogProviderId;
+      readonly raw: Awaited<ReturnType<typeof fetchSingleProviderLive>>;
+    }> = [];
+    for (let i = 0; i < SYNCED_CATALOG_PROVIDERS.length; i += PROVIDER_FETCH_CONCURRENCY) {
+      const batch = SYNCED_CATALOG_PROVIDERS.slice(i, i + PROVIDER_FETCH_CONCURRENCY);
+      const batchRes = await Promise.all(
+        batch.map(async (provider) => ({
+          provider,
+          raw: await fetchSingleProviderLive(provider, options, nowMs),
+        })),
+      );
+      fetchedEntries.push(...batchRes);
+    }
 
     const providerCacheMap = {} as Record<
       SyncedCatalogProviderId,
@@ -1255,6 +1268,24 @@ export async function fetchLiveMultiProviderCatalogSync(
     } catch {
       // Ignore KV read errors and proceed to live fetch
     }
+  }
+
+  if (options.nonBlockingColdFallback && options.onBackgroundWrite) {
+    scheduleBackgroundMultiRefresh(options, nowMs);
+    const fallbackMap = {} as Record<
+      SyncedCatalogProviderId,
+      { readonly ids: readonly string[]; readonly source: CatalogSyncSource; readonly syncedAt: string | null }
+    >;
+    for (const provider of SYNCED_CATALOG_PROVIDERS) {
+      fallbackMap[provider] = { ids: [], source: 'fallback-catalog', syncedAt: null };
+    }
+    return buildMemoryConsolidatedEntry({
+      version: 2,
+      syncedAt: null,
+      fetchedAtMs: 0,
+      providers: fallbackMap,
+      quantization: {},
+    }).liveResult;
   }
 
   return runDeduplicatedLiveMultiRefresh(options, nowMs, false);

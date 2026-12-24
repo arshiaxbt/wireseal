@@ -24,11 +24,8 @@ import {
   resolveModelsByIds,
   SEO_UPDATED_LABEL,
 } from '@/lib/seo-guides-data';
-import {
-  formatContextLength,
-  formatModalitiesLabel,
-  formatProviderShort,
-} from '@/lib/utils';
+import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
 
@@ -148,9 +145,9 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
           </div>
         </div>
 
-        <dl className="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <dl className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
           {guide.quickSpecs.map((spec) => (
-            <div key={spec.label} className="min-w-0 py-3.5 pe-4 lg:px-4 lg:first:ps-0 lg:last:pe-0">
+            <div key={spec.label} className="min-w-0 bg-background px-3.5 py-3.5">
               <dt className="text-[11px] font-medium text-muted-foreground">{spec.label}</dt>
               <dd
                 dir={spec.mono ? 'ltr' : undefined}
@@ -217,7 +214,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                 id="zdr-providers-heading"
                 className="flex items-center gap-2 text-base font-semibold text-foreground"
               >
-                <ShieldCheck className="size-4 text-emerald-500" aria-hidden="true" />
+                <ShieldCheck className="size-4 text-verified" aria-hidden="true" />
                 <span>
                   Verified Zero Data Retention (ZDR) Free Providers
                 </span>
@@ -236,7 +233,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
             </div>
             <Link
               href="/providers"
-              className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
             >
               <span>All providers</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -264,7 +261,8 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                         <div className="flex items-center gap-2">
                           <Link
                             href={`/providers/${provider.id}`}
-                            className="font-semibold text-foreground hover:text-emerald-500"
+                            prefetch={false}
+                            className="font-semibold text-foreground hover:text-verified"
                           >
                             {provider.name}
                           </Link>
@@ -283,7 +281,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3">
-                        <span className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                        <span className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                           {getProviderAccessLabel(provider)}
                         </span>
                       </td>
@@ -313,7 +311,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               id="recommended-models-heading"
               className="flex items-center gap-2 text-base font-semibold text-foreground"
             >
-              <Zap className="size-4 text-emerald-500" aria-hidden="true" />
+              <Zap className="size-4 text-verified" aria-hidden="true" />
               <span>Recommended Free Models for This Workflow</span>
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -323,7 +321,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
           </div>
           <Link
             href="/models"
-            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
           >
             <span>Browse all models</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -353,13 +351,14 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                     <td className="py-3 pe-3">
                       <Link
                         href={getModelPageHref(model.id)}
+                        prefetch={false}
                         className="group inline-flex items-start gap-2"
                       >
                         <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border border-border bg-surface text-muted-foreground group-hover:text-foreground">
                           <BrandIcon brandKey={brandKey} size={12} />
                         </span>
                         <span className="min-w-0">
-                          <span className="block font-semibold text-foreground group-hover:text-emerald-500">
+                          <span className="block font-semibold text-foreground group-hover:text-verified">
                             {model.name}
                           </span>
                           <code
@@ -383,6 +382,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                           <Link
                             key={provId}
                             href={`/providers/${provId}`}
+                            prefetch={false}
                             className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground hover:border-border-strong hover:text-foreground"
                           >
                             {formatProviderShort(provId)}
@@ -397,7 +397,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       {hasZdr ? (
-                        <span className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                        <span className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                           ZDR
                         </span>
                       ) : (
@@ -435,7 +435,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               <div className="flex items-center gap-2">
                 <code
                   dir="ltr"
-                  className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-500"
+                  className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-verified"
                 >
                   {tip.modifier}
                 </code>
@@ -477,7 +477,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
             More Developer Guides &amp; Tools
           </h2>
           <div className="flex flex-wrap items-center gap-4 text-xs">
-            <Link href="/connect" className="font-medium text-emerald-500 hover:underline">
+            <Link href="/connect" className="font-medium text-verified hover:underline">
               Interactive Connect Guide
             </Link>
             <Link href="/free-ai-api" className="text-muted-foreground hover:text-foreground">
@@ -498,7 +498,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
             >
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] text-emerald-500">
+                  <span className="font-mono text-[10px] text-verified">
                     {sib.categoryBadge}
                   </span>
                   <ArrowUpRight
@@ -506,7 +506,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                     aria-hidden="true"
                   />
                 </div>
-                <span className="block text-xs font-semibold text-foreground group-hover:text-emerald-500">
+                <span className="block text-xs font-semibold text-foreground group-hover:text-verified">
                   {sib.shortTitle}
                 </span>
               </div>

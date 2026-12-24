@@ -362,6 +362,24 @@ export class D1ReceiptStore implements ReceiptStore {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
     if (safeLimit === 0) return [];
 
+    // Reconcile any receipts that already committed into `tlog_entries` before an interrupted
+    // compaction could call `markReceiptsMerklized`, preventing permanent UNIQUE wedges.
+    await this.db
+      .prepare(
+        `UPDATE receipts
+         SET merkle_index = (SELECT te.merkle_index FROM tlog_entries te WHERE te.receipt_id = receipts.receipt_id),
+             merkle_root = COALESCE(
+               merkle_root,
+               (SELECT c.root_hash_base64 FROM tlog_checkpoints c ORDER BY c.tree_size DESC LIMIT 1)
+             )
+         WHERE merkle_index IS NULL
+           AND EXISTS (SELECT 1 FROM tlog_entries te WHERE te.receipt_id = receipts.receipt_id)`,
+      )
+      .run()
+      .catch((err) => {
+        console.warn('[d1-receipt-store] Reconcile unmerklized receipts query failed:', err);
+      });
+
     const nowIso = new Date().toISOString();
     const res = await this.db
       .prepare(
@@ -423,9 +441,10 @@ export class D1ReceiptStore implements ReceiptStore {
   }
 
   async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
+    const nowIso = new Date().toISOString();
     const result = await this.db
       .prepare(`DELETE FROM receipts WHERE issued_at < ? OR expires_at <= ?`)
-      .bind(olderThanIso, olderThanIso)
+      .bind(olderThanIso, nowIso)
       .run();
     return result.meta?.changes ?? 0;
   }
@@ -755,36 +774,56 @@ export class D1ReceiptStore implements ReceiptStore {
       seenReceiptIds.add(entry.receiptId);
     }
 
-    const baseTreeSize = await this.getTreeSize();
     const fallbackNow = new Date().toISOString();
-    const sql = `INSERT INTO tlog_entries (merkle_index, receipt_id, leaf_hash_hex, payload_json, created_at)
-                 VALUES (?, ?, ?, ?, ?)`;
+    const insertSql = `INSERT INTO tlog_entries (merkle_index, receipt_id, leaf_hash_hex, payload_json, created_at)
+                       VALUES (?, ?, ?, ?, ?)`;
 
-    const planned: StoredLogEntry[] = entries.map((entry, idx) => ({
-      merkleIndex: baseTreeSize + idx,
-      receiptId: entry.receiptId,
-      leafHashHex: entry.leafHashHex,
-      payloadJson: entry.payloadJson,
-      createdAt: entry.createdAt ?? fallbackNow,
-    }));
+    // Retry up to 3 times ONLY on concurrent `merkle_index` PRIMARY KEY collision (never swallow duplicate `receipt_id`)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const baseTreeSize = await this.getTreeSize();
+      const planned: StoredLogEntry[] = entries.map((entry, idx) => ({
+        merkleIndex: baseTreeSize + idx,
+        receiptId: entry.receiptId,
+        leafHashHex: entry.leafHashHex,
+        payloadJson: entry.payloadJson,
+        createdAt: entry.createdAt ?? fallbackNow,
+      }));
 
-    const statements = planned.map((item) =>
-      this.db
-        .prepare(sql)
-        .bind(item.merkleIndex, item.receiptId, item.leafHashHex, item.payloadJson, item.createdAt),
-    );
+      const statements = planned.map((item) =>
+        this.db
+          .prepare(insertSql)
+          .bind(
+            item.merkleIndex,
+            item.receiptId,
+            item.leafHashHex,
+            item.payloadJson,
+            item.createdAt,
+          ),
+      );
 
-    if (typeof this.db.batch === 'function') {
-      for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
-        await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
-      }
-    } else {
-      for (const stmt of statements) {
-        await stmt.run();
+      try {
+        if (typeof this.db.batch === 'function') {
+          for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+            await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
+          }
+        } else {
+          for (const stmt of statements) {
+            await stmt.run();
+          }
+        }
+        return planned;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isReceiptDup = msg.includes('receipt_id');
+        const isIndexCollision =
+          !isReceiptDup && (msg.includes('merkle_index') || msg.includes('PRIMARY KEY'));
+        if (!isIndexCollision || attempt === 2) {
+          throw err;
+        }
       }
     }
 
-    return planned;
+    throw new Error('Failed to append Merkle log entry batch to D1 after retries');
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

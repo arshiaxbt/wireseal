@@ -6,6 +6,7 @@ import {
 } from '@wireseal/shared';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
+import { assertSafeMediaInputUrl } from './google-gemini.js';
 import {
   extractUpstreamRequestId,
   parseRetryAfterSeconds,
@@ -630,6 +631,13 @@ function sanitizeMessagesForProvider(
 
     let content: unknown = msg.content;
     if (Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        if (part.type === 'image_url' && typeof part.image_url?.url === 'string') {
+          assertSafeMediaInputUrl(part.image_url.url);
+        } else if (part.type === 'video_url' && typeof part.video_url?.url === 'string') {
+          assertSafeMediaInputUrl(part.video_url.url);
+        }
+      }
       const parts = preservesCacheControl
         ? msg.content
         : msg.content.map(stripCacheControlFromPart);
@@ -912,6 +920,7 @@ export async function invokeOpenAiCompat(
         method: 'POST',
         headers,
         body: JSON.stringify(bodyPayload),
+        redirect: 'error',
         signal: abortController.signal,
       });
     } catch (err) {

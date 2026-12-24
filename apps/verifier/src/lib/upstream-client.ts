@@ -279,6 +279,7 @@ async function invokeGoogleAiStudio(
         'cache-control': 'no-store',
       },
       body: wireBody,
+      redirect: 'error',
       signal: controller.signal,
     });
     const latencyMs = Math.max(0, Date.now() - startedAt);
@@ -458,6 +459,7 @@ async function invokeOpenAiCompatible(
       method: 'POST',
       headers,
       body: wireBody,
+      redirect: 'error',
       signal: controller.signal,
     });
     const latencyMs = Math.max(0, Date.now() - startedAt);

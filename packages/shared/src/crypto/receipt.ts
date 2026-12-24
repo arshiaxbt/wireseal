@@ -158,6 +158,10 @@ function canonicalizeValue(value: unknown): unknown {
   return sorted;
 }
 
+function serializeCanonicalReceiptCore(validatedCore: WiresealReceiptPayload): string {
+  return JSON.stringify(canonicalizeValue(validatedCore));
+}
+
 /**
  * Produces a deterministic canonical JSON string over the validated receipt core.
  * Strictly rejects any plaintext prompt/response fields via WiresealReceiptPayloadSchema.strict().
@@ -165,7 +169,7 @@ function canonicalizeValue(value: unknown): unknown {
  */
 export function canonicalReceiptPayload(payload: WiresealReceiptPayload): string {
   const validated = WiresealReceiptPayloadSchema.parse(payload);
-  return JSON.stringify(canonicalizeValue(validated));
+  return serializeCanonicalReceiptCore(validated);
 }
 
 export async function signReceipt(
@@ -173,17 +177,17 @@ export async function signReceipt(
   privateKey: CryptoKey,
 ): Promise<WiresealReceipt> {
   const validated = WiresealReceiptPayloadSchema.parse(payload);
-  const canonical = canonicalReceiptPayload(validated);
+  const canonical = serializeCanonicalReceiptCore(validated);
   const sigBuffer = await globalThis.crypto.subtle.sign(
     ED25519_ALGORITHM,
     privateKey,
     utf8ToBytes(canonical),
   );
   const signature = bytesToBase64Url(new Uint8Array(sigBuffer));
-  return WiresealReceiptSchema.parse({
+  return {
     ...validated,
     signature,
-  });
+  };
 }
 
 export async function verifyReceipt(
@@ -203,7 +207,7 @@ export async function verifyReceipt(
     if (signatureBytes.byteLength !== 64) {
       return false;
     }
-    const canonical = canonicalReceiptPayload(corePayload);
+    const canonical = serializeCanonicalReceiptCore(corePayload);
     return await globalThis.crypto.subtle.verify(
       ED25519_ALGORITHM,
       publicKey,

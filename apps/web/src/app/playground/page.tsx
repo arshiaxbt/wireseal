@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import { ModelArena } from '@/components/model-arena';
+import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
 const PLAYGROUND_TITLE = 'Live Model Arena — Compare Free LLMs';
 const PLAYGROUND_DESCRIPTION =
@@ -58,7 +59,9 @@ export default function PlaygroundPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
-      <ModelArena />
+      <ServerDirectoryProvider>
+        <ModelArena />
+      </ServerDirectoryProvider>
     </>
   );
 }

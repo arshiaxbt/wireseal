@@ -531,3 +531,29 @@ export function formatReceiptResult(
   );
   return lines.join('\n');
 }
+
+const RECEIPT_RETRY_DELAYS_MS = [250, 500, 1000] as const;
+
+/**
+ * Retries receipt verification on transient HTTP 404 races when Gateway D1 persistence
+ * completes asynchronously via `ctx.waitUntil` milliseconds after returning the response.
+ */
+export async function runReceiptVerificationWithRetry(
+  options: ReceiptCommandOptions & { readonly retryDelaysMs?: readonly number[] },
+): Promise<ReceiptVerificationResult> {
+  const delays = options.retryDelaysMs ?? RECEIPT_RETRY_DELAYS_MS;
+  let lastResult = await runReceiptVerification(options);
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (lastResult.ok || lastResult.receipt !== null) {
+      return lastResult;
+    }
+    const isNotFound = lastResult.errors.some((e) => e.includes('404') || /not found/i.test(e));
+    if (!isNotFound) {
+      return lastResult;
+    }
+    const waitMs = delays[attempt] ?? 500;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    lastResult = await runReceiptVerification(options);
+  }
+  return lastResult;
+}

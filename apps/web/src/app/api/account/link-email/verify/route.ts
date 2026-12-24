@@ -55,7 +55,29 @@ function redirect303(location: string, clearCookieHeader?: string): NextResponse
   return response;
 }
 
+function isAutomatedPrefetchRequest(headers: Headers): boolean {
+  const secPurpose = (headers.get('sec-purpose') ?? '').toLowerCase();
+  const purpose = (headers.get('purpose') ?? headers.get('x-purpose') ?? '').toLowerCase();
+  const xMoz = (headers.get('x-moz') ?? '').toLowerCase();
+  return (
+    secPurpose.includes('prefetch') ||
+    secPurpose.includes('preview') ||
+    purpose.includes('prefetch') ||
+    purpose.includes('preview') ||
+    xMoz === 'prefetch'
+  );
+}
+
+export async function HEAD() {
+  // Never consume single-use verification tokens on email-scanner HEAD probes!
+  return new NextResponse(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+}
+
 export async function GET(request: Request) {
+  if (isAutomatedPrefetchRequest(request.headers)) {
+    // Protect single-use tokens against email-scanner SafeLinks / browser prefetch consumption
+    return new NextResponse(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+  }
   const requestUrl = new URL(request.url);
   const [baseUrl, databaseUrl] = await Promise.all([
     resolveBaseUrl(requestUrl),

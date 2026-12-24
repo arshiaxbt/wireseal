@@ -45,3 +45,20 @@ export function createNeonHttpDb(connectionString: string): NeonHttpDb {
   const sql = neon(connectionString);
   return drizzleNeonHttp(sql, { schema });
 }
+
+/**
+ * Gracefully releases any underlying `postgres.js` Hyperdrive TCP pool sockets
+ * attached to a `WiresealDb` instance. Safe no-op for Neon HTTP clients or test mocks.
+ */
+export async function closeWiresealDb(db: unknown): Promise<void> {
+  if (!db || typeof db !== 'object') return;
+  const client = (db as { $client?: { end?: (opts?: { timeout?: number }) => Promise<void> } })
+    .$client;
+  if (client && typeof client.end === 'function') {
+    try {
+      await client.end({ timeout: 2 });
+    } catch {
+      // Non-fatal socket teardown error
+    }
+  }
+}

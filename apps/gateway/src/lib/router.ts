@@ -1372,7 +1372,7 @@ export async function planRouteExecution(options: {
       ? new Set(resolved.model.routes.map((r) => r.provider))
       : undefined;
 
-  const [statusMap, cachedCatalog, userCreds, doResult, userCombos] = await Promise.all([
+  const settled = await Promise.allSettled([
     loadUnifiedModelStatusMap(options.env, nowMs),
     readCachedCatalogSyncV2(options.env, nowMs),
     resolveAllUserProviderCredentials({
@@ -1406,6 +1406,44 @@ export async function planRouteExecution(options: {
         })
       : Promise.resolve(null),
   ]);
+
+  const [statusRes, catalogRes, credsRes, doRes, combosRes] = settled;
+  const firstRejection = settled.find(
+    (item): item is PromiseRejectedResult => item.status === 'rejected',
+  );
+  if (firstRejection) {
+    // Release any acquired quota lease cleanly if a sibling promise rejected so leases never leak!
+    if (
+      doRes.status === 'fulfilled' &&
+      doRes.value.kind === 'coalesced' &&
+      doRes.value.res.lease.allowed
+    ) {
+      const rel = releaseQuotaLease(options.env, {
+        userId: options.principal.userId,
+        leaseId: doRes.value.res.lease.leaseId,
+        actualTokens: 0,
+      }).catch(() => {});
+      if (options.onBackgroundWrite) {
+        options.onBackgroundWrite(rel);
+      } else {
+        await rel;
+      }
+    }
+    throw firstRejection.reason;
+  }
+
+  const statusMap = (statusRes as PromiseFulfilledResult<Awaited<ReturnType<typeof loadUnifiedModelStatusMap>>>).value;
+  const cachedCatalog = (catalogRes as PromiseFulfilledResult<Awaited<ReturnType<typeof readCachedCatalogSyncV2>>>).value;
+  const userCreds = (credsRes as PromiseFulfilledResult<Awaited<ReturnType<typeof resolveAllUserProviderCredentials>>>).value;
+  const doResult = (doRes as PromiseFulfilledResult<
+    | { readonly kind: 'coalesced'; readonly res: Awaited<ReturnType<typeof acquireQuotaWithCooldowns>> }
+    | { readonly kind: 'cooldowns-only'; readonly activeCooldowns: readonly CooldownRecord[] }
+  >).value;
+  const userCombos = (
+    combosRes as PromiseFulfilledResult<
+      Awaited<ReturnType<typeof loadUserRoutingPresets>> | null
+    >
+  ).value;
 
   let acquiredLease: Extract<AcquireQuotaResult, { readonly allowed: true }> | undefined;
   let activeCooldowns: readonly CooldownRecord[];

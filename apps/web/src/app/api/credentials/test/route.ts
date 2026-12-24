@@ -727,10 +727,11 @@ async function probeProviderCredential(
     }
 
     case 'cartesia': {
+      const normalizedCartesiaKey = apiKey.replace(/^Bearer\s+/i, '').trim();
       const res = await fetch('https://api.cartesia.ai/voices?limit=1', {
         method: 'GET',
         headers: {
-          Authorization: apiKey,
+          Authorization: `Bearer ${normalizedCartesiaKey}`,
           'Cartesia-Version': '2026-08-14',
         },
         signal,
@@ -924,7 +925,11 @@ export async function POST(request: Request) {
       );
     }
 
-    if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
+    const isRefreshableOAuth =
+      provider === 'kilo-gateway' ||
+      provider === 'cloudflare-workers-ai' ||
+      provider === 'kado';
+    if (!isRefreshableOAuth && row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
       return NextResponse.json(
         { valid: false, latencyMs: 1, error: 'Stored credential has expired. Reconnect to renew.' },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
@@ -980,6 +985,12 @@ export async function POST(request: Request) {
       }
       apiKey = extractUsableSecretFromDecrypted(decryptedRaw);
     } else {
+      if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
+        return NextResponse.json(
+          { valid: false, latencyMs: 1, error: 'Stored credential has expired. Reconnect to renew.' },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
       apiKey = decryptedRaw.trim();
     }
   }

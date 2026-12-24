@@ -198,6 +198,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reduced = motionMq.matches;
     let hidden = document.hidden;
+    let inViewport = true;
     let rafId: number | null = null;
     const t0 = performance.now();
 
@@ -213,14 +214,14 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     };
 
     redrawStaticRef.current = () => {
-      if (reduced) {
+      if (reduced || !inViewport) {
         curSeed = seedRef.current;
         draw(0.8);
       }
     };
 
     const tick = (now: number) => {
-      if (hidden || reduced) {
+      if (hidden || reduced || !inViewport) {
         rafId = null;
         return;
       }
@@ -236,10 +237,30 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
         draw(0.8);
         return;
       }
-      if (!hidden && rafId === null) {
+      if (!hidden && inViewport && rafId === null) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          const visible = entries[0]?.isIntersecting ?? true;
+          if (visible !== inViewport) {
+            inViewport = visible;
+            if (!inViewport && rafId !== null) {
+              window.cancelAnimationFrame(rafId);
+              rafId = null;
+            } else if (inViewport) {
+              start();
+            }
+          }
+        },
+        { threshold: 0.01 },
+      );
+      io.observe(canvas);
+    }
 
     const onVisChange = () => {
       hidden = document.hidden;
@@ -270,6 +291,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     return () => {
       redrawStaticRef.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      io?.disconnect();
       ro.disconnect();
       window.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('visibilitychange', onVisChange);

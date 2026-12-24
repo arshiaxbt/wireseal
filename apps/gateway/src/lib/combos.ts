@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
+import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   COMBO_SLUG_REGEX,
   MAX_COMBO_STEPS,
@@ -222,5 +222,7 @@ export async function loadUserRoutingPresets(options: {
     return presets;
   } catch {
     return [];
+  } finally {
+    await closeWiresealDb(db);
   }
 }

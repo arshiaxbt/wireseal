@@ -20,12 +20,8 @@ import {
 } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
-import {
-  formatContextLength,
-  formatProviderShort,
-  getPublicApiBaseUrl,
-  getPublicAppUrl,
-} from '@/lib/utils';
+import { formatContextLength, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 import {
   buildProviderCodeSnippets,
   buildProviderMetaDescription,
@@ -360,30 +356,30 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           </div>
         </div>
 
-        {/* Hairline 4-Stat Spec Strip */}
-        <dl className="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-          <div className="py-3.5 pe-4">
+        {/* Hairline 4-Stat Spec Strip (crisp 1px seams) */}
+        <dl className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Cost</dt>
             <dd className="mt-1 font-mono text-sm font-semibold text-verified">
               $0.00 · No Card
             </dd>
           </div>
 
-          <div className="py-3.5 lg:px-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Limits</dt>
             <dd className="mt-1 text-xs font-medium leading-snug text-foreground">
               {provider.freeLimits}
             </dd>
           </div>
 
-          <div className="py-3.5 pe-4 lg:px-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Reset</dt>
             <dd className="mt-1 font-mono text-sm font-semibold text-foreground">
               {provider.resetSchedule}
             </dd>
           </div>
 
-          <div className="py-3.5 lg:ps-4">
+          <div className="bg-background px-3.5 py-3.5">
             <dt className="text-[11px] text-muted-foreground">Privacy</dt>
             <dd
               className={
@@ -521,6 +517,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                         <td className="py-3 pe-3">
                           <Link
                             href={getModelPageHref(model.id)}
+                            prefetch={false}
                             className="group inline-flex items-center gap-2.5"
                           >
                             <BrandIcon
@@ -530,7 +527,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                             />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold text-foreground transition-colors group-hover:text-emerald-500">
+                                <span className="font-semibold text-foreground transition-colors group-hover:text-verified">
                                   {model.name}
                                 </span>
                                 {model.isFlagship && (
@@ -564,7 +561,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
                           {routeIsZdr ? (
-                            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                            <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                               ZDR
                             </span>
                           ) : route?.privacyPolicy === 'upstream-logs-no-train' ? (
@@ -624,6 +621,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                         <td className="py-3 pe-3">
                           <Link
                             href={getModelPageHref(model.id)}
+                            prefetch={false}
                             className="group inline-flex items-center gap-2.5"
                           >
                             <BrandIcon
@@ -632,7 +630,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                               className="text-muted-foreground group-hover:text-foreground"
                             />
                             <div className="min-w-0">
-                              <div className="font-semibold text-foreground transition-colors group-hover:text-emerald-500">
+                              <div className="font-semibold text-foreground transition-colors group-hover:text-verified">
                                 {model.name}
                               </div>
                               <div
@@ -663,7 +661,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
                           {routeIsZdr ? (
-                            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-500">
+                            <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
                               ZDR
                             </span>
                           ) : route?.privacyPolicy === 'upstream-logs-no-train' ? (
@@ -754,12 +752,12 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                         size={15}
                         className="text-muted-foreground group-hover:text-foreground"
                       />
-                      <span className="truncate text-xs font-semibold text-foreground group-hover:text-emerald-500">
+                      <span className="truncate text-xs font-semibold text-foreground group-hover:text-verified">
                         {other.name}
                       </span>
                     </div>
                     {otherAccess.isZdr ? (
-                      <span className="shrink-0 font-mono text-[10px] text-emerald-500">ZDR</span>
+                      <span className="shrink-0 font-mono text-[10px] text-verified">ZDR</span>
                     ) : (
                       <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                         {formatProviderShort(other.id)}

@@ -137,7 +137,7 @@ function generateGeminiToolCallId(): string {
   return `call_gem_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
 }
 
-function parseDataUrl(url: string): { mimeType: string; data: string } | null {
+export function parseDataUrl(url: string): { mimeType: string; data: string } | null {
   const trimmed = url.trim();
   if (!/^data:/i.test(trimmed)) return null;
   const commaIdx = trimmed.indexOf(',');
@@ -376,6 +376,13 @@ export function assertSafeHttpsMediaUrl(rawUrl: string): string {
     );
   }
   return parsed.toString();
+}
+
+export function assertSafeMediaInputUrl(rawUrl: string): string {
+  if (parseDataUrl(rawUrl)) {
+    return rawUrl.trim();
+  }
+  return assertSafeHttpsMediaUrl(rawUrl);
 }
 
 function inferImageMimeType(url: string): string {
@@ -1942,6 +1949,7 @@ export async function invokeGoogleGemini(
         'x-goog-api-key': options.apiKey.trim(),
       },
       body: JSON.stringify(geminiBody),
+      redirect: 'error',
       signal: abortController.signal,
     });
   } catch (err) {

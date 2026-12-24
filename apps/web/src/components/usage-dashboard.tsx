@@ -27,7 +27,8 @@ import { BrandIcon, getModelBrandKey } from './brand-icon';
 import type { KeysUiStrings } from './keys-console-locales/types';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
-import { cn, formatProviderShort, formatRelativeTime, truncateMiddle } from '@/lib/utils';
+import { cn, formatRelativeTime, truncateMiddle } from '@/lib/utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 export interface DailyTelemetryPoint {
   readonly day: string;
@@ -574,7 +575,11 @@ export function UsageDashboard({
   const [loading, setLoading] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
+  const [focusedIdx, setFocusedIdx] = React.useState<number | null>(null);
   const [expandedModels, setExpandedModels] = React.useState(false);
+  const chartWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const [chartPlotWidth, setChartPlotWidth] = React.useState(640);
+  const initialMountSkippedRef = React.useRef(false);
 
   const authHeadersRef = React.useRef(authHeaders);
   authHeadersRef.current = authHeaders;
@@ -617,12 +622,22 @@ export function UsageDashboard({
     }
   }, [days, initialTelemetry]);
 
-  // Fetch on mount, window change, or external refreshSignal (e.g. after live ping)
+  // Fetch on mount (unless matching initialTelemetry was already hydrated), window change, or refreshSignal
   React.useEffect(() => {
+    if (
+      !initialMountSkippedRef.current &&
+      refreshSignal === 0 &&
+      initialTelemetry &&
+      (initialTelemetry.daysRequested ?? 7) === days
+    ) {
+      initialMountSkippedRef.current = true;
+      return;
+    }
+    initialMountSkippedRef.current = true;
     const controller = new AbortController();
     void fetchTelemetry(days, controller.signal);
     return () => controller.abort();
-  }, [days, fetchTelemetry, refreshSignal]);
+  }, [days, fetchTelemetry, initialTelemetry, refreshSignal]);
 
   // Reset hover selection when window or metric switches
   React.useEffect(() => {
@@ -679,6 +694,20 @@ export function UsageDashboard({
     byApiKeyRows.length > 0 ||
     byModelRows.length > 0;
 
+  React.useEffect(() => {
+    if (!hasActivity) return;
+    const el = chartWrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 120) setChartPlotWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [days, metric, hasActivity]);
+
   const visibleModelRows = expandedModels ? byModelRows : byModelRows.slice(0, 8);
   const topModelMaxRequests = byModelRows[0]?.requests ?? 1;
 
@@ -702,21 +731,21 @@ export function UsageDashboard({
       ? chartSeries[hoveredIdx]
       : null;
 
-  const svgW = 720;
+  const svgW = Math.max(240, chartPlotWidth);
   const svgH = 204;
-  const padLeft = 42;
-  const padRight = 10;
-  const padTop = 14;
+  const padLeft = 4;
+  const padRight = 6;
+  const padTop = 12;
   const padBottom = 10;
   const plotW = svgW - padLeft - padRight;
   const plotH = svgH - padTop - padBottom;
   const slotW = plotW / Math.max(1, chartSeries.length);
   const barW =
     days === 7
-      ? Math.max(20, Math.min(42, slotW * 0.62))
+      ? Math.max(14, Math.min(40, slotW * 0.62))
       : days === 1
-        ? Math.max(8, Math.min(18, slotW * 0.62))
-        : Math.max(6, Math.min(14, slotW * 0.62));
+        ? Math.max(5, Math.min(18, slotW * 0.62))
+        : Math.max(4, Math.min(14, slotW * 0.62));
 
   const xAxisLabelIndices = React.useMemo(() => {
     if (chartSeries.length <= 7) {
@@ -841,13 +870,13 @@ export function UsageDashboard({
         </div>
       )}
 
-      {/* 6-Cell Hairline KPI Strip (3C Inline Ledger — zero muddy boxes) */}
+      {/* 6-Cell Hairline KPI Strip (3C Inline Ledger — zero muddy boxes, crisp 1px grid seams) */}
       <section
         aria-label={ui.usageTitle}
-        className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0"
+        className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-3 lg:grid-cols-6"
       >
         {/* 1. Total Requests */}
-        <div className="min-w-0 py-3.5 pe-4">
+        <div className="min-w-0 bg-background px-3.5 py-3.5">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiRequests}
           </div>
@@ -875,7 +904,7 @@ export function UsageDashboard({
         </div>
 
         {/* 2. Total Tokens (+ Prompt Cache Saved badge) */}
-        <div className="min-w-0 py-3.5 sm:px-4">
+        <div className="min-w-0 bg-background px-3.5 py-3.5">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiTokens}
           </div>
@@ -907,7 +936,7 @@ export function UsageDashboard({
         </div>
 
         {/* 3. Edge Cache Hits */}
-        <div className="min-w-0 py-3.5 pe-4 sm:px-4">
+        <div className="min-w-0 bg-background px-3.5 py-3.5">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiCacheHits}
           </div>
@@ -927,7 +956,7 @@ export function UsageDashboard({
         </div>
 
         {/* 4. Failovers Dodged */}
-        <div className="min-w-0 py-3.5 sm:px-4">
+        <div className="min-w-0 bg-background px-3.5 py-3.5">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiFailovers}
           </div>
@@ -947,7 +976,7 @@ export function UsageDashboard({
         </div>
 
         {/* 5. Avg Latency */}
-        <div className="min-w-0 py-3.5 pe-4 sm:px-4">
+        <div className="min-w-0 bg-background px-3.5 py-3.5">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiAvgLatency}
           </div>
@@ -977,7 +1006,7 @@ export function UsageDashboard({
         </div>
 
         {/* 6. Est. USD Saved */}
-        <div className="min-w-0 py-3.5 lg:ps-4">
+        <div className="min-w-0 bg-background px-3.5 py-3.5">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiUsdSaved}
           </div>
@@ -1064,7 +1093,7 @@ export function UsageDashboard({
           {/* Pure Lightweight SVG Activity Chart (Hourly 24h or Daily 7d/30d) */}
           <section
             aria-label={chartTitle}
-            className="rounded-xl border border-border bg-surface p-4 sm:p-5"
+            className="space-y-4 pt-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
@@ -1167,46 +1196,48 @@ export function UsageDashboard({
               </LayoutGroup>
             </div>
 
-            {/* Interactive SVG Canvas + Clamped Tooltip */}
+            {/* Interactive SVG Canvas + Crisp HTML Y-Axis + Clamped Tooltip (1:1 aspect ratio, zero text squash) */}
             <div
-              className="relative mt-4 w-full select-none"
-              onPointerLeave={() => setHoveredIdx(null)}
+              className="relative mt-4 flex w-full select-none items-start gap-2"
+              onPointerLeave={() => {
+                if (focusedIdx === null) setHoveredIdx(null);
+              }}
             >
+              {/* HTML Y-Axis labels (crisp at every viewport width) */}
+              <div
+                dir="ltr"
+                aria-hidden="true"
+                className="flex h-[204px] w-9 shrink-0 flex-col justify-between py-2 text-right font-mono text-[10px] text-muted-foreground tabular-nums"
+              >
+                <span>{formatCompactCount(Math.round(chartMax))}</span>
+                <span>{formatCompactCount(Math.round(chartMax * 0.5))}</span>
+                <span>0</span>
+              </div>
+
+              <div ref={chartWrapRef} className="relative min-w-0 flex-1">
               <svg
                 viewBox={`0 0 ${svgW} ${svgH}`}
-                role="img"
+                width="100%"
+                height={svgH}
+                role="group"
                 aria-label={`${chartTitle} (${windowLabelShort})`}
-                className="block h-[204px] w-full overflow-hidden"
-                preserveAspectRatio="none"
+                className="block h-[204px] w-full overflow-visible"
               >
                 {/* Horizontal gridlines: 100%, 50%, 0% */}
                 {[0, 0.5, 1].map((ratio) => {
                   const y = padTop + plotH * (1 - ratio);
-                  const val = Math.round(chartMax * ratio);
                   return (
-                    <g key={ratio}>
-                      <line
-                        x1={padLeft}
-                        y1={y}
-                        x2={svgW - padRight}
-                        y2={y}
-                        stroke="currentColor"
-                        strokeOpacity={ratio === 0 ? 0.18 : 0.08}
-                        strokeDasharray={ratio === 0 ? undefined : '3 4'}
-                        strokeWidth={1}
-                      />
-                      <text
-                        x={padLeft - 6}
-                        y={y + 3.5}
-                        textAnchor="end"
-                        fill="currentColor"
-                        fillOpacity={0.48}
-                        fontSize={10}
-                        fontFamily="var(--font-mono)"
-                      >
-                        {formatCompactCount(val)}
-                      </text>
-                    </g>
+                    <line
+                      key={ratio}
+                      x1={padLeft}
+                      y1={y}
+                      x2={svgW - padRight}
+                      y2={y}
+                      stroke="currentColor"
+                      strokeOpacity={ratio === 0 ? 0.18 : 0.08}
+                      strokeDasharray={ratio === 0 ? undefined : '3 4'}
+                      strokeWidth={1}
+                    />
                   );
                 })}
 
@@ -1216,6 +1247,7 @@ export function UsageDashboard({
                   const barX = slotX + (slotW - barW) / 2;
                   const baselineY = padTop + plotH;
                   const isHovered = hoveredIdx === idx;
+                  const isFocused = focusedIdx === idx;
                   const dimOther = hoveredIdx !== null && !isHovered;
 
                   let primaryHeight = 0;
@@ -1252,8 +1284,8 @@ export function UsageDashboard({
 
                   return (
                     <g key={pt.key}>
-                      {/* Subtle hover column guide */}
-                      {isHovered && (
+                      {/* Subtle hover / keyboard-focus column guide */}
+                      {(isHovered || isFocused) && (
                         <rect
                           x={slotX + 1}
                           y={padTop}
@@ -1261,7 +1293,10 @@ export function UsageDashboard({
                           height={plotH}
                           rx={4}
                           fill="currentColor"
-                          fillOpacity={0.05}
+                          fillOpacity={isFocused ? 0.08 : 0.05}
+                          stroke={isFocused ? 'var(--foreground)' : 'none'}
+                          strokeOpacity={isFocused ? 0.45 : 0}
+                          strokeWidth={1.25}
                         />
                       )}
 
@@ -1286,7 +1321,7 @@ export function UsageDashboard({
                           width={barW}
                           height={clampedPrimary}
                           rx={clampedSecondary > 0 ? 1 : 2.5}
-                          fill={metric === 'tokens' ? 'currentColor' : '#10B981'}
+                          fill={metric === 'tokens' ? 'currentColor' : 'var(--status-verified)'}
                           fillOpacity={
                             dimOther
                               ? metric === 'tokens'
@@ -1313,30 +1348,60 @@ export function UsageDashboard({
                           rx={2}
                           fill={
                             metric === 'requests'
-                              ? '#EF4444'
+                              ? 'var(--status-failed)'
                               : metric === 'tokens'
-                                ? '#10B981'
-                                : '#EAB308'
+                                ? 'var(--status-verified)'
+                                : 'var(--status-degraded)'
                           }
                           fillOpacity={dimOther ? 0.36 : isHovered ? 1 : 0.88}
                         />
                       )}
 
-                      {/* Interactive Hit Area (Pointer + Keyboard Accessible) */}
+                      {/* Interactive Hit Area (Pointer + Keyboard Arrow Navigation) */}
                       <rect
                         x={slotX}
                         y={padTop}
                         width={slotW}
                         height={plotH + padBottom}
                         fill="transparent"
+                        data-chart-bar={idx}
                         className="cursor-pointer focus:outline-none"
-                        tabIndex={0}
+                        tabIndex={idx === 0 || focusedIdx === idx ? 0 : -1}
                         role="button"
-                        aria-label={`${pt.tooltipLabel}: ${pt.requests} ${ui.usageChartMetricRequests}`}
+                        aria-label={
+                          metric === 'requests'
+                            ? `${pt.tooltipLabel}: ${pt.requests} ${ui.usageChartMetricRequests}`
+                            : metric === 'tokens'
+                              ? `${pt.tooltipLabel}: ${formatCompactCount(pt.promptTokens + pt.completionTokens + pt.cachedTokens)} ${ui.usageChartMetricTokens}`
+                              : `${pt.tooltipLabel}: ${pt.cacheHits} ${ui.usageChartLegendCacheHits}, ${pt.failovers} ${ui.usageChartLegendFailovers}`
+                        }
                         onPointerEnter={() => setHoveredIdx(idx)}
                         onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
-                        onFocus={() => setHoveredIdx(idx)}
-                        onBlur={() => setHoveredIdx(null)}
+                        onFocus={() => {
+                          setFocusedIdx(idx);
+                          setHoveredIdx(idx);
+                        }}
+                        onBlur={() => {
+                          setFocusedIdx((prev) => (prev === idx ? null : prev));
+                          setHoveredIdx((prev) => (prev === idx ? null : prev));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                            e.preventDefault();
+                            const delta = e.key === 'ArrowRight' ? 1 : -1;
+                            const nextIdx =
+                              (idx + delta + chartSeries.length) % chartSeries.length;
+                            setFocusedIdx(nextIdx);
+                            setHoveredIdx(nextIdx);
+                            const nextEl = chartWrapRef.current?.querySelector<SVGRectElement>(
+                              `[data-chart-bar="${nextIdx}"]`,
+                            );
+                            nextEl?.focus();
+                          } else if (e.key === 'Escape') {
+                            setFocusedIdx(null);
+                            setHoveredIdx(null);
+                          }
+                        }}
                       />
                     </g>
                   );
@@ -1449,7 +1514,7 @@ export function UsageDashboard({
               {/* X-Axis Labels (HH:00 for 24h, Mon D for 7d/30d) */}
               <div
                 dir="ltr"
-                className="mt-1 flex items-center justify-between gap-1 overflow-hidden ps-10 pe-1 font-mono text-[9.5px] text-muted-foreground tabular-nums sm:text-[10px]"
+                className="mt-1 flex items-center justify-between gap-1 overflow-hidden px-1 font-mono text-[9.5px] text-muted-foreground tabular-nums sm:text-[10px]"
               >
                 {xAxisLabelIndices.map((idx) => (
                   <span key={chartSeries[idx]!.key} className="truncate">
@@ -1457,15 +1522,16 @@ export function UsageDashboard({
                   </span>
                 ))}
               </div>
+              </div>
             </div>
           </section>
 
-          {/* Two-Column Breakdown: Per-API-Key Usage & Top Models */}
-          <div className="grid gap-5 lg:grid-cols-12">
+          {/* Two-Column Breakdown: Per-API-Key Usage & Top Models (3C Hairline Ledger) */}
+          <div className="grid gap-8 border-t border-border pt-6 lg:grid-cols-12">
             {/* Per-API-Key Usage Table */}
             <section
               aria-label={ui.usagePerKeyTitle}
-              className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5 lg:col-span-6"
+              className="min-w-0 lg:col-span-6"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1583,7 +1649,7 @@ export function UsageDashboard({
             {/* Top Models Breakdown */}
             <section
               aria-label={ui.usageTopModelsTitle}
-              className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5 lg:col-span-6"
+              className="flex min-w-0 flex-col justify-between gap-4 border-t border-border pt-6 lg:col-span-6 lg:border-s lg:border-t-0 lg:ps-8 lg:pt-0"
             >
               <div>
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -1724,10 +1790,10 @@ export function UsageDashboard({
             </section>
           </div>
 
-          {/* Recent Activity Log (Zero-PII Metadata — Last 25 Calls) */}
+          {/* Recent Activity Log (Zero-PII Metadata — Last 25 Calls, 3C Hairline Ledger) */}
           <section
             aria-label={ui.usageLogsTitle}
-            className="rounded-xl border border-border bg-surface p-4 sm:p-5"
+            className="border-t border-border pt-6"
           >
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">

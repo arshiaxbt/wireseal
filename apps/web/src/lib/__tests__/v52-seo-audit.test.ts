@@ -209,7 +209,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
     it('allows search and AI search bots on production and points to /sitemap.xml', async () => {
       const result = await robots();
       expect(result.sitemap).toBe('https://wireseal.dev/sitemap.xml');
-      expect(result.host).toBe('https://wireseal.dev');
+      expect(result.host).toBe('wireseal.dev');
       expect(Array.isArray(result.rules)).toBe(true);
 
       const rules = Array.isArray(result.rules) ? result.rules : [result.rules];
@@ -220,6 +220,17 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       for (const rule of rules) {
         expect(rule.disallow).toEqual(['/api/', '/oauth/']);
       }
+    });
+
+    it('ignores forged X-Forwarded-Host: *.workers.dev so cache poisoning cannot de-index production', async () => {
+      mockNextHeadersState.current = new Headers({
+        host: 'wireseal.dev',
+        'x-forwarded-host': 'evil.workers.dev',
+      });
+      const robotsRes = await robots();
+      expect(robotsRes.sitemap).toBe('https://wireseal.dev/sitemap.xml');
+      const sitemapRes = await sitemap();
+      expect(sitemapRes.length).toBeGreaterThan(100);
     });
 
     it('disallows all crawling on staging hosts', async () => {

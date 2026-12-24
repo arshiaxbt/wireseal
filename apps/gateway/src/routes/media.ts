@@ -18,6 +18,7 @@ import { Hono, type Context } from 'hono';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import {
   authenticateRequest,
+  hasInferenceScope,
   incrementApiKeyUsageAsync,
   isModelAllowedForPrincipal,
   resolveAllUserProviderCredentials,
@@ -26,18 +27,24 @@ import {
 } from '../lib/auth.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
+  buildPrincipalCacheScopeKey,
   computeEdgeCacheUrl,
   readEdgeResponseCache,
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
 import {
+  acquireQuotaLease,
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
+  DEFAULT_LEASE_TTL_MS,
   getActiveProviderCooldowns,
-  recordUserCompletedCall,
+  releaseQuotaAndRecordCall,
+  releaseQuotaLease,
   setProviderCooldown,
 } from '../lib/quota-do.js';
+import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
+import { SecurityPolicyError } from '../lib/upstreams/types.js';
 import {
   buildWiresealHeaders,
   createSignedWiresealReceipt,
@@ -273,7 +280,7 @@ async function fetchWithTimeout(
   }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    return await fetchImpl(url, { ...init, redirect: 'error', signal: controller.signal });
   } finally {
     clearTimeout(timer);
     if (parentSignal) {
@@ -572,16 +579,12 @@ async function buildMediaCandidates(options: {
       ]);
     }
   } else {
-    const authPrincipal = {
-      userId: options.userId,
-      apiKeyId: 'media',
-      apiKeyPrefix: 'wsl_live_',
-      zdrOnly,
-      isPlayground: false,
-      isLiveProof: false,
-    };
+    // Pass the authentic principal (preserving real `isPlayground`!) so anonymous Playground traffic never wakes Neon Postgres!
     const allCreds = await resolveAllUserProviderCredentials({
-      principal: authPrincipal,
+      principal: {
+        ...options.principal,
+        zdrOnly,
+      },
       env: c.env,
       nowMs,
       fetchImpl: runtime.fetchImpl,
@@ -672,6 +675,22 @@ async function requireMediaAuth(
       ),
     };
   }
+  if (!hasInferenceScope(auth.principal)) {
+    return {
+      ok: false,
+      response: c.json(
+        {
+          error: {
+            message:
+              'This OAuth token is restricted to read-only scope (mcp:read) and cannot invoke media/decision endpoints.',
+            type: 'permission_error',
+            code: 'insufficient_scope',
+          },
+        },
+        403,
+      ),
+    };
+  }
   return { ok: true, principal: auth.principal, startMs };
 }
 
@@ -730,6 +749,50 @@ async function runMediaPipeline(options: {
     }
   }
 
+  // Enforce per-key RPM / Playground caps via QuotaCoordinatorDO across ALL 9 media & decision endpoints
+  const mediaQuota = await acquireQuotaLease(c.env, {
+    userId: principal.userId,
+    ...(principal.apiKeyId ? { apiKeyId: principal.apiKeyId } : {}),
+    modelId: preResolved?.model.id ?? parsedSlug.baseModelId,
+    estimatedTokens: 0,
+    ttlMs: DEFAULT_LEASE_TTL_MS,
+    quotaSource:
+      principal.isPlayground && !principal.statelessProviderKey
+        ? 'sandbox'
+        : (principal.statelessProviderAuth ?? 'byok'),
+    nowMs: runtime.now(),
+    limits: {
+      ...(principal.rateLimitRpm !== undefined ? { rpm: principal.rateLimitRpm } : {}),
+      ...(principal.rateLimitRpd !== undefined ? { rpd: principal.rateLimitRpd } : {}),
+      ...(principal.rateLimitTpd !== undefined ? { tpd: principal.rateLimitTpd } : {}),
+    },
+  });
+  if (!mediaQuota.allowed) {
+    const retryAfter = Math.max(1, Math.ceil(mediaQuota.retryAfterSeconds));
+    return c.json(
+      {
+        error: {
+          message: `Quota exceeded (${mediaQuota.reason}). Retry after ${retryAfter}s.`,
+          type: 'rate_limit_error',
+          code: mediaQuota.reason,
+          retry_after: retryAfter,
+        },
+      },
+      429,
+      { 'Retry-After': String(retryAfter) },
+    );
+  }
+  const releaseMediaLeaseOnAbort = () => {
+    safeWaitUntil(
+      c,
+      releaseQuotaLease(c.env, {
+        userId: principal.userId,
+        leaseId: mediaQuota.leaseId,
+        actualTokens: 0,
+      }).catch(() => {}),
+    );
+  };
+
   // V5.0 Feature 3: Zero-Cost Edge Exact-Match Cache on /v1/embeddings, /v1/rerank, /v1/ocr, /v1/decisions
   const cacheDecision = cacheEligible
     ? resolveEdgeCacheDecision({
@@ -745,15 +808,37 @@ async function runMediaPipeline(options: {
       })
     : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
 
+  const explicitProviderPref = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || undefined;
   let edgeCacheUrl: string | null = null;
   if (cacheDecision.active && preResolved && expectedModalities.includes(preResolved.model.modality)) {
     edgeCacheUrl = await computeEdgeCacheUrl({
       userId: principal.userId,
       endpoint: c.req.path,
       canonicalModel: preResolved.model.id,
+      ...(explicitProviderPref ? { providerPrefs: { only: [explicitProviderPref] } } : {}),
+      scopeKey: buildPrincipalCacheScopeKey(principal),
       normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
     });
-    const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const cachedHit =
+      rawCachedHit &&
+      (() => {
+        if (explicitProviderPref && rawCachedHit.upstreamProvider !== explicitProviderPref) {
+          return false;
+        }
+        const hitMedia = resolveMediaModelOrAlias(rawCachedHit.modelServed);
+        if (hitMedia) {
+          return isModelAllowedForPrincipal(principal, hitMedia.model.id, {
+            isZdr: hitMedia.model.routes.some((r) => r.privacyPolicy === 'zdr'),
+            isFlagship: false,
+            isSubagent: false,
+            category: hitMedia.model.modality,
+          });
+        }
+        return true;
+      })()
+        ? rawCachedHit
+        : null;
     if (cachedHit) {
       const endMs = runtime.now();
       const latencyMs = Math.max(1, endMs - startMs);
@@ -789,6 +874,7 @@ async function runMediaPipeline(options: {
           attemptedProviders: [cachedHit.upstreamProvider],
         });
       } catch (signErr) {
+        releaseMediaLeaseOnAbort();
         if (signErr instanceof SigningKeyUnavailableError) {
           return c.json(
             {
@@ -804,11 +890,22 @@ async function runMediaPipeline(options: {
         throw signErr;
       }
 
+      const hitStore = resolveReceiptStore(c.env, runtime.receiptStore);
+      const hitShouldPersist = shouldPersistReceiptForRequest({
+        headers: c.req.raw.headers,
+        isPlayground: principal.isPlayground,
+        isLiveProof: principal.isLiveProof,
+        receiptId,
+        sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
+      });
+
       safeWaitUntil(
         c,
         Promise.allSettled([
-          recordUserCompletedCall(c.env, {
+          releaseQuotaAndRecordCall(c.env, {
             userId: principal.userId,
+            leaseId: mediaQuota.leaseId,
+            actualTokens: 0,
             modelId: cachedHit.modelServed,
             modelRequested: requestedModel,
             provider: cachedHit.upstreamProvider,
@@ -820,6 +917,11 @@ async function runMediaPipeline(options: {
             apiKeyId: principal.apiKeyId,
             receiptId,
             nowMs: endMs,
+          }),
+          persistReceiptIfRequested({
+            shouldPersist: hitShouldPersist,
+            receiptStore: hitStore,
+            receipt: signedReceipt,
           }),
           incrementApiKeyUsageAsync({
             env: c.env,
@@ -845,6 +947,7 @@ async function runMediaPipeline(options: {
         toolCallSafety: 'no-tools',
         silentSwapDetected: false,
         cacheStatus: 'HIT',
+        receiptPersisted: Boolean(hitShouldPersist && hitStore),
         signature: signedReceipt.signature,
       });
 
@@ -852,6 +955,7 @@ async function runMediaPipeline(options: {
         status: 200,
         headers: {
           'Content-Type': cachedHit.contentType,
+          'Cache-Control': 'no-store',
           ...wiresealHeaders,
         },
       });
@@ -868,6 +972,7 @@ async function runMediaPipeline(options: {
     allowFallback,
   });
   if (!plan.ok) {
+    releaseMediaLeaseOnAbort();
     return c.json(
       {
         error: {
@@ -936,6 +1041,7 @@ async function runMediaPipeline(options: {
         });
       } catch (signErr) {
         if (signErr instanceof SigningKeyUnavailableError) {
+          releaseMediaLeaseOnAbort();
           return c.json(
             {
               error: {
@@ -969,28 +1075,33 @@ async function runMediaPipeline(options: {
         );
       }
       if (cacheDecision.active && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
-        await writeEdgeResponseCache(
-          edgeCacheUrl,
-          {
-            bodyText: new TextDecoder().decode(output.body),
-            contentType: output.contentType,
-            modelServed: candidate.model.id,
-            upstreamProvider: candidate.route.provider,
-            proofTier: 'T1-Audited',
-            quotaSource: candidate.quotaSource,
-            promptTokens: null,
-            completionTokens: null,
-          },
-          cacheDecision.ttlSeconds,
-          endMs,
-        ).catch(() => {});
+        safeWaitUntil(
+          c,
+          writeEdgeResponseCache(
+            edgeCacheUrl,
+            {
+              bodyText: new TextDecoder().decode(output.body),
+              contentType: output.contentType,
+              modelServed: candidate.model.id,
+              upstreamProvider: candidate.route.provider,
+              proofTier: 'T1-Audited',
+              quotaSource: candidate.quotaSource,
+              promptTokens: null,
+              completionTokens: null,
+            },
+            cacheDecision.ttlSeconds,
+            endMs,
+          ).catch(() => {}),
+        );
       }
 
       safeWaitUntil(
         c,
         Promise.allSettled([
-          recordUserCompletedCall(c.env, {
+          releaseQuotaAndRecordCall(c.env, {
             userId: principal.userId,
+            leaseId: mediaQuota.leaseId,
+            actualTokens: 0,
             modelId: candidate.model.id,
             modelRequested: requestedModel,
             provider: candidate.route.provider,
@@ -1048,6 +1159,7 @@ async function runMediaPipeline(options: {
         zdrEnforced: zdrOnly || candidate.route.privacyPolicy === 'zdr',
         toolCallSafety: 'no-tools',
         silentSwapDetected: false,
+        receiptPersisted: Boolean(shouldPersist && store),
         ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
         signature: signedReceipt.signature,
       });
@@ -1058,12 +1170,14 @@ async function runMediaPipeline(options: {
         status: 200,
         headers: {
           'Content-Type': output.contentType,
+          'Cache-Control': 'no-store',
           ...wiresealHeaders,
           ...(output.extraHeaders ?? {}),
         },
       });
     } catch (err) {
       if (err instanceof SigningKeyUnavailableError) {
+        releaseMediaLeaseOnAbort();
         return c.json(
           {
             error: {
@@ -1114,6 +1228,7 @@ async function runMediaPipeline(options: {
     }
   }
 
+  releaseMediaLeaseOnAbort();
   const rawErrStatus = lastError?.status ?? 502;
   const errStatus = (
     rawErrStatus === 400 ||
@@ -2529,6 +2644,18 @@ mediaRoute.post('/v1/ocr', async (c) => {
   if (!imageUrl) {
     return c.json(
       { error: { message: 'Field "image_url" (data URI or HTTPS image URL) is required.', type: 'invalid_request_error', code: 'missing_image_url' } },
+      400,
+    );
+  }
+  try {
+    assertSafeMediaInputUrl(imageUrl);
+  } catch (err) {
+    const message =
+      err instanceof SecurityPolicyError
+        ? err.message
+        : 'Field "image_url" must be a public HTTPS URL or base64 data: URI.';
+    return c.json(
+      { error: { message, type: 'invalid_request_error', code: 'unsafe_media_url' } },
       400,
     );
   }

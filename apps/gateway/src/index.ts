@@ -170,6 +170,36 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   } as const;
 
   const routes = app
+    .get('/', (c) =>
+      c.json(
+        {
+          name: 'Wireseal AI Gateway',
+          status: 'ok',
+          version: '5.0.0',
+          docs: 'https://wireseal.dev/developers',
+          openapi: 'https://wireseal.dev/openapi.json',
+          endpoints: {
+            health: '/health',
+            models: '/v1/models',
+            chat_completions: '/v1/chat/completions',
+            responses: '/v1/responses',
+            messages: '/v1/messages',
+            decisions: '/v1/decisions',
+            mcp: '/mcp',
+            jwks: '/.well-known/wireseal-jwks.json',
+          },
+        },
+        200,
+        {
+          'Cache-Control': 'public, max-age=300',
+        },
+      ),
+    )
+    .on('HEAD', '/', (c) => {
+      c.header('Content-Type', 'application/json; charset=utf-8');
+      c.header('Cache-Control', 'public, max-age=300');
+      return c.body(null, 200);
+    })
     .get('/robots.txt', (c) =>
       c.text('User-agent: *\nDisallow: /\n', 200, {
         'Content-Type': 'text/plain; charset=utf-8',

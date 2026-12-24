@@ -262,7 +262,9 @@ export async function verifyConsistencyProof(
   }
 
   if (firstTreeSize === 0) {
-    return proof.length === 0;
+    if (proof.length !== 0) return false;
+    const emptyRoot = await computeMerkleRoot([]);
+    return constantTimeEqual(firstRoot, emptyRoot);
   }
 
   if (firstTreeSize === secondTreeSize) {

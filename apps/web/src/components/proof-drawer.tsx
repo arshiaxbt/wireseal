@@ -33,15 +33,8 @@ import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useI18n } from '@/lib/i18n/context';
-import {
-  cn,
-  formatPrivacyPolicyBadge,
-  formatProviderName,
-  formatProviderShort,
-  formatRelativeTime,
-  getModelDirectOAuthStart,
-  truncateMiddle,
-} from '@/lib/utils';
+import { cn, formatPrivacyPolicyBadge, formatRelativeTime, truncateMiddle } from '@/lib/utils';
+import { formatProviderName, formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 
 type LocalVerifyState =
   | { status: 'idle' }
@@ -612,8 +605,8 @@ export function ProofDrawer() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 divide-y divide-border/70 border-y border-border/70 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                    <div className="py-2.5 pe-3">
+                  <div className="grid grid-cols-2 gap-px border-y border-border/70 bg-border/70 sm:grid-cols-4">
+                    <div className="bg-surface-solid px-3 py-2.5">
                       <div className="text-[10.5px] text-muted-foreground">24h Calls</div>
                       <div dir="ltr" className="mt-1 flex items-baseline gap-1.5">
                         <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
@@ -627,7 +620,7 @@ export function ProofDrawer() {
                       </div>
                     </div>
 
-                    <div className="py-2.5 sm:px-3">
+                    <div className="bg-surface-solid px-3 py-2.5">
                       <div className="text-[10.5px] text-muted-foreground">p50 TTFT / Speed</div>
                       <div
                         dir="ltr"
@@ -646,7 +639,7 @@ export function ProofDrawer() {
                       </div>
                     </div>
 
-                    <div className="py-2.5 pe-3 sm:px-3">
+                    <div className="bg-surface-solid px-3 py-2.5">
                       <div className="text-[10.5px] text-muted-foreground">Tool Safety</div>
                       <div
                         dir="ltr"
@@ -663,7 +656,7 @@ export function ProofDrawer() {
                       </div>
                     </div>
 
-                    <div className="py-2.5 sm:ps-3">
+                    <div className="bg-surface-solid px-3 py-2.5">
                       <div className="text-[10.5px] text-muted-foreground">Quantization</div>
                       <div
                         dir="ltr"

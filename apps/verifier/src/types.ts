@@ -321,6 +321,8 @@ export const LiveProofRequestSchema = z
     maxTokens: z.number().int().min(1).max(512).optional(),
     /** When true (or default on Track B tool-capable models without a custom prompt), runs strict tool-call JSON fidelity check. */
     includeToolCheck: z.boolean().optional(),
+    /** When true, skips mutating global `models:status:latest` KV (prevents custom/unauthenticated probes from altering public scores). */
+    skipGlobalStatusMutation: z.boolean().optional(),
   })
   .strict();
 

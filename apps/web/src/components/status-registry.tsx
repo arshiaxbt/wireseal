@@ -24,14 +24,8 @@ import { AnimatedNumber } from './animated-number';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import {
-  cn,
-  formatContextLength,
-  formatModelMaker,
-  formatPrivacyPolicyBadge,
-  formatProviderShort,
-  isModelOAuthAccessible,
-} from '@/lib/utils';
+import { cn, formatContextLength, formatModelMaker, formatPrivacyPolicyBadge } from '@/lib/utils';
+import { formatProviderShort, isModelOAuthAccessible } from '@/lib/catalog-utils';
 
 type StatusFilter = 'all' | 'online' | 'zdr' | 'oauth';
 
@@ -145,7 +139,30 @@ export function StatusRegistry() {
 
   const [filter, setFilter] = React.useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const deferredSearchQuery = React.useDeferredValue(searchQuery);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [providersOpen, setProvidersOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const summary = React.useMemo(() => {
     let online = 0;
@@ -164,7 +181,7 @@ export function StatusRegistry() {
   }, [directory.models]);
 
   const filteredModels = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return directory.models.filter((entry) => {
       if (filter === 'online' && !entry.liveAvailable) return false;
       if (filter === 'zdr' && !entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) {
@@ -188,7 +205,7 @@ export function StatusRegistry() {
       }
       return true;
     });
-  }, [directory.models, filter, searchQuery]);
+  }, [directory.models, filter, deferredSearchQuery]);
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-16 sm:px-8 lg:px-10">
@@ -358,9 +375,16 @@ export function StatusRegistry() {
         <div className="flex w-full items-center gap-2 pb-2.5 sm:w-64">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                if (searchQuery) setSearchQuery('');
+                else e.currentTarget.blur();
+              }
+            }}
             placeholder={t.status.searchPlaceholder}
             aria-label="Filter status registry"
             className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"

@@ -40,12 +40,15 @@ function buildRequestUrlFromHeaders(
   pathname: string,
   searchParams: Record<string, string | string[] | undefined>,
 ): URL {
-  const rawHost =
-    reqHeaders.get('x-forwarded-host')?.split(',')[0]?.trim() ||
+  const candidateHost =
     reqHeaders.get('host')?.trim() ||
+    reqHeaders.get('x-forwarded-host')?.split(',')[0]?.trim() ||
     'wireseal.dev';
+  const safeHost = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(candidateHost)
+    ? candidateHost
+    : 'wireseal.dev';
   const rawProto = reqHeaders.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  const isLocalHost = rawHost.startsWith('localhost') || rawHost.startsWith('127.0.0.1');
+  const isLocalHost = safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1');
   const proto =
     rawProto === 'http' || rawProto === 'https'
       ? rawProto
@@ -53,7 +56,12 @@ function buildRequestUrlFromHeaders(
         ? 'http'
         : 'https';
 
-  const url = new URL(`${proto}://${rawHost}${pathname}`);
+  let url: URL;
+  try {
+    url = new URL(`${proto}://${safeHost}${pathname}`);
+  } catch {
+    url = new URL(`https://wireseal.dev${pathname}`);
+  }
   for (const [key, val] of Object.entries(searchParams)) {
     const first = firstParam(val);
     if (first !== null) {

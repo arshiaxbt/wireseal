@@ -211,9 +211,9 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const includeMedia = c.req.query('include_media')?.toLowerCase() === 'true';
   const modalityFilter = c.req.query('modality')?.trim().toLowerCase() as MediaModality | undefined;
-  const tabGroupFilter = c.req.query('tab_group')?.trim().toLowerCase() as
-    | MediaTabGroup
-    | undefined;
+  const tabGroupFilter = (
+    c.req.query('tab_group') ?? c.req.query('tab')
+  )?.trim().toLowerCase() as MediaTabGroup | undefined;
   const flagshipOnly = c.req.query('flagship_only')?.toLowerCase() === 'true';
   const featuredOnly = c.req.query('featured_only')?.toLowerCase() === 'true';
   const subagentOnly = c.req.query('subagent_only')?.toLowerCase() === 'true';
@@ -239,6 +239,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      nonBlockingColdFallback:
+        c.env?.ENVIRONMENT === 'production' || c.env?.ENVIRONMENT === 'staging',
     }),
     principal
       ? resolveAllUserProviderCredentials({

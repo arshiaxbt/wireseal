@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { StatusRegistry } from '@/components/status-registry';
+import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,7 +65,9 @@ export default function StatusPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
-      <StatusRegistry />
+      <ServerDirectoryProvider>
+        <StatusRegistry />
+      </ServerDirectoryProvider>
     </>
   );
 }

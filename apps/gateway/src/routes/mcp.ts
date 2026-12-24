@@ -30,10 +30,22 @@ import {
 import {
   authenticateRequest,
   hasAuthHeader,
+  hasInferenceScope,
   incrementApiKeyUsageAsync,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
 } from '../lib/auth.js';
+import {
+  compactNormalizedChatRequest,
+  isCompactEnabled,
+} from '../lib/context-compactor.js';
+import {
+  isRedactEnabled,
+  parseRedactMode,
+  redactNormalizedChatRequest,
+  unmaskOpenAiCompletion,
+  type RedactionSession,
+} from '../lib/redact-shield.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   fetchLiveMultiProviderCatalogSync,
@@ -993,6 +1005,14 @@ async function handleDelegateSubtaskTool(
     return authCheck.response;
   }
 
+  if (!hasInferenceScope(authCheck.principal)) {
+    return mcpToolErrorResult(
+      id,
+      'This OAuth token is restricted to read-only scope (mcp:read) and cannot execute inference. Re-authorize with mcp:inference scope.',
+      { code: 'insufficient_scope', status: 403 },
+    );
+  }
+
   const parsed = DelegateSubtaskArgsSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return jsonRpcError(
@@ -1013,12 +1033,34 @@ async function handleDelegateSubtaskTool(
   }
   messages.push({ role: 'user', content: args.prompt });
 
-  const normalizedRequest: NormalizedChatRequest = {
+  let normalizedRequest: NormalizedChatRequest = {
     model: args.model,
     messages,
     stream: false,
     ...(args.max_tokens !== undefined ? { max_tokens: args.max_tokens } : {}),
   };
+
+  if (
+    isCompactEnabled({
+      headers: c.req.raw.headers,
+      principal: authCheck.principal,
+    })
+  ) {
+    normalizedRequest = compactNormalizedChatRequest(normalizedRequest).request;
+  }
+
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      principal: authCheck.principal,
+    })
+  ) {
+    const redactMode = parseRedactMode(c.req.raw.headers);
+    const redacted = redactNormalizedChatRequest(normalizedRequest, redactMode);
+    normalizedRequest = redacted.request;
+    redactSession = redacted.session;
+  }
 
   const effectivePrincipal: AuthenticatedPrincipal = {
     ...authCheck.principal,
@@ -1136,13 +1178,26 @@ async function handleDelegateSubtaskTool(
   }
 
   if (routed.upstream.stream) {
+    safeWaitUntil(
+      c,
+      releaseQuotaLease(c.env, {
+        userId: effectivePrincipal.userId,
+        leaseId: lease.leaseId,
+        actualTokens: 0,
+      }),
+    );
     return mcpToolErrorResult(id, 'Unexpected streaming response for MCP subtask.', {
       code: 'unexpected_stream_response',
     });
   }
 
-  const toolInspection = inspectOpenAiCompletionToolCalls(routed.upstream.completion, new Set());
-  const responseBodyText = JSON.stringify(routed.upstream.completion);
+  const finalCompletion =
+    redactSession && redactSession.mode === 'reversible' && redactSession.redactedCount > 0
+      ? unmaskOpenAiCompletion(routed.upstream.completion, redactSession)
+      : routed.upstream.completion;
+
+  const toolInspection = inspectOpenAiCompletionToolCalls(finalCompletion, new Set());
+  const responseBodyText = JSON.stringify(finalCompletion);
   const responseSha256 = await sha256Hex(responseBodyText);
   const latencyMs = Math.max(0, runtime.now() - startedAtMs);
   const promptTokens = routed.upstream.completion.usage?.prompt_tokens ?? null;
@@ -1224,10 +1279,16 @@ async function handleDelegateSubtaskTool(
         leaseId: lease.leaseId,
         actualTokens,
         modelId: routed.servedModelId,
+        modelRequested: routed.requestedModelId,
         provider: routed.candidate.route.provider,
         promptTokens: promptTokens ?? 0,
         completionTokens: completionTokens ?? 0,
+        status: isBlockedToolCall ? 502 : 200,
+        latencyMs,
         failoversDodged: routed.failoverCount,
+        apiKeyId: effectivePrincipal.apiKeyId,
+        redactedCount: redactSession?.redactedCount ?? 0,
+        receiptId: signedReceipt.receiptId,
         nowMs: runtime.now(),
       }),
       incrementApiKeyUsageAsync({
@@ -1266,7 +1327,7 @@ async function handleDelegateSubtaskTool(
     );
   }
 
-  const assistantContent = routed.upstream.completion.choices[0]?.message?.content ?? '';
+  const assistantContent = finalCompletion.choices[0]?.message?.content ?? '';
   const mcpExtraHeaders: Record<string, string> = {};
   if (routed.failoverCount > 0 && routed.failoverReason) {
     mcpExtraHeaders[WIRESEAL_HEADERS.FAILOVER_COUNT] = String(routed.failoverCount);

@@ -603,14 +603,14 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  // Phase 1: Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, hourly buckets, and Neon quarantine incidents!
+  // Phase 1: Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, and Neon quarantine incidents.
+  // Skip expensive full 24h D1 `getHourlyMetrics24h` scan unless KV `models:status:latest` lacks hourly buckets!
   const [
     rawStatusKv,
     jwks,
     d1Checkpoint,
     d1Incidents,
     d1RecentRows,
-    d1HourlyMap,
     quarantineIncidents,
   ] = await Promise.all([
     cfEnv?.GATEWAY_KV
@@ -632,17 +632,22 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
           .all<RawRecentReceiptRow>()
           .catch(() => ({ results: [] as RawRecentReceiptRow[] }))
       : Promise.resolve({ results: [] as RawRecentReceiptRow[] }),
-    d1Store && typeof d1Store.getHourlyMetrics24h === 'function'
-      ? d1Store
-          .getHourlyMetrics24h(since24hIso)
-          .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
-      : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
     loadQuarantineIncidents(cfEnv, 50),
   ]);
 
   let source: WiresealDirectoryPayload['source'] = 'static-catalog';
   let statusByModel: Record<string, ModelStatusRecord> | null = parseModelsStatusSnapshot(rawStatusKv);
   let catalogFallback: ParsedCatalogFallback | null = null;
+  let d1HourlyMap: Record<string, readonly HourlyMetricBucket[]> = {};
+
+  const kvHasHourly =
+    statusByModel !== null &&
+    Object.values(statusByModel).some((r) => Array.isArray(r.hourly24h) && r.hourly24h.length > 0);
+  if (!kvHasHourly && d1Store && typeof d1Store.getHourlyMetrics24h === 'function') {
+    d1HourlyMap = await d1Store
+      .getHourlyMetrics24h(since24hIso)
+      .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}));
+  }
 
   if (statusByModel) {
     source = 'kv-snapshot';

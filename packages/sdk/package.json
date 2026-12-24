@@ -1,6 +1,6 @@
 {
   "name": "@wireseal/sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": false,
   "description": "Official zero-dependency TypeScript/JavaScript SDK and Vercel AI SDK helper for Wireseal AI Gateway",
   "license": "Apache-2.0",

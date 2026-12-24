@@ -522,9 +522,9 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
             <dd dir="ltr" className="mt-1 truncate font-mono text-xs font-semibold text-foreground">
               {config.semanticAliases.join(' · ')}
             </dd>
-            <p dir="ltr" className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
+            <dd dir="ltr" className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
               {config.endpointLabel}
-            </p>
+            </dd>
           </div>
         </dl>
       </header>
@@ -548,7 +548,7 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border">
+        <div className="overflow-x-auto border-y border-border" tabIndex={0}>
           <table className="w-full min-w-[780px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -657,7 +657,7 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border">
+        <div className="overflow-x-auto border-y border-border" tabIndex={0}>
           <table className="w-full min-w-[760px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -759,7 +759,10 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
                 </span>
                 <CopyButton value={block.code} label="Copy" copiedLabel="Copied" />
               </div>
-              <pre className="flex-1 overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+              <pre
+                tabIndex={0}
+                className="flex-1 overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
+              >
                 <code dir="ltr">{block.code}</code>
               </pre>
             </div>

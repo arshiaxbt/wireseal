@@ -811,7 +811,7 @@ export function LandingLusionFlow() {
         const center = CHAPTER_CENTERS[i] ?? 0;
         const d = Math.abs(s - center);
         const focus = 1 - smoothstep(0.08, 0.34, d);
-        const opacity = 0.4 + focus * 0.6;
+        const opacity = 0.78 + focus * 0.22;
         const signed = s - center;
         const translateY = reducedMotion ? 0 : clamp(-signed * 42, -20, 20);
         const scale = reducedMotion ? 1 : 0.976 + focus * 0.024;
@@ -2043,7 +2043,7 @@ export function LandingLusionFlow() {
                 <p className="text-xs text-muted-foreground">{overviewCopy.subheading}</p>
               </div>
 
-              <div className="overflow-x-auto border-y border-border">
+              <div className="overflow-x-auto border-y border-border" tabIndex={0}>
                 <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">

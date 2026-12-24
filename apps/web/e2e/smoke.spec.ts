@@ -23,7 +23,13 @@ async function runOptionalAxeScan(page: Page, route: string): Promise<void> {
       (v) => v.impact === 'critical' || v.impact === 'serious',
     );
     expect(
-      blocking.map((v) => `${v.id} (${v.impact}): ${v.description}`),
+      blocking.map((v) => {
+        const targets = v.nodes
+          .slice(0, 2)
+          .map((n) => n.target.join(' '))
+          .join('; ');
+        return `${v.id} (${v.impact}): ${v.description}${targets ? ` [${targets}]` : ''}`;
+      }),
       `Blocking axe accessibility violations on ${route}`,
     ).toEqual([]);
   } catch (err) {

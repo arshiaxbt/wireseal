@@ -36,7 +36,7 @@ import { CopyButton } from '@/components/copy-button';
 
 const STATS = getLiveCatalogStats();
 
-const PILLAR_TITLE = `Best Free AI APIs in 2026 — ${STATS.providerCount} Zero-Card Providers & ${STATS.totalModels} Models`;
+const PILLAR_TITLE = `Best Free AI APIs (2026) — ${STATS.providerCount} Zero-Card Providers`;
 const PILLAR_DESCRIPTION = `All ${STATS.providerCount} truly $0.00 recurring free AI APIs & ${STATS.totalModels} verified 2026 models — zero credit card, 0% BYOK markup, ZDR failover & Ed25519 receipts.`;
 
 export const metadata: Metadata = buildSeoMetadata({

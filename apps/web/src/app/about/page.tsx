@@ -7,8 +7,8 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
-const ABOUT_TITLE = 'About Wireseal — Open-Core Cryptographically Verified AI Gateway';
-const ABOUT_DESCRIPTION = `Learn about Wireseal: open-source AGPL-3.0/Apache-2.0 AI gateway unifying ${PROVIDER_COUNT} truly $0.00 zero-card providers (${TOTAL_MODELS} models) with 0% BYOK markup, Ed25519 receipts, and RFC 6962 C2SP Merkle transparency logs.`;
+const ABOUT_TITLE = 'About Wireseal — Open-Core Verified AI Gateway';
+const ABOUT_DESCRIPTION = `Open-source AGPL-3.0/Apache-2.0 AI gateway unifying ${PROVIDER_COUNT} zero-card $0.00 providers (${TOTAL_MODELS} models) with 0% BYOK markup, Ed25519 receipts & C2SP Merkle logs.`;
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',

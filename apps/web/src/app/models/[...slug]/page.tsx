@@ -90,11 +90,18 @@ function trimToMaxChars(input: string, maxChars: number): string {
 }
 
 function buildMetaTitle(resolved: ResolvedCatalogModel): string {
+  const maxInnerChars = 53; // leaves room for " · Wireseal" (+11 = 64 chars <= 65)
   if (resolved.kind === 'llm') {
-    return `${resolved.model.name} Free API — Verified Ed25519 Access`;
+    const rich = `${resolved.model.name} Free API — Verified Access`;
+    if (rich.length <= maxInnerChars) return rich;
+    const compact = `${resolved.model.name} Free API`;
+    return compact.length <= maxInnerChars ? compact : compact.slice(0, maxInnerChars).trimEnd();
   }
   const mod = MODALITY_DISPLAY[resolved.model.modality];
-  return `${resolved.model.name} ${mod.titleTag} — Verified Access`;
+  const rich = `${resolved.model.name} ${mod.titleTag}`;
+  if (rich.length <= maxInnerChars) return rich;
+  const compact = `${resolved.model.name} Free API`;
+  return compact.length <= maxInnerChars ? compact : compact.slice(0, maxInnerChars).trimEnd();
 }
 
 function buildMetaDescription(resolved: ResolvedCatalogModel): string {

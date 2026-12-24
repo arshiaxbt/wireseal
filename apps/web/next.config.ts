@@ -1,5 +1,27 @@
 import type { NextConfig } from 'next';
 
+const API_ORIGIN = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.wireseal.dev').origin;
+  } catch {
+    return 'https://api.wireseal.dev';
+  }
+})();
+
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  `connect-src 'self' ${Array.from(new Set(['https://api.wireseal.dev', API_ORIGIN])).join(' ')} https://challenges.cloudflare.com https://*.clarity.ms https://c.bing.com`,
+  "frame-src 'self' https://challenges.cloudflare.com",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@wireseal/shared', '@wireseal/db'],
@@ -16,6 +38,7 @@ const nextConfig: NextConfig = {
         { key: 'X-Frame-Options', value: 'DENY' },
         { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains; preload' },
         { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+        { key: 'Content-Security-Policy', value: CSP_HEADER },
       ],
     },
   ],

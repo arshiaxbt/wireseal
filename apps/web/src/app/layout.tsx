@@ -72,7 +72,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const providerCount = PROVIDER_LIST.length;
 
   const defaultTitle = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${totalModels} Models`;
-  const description = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${totalModels} verified 2026 models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Media/Decision), ${providerCount} zero-card providers & 1-Click OAuth.`;
+  const description = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${totalModels} verified 2026 models across ${providerCount} zero-card providers, 1-Click OAuth & 0% markup.`;
 
   return {
     metadataBase: new URL(canonicalBase),

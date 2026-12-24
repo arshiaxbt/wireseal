@@ -195,7 +195,9 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
   const provider = PROVIDER_METADATA[rawProvider];
   const models = getProviderModels(provider.id);
   const canonicalPath = getProviderPageHref(provider.id);
-  const title = `${formatProviderBaseName(provider.name)} Free API Limits & Models (2026) — Zero Card`;
+  const baseProviderName = formatProviderBaseName(provider.name);
+  const rawTitle = `${baseProviderName} Free API & Limits (2026)`;
+  const title = rawTitle.length <= 53 ? rawTitle : `${baseProviderName} Free API (2026)`;
   const description = buildProviderMetaDescription(provider, models.total);
   const fullTitle = `${title} · Wireseal`;
 

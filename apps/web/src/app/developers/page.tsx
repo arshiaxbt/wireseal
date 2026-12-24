@@ -7,8 +7,8 @@ import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
-const DEV_TITLE = 'Wireseal API & Developer Portal — OpenAI, Anthropic & MCP Docs';
-const DEV_DESCRIPTION = `Official Wireseal API developer portal: OpenAI (/v1/chat/completions), Anthropic (/v1/messages), Responses, MCP, OpenAPI 3.1 spec, Scoped Virtual Keys, rate limits, RFC 8594 versioning policy, and official TypeScript/Python SDKs across ${TOTAL_MODELS} free verified models.`;
+const DEV_TITLE = 'Wireseal API & Developer Portal — OpenAI & MCP';
+const DEV_DESCRIPTION = `Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses & MCP gateway across ${TOTAL_MODELS} free models with OpenAPI 3.1, rate limits & SDKs.`;
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
@@ -226,7 +226,19 @@ export default function DevelopersPage() {
           </div>
           <p className="text-xs text-muted-foreground">
             All public HTML pages also support Markdown content negotiation via{' '}
-            <code className="font-mono text-foreground">Accept: text/markdown</code>.
+            <code className="font-mono text-foreground">Accept: text/markdown</code>. Explore{' '}
+            <Link href="/compare" className="text-foreground underline underline-offset-4">
+              gateway comparisons
+            </Link>
+            ,{' '}
+            <Link href="/about" className="text-foreground underline underline-offset-4">
+              about Wireseal
+            </Link>
+            , or{' '}
+            <Link href="/contact" className="text-foreground underline underline-offset-4">
+              direct support
+            </Link>
+            .
           </p>
         </section>
       </article>

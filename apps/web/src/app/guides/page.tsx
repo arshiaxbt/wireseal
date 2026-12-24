@@ -14,7 +14,7 @@ import {
 
 const STATS = getLiveCatalogStats();
 
-const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides (2026) — Claude Code, Cursor, Cline, OpenCode & ZDR';
+const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides (2026) — IDEs & ZDR';
 const GUIDES_INDEX_DESCRIPTION =
   'Step-by-step 2026 setup guides for free AI APIs in Claude Code, Cursor, Cline, OpenCode, Aider & fail-closed Zero Data Retention (ZDR) workflows.';
 

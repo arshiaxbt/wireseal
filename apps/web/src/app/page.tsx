@@ -10,7 +10,7 @@ const MEDIA_COUNT = MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
 const HOME_TITLE = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${TOTAL_MODELS} Models`;
-const HOME_DESCRIPTION = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${TOTAL_MODELS} verified 2026 models (${LLM_COUNT} LLMs + ${MEDIA_COUNT} Media/Decision), ${PROVIDER_COUNT} zero-card providers & 1-Click OAuth.`;
+const HOME_DESCRIPTION = `100% truly $0.00 recurring OpenAI, Anthropic & MCP gateway: ${TOTAL_MODELS} verified 2026 models across ${PROVIDER_COUNT} zero-card providers, 1-Click OAuth & 0% markup.`;
 
 export const metadata: Metadata = {
   title: {

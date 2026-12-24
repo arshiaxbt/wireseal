@@ -4,7 +4,7 @@ import Link from 'next/link';
 
 const CONTACT_TITLE = 'Contact & Support — Wireseal';
 const CONTACT_DESCRIPTION =
-  'Reach the Wireseal team directly via support@wireseal.dev, GitHub Issues, private security vulnerability advisories, or X (@Wireseal). Open-source self-serve support with zero sales walls.';
+  'Contact Wireseal via support@wireseal.dev, GitHub Issues, private Security Advisories, or X (@Wireseal). Open-source self-serve support, zero sales walls.';
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',

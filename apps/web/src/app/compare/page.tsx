@@ -13,7 +13,7 @@ import {
 
 const STATS = getLiveCatalogStats();
 
-const COMPARE_INDEX_TITLE = 'AI Gateway Comparisons (2026) — Wireseal vs OpenRouter, LiteLLM, Requesty & Portkey';
+const COMPARE_INDEX_TITLE = 'AI Gateway Comparisons (2026) — OpenRouter & More';
 const COMPARE_INDEX_DESCRIPTION = `Compare Wireseal vs OpenRouter, LiteLLM, Requesty & Portkey across BYOK fees, ${STATS.providerCount} zero-card free providers, Ed25519 receipts, ZDR & failover.`;
 
 export const metadata: Metadata = buildSeoMetadata({

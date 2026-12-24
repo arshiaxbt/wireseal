@@ -50,6 +50,14 @@ function markdownResponse(body: string, status: 200 | 404 = 200): Response {
   });
 }
 
+function formatModelPrivacyTag(model: (typeof ALL_MODELS)[number]): string {
+  const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
+  if (allZdr) return 'ZDR (all routes)';
+  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+  if (hasZdr) return 'ZDR-capable (use :zdr)';
+  return model.privacyPolicy.toUpperCase();
+}
+
 function renderHomeMarkdown(): string {
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const flagship = ALL_MODELS.filter((m) => m.isFlagship).slice(0, 10);
@@ -88,7 +96,7 @@ function renderHomeMarkdown(): string {
 | Live Web Search (\`:online\`) | Included ($0.00) | $4 / 1,000 results | External tool |
 
 ## Flagship Verified Models
-${flagship.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${m.privacyPolicy.toUpperCase()}`).join('\n')}
+${flagship.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)}`).join('\n')}
 
 ## Guides & Comparisons
 ${COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}
@@ -211,7 +219,7 @@ ${PROVIDER_LIST.slice(0, 20).map((p) => `- [${p.name}](${APP_URL}/providers/${p.
 ${SEMANTIC_ALIASES.map((a) => `- \`${a.id}\` -> \`${a.targetModelId}\`: ${a.description}`).join('\n')}
 
 ## Verified LLMs (${ALL_MODELS.length})
-${ALL_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${m.privacyPolicy} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
+${ALL_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
 
 ## Verified Multimodal & Decision Models (${MEDIA_MODELS.length})
 ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${m.modality} · POST \`${m.endpoint}\` · ${m.privacyPolicy}`).join('\n')}`,
@@ -232,7 +240,7 @@ ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`
         status: 200,
         markdown: `# ${m.name} (\`${m.id}\`) — Free Verified API
 
-> ${m.bestFor} · Context: ${m.contextLength.toLocaleString()} tokens · Typical Speed: ~${m.typicalTokPerSec} tok/s · Privacy: ${m.privacyPolicy.toUpperCase()} · Released: ${m.releasedAt}
+> ${m.bestFor} · Context: ${m.contextLength.toLocaleString()} tokens · Typical Speed: ~${m.typicalTokPerSec} tok/s · Privacy: ${formatModelPrivacyTag(m)} · Released: ${m.releasedAt}
 
 - **Canonical Page:** ${APP_URL}${getModelPageHref(m.id)}
 - **OpenAI Endpoint:** \`POST ${API_URL}/v1/chat/completions\`

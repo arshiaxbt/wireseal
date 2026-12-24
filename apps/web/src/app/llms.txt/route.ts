@@ -21,6 +21,14 @@ export const dynamic = 'force-dynamic';
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';
 
+function formatModelPrivacyTag(model: (typeof ALL_MODELS)[number]): string {
+  const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
+  if (allZdr) return 'ZDR (all routes)';
+  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+  if (hasZdr) return 'ZDR-capable (use :zdr)';
+  return model.privacyPolicy.toUpperCase();
+}
+
 function formatCategorySummary(): string {
   const counts = new Map<string, number>();
   for (const model of ALL_MODELS) {
@@ -108,7 +116,7 @@ export async function GET() {
     '## Flagship Verified Models',
     ...flagshipLlms.map(
       (m) =>
-        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${m.privacyPolicy.toUpperCase()}.`,
+        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)}.`,
     ),
     ...flagshipDecisions.map(
       (m) =>

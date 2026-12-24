@@ -373,14 +373,35 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const aliasEntries = SEMANTIC_ALIASES.map((alias) => {
     const target = getModelById(alias.targetModelId);
     if (!target) return null;
+    const chainModels: WiresealModel[] = [
+      target,
+      ...alias.fallbackModelIds
+        .map((id) => getModelById(id))
+        .filter((m): m is WiresealModel => Boolean(m)),
+    ];
+    const chainHasZdr = chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'));
+    const chainAllZdr =
+      chainModels.length > 0 &&
+      chainModels.every(
+        (m) => m.routes.length > 0 && m.routes.every((r) => r.privacyPolicy === 'zdr'),
+      );
+    const aliasPrivacy = {
+      policy: chainAllZdr ? 'zdr' : chainHasZdr ? 'zdr-capable' : target.privacyPolicy,
+      zdr: chainAllZdr,
+      zdr_capable: chainHasZdr,
+      all_routes_zdr: chainAllZdr,
+      requires_zdr_modifier: chainHasZdr && !chainAllZdr,
+      compliance_gate: target.complianceGate ?? null,
+    };
+
     const aliasCategory = resolveAliasCategory(alias.id, target.category);
-    if (zdrOnly && !target.routes.some((r) => r.privacyPolicy === 'zdr')) return null;
+    if (zdrOnly && !chainHasZdr) return null;
     if (category && aliasCategory !== category) return null;
     if (accessMode && target.accessMode !== accessMode) return null;
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
     if (subagentOnly && alias.id !== 'wireseal/subagent' && !target.isSubagent) return null;
-    if (providerFilter && !target.routes.some((r) => r.provider === providerFilter)) return null;
+    if (providerFilter && !chainModels.some((m) => m.routes.some((r) => r.provider === providerFilter))) return null;
 
     // Under V3.0 OmniRoute, a semantic alias is accessible if ANY compatible model is accessible
     const aliasAccessible = principal
@@ -430,16 +451,16 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         supports_vision: target.supportsVision,
       },
       x_accessible: aliasAccessible,
-      x_zdr: buildPrivacyBlock(target).zdr,
-      x_zdr_capable: buildPrivacyBlock(target).zdr_capable,
-      x_zdr_requires_modifier: buildPrivacyBlock(target).requires_zdr_modifier,
+      x_zdr: aliasPrivacy.zdr,
+      x_zdr_capable: aliasPrivacy.zdr_capable,
+      x_zdr_requires_modifier: aliasPrivacy.requires_zdr_modifier,
       x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
       x_reset_schedule: target.resetSchedule,
       x_live_available: liveAvailable,
       x_live_ttft_ms: resolveLiveTtftMs(statusEntry),
       x_quantization: resolveQuantization(target.id, statusEntry, catalogSync.quantization),
       x_verification: buildVerificationBlock(target, statusEntry),
-      x_privacy: buildPrivacyBlock(target),
+      x_privacy: aliasPrivacy,
     };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
 

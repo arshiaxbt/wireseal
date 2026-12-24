@@ -30,6 +30,7 @@ import { clearProviderCooldown, getUserDailyTelemetry } from '../lib/quota-do.js
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const ACTIVE_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
 export const MODELS_STATUS_MAX_AGE_MS = 30 * 60 * 1000; // 30 minutes
 export const STATUS_ISOLATE_CACHE_TTL_MS = 15_000; // 15 seconds
 const STATUS_CACHE_CONTROL = 'public, max-age=15, s-maxage=30, stale-while-revalidate=60';
@@ -311,6 +312,7 @@ export const statusRoute = new Hono<AppEnv>()
     const nowMs = runtime.now();
     const rawLimit = Number.parseInt(c.req.query('limit') ?? '50', 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 50;
+    const includeRetired = c.req.query('include_retired') === 'true';
 
     const edgeCache = getEdgeCache();
     const cacheKey = new Request(c.req.url, { method: 'GET' });
@@ -321,7 +323,7 @@ export const statusRoute = new Hono<AppEnv>()
       }
     }
 
-    const isolateKey = `${c.env.WIRESEAL_ORIGIN?.trim() || 'default'}:${limit}`;
+    const isolateKey = `${c.env.WIRESEAL_ORIGIN?.trim() || 'default'}:${limit}:${includeRetired ? 'all' : 'active'}`;
     const isolateHit = incidentsIsolateCache.get(isolateKey);
     if (
       isolateHit &&
@@ -352,6 +354,9 @@ export const statusRoute = new Hono<AppEnv>()
 
     const deduped = new Map<string, IncidentRecord>();
     for (const item of [...receiptIncidents, ...quarantineIncidents]) {
+      if (!includeRetired && !ACTIVE_PROVIDER_SET.has(item.provider)) {
+        continue;
+      }
       if (!deduped.has(item.id)) {
         deduped.set(item.id, item);
       }

@@ -654,19 +654,50 @@ export function VerifyLedger({
                     {formatProviderShort(entry.activeProvider)}
                   </span>
                   {(() => {
+                    const allZdr =
+                      entry.model.routes.length > 0 &&
+                      entry.model.routes.every((r) => r.privacyPolicy === 'zdr');
                     const hasZdr = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+                    const activeRoute = entry.model.routes.find(
+                      (r) => r.provider === entry.activeProvider,
+                    );
+                    const activeIsZdr = activeRoute?.privacyPolicy === 'zdr';
+                    const activeIsLogsNoTrain =
+                      activeRoute?.privacyPolicy === 'upstream-logs-no-train';
                     const hasLogsNoTrain =
                       !hasZdr &&
                       entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
-                    if (hasZdr) {
+                    if (allZdr) {
                       return (
                         <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
                           <Shield className="size-2.5" />
-                          ZDR
+                          ZDR (All)
                         </span>
                       );
                     }
-                    if (hasLogsNoTrain) {
+                    if (activeIsZdr) {
+                      return (
+                        <span
+                          title="Active provider is ZDR; append :zdr to enforce fail-closed ZDR across failover routes"
+                          className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified"
+                        >
+                          <Shield className="size-2.5" />
+                          ZDR (:zdr)
+                        </span>
+                      );
+                    }
+                    if (hasZdr) {
+                      return (
+                        <span
+                          title="Active route may log/train; append :zdr to force fail-closed ZDR routing"
+                          className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-secondary-foreground"
+                        >
+                          <Shield className="size-2.5 text-verified/75" />
+                          ZDR with :zdr
+                        </span>
+                      );
+                    }
+                    if (activeIsLogsNoTrain || hasLogsNoTrain) {
                       return (
                         <span className="font-mono text-[10.5px] text-secondary-foreground">
                           Logs · No Train

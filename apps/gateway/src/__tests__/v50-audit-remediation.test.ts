@@ -133,6 +133,14 @@ describe('Wireseal GPT-6.3 Astra Audit Remediation Regressions (H1-H5, M1, M5, M
     expect(qwen?.x_zdr_requires_modifier).toBe(true);
     expect(qwen?.x_privacy.policy).toBe('zdr-capable');
     expect(qwen?.x_privacy.all_routes_zdr).toBe(false);
+
+    // Semantic alias wireseal/never-stop checks full fallback chain for ZDR capability
+    const neverStop = body.data.find((m) => m.id === 'wireseal/never-stop');
+    expect(neverStop).toBeDefined();
+    expect(neverStop?.x_zdr).toBe(false);
+    expect(neverStop?.x_zdr_capable).toBe(true);
+    expect(neverStop?.x_zdr_requires_modifier).toBe(true);
+    expect(neverStop?.x_privacy.policy).toBe('zdr-capable');
   });
 
   it('H3: :cache never caches a response flagged with silentSwapDetected', async () => {

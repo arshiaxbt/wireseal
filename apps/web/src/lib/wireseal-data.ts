@@ -566,6 +566,8 @@ export async function loadQuarantineIncidents(
   return fetchQuarantineIncidentsFromPostgres(limit, QUARANTINE_PG_TIMEOUT_MS);
 }
 
+const ACTIVE_PROVIDER_SET = new Set<string>(PROVIDER_LIST.map((p) => p.id));
+
 function mergeIncidents(
   receiptIncidents: readonly IncidentRecord[],
   quarantineIncidents: readonly IncidentRecord[],
@@ -573,6 +575,9 @@ function mergeIncidents(
 ): IncidentRecord[] {
   const deduped = new Map<string, IncidentRecord>();
   for (const item of [...receiptIncidents, ...quarantineIncidents]) {
+    if (!ACTIVE_PROVIDER_SET.has(item.provider)) {
+      continue;
+    }
     if (!deduped.has(item.id)) {
       deduped.set(item.id, item);
     }

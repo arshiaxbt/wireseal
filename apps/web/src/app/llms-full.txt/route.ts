@@ -187,16 +187,20 @@ export async function GET() {
     `## Supported Modalities & Models (${totalModels} Total: ${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision, incl. ${DECISION_MODELS.length} Decision)`,
     '',
     `### Tier 1 — 1-Click OpenRouter Free OAuth PKCE (${ELITE_MODELS.length})`,
-    ...ELITE_MODELS.map(
-      (m) =>
-        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
-    ),
+    ...ELITE_MODELS.map((m) => {
+      const allZdr = m.routes.length > 0 && m.routes.every((r) => r.privacyPolicy === 'zdr');
+      const hasZdr = m.routes.some((r) => r.privacyPolicy === 'zdr');
+      const pLabel = allZdr ? 'zdr' : hasZdr ? 'zdr-capable(use :zdr)' : m.privacyPolicy;
+      return `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${pLabel} | track=${m.probeTrack}`;
+    }),
     '',
     `### Tier 2 — Zero-Card Free Recurring BYOK LLMs (${OPTIONAL_BYOK_MODELS.length})`,
-    ...OPTIONAL_BYOK_MODELS.map(
-      (m) =>
-        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | track=${m.probeTrack}`,
-    ),
+    ...OPTIONAL_BYOK_MODELS.map((m) => {
+      const allZdr = m.routes.length > 0 && m.routes.every((r) => r.privacyPolicy === 'zdr');
+      const hasZdr = m.routes.some((r) => r.privacyPolicy === 'zdr');
+      const pLabel = allZdr ? 'zdr' : hasZdr ? 'zdr-capable(use :zdr)' : m.privacyPolicy;
+      return `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${pLabel} | track=${m.probeTrack}`;
+    }),
     '',
     ...formatModalityCounts(appUrl),
     '## CLI & Local MCP Commands (Zero Runtime Dependencies, Apache-2.0)',

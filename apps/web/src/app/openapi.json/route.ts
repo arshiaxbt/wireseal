@@ -65,6 +65,7 @@ export async function GET() {
   };
 
   const v50RequestParameters = [
+    { $ref: '#/components/parameters/ZdrHeader' },
     { $ref: '#/components/parameters/NeverStopHeader' },
     { $ref: '#/components/parameters/RedactHeader' },
     { $ref: '#/components/parameters/RedactModeHeader' },
@@ -272,6 +273,14 @@ export async function GET() {
         },
       },
       parameters: {
+        ZdrHeader: {
+          name: WIRESEAL_HEADERS.ZDR_ONLY,
+          in: 'header',
+          required: false,
+          description:
+            'Enforce fail-closed Zero Data Retention (no-training) routing (`true` or `1`, equivalent to `:zdr` modifier). Returns HTTP 422 `zdr_route_unavailable` if no ZDR route is eligible.',
+          schema: { type: 'string', enum: ['true', '1'] },
+        },
         NeverStopHeader: {
           name: WIRESEAL_HEADERS.NEVER_STOP,
           in: 'header',
@@ -928,7 +937,10 @@ export async function GET() {
         post: {
           summary: `Unified 2026 Calibrated Decision / System One API across ${DECISION_MODELS.length} zero-card recurring models (Google AI Studio, OpenRouter, Cloudflare Clef, NVIDIA NIM)`,
           security: [{ BearerAuth: [] }],
-          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
+          parameters: [
+            { $ref: '#/components/parameters/ZdrHeader' },
+            { $ref: '#/components/parameters/CacheHeader' },
+          ],
           requestBody: {
             required: true,
             content: {
@@ -1032,7 +1044,10 @@ export async function GET() {
         post: {
           summary: 'OpenAI-compatible 2026 text & multimodal embeddings with Ed25519 receipt and optional :cache edge caching',
           security: [{ BearerAuth: [] }],
-          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
+          parameters: [
+            { $ref: '#/components/parameters/ZdrHeader' },
+            { $ref: '#/components/parameters/CacheHeader' },
+          ],
           responses: { '200': { description: 'OpenAI embeddings list sealed with Ed25519 headers.' } },
         },
       },
@@ -1041,7 +1056,10 @@ export async function GET() {
           summary:
             'Cross-encoder RAG reranking (Cohere Rerank v5.0 Pro/Fast, Nemotron 3.5 Rerank 8B, BAAI BGE Reranker Base v2) with optional :cache edge caching',
           security: [{ BearerAuth: [] }],
-          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
+          parameters: [
+            { $ref: '#/components/parameters/ZdrHeader' },
+            { $ref: '#/components/parameters/CacheHeader' },
+          ],
           responses: { '200': { description: 'Ranked document scores sealed with Ed25519 headers.' } },
         },
       },
@@ -1049,7 +1067,10 @@ export async function GET() {
         post: {
           summary: 'Structured 2026 document & table OCR (Nemotron OCR v2, Moondream 3.1, Typhoon OCR v1.5) with optional :cache edge caching',
           security: [{ BearerAuth: [] }],
-          parameters: [{ $ref: '#/components/parameters/CacheHeader' }],
+          parameters: [
+            { $ref: '#/components/parameters/ZdrHeader' },
+            { $ref: '#/components/parameters/CacheHeader' },
+          ],
           responses: { '200': { description: 'OCR text/layout JSON sealed with Ed25519 headers.' } },
         },
       },

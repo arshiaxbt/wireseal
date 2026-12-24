@@ -95,7 +95,8 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
     const response = await page.goto('/playground', { waitUntil: 'domcontentloaded' });
     expect(response).toBeTruthy();
     expect(response!.status()).toBeLessThan(400);
-    expect(new URL(page.url()).pathname).toBe('/models');
+    const finalPathname = await page.evaluate(() => window.location.pathname);
+    expect(finalPathname).toBe('/models');
   });
 
   test('activates Persian (fa) locale cleanly with valid direction & zero horizontal overflow', async ({

@@ -35,10 +35,10 @@ if [[ -n "${NPM_TOKEN:-}" ]]; then
   printf "//registry.npmjs.org/:_authToken=%s\n" "${NPM_TOKEN}" > "${TMP_NPMRC}"
 
   echo "=== Publishing @wireseal/sdk to npm ==="
-  (cd "${ROOT_DIR}/packages/sdk" && NPM_CONFIG_USERCONFIG="${TMP_NPMRC}" npm publish --access public)
+  (cd "${ROOT_DIR}/packages/sdk" && npm_config_userconfig="${TMP_NPMRC}" NPM_CONFIG_USERCONFIG="${TMP_NPMRC}" pnpm publish --access public --no-git-checks)
 
   echo "=== Publishing wireseal-verify to npm ==="
-  (cd "${ROOT_DIR}/packages/verify-cli" && NPM_CONFIG_USERCONFIG="${TMP_NPMRC}" npm publish --access public)
+  (cd "${ROOT_DIR}/packages/verify-cli" && npm_config_userconfig="${TMP_NPMRC}" NPM_CONFIG_USERCONFIG="${TMP_NPMRC}" pnpm publish --access public --no-git-checks)
 
   rm -f "${TMP_NPMRC}"
 fi

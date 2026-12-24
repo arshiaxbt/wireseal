@@ -1,0 +1,46 @@
+# wireseal-verify
+
+Independent CLI setup tool, stdio MCP bridge, and client-side cryptographic verifier for the [Wireseal AI Gateway](https://wireseal.dev).
+
+- **1-command setup (`wireseal init`)** — configures Claude Code, OpenCode, Cursor, Cline, Codex CLI, Windsurf, Zed, Continue, Aider, or generic `.env` with Never-Stop failover and fail-closed `:zdr` inside git repos.
+- **Stdio MCP bridge (`wireseal mcp`)** — connects stdio-only MCP clients to `https://api.wireseal.dev/mcp` (also available natively over Streamable HTTP).
+- **Cryptographic verification (`wireseal-verify`)** — independently verifies Ed25519 receipts, RFC 6962 C2SP Merkle inclusion/consistency proofs, live model probes, and blind upstream BYOK diffs (your upstream key never leaves your machine).
+- **Zero runtime dependencies** — single bundled ESM executable for Node >= 20.
+- **Apache-2.0 licensed**.
+
+## Quickstart
+
+```bash
+# Configure your IDE / CLI tool automatically
+npx wireseal-verify init --key wsl_live_...
+
+# Start the stdio MCP bridge
+WIRESEAL_API_KEY=wsl_live_... npx wireseal-verify mcp
+
+# Independently verify an Ed25519 receipt
+npx wireseal-verify receipt rcpt_...
+
+# Verify the C2SP Merkle transparency log consistency
+npx wireseal-verify log-verify
+
+# Probe a model live through the gateway
+npx wireseal-verify probe openai/gpt-6.2-sol
+```
+
+## Global Install
+
+```bash
+npm install -g wireseal-verify
+wireseal --help
+```
+
+## Links
+
+- Portal & Live Model Catalog: https://wireseal.dev
+- Developer Docs & API Reference: https://wireseal.dev/developers
+- Official MCP Server ID: `dev.wireseal/gateway` (`https://api.wireseal.dev/mcp`)
+- Source Code: https://github.com/arshiaxbt/wireseal
+
+## License
+
+Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

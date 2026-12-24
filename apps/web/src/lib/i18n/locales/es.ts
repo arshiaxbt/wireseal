@@ -163,7 +163,7 @@ export const es: Messages = {
     tabProvidersKeys: 'Proveedores y Claves',
     tabFailoverCombos: 'Combos de Failover',
     quotaCalculatorBtn: 'Calculadora de Cuota',
-    oauthProvidersTitle: 'Proveedores OAuth en 1 Clic (Sin Copiar Claves · $0)',
+    oauthProvidersTitle: 'OAuth en 1 Clic',
     byokProvidersTitle: 'Pools BYOK y Gratuitos 100% $0.00 Recurrentes',
     encryptedVault: 'Bóveda Cifrada',
     statelessHeader: 'Cabecera Sin Estado',
@@ -214,8 +214,7 @@ export const es: Messages = {
   },
   status: {
     title: 'Estado en Vivo',
-    subtitleTemplate:
-      'Disponibilidad, velocidad y límites gratuitos de {models} modelos ({llms} LLM sondeados en vivo).',
+    subtitleTemplate: 'Disponibilidad, velocidad y límites gratuitos de {models} modelos.',
     filterAll: 'Todos los LLM',
     filterOnline: 'En línea',
     filterZdr: 'Solo ZDR',
@@ -251,8 +250,7 @@ export const es: Messages = {
   },
   verify: {
     title: 'Verificar',
-    subtitleTemplate:
-      'Verifica firmas Ed25519, pruebas Merkle C2SP y alertas de cambio de modelo.',
+    subtitleTemplate: 'Verifica recibos firmados e integridad de modelos.',
     lookupTitle: 'Comprobar recibo',
     lookupButton: 'Verificar',
     radarTitle: 'Radar de Deriva, Cuantización y Seguridad de Herramientas',

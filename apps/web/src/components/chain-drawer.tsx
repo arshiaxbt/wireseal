@@ -346,8 +346,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   </h2>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  When model #1 hits a 429 rate limit or 402 quota exhaustion, Wireseal switches
-                  automatically to #2, #3, and beyond — with a signed Ed25519 receipt.
+                  Auto-switches down the list on 429 or 402 limits.
                 </p>
               </div>
               <button
@@ -581,9 +580,10 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                           </div>
 
                           {idx < chainEntries.length - 1 && (
-                            <div className="mt-1.5 ps-7 font-mono text-[10px] text-muted-foreground">
-                              ↓ auto-switch on 429 / 402 / quota exhausted
-                            </div>
+                            <div
+                              aria-hidden="true"
+                              className="ms-[9px] mt-1.5 h-2.5 w-px bg-border-strong"
+                            />
                           )}
                         </motion.div>
                       );

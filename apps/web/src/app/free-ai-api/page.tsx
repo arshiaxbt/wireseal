@@ -3,11 +3,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
   ArrowUpRight,
-  CheckCircle2,
   ChevronRight,
   ExternalLink,
   KeyRound,
-  ShieldCheck,
   Terminal,
   Zap,
 } from 'lucide-react';
@@ -108,61 +106,50 @@ export default function FreeAiApiPillarPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb & Freshness */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
           <Link href="/" className="transition-colors hover:text-foreground">
             Home
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
-            Best Free AI APIs (2026)
+            Free AI APIs (2026)
           </span>
         </nav>
 
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span>Updated: {SEO_UPDATED_LABEL}</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          Updated {SEO_UPDATED_LABEL}
         </span>
       </div>
 
-      {/* Hero + Answer-First GEO Summary Box (Top 25%) */}
+      {/* Clean Wireseal 3C Ledger Header — ZERO kicker chips, ZERO nested summary boxes */}
       <header className="space-y-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 space-y-3">
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-2 py-0.5 font-mono font-medium text-emerald-500">
-                <ShieldCheck className="size-3" aria-hidden="true" />
-                <span>100% Zero-Card · $0.00 Recurring</span>
-              </span>
-              <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-muted-foreground">
-                0% BYOK Markup Forever
-              </span>
-              <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-muted-foreground">
-                Ed25519 + 15 min C2SP Merkle
-              </span>
-            </div>
-
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Best Free AI APIs in 2026 — {STATS.providerCount} Zero-Card Providers &amp;{' '}
-              {STATS.totalModels} Verified Models
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0 space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+              Best Free AI APIs in 2026 — {STATS.providerCount} Zero-Card Providers
             </h1>
+            <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
+              {STATS.totalModels} verified 2026 models across OpenAI, Anthropic, and MCP endpoints — 0% BYOK markup, fail-closed{' '}
+              <code dir="ltr" className="font-mono text-foreground">:zdr</code>, and Ed25519 receipts.
+            </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href="/keys"
-              className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:opacity-95"
+              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>Get Free Gateway Key</span>
+              <span>Get Free Key</span>
             </Link>
             <Link
               href="/models"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3.5 py-2.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <span>Explore {STATS.totalModels} Models</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -170,159 +157,44 @@ export default function FreeAiApiPillarPage() {
           </div>
         </div>
 
-        {/* Answer-First Summary Box */}
-        <section
-          aria-label="Answer-first summary"
-          className="space-y-4 rounded-xl border border-border bg-surface p-5"
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <CheckCircle2 className="size-4 text-emerald-500" aria-hidden="true" />
-            <span>Answer-First Summary (2026 Verified Catalog)</span>
+        <dl className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="py-3.5 pe-4">
+            <dt className="text-[11px] text-muted-foreground">Cost &amp; Markup</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+              $0.00 · 0%
+            </dd>
           </div>
-          <p className="text-sm leading-relaxed text-secondary-foreground">
-            <strong className="font-semibold text-foreground">Wireseal</strong> is an{' '}
-            <Link href="/about" className="text-foreground underline underline-offset-4">
-              open-source, $0.00 recurring AI API gateway
-            </Link>{' '}
-            (
-            <a
-              href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              AGPL-3.0 server, Apache-2.0 SDKs &amp; CLI
-            </a>
-            ) unifying{' '}
-            <strong className="font-semibold text-foreground">
-              {STATS.providerCount} truly zero-credit-card providers
-            </strong>{' '}
-            and{' '}
-            <strong className="font-semibold text-foreground">
-              {STATS.totalModels} live-verified 2026 models
-            </strong>{' '}
-            ({STATS.llmCount} frontier LLMs + {STATS.mediaCount} multimodal &amp; calibrated
-            decision models) behind{' '}
-            <Link href="/developers" className="text-foreground underline underline-offset-4">
-              OpenAI, Anthropic (
-              <code dir="ltr" className="font-mono text-foreground">
-                /v1/messages
-              </code>
-              ), Responses, and MCP endpoints
-            </Link>{' '}
-            with{' '}
-            <a href="/pricing.md" className="font-semibold text-foreground underline underline-offset-4">
-              0% BYOK markup forever
-            </a>
-            . Every response is sealed with an Ed25519 receipt compacted every{' '}
-            <strong className="font-semibold text-foreground">15 min</strong> into an{' '}
-            <a
-              href="https://datatracker.ietf.org/doc/html/rfc6962"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              RFC 6962
-            </a>{' '}
-            <a
-              href="https://c2sp.org/tlog-checkpoint"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              C2SP Merkle log
-            </a>
-            , while fail-closed{' '}
-            <code dir="ltr" className="font-mono text-foreground">
-              :zdr
-            </code>{' '}
-            returns <strong className="font-semibold text-foreground">HTTP 422</strong> instead of
-            leaking prompts to training tiers. See{' '}
-            <Link href="/compare" className="text-foreground underline underline-offset-4">
-              gateway comparisons
-            </Link>{' '}
-            or propose a new zero-card provider via{' '}
-            <Link href="/contact" className="text-foreground underline underline-offset-4">
-              direct support
-            </Link>
-            .
-          </p>
-
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3 lg:grid-cols-6">
-            <div className="bg-background px-3.5 py-3">
-              <dt className="text-[11px] text-muted-foreground">Recurring Cost</dt>
-              <dd className="mt-1 font-mono text-sm font-semibold text-emerald-500 tabular-nums">
-                $0.00 · 0%
-              </dd>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">No card · 0% BYOK fee</p>
-            </div>
-            <div className="bg-background px-3.5 py-3">
-              <dt className="text-[11px] text-muted-foreground">Zero-Card Pools</dt>
-              <dd className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
-                {STATS.providerCount} Providers
-              </dd>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">
-                {STATS.oauthProviders.length} 1-Click OAuth · {STATS.zeroSignupProviders.length}{' '}
-                Keyless
-              </p>
-            </div>
-            <div className="bg-background px-3.5 py-3">
-              <dt className="text-[11px] text-muted-foreground">Verified Models</dt>
-              <dd className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
-                {STATS.totalModels} Models
-              </dd>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">
-                {STATS.llmCount} LLMs + {STATS.mediaCount} Media
-              </p>
-            </div>
-            <div className="bg-background px-3.5 py-3">
-              <dt className="text-[11px] text-muted-foreground">ZDR Free Pools</dt>
-              <dd className="mt-1 font-mono text-sm font-semibold text-emerald-500 tabular-nums">
-                {STATS.zdrProviders.length} ZDR
-              </dd>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">Fail-closed HTTP 422</p>
-            </div>
-            <div className="bg-background px-3.5 py-3">
-              <dt className="text-[11px] text-muted-foreground">Proof Ledger</dt>
-              <dd className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
-                15 min C2SP
-              </dd>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">Ed25519 + RFC 6962</p>
-            </div>
-            <div className="bg-background px-3.5 py-3">
-              <dt className="text-[11px] text-muted-foreground">Protocols</dt>
-              <dd className="mt-1 font-mono text-sm font-semibold text-foreground">
-                OAI · Anth · MCP
-              </dd>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">OpenAI, Claude, MCP</p>
-            </div>
-          </dl>
-        </section>
+          <div className="py-3.5 sm:px-4">
+            <dt className="text-[11px] text-muted-foreground">Zero-Card Pools</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+              {STATS.providerCount} Providers
+            </dd>
+          </div>
+          <div className="py-3.5 pe-4 sm:px-4">
+            <dt className="text-[11px] text-muted-foreground">ZDR Free Pools</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+              {STATS.zdrProviders.length} ZDR
+            </dd>
+          </div>
+          <div className="py-3.5 sm:ps-4">
+            <dt className="text-[11px] text-muted-foreground">Protocols</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-foreground">
+              OpenAI · Claude · MCP
+            </dd>
+          </div>
+        </dl>
       </header>
 
       {/* 6-Line Quickstart (cURL & @wireseal/sdk) */}
       <section aria-labelledby="quickstart-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2
-              id="quickstart-heading"
-              className="flex items-center gap-2 text-base font-semibold text-foreground"
-            >
-              <Terminal className="size-4 text-emerald-500" aria-hidden="true" />
-              <span>60-Second Quickstart (cURL &amp; @wireseal/sdk)</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Connect any 1-Click OAuth or zero-card BYOK pool in{' '}
-              <Link href="/keys" className="text-foreground underline underline-offset-4">
-                /keys
-              </Link>{' '}
-              and call one unified endpoint with Never-Stop failover and RAM-only{' '}
-              <code dir="ltr" className="font-mono text-foreground">
-                :redact
-              </code>{' '}
-              secret scrubbing.
-            </p>
-          </div>
+          <h2
+            id="quickstart-heading"
+            className="flex items-center gap-2 text-sm font-semibold text-foreground"
+          >
+            <Terminal className="size-4 text-verified" aria-hidden="true" />
+            <span>Quickstart</span>
+          </h2>
           <Link
             href="/connect"
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
@@ -333,11 +205,9 @@ export default function FreeAiApiPillarPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset">
             <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
-              <span className="font-mono text-[11px] font-medium text-foreground">
-                cURL — OpenAI-Compatible + Ed25519 Receipts
-              </span>
+              <span className="font-mono text-[11px] font-medium text-foreground">cURL</span>
               <CopyButton value={CURL_QUICKSTART} label="Copy" copiedLabel="Copied" />
             </div>
             <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
@@ -345,10 +215,10 @@ export default function FreeAiApiPillarPage() {
             </pre>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset">
             <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
               <span className="font-mono text-[11px] font-medium text-foreground">
-                TypeScript — npm i @wireseal/sdk (Apache-2.0)
+                @wireseal/sdk (TypeScript)
               </span>
               <CopyButton value={SDK_QUICKSTART} label="Copy" copiedLabel="Copied" />
             </div>
@@ -362,25 +232,18 @@ export default function FreeAiApiPillarPage() {
       {/* Top 12 Flagship Free 2026 Models Table */}
       <section aria-labelledby="top-models-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2
-              id="top-models-heading"
-              className="flex items-center gap-2 text-base font-semibold text-foreground"
-            >
-              <Zap className="size-4 text-emerald-500" aria-hidden="true" />
-              <span>Top 12 Flagship Free 2026 AI Models</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Live-generated from Wireseal&apos;s verified catalog ({STATS.llmCount} LLMs +{' '}
-              {STATS.mediaCount} image, audio, 3D, RAG &amp; decision models). Every model slug
-              links to full route limits, Never-Stop failover chains, and SDK snippets.
-            </p>
-          </div>
+          <h2
+            id="top-models-heading"
+            className="flex items-center gap-2 text-sm font-semibold text-foreground"
+          >
+            <Zap className="size-4 text-verified" aria-hidden="true" />
+            <span>Top 12 Flagship Free Models</span>
+          </h2>
           <Link
             href="/models"
-            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
           >
-            <span>Browse all {STATS.totalModels} models</span>
+            <span>All {STATS.totalModels} models</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -409,6 +272,7 @@ export default function FreeAiApiPillarPage() {
                     <td className="py-3 pe-3">
                       <Link
                         href={getModelPageHref(model.id)}
+                        prefetch={false}
                         className="group inline-flex items-start gap-2"
                       >
                         <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border border-border bg-surface text-muted-foreground group-hover:text-foreground">
@@ -477,21 +341,14 @@ export default function FreeAiApiPillarPage() {
       {/* Complete 2026 Directory of All 41 Truly $0.00 Zero-Card Providers */}
       <section aria-labelledby="providers-directory-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="providers-directory-heading" className="text-base font-semibold text-foreground">
-              Complete 2026 Directory of All {STATS.providerCount} Truly $0.00 Zero-Card Providers
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Every provider below enforces a recurring $0.00 hard-stop free tier with zero credit
-              card and zero finite starter-credit traps. Click any provider for exact limits,
-              models, and failover snippets.
-            </p>
-          </div>
+          <h2 id="providers-directory-heading" className="text-sm font-semibold text-foreground">
+            All {STATS.providerCount} Zero-Card Providers
+          </h2>
           <Link
             href="/providers"
-            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
           >
-            <span>Open Providers Hub</span>
+            <span>Providers Hub</span>
             <ArrowUpRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -526,6 +383,7 @@ export default function FreeAiApiPillarPage() {
                       <div className="flex items-center gap-2">
                         <Link
                           href={`/providers/${provider.id}`}
+                          prefetch={false}
                           className="font-semibold text-foreground transition-colors hover:text-emerald-500"
                         >
                           {provider.name}
@@ -588,23 +446,17 @@ export default function FreeAiApiPillarPage() {
       </section>
 
       {/* Quick Links to Comparisons & Developer Guides */}
-      <section aria-labelledby="hub-links-heading" className="space-y-5">
+      <section aria-labelledby="hub-links-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="hub-links-heading" className="text-base font-semibold text-foreground">
-              2026 Gateway Comparisons &amp; Developer Setup Guides
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Honest side-by-side gateway benchmarks and drop-in setup instructions for coding
-              agents, IDEs, and fail-closed Zero Data Retention workflows.
-            </p>
-          </div>
+          <h2 id="hub-links-heading" className="text-sm font-semibold text-foreground">
+            Comparisons &amp; Setup Guides
+          </h2>
           <div className="flex items-center gap-4 text-xs">
-            <Link href="/compare" className="font-medium text-emerald-500 hover:underline">
-              All Comparisons
+            <Link href="/compare" className="font-medium text-verified hover:underline">
+              Compare
             </Link>
-            <Link href="/guides" className="font-medium text-emerald-500 hover:underline">
-              All Setup Guides
+            <Link href="/guides" className="font-medium text-verified hover:underline">
+              Guides
             </Link>
           </div>
         </div>
@@ -664,51 +516,27 @@ export default function FreeAiApiPillarPage() {
         </div>
       </section>
 
-      {/* Technical FAQ (matches FAQPage JSON-LD 1-to-1) */}
-      <section aria-labelledby="faq-heading" className="space-y-4">
-        <h2 id="faq-heading" className="text-base font-semibold text-foreground">
-          Frequently Asked Questions — Free AI APIs in 2026
+      {/* Collapsible FAQ (matches FAQPage JSON-LD 1-to-1) */}
+      <section aria-labelledby="faq-heading" className="space-y-3">
+        <h2 id="faq-heading" className="text-sm font-semibold text-foreground">
+          FAQ
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {faqs.map((faq) => (
-            <div key={faq.question} className="space-y-1.5 py-4">
-              <h3 className="text-sm font-semibold text-foreground">{faq.question}</h3>
-              <p className="max-w-[78ch] text-xs leading-relaxed text-secondary-foreground">
+            <details key={faq.question} className="group py-3.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>{faq.question}</span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+              </summary>
+              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </div>
+            </details>
           ))}
         </div>
-
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Methodology &amp; Verification Sources:{' '}
-          <a
-            href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            Wireseal Open-Core License
-          </a>
-          {' · '}
-          <a
-            href="https://openrouter.ai/docs/faq#credits-and-fees"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            OpenRouter Fee Schedule
-          </a>
-          {' · '}
-          <a
-            href="https://datatracker.ietf.org/doc/html/rfc6962"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            IETF RFC 6962
-          </a>
-        </p>
       </section>
     </div>
   );

@@ -1700,7 +1700,7 @@ export function LandingLusionFlow() {
                 {t.landing.getFreeKey}
               </button>
             </div>
-            <p className="mt-4 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground">
+            <p className="mt-4 flex flex-wrap items-center justify-start gap-x-2.5 gap-y-1 pb-6 font-mono text-[11px] text-muted-foreground sm:pb-0">
               <span>{HERO_ACCESS_STRIP[locale][0]}</span>
               <span aria-hidden="true" className="opacity-40">·</span>
               <span>{HERO_ACCESS_STRIP[locale][1]}</span>
@@ -1800,299 +1800,122 @@ export function LandingLusionFlow() {
           </div>
         </section>
 
-        {/* Minimal Dark/Light-Adaptive SSR Answer-First Summary & Hub Directory */}
+        {/* Clean Full-Bleed Architectural Overview & 4-Column Footer Directory (zero floating pill soup over particles) */}
         <section
           id="overview"
           aria-label="Wireseal Overview & Directory"
-          className="pointer-events-auto relative mx-auto w-full max-w-[1040px] px-5 pb-12 pt-4 sm:px-8"
+          className="pointer-events-auto relative z-20 w-full border-t border-border bg-background"
         >
-          <div className="rounded-2xl border border-border/80 bg-surface-solid/85 p-6 backdrop-blur-xl sm:p-8">
-            <div className="space-y-2">
-              <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-verified">
-                Open-Source Free AI Gateway · V5.0
-              </p>
-              <h2 className="text-lg font-medium tracking-tight text-foreground sm:text-xl">
-                One Endpoint for 41 Free Zero-Card AI Providers
-              </h2>
-              <p className="max-w-3xl text-xs leading-relaxed text-secondary-foreground sm:text-[13px]">
-                Wireseal is an{' '}
-                <Link href="/about" className="text-foreground underline underline-offset-4">
-                  open-source free AI gateway
-                </Link>{' '}
-                unifying{' '}
-                <Link href="/models" className="text-foreground underline underline-offset-4">
-                  94 catalog-live 2026 models
-                </Link>{' '}
-                across{' '}
-                <Link href="/free-ai-api" className="text-foreground underline underline-offset-4">
-                  41 zero-card providers
-                </Link>{' '}
-                (2 no-signup pools, 6 one-click OAuth &amp; 33 BYOK at{' '}
-                <a href="/pricing.md" className="text-foreground underline underline-offset-4">
-                  0% fee
-                </a>
-                ) behind{' '}
-                <Link href="/developers" className="text-foreground underline underline-offset-4">
-                  OpenAI, Anthropic (/v1/messages) &amp; MCP APIs
-                </Link>
-                . Add{' '}
-                <code className="font-mono text-foreground">:zdr</code>,{' '}
-                <code className="font-mono text-foreground">:never-stop</code>,{' '}
-                <code className="font-mono text-foreground">:redact</code>, or{' '}
-                <code className="font-mono text-foreground">:online</code> to any model, read our{' '}
-                <Link href="/compare" className="text-foreground underline underline-offset-4">
-                  comparisons
-                </Link>{' '}
-                and{' '}
-                <Link
-                  href="/guides/free-claude-code-api"
-                  className="text-foreground underline underline-offset-4"
-                >
-                  Claude Code guide
-                </Link>
-                , or reach{' '}
-                <Link href="/contact" className="text-foreground underline underline-offset-4">
-                  support
-                </Link>
-                .
-              </p>
-            </div>
+          <div className="mx-auto w-full max-w-[1160px] space-y-10 px-6 py-12 sm:px-10">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-3">
+                <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+                  One endpoint for 41 free AI providers
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  94 verified 2026 models · 0% BYOK markup · Ed25519 receipts
+                </p>
+              </div>
 
-            <div className="mt-6 overflow-x-auto rounded-xl border border-border/70">
-              <table className="w-full min-w-[540px] border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-border/70 bg-surface font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                    <th className="px-3.5 py-2.5 font-medium">Capability</th>
-                    <th className="px-3.5 py-2.5 font-semibold text-verified">Wireseal</th>
-                    <th className="px-3.5 py-2.5 font-medium">OpenRouter</th>
-                    <th className="px-3.5 py-2.5 font-medium">LiteLLM</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {HOME_COMPARISON_ROWS.map((row) => (
-                    <tr key={row.feature} className="text-[11.5px]">
-                      <th scope="row" className="px-3.5 py-2 font-medium text-foreground">
-                        {row.feature}
-                      </th>
-                      <td className="px-3.5 py-2 font-medium text-verified">{row.wireseal}</td>
-                      <td className="px-3.5 py-2 text-muted-foreground">{row.openrouter}</td>
-                      <td className="px-3.5 py-2 text-muted-foreground">{row.litellm}</td>
+              <div className="overflow-x-auto border-y border-border">
+                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                      <th className="py-2.5 pe-4 font-medium">Capability</th>
+                      <th className="px-4 py-2.5 font-semibold text-verified">Wireseal</th>
+                      <th className="px-4 py-2.5 font-medium">OpenRouter</th>
+                      <th className="py-2.5 ps-4 font-medium">LiteLLM</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {HOME_COMPARISON_ROWS.map((row) => (
+                      <tr key={row.feature} className="text-xs">
+                        <th scope="row" className="py-2.5 pe-4 font-medium text-foreground">
+                          {row.feature}
+                        </th>
+                        <td className="px-4 py-2.5 font-medium text-verified">{row.wireseal}</td>
+                        <td className="px-4 py-2.5 text-muted-foreground">{row.openrouter}</td>
+                        <td className="py-2.5 ps-4 text-muted-foreground">{row.litellm}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <p className="mt-2.5 text-[11px] leading-relaxed text-muted-foreground">
-              Sources:{' '}
-              <a
-                href="https://openrouter.ai/docs/faq#credits-and-fees"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                OpenRouter BYOK &amp; Pricing Docs
-              </a>
-              {' · '}
-              <a
-                href="https://docs.litellm.ai/docs/proxy/quick_start"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                LiteLLM Proxy Docs
-              </a>
-              {' · '}
-              <a
-                href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                Wireseal License (0% Markup)
-              </a>
-              {' · '}
-              <a
-                href="https://datatracker.ietf.org/doc/html/rfc6962"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                IETF RFC 6962
-              </a>
-            </p>
 
-            <div className="mt-6 grid gap-5 border-t border-border/70 pt-5 md:grid-cols-2">
+            <footer
+              aria-label="Wireseal links"
+              className="grid grid-cols-2 gap-8 border-t border-border/70 pt-8 text-xs sm:grid-cols-4"
+            >
               <div className="space-y-2.5">
-                <h3 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
-                  Guides, Comparisons &amp; Providers
+                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                  Platform
                 </h3>
-                <nav aria-label="Wireseal guides and comparisons" className="flex flex-wrap gap-1.5">
-                  {HOME_HUB_LINKS.map((item) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className="rounded-full border border-border/80 bg-surface px-2.5 py-1 text-[11.5px] font-medium text-secondary-foreground transition-colors hover:border-verified/50 hover:text-foreground"
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                </nav>
+                <ul className="space-y-1.5 text-secondary-foreground">
+                  <li><Link href="/models" className="hover:text-foreground">{t.nav.models}</Link></li>
+                  <li><Link href="/keys" className="hover:text-foreground">{t.nav.keys}</Link></li>
+                  <li><Link href="/connect" className="hover:text-foreground">{t.nav.connect}</Link></li>
+                  <li><Link href="/verify" className="hover:text-foreground">{t.nav.verify}</Link></li>
+                  <li><Link href="/playground" className="hover:text-foreground">{t.nav.arena}</Link></li>
+                  <li><Link href="/status" className="hover:text-foreground">{t.nav.status}</Link></li>
+                </ul>
               </div>
 
               <div className="space-y-2.5">
-                <h3 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
-                  Flagship Verified Free Models
+                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                  Flagship Models
                 </h3>
-                <nav aria-label="Flagship verified free models" className="flex flex-wrap gap-1.5">
+                <ul className="space-y-1.5 text-secondary-foreground">
                   {HOME_FLAGSHIP_MODELS.map((model) => (
-                    <Link
-                      key={model.href}
-                      href={model.href}
-                      className="rounded-full border border-border/80 bg-surface px-2.5 py-1 font-mono text-[11px] text-secondary-foreground transition-colors hover:border-verified/50 hover:text-foreground"
-                    >
-                      {model.label}
-                    </Link>
+                    <li key={model.href}>
+                      <Link href={model.href} prefetch={false} className="hover:text-foreground">
+                        {model.label}
+                      </Link>
+                    </li>
                   ))}
-                </nav>
+                </ul>
               </div>
-            </div>
-          </div>
 
-          <footer className="lusion-footer mx-auto" aria-label="Wireseal links">
-            <Link href="/free-ai-api" className="lusion-footer-link">
-              Free AI API
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/models" className="lusion-footer-link">
-              {t.nav.models}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/providers" className="lusion-footer-link">
-              Providers
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/compare" className="lusion-footer-link">
-              Compare
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/guides" className="lusion-footer-link">
-              Guides
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/keys" className="lusion-footer-link">
-              {t.nav.keys}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/connect" className="lusion-footer-link">
-              {t.nav.connect}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/verify" className="lusion-footer-link">
-              {t.nav.verify}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/playground" className="lusion-footer-link">
-              {t.nav.arena}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/status" className="lusion-footer-link">
-              {t.nav.status}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/developers" className="lusion-footer-link">
-              API Docs
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <a href="/openapi.json" className="lusion-footer-link">
-              OpenAPI
-            </a>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <a href="/llms.txt" className="lusion-footer-link">
-              llms.txt
-            </a>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <a href="/pricing.md" className="lusion-footer-link">
-              Pricing
-            </a>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/about" className="lusion-footer-link">
-              About
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/contact" className="lusion-footer-link">
-              Contact
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/privacy" className="lusion-footer-link">
-              {t.common.privacy}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/terms" className="lusion-footer-link">
-              {t.common.terms}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <Link href="/security" className="lusion-footer-link">
-              {t.common.security}
-            </Link>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <a
-              href={githubRepoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="lusion-footer-link"
-            >
-              GitHub
-            </a>
-            <span className="lusion-footer-sep" aria-hidden="true">
-              ·
-            </span>
-            <a
-              href="https://x.com/Wireseal"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="lusion-footer-link"
-            >
-              X
-            </a>
-          </footer>
+              <div className="space-y-2.5">
+                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                  Guides &amp; Compare
+                </h3>
+                <ul className="space-y-1.5 text-secondary-foreground">
+                  {HOME_HUB_LINKS.map((item) => (
+                    <li key={item.href}>
+                      <Link href={item.href} prefetch={false} className="hover:text-foreground">
+                        {item.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                  Resources
+                </h3>
+                <ul className="space-y-1.5 text-secondary-foreground">
+                  <li><a href="/openapi.json" className="hover:text-foreground">OpenAPI 3.1</a></li>
+                  <li><a href="/llms.txt" className="hover:text-foreground">llms.txt</a></li>
+                  <li><a href="/pricing.md" className="hover:text-foreground">Pricing (0% Fee)</a></li>
+                  <li><Link href="/security" className="hover:text-foreground">{t.common.security}</Link></li>
+                  <li><Link href="/privacy" className="hover:text-foreground">{t.common.privacy}</Link></li>
+                  <li><Link href="/terms" className="hover:text-foreground">{t.common.terms}</Link></li>
+                  <li>
+                    <a href={githubRepoUrl} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
+                      GitHub
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
+                      X (@Wireseal)
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </footer>
+          </div>
         </section>
       </main>
     </div>

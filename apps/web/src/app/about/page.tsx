@@ -43,82 +43,49 @@ export const metadata: Metadata = {
 
 export default function AboutPage() {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-8 pb-16 sm:px-8">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
 
-      <header className="space-y-1.5">
-        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-verified">
-          Open-Core Infrastructure · V5.0
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+      <header className="space-y-1.5 border-b border-border pb-5">
+        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
           About Wireseal
         </h1>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Cryptographically verifiable, truly $0.00 recurring AI routing built for developers,
-          researchers, and autonomous coding agents.
+        <p className="text-xs text-muted-foreground">
+          Open-source verified AI gateway unifying {PROVIDER_COUNT} recurring zero-card providers ({TOTAL_MODELS} models) at 0% markup.
         </p>
       </header>
 
-      <article className="divide-y divide-border rounded-2xl border border-border bg-surface backdrop-blur-xl">
-        <section className="space-y-2 p-5">
-          <h2 className="text-sm font-semibold text-foreground">1. Why Wireseal Exists</h2>
-          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-            Free AI tiers are fragmented across dozens of developer consoles, frequently rate-limited,
-            and vulnerable to silent model downgrades or unannounced quantization swaps. Wireseal
-            unifies {PROVIDER_COUNT} recurring zero-credit-card providers and {TOTAL_MODELS} verified
-            2026 models behind a single OpenAI, Anthropic, Responses, and MCP gateway — with strict
-            Zero-Silent-Fallback on bare model IDs and opt-in cross-provider Never-Stop failover.
+      <article className="divide-y divide-border">
+        <section className="space-y-1.5 py-5 first:pt-0">
+          <h2 className="text-sm font-semibold text-foreground">Why Wireseal</h2>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            Free AI tiers are scattered, rate-limited, and prone to silent downgrades. Wireseal routes OpenAI, Anthropic, Responses, and MCP calls across {PROVIDER_COUNT} zero-card pools with strict model pinning and opt-in Never-Stop failover.
           </p>
         </section>
 
-        <section className="space-y-2 p-5">
-          <h2 className="text-sm font-semibold text-foreground">
-            2. User-Owned Free Quotas &amp; 0% BYOK Markup
-          </h2>
-          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-            Wireseal never resells tokens, never charges a BYOK surcharge (0% markup forever), and
-            never pools operator-funded API keys. Every inference request executes using your own
-            1-Click OAuth PKCE sessions, AES-256-GCM encrypted BYOK free-tier keys, or optional
-            zero-signup community cloud pools (AI Horde and BlockRun). The entire
-            stack self-hosts on Cloudflare Workers Free and Neon Serverless Postgres Free for $0/month
-            up to ~48,000 requests/day.
+        <section className="space-y-1.5 py-5">
+          <h2 className="text-sm font-semibold text-foreground">User-Owned Quotas &amp; 0% Fee</h2>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            Wireseal never resells tokens or adds a BYOK surcharge. Every request runs on your own 1-Click OAuth sessions, AES-256-GCM encrypted BYOK keys, or zero-signup community pools (AI Horde, BlockRun).
           </p>
         </section>
 
-        <section className="space-y-2 p-5">
-          <h2 className="text-sm font-semibold text-foreground">
-            3. Independent Cryptographic Verification
-          </h2>
-          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-            Every gateway response is sealed with a digest-only Ed25519 receipt containing zero prompt
-            plaintext. Persisted receipts (1% default sample, 100% of incidents, or 100% when passing{' '}
-            <code className="font-mono text-foreground">X-Wireseal-Persist-Receipt: true</code>)
-            compact on a 15-minute cadence (up to 500 receipts per batch) into an RFC 6962 C2SP{' '}
-            <code className="font-mono text-foreground">tlog-tiles</code> Merkle transparency log that
-            anyone can audit offline in the browser at{' '}
-            <Link href="/verify" className="text-foreground underline underline-offset-4">
-              /verify
-            </Link>{' '}
-            or with the Apache-2.0 <code className="font-mono text-foreground">wireseal-verify</code>{' '}
-            CLI.
+        <section className="space-y-1.5 py-5">
+          <h2 className="text-sm font-semibold text-foreground">Cryptographic Verification</h2>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            Responses emit digest-only Ed25519 receipts (zero prompt plaintext) compacted every 15 min into an RFC 6962 C2SP Merkle log verifiable in{' '}
+            <Link href="/verify" className="text-foreground underline underline-offset-4">/verify</Link>{' '}
+            or offline via <code className="font-mono text-foreground">wireseal-verify</code>.
           </p>
         </section>
 
-        <section className="space-y-2 p-5">
-          <h2 className="text-sm font-semibold text-foreground">
-            4. Hybrid Open-Core Licensing &amp; Governance
-          </h2>
-          <p className="max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-            The Wireseal gateway, verifier, web portal, and database schema are open-source under{' '}
-            <strong className="text-foreground">AGPL-3.0-only</strong>. All client SDKs (
-            <code className="font-mono text-foreground">@wireseal/sdk</code>, Python{' '}
-            <code className="font-mono text-foreground">wireseal</code>), shared protocol definitions,
-            and the offline verifier CLI are permissively licensed under{' '}
-            <strong className="text-foreground">Apache-2.0</strong>. Full source code is publicly
-            inspectable at{' '}
+        <section className="space-y-1.5 py-5">
+          <h2 className="text-sm font-semibold text-foreground">Open-Core Licensing</h2>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            Gateway, verifier, and web portal are <strong className="text-foreground">AGPL-3.0-only</strong>; SDKs (<code className="font-mono text-foreground">@wireseal/sdk</code>, Python <code className="font-mono text-foreground">wireseal</code>) and CLI are <strong className="text-foreground">Apache-2.0</strong>. Source:{' '}
             <a
               href="https://github.com/arshiaxbt/wireseal"
               target="_blank"
@@ -126,22 +93,15 @@ export default function AboutPage() {
               className="text-foreground underline underline-offset-4"
             >
               github.com/arshiaxbt/wireseal
-            </a>
-            .
+            </a>.
           </p>
         </section>
       </article>
 
-      <div className="flex flex-wrap gap-3 text-xs">
-        <Link href="/developers" className="text-verified hover:underline">
-          Developer Portal →
-        </Link>
-        <Link href="/security" className="text-secondary-foreground hover:text-foreground hover:underline">
-          Security Architecture →
-        </Link>
-        <Link href="/contact" className="text-secondary-foreground hover:text-foreground hover:underline">
-          Contact &amp; Support →
-        </Link>
+      <div className="flex flex-wrap gap-4 border-t border-border pt-5 text-xs">
+        <Link href="/developers" className="text-verified hover:underline">Developer Portal →</Link>
+        <Link href="/security" className="text-secondary-foreground hover:text-foreground hover:underline">Security →</Link>
+        <Link href="/contact" className="text-secondary-foreground hover:text-foreground hover:underline">Contact →</Link>
       </div>
     </div>
   );

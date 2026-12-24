@@ -107,9 +107,6 @@ export default async function KeysPage() {
           />
         </Suspense>
       </div>
-      <p className="mx-auto mt-8 max-w-5xl border-t border-border/60 px-4 py-4 text-[11px] text-muted-foreground sm:px-6">
-        Zero-markup <code className="font-mono">wsl_live_...</code> keys · 2 no-signup pools (AI Horde, BlockRun) · 6 one-click OAuth · {MAX_CREDENTIALS_PER_USER} encrypted BYOK slots or stateless <code className="font-mono">X-Provider-Key</code>.
-      </p>
     </>
   );
 }

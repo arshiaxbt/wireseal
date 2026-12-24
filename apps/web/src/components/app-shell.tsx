@@ -10,8 +10,6 @@ import {
   ChevronRight,
   Code2,
   Columns2,
-  Compass,
-  Globe,
   KeyRound,
   Layers,
   Monitor,
@@ -51,7 +49,6 @@ function AppShellFrame({
     cycleTheme,
     setPaletteOpen,
     openKeyModal,
-    openWizard,
   } = useWireseal();
   const { locale, setLocale, t } = useI18n();
   const reduceMotion = useReducedMotion();
@@ -319,30 +316,6 @@ function AppShellFrame({
         {/* Bottom Utility Stack */}
         <div className="flex flex-col gap-1 border-t border-border/70 pt-3">
           <div className="rail-item relative flex items-center">
-            <button
-              type="button"
-              onClick={openWizard}
-              aria-label={t.nav.quickSetup}
-              className="flex h-9 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium text-muted-foreground hover:bg-surface-hover hover:text-verified instrument-press"
-            >
-              <Compass className="size-4 shrink-0" />
-              <span
-                className={cn(
-                  'min-w-0 flex-1 truncate text-start transition-opacity duration-150',
-                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
-                )}
-              >
-                {t.nav.quickSetup}
-              </span>
-            </button>
-            {!sidebarExpanded && (
-              <span className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg">
-                {t.nav.quickSetup}
-              </span>
-            )}
-          </div>
-
-          <div className="rail-item relative flex items-center">
             {isStatusActive && (
               <motion.span
                 layoutId="rail-active-edge"
@@ -511,7 +484,7 @@ function AppShellFrame({
         </LayoutGroup>
       </aside>
 
-      {/* Mobile Compact Top Utility Bar (<md): ensures Live Status, Quick Setup & ⌘K Search are 100% reachable on 375px */}
+      {/* Mobile Compact Top Utility Bar (<md): clean brand + status + locale + theme + search */}
       <header
         aria-label="Mobile utilities"
         className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-rail/90 px-3 backdrop-blur-xl md:hidden"
@@ -522,7 +495,7 @@ function AppShellFrame({
           className="flex min-w-0 items-center gap-1.5 text-foreground instrument-press"
         >
           <WiresealLogo size={22} />
-          <span className="hidden truncate text-xs font-semibold tracking-tight min-[360px]:inline">
+          <span className="truncate text-xs font-semibold tracking-tight">
             Wireseal
           </span>
         </Link>
@@ -545,12 +518,20 @@ function AppShellFrame({
 
           <button
             type="button"
-            onClick={openWizard}
-            aria-label={t.nav.quickSetup}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-verified-border bg-verified-bg px-2 text-[10.5px] font-medium text-verified whitespace-nowrap instrument-press"
+            onClick={cycleLocale}
+            aria-label={`${LOCALE_META[locale].shortLabel} · ${t.nav.language}: ${LOCALE_META[locale].nativeName}`}
+            className="inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-1.5 font-mono text-[10px] font-semibold text-muted-foreground hover:text-foreground instrument-press"
           >
-            <Compass className="size-3 shrink-0" />
-            <span>{t.nav.quickSetup}</span>
+            {LOCALE_META[locale].shortLabel}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleThemeClick}
+            aria-label={themeAriaLabel}
+            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground hover:text-foreground instrument-press"
+          >
+            <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
           </button>
 
           <button
@@ -603,8 +584,12 @@ function AppShellFrame({
             aria-label="Legal and security links"
             className={cn(
               'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8 lg:px-10',
-              pathname === '/privacy' || pathname === '/terms' || pathname === '/security'
-                ? 'max-w-3xl'
+              pathname === '/privacy' ||
+              pathname === '/terms' ||
+              pathname === '/security' ||
+              pathname === '/about' ||
+              pathname === '/contact'
+                ? 'max-w-4xl'
                 : 'max-w-[1360px]',
             )}
           >
@@ -699,26 +684,6 @@ function AppShellFrame({
               </Link>
             );
           })}
-
-          <button
-            type="button"
-            onClick={cycleLocale}
-            aria-label={`${LOCALE_META[locale].shortLabel} · ${t.nav.language}: ${LOCALE_META[locale].nativeName}`}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium text-muted-foreground whitespace-nowrap instrument-press"
-          >
-            <Globe className="size-4" />
-            <span className="font-mono">{LOCALE_META[locale].shortLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleThemeClick}
-            aria-label={`${t.nav.theme}: ${themeLabel}. Switch to ${nextThemeLabel}`}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium text-muted-foreground whitespace-nowrap instrument-press"
-          >
-            <ThemeMorphIcon themePreference={themePreference} reduceMotion={reduceMotion} />
-            <span>{themeLabel}</span>
-          </button>
 
           <button
             type="button"

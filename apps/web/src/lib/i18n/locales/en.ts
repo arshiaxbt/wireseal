@@ -162,7 +162,7 @@ export const en: Messages = {
     tabProvidersKeys: 'Providers & Keys',
     tabFailoverCombos: 'Failover Combos',
     quotaCalculatorBtn: 'Quota Calculator',
-    oauthProvidersTitle: '1-Click OAuth Providers (Zero Copy-Paste · $0 Budget)',
+    oauthProvidersTitle: '1-Click OAuth',
     byokProvidersTitle: 'Truly $0.00 Recurring BYOK & Free Pools',
     encryptedVault: 'Encrypted Vault',
     statelessHeader: 'Stateless Header',
@@ -214,7 +214,7 @@ export const en: Messages = {
   status: {
     title: 'Live Status',
     subtitleTemplate:
-      'Real-time availability, speed, and free limits across {models} catalog models ({llms} live-probed LLMs).',
+      'Live availability, speed, and free limits across {models} models.',
     filterAll: 'All LLMs',
     filterOnline: 'Online',
     filterZdr: 'ZDR-Only',
@@ -251,7 +251,7 @@ export const en: Messages = {
   verify: {
     title: 'Verify',
     subtitleTemplate:
-      'Verify Ed25519 receipt signatures, C2SP Merkle proofs & provider-swap alerts.',
+      'Verify signed receipts and live model integrity.',
     lookupTitle: 'Check a receipt',
     lookupButton: 'Check',
     radarTitle: 'Live Cryptographic Drift, Quantization & Tool-Hijack Radar',

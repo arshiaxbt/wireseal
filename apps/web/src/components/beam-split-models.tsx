@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -255,8 +256,7 @@ const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     catalogLiveSigned: 'Catalog Live · Ed25519 Signed',
     trafficObservedSigned: 'Traffic Observed · Ed25519 Signed',
     dataSaleBadge: 'Data Licensed',
-    dataSaleWarning:
-      'CoArena dataset licensing — don’t send private code. Use :redact or a ZDR model.',
+    dataSaleWarning: 'Dataset licensed · avoid private code (use :redact or ZDR).',
   },
   fa: {
     myAccessTab: 'دسترسی من',
@@ -1766,8 +1766,9 @@ export function BeamSplitModels() {
                       </span>
                     </div>
                     {model.complianceGate === 'data-sale-optin' && (
-                      <p className="rounded-md border border-degraded/45 bg-degraded/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-degraded">
-                        {ui.dataSaleWarning}
+                      <p className="flex items-center gap-1.5 text-[11px] text-degraded">
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                        <span>{ui.dataSaleWarning}</span>
                       </p>
                     )}
                     <div className="flex items-center gap-3.5 pt-0.5">
@@ -1804,7 +1805,7 @@ export function BeamSplitModels() {
                         ease: EASE_OUT,
                       },
                     }}
-                    className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5"
+                    className="space-y-1.5 md:col-span-3 md:border-s md:border-border md:ps-5"
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-muted-foreground">{t.home.autoFailoverPools}</span>
@@ -1882,13 +1883,13 @@ export function BeamSplitModels() {
                         ease: EASE_OUT,
                       },
                     }}
-                    className="flex flex-wrap items-center gap-4 md:col-span-4 md:justify-end"
+                    className="flex flex-wrap items-center gap-x-3.5 gap-y-2 md:col-span-5 md:flex-nowrap md:justify-end"
                   >
                     <button
                       type="button"
                       data-row-chain={model.id}
                       onClick={() => openChainBuilder([model.id])}
-                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-secondary-foreground hover:text-verified hover:underline underline-offset-4 instrument-press"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap font-medium text-secondary-foreground hover:text-verified hover:underline underline-offset-4 instrument-press"
                     >
                       <GitBranch className="size-3" aria-hidden="true" />
                       <span>{t.home.autoSwitch}</span>
@@ -1899,7 +1900,7 @@ export function BeamSplitModels() {
                         setCodeOpenFor((prev) => (prev === model.id ? null : model.id))
                       }
                       className={cn(
-                        'cursor-pointer font-medium hover:underline underline-offset-4 instrument-press',
+                        'shrink-0 cursor-pointer whitespace-nowrap font-medium hover:underline underline-offset-4 instrument-press',
                         isCodeOpen
                           ? 'text-foreground'
                           : 'text-secondary-foreground hover:text-foreground',
@@ -1909,16 +1910,17 @@ export function BeamSplitModels() {
                     </button>
                     <Link
                       href={getModelPageHref(model.id)}
+                      prefetch={false}
                       data-model-specs-link={model.id}
-                      className="inline-flex items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
-                      <span>Model specs</span>
+                      <span>Specs</span>
                       <ArrowUpRight className="size-3" aria-hidden="true" />
                     </Link>
                     <button
                       type="button"
                       onClick={() => openKeyModal(model.id)}
-                      className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                      className="cta-glint inline-flex h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-primary px-3.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                     >
                       {t.home.getApiKey}
                     </button>
@@ -2383,10 +2385,11 @@ export function BeamSplitModels() {
 
                     <Link
                       href={getModelPageHref(media.id)}
+                      prefetch={false}
                       data-model-specs-link={media.id}
                       className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
-                      <span>Model specs</span>
+                      <span>Specs</span>
                       <ArrowUpRight className="size-3" aria-hidden="true" />
                     </Link>
 

@@ -123,8 +123,8 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
   return (
     <div
       className={cn(
-        'space-y-2.5',
-        !compact && 'rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl',
+        'space-y-3',
+        !compact && 'border-y border-border py-4',
         className,
       )}
     >

@@ -86,6 +86,7 @@ export function ProofDrawer() {
   const [nonce, setNonce] = React.useState<string>(() => createClientNonce());
   const [customPrompt, setCustomPrompt] = React.useState<string>('');
   const [ephemeralProviderKey, setEphemeralProviderKey] = React.useState<string>('');
+  const [showAdvancedChallenge, setShowAdvancedChallenge] = React.useState(false);
   const [runningLive, setRunningLive] = React.useState(false);
   const [liveError, setLiveError] = React.useState<string | null>(null);
   const [missingCredError, setMissingCredError] = React.useState(false);
@@ -363,27 +364,11 @@ export function ProofDrawer() {
             {/* Scrollable Body — Unified 3C Inline Ledger */}
             <div className="flex-1 overflow-y-auto px-6 py-5">
               <div className="flex flex-col divide-y divide-border">
-                {/* BLOCK 1: Concise Zero-Synthetic Scope */}
-                <section className="pb-5">
+                {/* BLOCK 1: Real Persisted Cryptographic Receipt + [Verify Local] */}
+                <section className="flex flex-col gap-3 pb-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Ed25519 Receipt &amp; Live Proof
-                    </h3>
-                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      0% markup · C2SP Merkle
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Signed directly from live upstream responses—never fabricated. Verify locally in
-                    your browser or run an independent A/B diff via CLI.
-                  </p>
-                </section>
-
-                {/* BLOCK 2: Real Persisted Cryptographic Receipt + [Verify Local] */}
-                <section className="flex flex-col gap-3 py-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-foreground">
-                      Cryptographic Receipt
+                      Ed25519 Receipt
                     </h3>
                     {receipt && (
                       <div className="flex items-center gap-1.5">
@@ -410,11 +395,9 @@ export function ProofDrawer() {
                   </div>
 
                   {!receipt ? (
-                    <div className="border-s-2 border-border-strong ps-3 py-1 text-xs text-muted-foreground">
-                      No persisted receipt yet for{' '}
-                      <span className="font-mono text-foreground">{entry.model.id}</span>. Run a
-                      BYOK challenge below to mint &amp; verify a live Ed25519 receipt.
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      No persisted receipt yet. Run a live check below to mint &amp; verify one.
+                    </p>
                   ) : (
                     <>
                       <AnimatePresence initial={false}>
@@ -699,66 +682,78 @@ export function ProofDrawer() {
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-semibold text-foreground">
-                        Run Live BYOK Challenge
+                        Run Live Check
                       </h3>
                       <p className="text-[11px] text-muted-foreground">
-                        Uses your connected key automatically, or paste a one-time RAM-only key.
+                        Uses your saved key in /keys or a one-time RAM key.
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        const fresh = createClientNonce();
-                        setNonce(fresh);
-                        setCustomPrompt(
-                          `Return strict JSON {"verified":true,"nonce":"${fresh}"} for ${entry.model.id}.`,
-                        );
-                      }}
+                      onClick={() => setShowAdvancedChallenge((prev) => !prev)}
                       className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
                     >
-                      <RefreshCw className="size-3" />
-                      New nonce
+                      <span>{showAdvancedChallenge ? 'Hide options' : 'Customize'}</span>
                     </button>
                   </div>
 
-                  <div className="flex flex-col gap-2.5">
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-muted-foreground">Client Nonce</span>
-                      <input
-                        type="text"
-                        value={nonce}
-                        onChange={(e) => setNonce(e.target.value)}
-                        dir="ltr"
-                        className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                      />
-                    </label>
+                  {showAdvancedChallenge && (
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-end gap-2">
+                        <label className="flex flex-1 flex-col gap-1">
+                          <span className="text-[11px] text-muted-foreground">Client Nonce</span>
+                          <input
+                            type="text"
+                            value={nonce}
+                            onChange={(e) => setNonce(e.target.value)}
+                            dir="ltr"
+                            className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fresh = createClientNonce();
+                            setNonce(fresh);
+                            setCustomPrompt(
+                              `Return strict JSON {"verified":true,"nonce":"${fresh}"} for ${entry.model.id}.`,
+                            );
+                          }}
+                          title="New nonce"
+                          aria-label="New nonce"
+                          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 font-mono text-[11px] text-muted-foreground hover:border-border-strong hover:text-foreground"
+                        >
+                          <RefreshCw className="size-3" />
+                        </button>
+                      </div>
 
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-muted-foreground">
-                        Optional X-Provider-Key (RAM-only)
-                      </span>
-                      <input
-                        type="password"
-                        value={ephemeralProviderKey}
-                        onChange={(e) => setEphemeralProviderKey(e.target.value)}
-                        dir="ltr"
-                        placeholder="Leave blank if connected in /keys · or paste free key"
-                        className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                      />
-                    </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-muted-foreground">
+                          One-time X-Provider-Key (optional)
+                        </span>
+                        <input
+                          type="password"
+                          value={ephemeralProviderKey}
+                          onChange={(e) => setEphemeralProviderKey(e.target.value)}
+                          dir="ltr"
+                          placeholder="Leave blank to use saved /keys vault"
+                          className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        />
+                      </label>
 
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-muted-foreground">
-                        Challenge Prompt (never persisted in plaintext)
-                      </span>
-                      <textarea
-                        rows={3}
-                        value={customPrompt}
-                        onChange={(e) => setCustomPrompt(e.target.value)}
-                        className="min-h-[72px] resize-y rounded-lg border border-border bg-inset px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                      />
-                    </label>
-                  </div>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-muted-foreground">
+                          Challenge Prompt
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={customPrompt}
+                          onChange={(e) => setCustomPrompt(e.target.value)}
+                          className="min-h-[56px] resize-y rounded-lg border border-border bg-inset px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        />
+                      </label>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="font-mono text-[10.5px] text-muted-foreground">
@@ -775,7 +770,7 @@ export function ProofDrawer() {
                       ) : (
                         <Zap className="size-3.5" />
                       )}
-                      <span>{runningLive ? 'Probing upstream...' : 'Run Challenge'}</span>
+                      <span>{runningLive ? 'Probing upstream...' : 'Run Live Check'}</span>
                     </button>
                   </div>
 

@@ -5,10 +5,8 @@ import { notFound } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowUpRight,
-  CheckCircle2,
   ChevronRight,
   KeyRound,
-  Scale,
   Terminal,
 } from 'lucide-react';
 import {
@@ -92,11 +90,11 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb & Updated Stamp */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
           <Link href="/" className="transition-colors hover:text-foreground">
             Home
@@ -112,9 +110,8 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
         </nav>
 
         <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-            <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-            <span>Updated: {SEO_UPDATED_LABEL}</span>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            Updated {SEO_UPDATED_LABEL}
           </span>
           <Link
             href="/compare"
@@ -126,35 +123,29 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
         </div>
       </div>
 
-      {/* Hero + Answer-First Verdict */}
+      {/* Clean Header + Hairline Verdict Strip (zero Answer-First box or nested cards) */}
       <header className="space-y-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-2 py-0.5 font-mono font-medium text-emerald-500">
-                <Scale className="size-3" aria-hidden="true" />
-                <span>Honest 2026 Comparison</span>
-              </span>
-              <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-muted-foreground">
-                {page.competitorCategory}
-              </span>
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
               {page.headline}
             </h1>
+            <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+              {page.metaDescription}
+            </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href="/keys"
-              className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:opacity-95"
+              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
               <span>Try Wireseal Free</span>
             </Link>
             <Link
               href="/free-ai-api"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3.5 py-2.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <span>All {stats.providerCount} Free Pools</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -162,33 +153,21 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
           </div>
         </div>
 
-        {/* Answer-First Verdict Box */}
-        <section
-          aria-label="Answer-first verdict"
-          className="space-y-4 rounded-xl border border-border bg-surface p-5"
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <CheckCircle2 className="size-4 text-emerald-500" aria-hidden="true" />
-            <span>Answer-First Verdict — Wireseal vs {page.competitor}</span>
-          </div>
-          <p className="text-sm leading-relaxed text-secondary-foreground">{page.verdictSummary}</p>
-
-          <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-            {page.tldrStats.map((stat) => (
-              <div key={stat.label} className="bg-background px-3.5 py-3">
-                <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
-                <dd className="mt-1.5 space-y-1 text-xs">
-                  <div className="font-mono font-semibold text-emerald-500">
-                    Wireseal: {stat.wiresealValue}
-                  </div>
-                  <div className="font-mono text-[11px] text-muted-foreground">
-                    {page.competitor}: {stat.competitorValue}
-                  </div>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+        <dl className="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+          {page.tldrStats.map((stat) => (
+            <div key={stat.label} className="py-3.5 pe-4 lg:px-4 lg:first:ps-0 lg:last:pe-0">
+              <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
+              <dd className="mt-1.5 space-y-1 text-xs">
+                <div className="font-mono font-semibold text-verified">
+                  Wireseal: {stat.wiresealValue}
+                </div>
+                <div className="font-mono text-[11px] text-muted-foreground">
+                  {page.competitor}: {stat.competitorValue}
+                </div>
+              </dd>
+            </div>
+          ))}
+        </dl>
       </header>
 
       {/* Feature-by-Feature Comparison HTML Table */}
@@ -386,19 +365,25 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
         </div>
       </section>
 
-      {/* Visible FAQs matching FAQPage JSON-LD 1-to-1 */}
-      <section aria-labelledby="faq-heading" className="space-y-4">
-        <h2 id="faq-heading" className="text-base font-semibold text-foreground">
-          Frequently Asked Questions — Wireseal vs {page.competitor}
+      {/* Collapsible FAQs matching FAQPage JSON-LD 1-to-1 */}
+      <section aria-labelledby="faq-heading" className="space-y-3">
+        <h2 id="faq-heading" className="text-sm font-semibold text-foreground">
+          FAQ
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {page.faqs.map((faq) => (
-            <div key={faq.question} className="space-y-1.5 py-4">
-              <h3 className="text-sm font-semibold text-foreground">{faq.question}</h3>
-              <p className="max-w-[78ch] text-xs leading-relaxed text-secondary-foreground">
+            <details key={faq.question} className="group py-3.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>{faq.question}</span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+              </summary>
+              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </div>
+            </details>
           ))}
         </div>
       </section>

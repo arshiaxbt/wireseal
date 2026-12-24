@@ -164,9 +164,6 @@ interface WiresealContextValue {
   readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
   readonly paletteOpen: boolean;
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  readonly wizardOpen: boolean;
-  readonly openWizard: () => void;
-  readonly closeWizard: () => void;
   readonly calculatorOpen: boolean;
   readonly openCalculator: () => void;
   readonly closeCalculator: () => void;
@@ -260,7 +257,6 @@ export function AppProviders({
   const [keyModalModel, setKeyModalModel] = React.useState<EnrichedModelEntry | null>(null);
   const [proofTarget, setProofTarget] = React.useState<ProofDrawerTarget | null>(null);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
-  const [wizardOpen, setWizardOpen] = React.useState(false);
   const [calculatorOpen, setCalculatorOpen] = React.useState(false);
   const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
   const [mintedReceiptsByModel, setMintedReceiptsByModel] = React.useState<
@@ -506,14 +502,6 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
     setProofTarget(null);
   }, []);
 
-  const openWizard = React.useCallback(() => {
-    setWizardOpen(true);
-  }, []);
-
-  const closeWizard = React.useCallback(() => {
-    setWizardOpen(false);
-  }, []);
-
   const openCalculator = React.useCallback(() => {
     setCalculatorOpen(true);
   }, []);
@@ -522,13 +510,11 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
     setCalculatorOpen(false);
   }, []);
 
-  // Auto-open Quick Setup wizard via `?setup=1` or Quota Calculator modal via `?calc=`
+  // Auto-open Quota Calculator modal via `?calc=`
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('setup') === '1') {
-      setWizardOpen(true);
-    } else if (
+    if (
       params.has('calc') &&
       (window.location.pathname === '/' ||
         window.location.pathname === '/models' ||
@@ -557,8 +543,6 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
       } else if (event.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
-        } else if (wizardOpen) {
-          setWizardOpen(false);
         } else if (calculatorOpen) {
           setCalculatorOpen(false);
         } else if (keyModalModel) {
@@ -571,7 +555,7 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [paletteOpen, wizardOpen, calculatorOpen, keyModalModel, proofTarget]);
+  }, [paletteOpen, calculatorOpen, keyModalModel, proofTarget]);
 
   const value = React.useMemo<WiresealContextValue>(
     () => ({
@@ -597,9 +581,6 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
       onReceiptMinted,
       paletteOpen,
       setPaletteOpen,
-      wizardOpen,
-      openWizard,
-      closeWizard,
       calculatorOpen,
       openCalculator,
       closeCalculator,
@@ -626,9 +607,6 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
       closeProof,
       onReceiptMinted,
       paletteOpen,
-      wizardOpen,
-      openWizard,
-      closeWizard,
       calculatorOpen,
       openCalculator,
       closeCalculator,

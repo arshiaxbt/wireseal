@@ -20,11 +20,6 @@ const LazyCommandPalette = dynamic(
   { ssr: false },
 );
 
-const LazyOnboardingWizard = dynamic(
-  () => import('./onboarding-wizard').then((mod) => ({ default: mod.OnboardingWizard })),
-  { ssr: false },
-);
-
 const LazyQuotaCalculatorModal = dynamic(
   () => import('./quota-calculator').then((mod) => ({ default: mod.QuotaCalculatorModal })),
   { ssr: false },
@@ -32,11 +27,11 @@ const LazyQuotaCalculatorModal = dynamic(
 
 /**
  * Conditionally mounts global overlays ONLY when opened so GetKeyModal (which imports
- * better-auth client), ProofDrawer, CommandPalette, OnboardingWizard, and QuotaCalculatorModal
+ * better-auth client), ProofDrawer, CommandPalette, and QuotaCalculatorModal
  * are completely excluded from initial route bundles (`/`, `/status`, `/verify`, `/connect`).
  */
 export function LazyOverlays() {
-  const { keyModalModel, proofTarget, paletteOpen, wizardOpen, calculatorOpen } = useWireseal();
+  const { keyModalModel, proofTarget, paletteOpen, calculatorOpen } = useWireseal();
   const [keyModalMounted, setKeyModalMounted] = React.useState(false);
   const [proofDrawerMounted, setProofDrawerMounted] = React.useState(false);
 
@@ -74,7 +69,6 @@ export function LazyOverlays() {
       {(keyModalModel !== null || keyModalMounted) && <LazyGetKeyModal />}
       {(proofTarget !== null || proofDrawerMounted) && <LazyProofDrawer />}
       {paletteOpen && <LazyCommandPalette />}
-      {wizardOpen && <LazyOnboardingWizard />}
       {calculatorOpen && <LazyQuotaCalculatorModal />}
     </>
   );

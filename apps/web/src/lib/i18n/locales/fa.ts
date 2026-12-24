@@ -162,7 +162,7 @@ export const fa: Messages = {
     tabProvidersKeys: 'سرویس‌دهنده‌ها و کلیدها',
     tabFailoverCombos: 'زنجیره‌های جایگزینی',
     quotaCalculatorBtn: 'محاسبه‌گر سهمیه',
-    oauthProvidersTitle: 'اتصال یک‌کلیکی OAuth (بدون کپی کلید · بودجه ۰ دلار)',
+    oauthProvidersTitle: 'اتصال یک‌کلیکی OAuth',
     byokProvidersTitle: 'سرویس‌دهنده‌های رایگان دوره‌ای BYOK و ابری (۰.۰۰ دلار)',
     encryptedVault: 'گاوصندوق رمزنگاری‌شده',
     statelessHeader: 'هدر بدون ذخیره‌سازی',
@@ -213,8 +213,7 @@ export const fa: Messages = {
   },
   status: {
     title: 'وضعیت زنده',
-    subtitleTemplate:
-      'دسترسی لحظه‌ای، سرعت و سهمیه رایگان برای {models} مدل ({llms} مدل زبانی پایش‌زنده).',
+    subtitleTemplate: 'وضعیت لحظه‌ای، سرعت و سهمیه رایگان {models} مدل.',
     filterAll: 'همه LLMها',
     filterOnline: 'آنلاین',
     filterZdr: 'فقط ZDR',
@@ -250,8 +249,7 @@ export const fa: Messages = {
   },
   verify: {
     title: 'راستی‌آزمایی',
-    subtitleTemplate:
-      'امضای Ed25519 رسیدها، اثبات مرکل C2SP و هشدارهای تغییر مدل را بررسی کنید.',
+    subtitleTemplate: 'بررسی امضای رسیدها و اصالت زنده مدل‌ها.',
     lookupTitle: 'بررسی رسید',
     lookupButton: 'بررسی',
     radarTitle: 'رادار زنده تغییر مدل، کوانتیزاسیون و امنیت ابزارها',

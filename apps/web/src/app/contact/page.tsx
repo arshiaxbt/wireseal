@@ -39,123 +39,75 @@ export const metadata: Metadata = {
 
 export default function ContactPage() {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 p-5 sm:p-8">
+    <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-8 pb-16 sm:px-8">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
       />
 
-      <header className="space-y-1.5">
-        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-verified">
-          Direct Channels · Zero Sales Walls
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+      <header className="space-y-1.5 border-b border-border pb-5">
+        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
           Contact &amp; Support
         </h1>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Wireseal is 100% self-serve and open-source. Use the channels below for technical support,
-          new zero-card provider proposals, security disclosures, or sponsorships.
+        <p className="text-xs text-muted-foreground">
+          Direct open-source support, provider proposals, and security disclosures.
         </p>
       </header>
 
-      <article className="divide-y divide-border rounded-2xl border border-border bg-surface backdrop-blur-xl">
-        <section className="space-y-1.5 p-5">
-          <h2 className="text-sm font-semibold text-foreground">Direct Email</h2>
-          <p className="text-xs leading-relaxed text-secondary-foreground">
-            For account help, grant inquiries, OAuth integrations, or provider sponsorships, write to{' '}
-            <a
-              href="mailto:support@wireseal.dev"
-              className="font-mono text-verified underline underline-offset-4"
-            >
-              support@wireseal.dev
-            </a>
-            .
-          </p>
+      <article className="divide-y divide-border">
+        <section className="flex flex-wrap items-baseline justify-between gap-2 py-4 first:pt-0 text-xs">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Email</h2>
+            <p className="mt-0.5 text-muted-foreground">Account help, grants, OAuth, or sponsorships</p>
+          </div>
+          <a href="mailto:support@wireseal.dev" className="font-mono text-verified underline underline-offset-4">
+            support@wireseal.dev
+          </a>
         </section>
 
-        <section className="space-y-1.5 p-5">
-          <h2 className="text-sm font-semibold text-foreground">
-            Bug Reports, Provider Additions &amp; Feature Requests
-          </h2>
-          <p className="text-xs leading-relaxed text-secondary-foreground">
-            Track public bugs, upstream free-tier quota changes, or pull requests on{' '}
-            <a
-              href="https://github.com/arshiaxbt/wireseal/issues"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
+        <section className="flex flex-wrap items-baseline justify-between gap-2 py-4 text-xs">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Bugs &amp; Provider Proposals</h2>
+            <p className="mt-0.5 text-muted-foreground">Public issue tracker and community Q&amp;A</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <a href="https://github.com/arshiaxbt/wireseal/issues" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">
               GitHub Issues
-            </a>{' '}
-            and community Q&amp;A in{' '}
-            <a
-              href="https://github.com/arshiaxbt/wireseal/discussions"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              GitHub Discussions
             </a>
-            .
-          </p>
+            <a href="https://github.com/arshiaxbt/wireseal/discussions" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">
+              Discussions
+            </a>
+          </div>
         </section>
 
-        <section className="space-y-1.5 p-5">
-          <h2 className="text-sm font-semibold text-foreground">
-            Private Security Vulnerability Disclosure
-          </h2>
-          <p className="text-xs leading-relaxed text-secondary-foreground">
-            Report cryptographic, SSRF, OAuth, or vault vulnerabilities privately via{' '}
-            <a
-              href="https://github.com/arshiaxbt/wireseal/security/advisories/new"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              GitHub Security Advisories
-            </a>{' '}
-            or email <code className="font-mono text-foreground">support@wireseal.dev</code>. See{' '}
-            <Link href="/security" className="text-foreground underline underline-offset-4">
+        <section className="flex flex-wrap items-baseline justify-between gap-2 py-4 text-xs">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Security Disclosure</h2>
+            <p className="mt-0.5 text-muted-foreground">Private reporting for cryptographic or vault bugs</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <a href="https://github.com/arshiaxbt/wireseal/security/advisories/new" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">
+              Security Advisories
+            </a>
+            <Link href="/security" className="text-muted-foreground hover:text-foreground">
               /security
-            </Link>{' '}
-            for scope and threat model details.
-          </p>
+            </Link>
+          </div>
         </section>
 
-        <section className="space-y-1.5 p-5">
-          <h2 className="text-sm font-semibold text-foreground">Updates &amp; Live Status</h2>
-          <p className="text-xs leading-relaxed text-secondary-foreground">
-            Follow release announcements on X at{' '}
-            <a
-              href="https://x.com/Wireseal"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              https://x.com/Wireseal
-            </a>{' '}
-            and inspect real-time model uptime, quantization telemetry, and incident logs on{' '}
-            <Link href="/status" className="text-foreground underline underline-offset-4">
+        <section className="flex flex-wrap items-baseline justify-between gap-2 py-4 text-xs">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Updates &amp; Status</h2>
+            <p className="mt-0.5 text-muted-foreground">Release notes and live uptime telemetry</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">
+              @Wireseal on X
+            </a>
+            <Link href="/status" className="text-muted-foreground hover:text-foreground">
               /status
             </Link>
-            . For architecture, API docs, and benchmarks see{' '}
-            <Link href="/about" className="text-foreground underline underline-offset-4">
-              /about
-            </Link>
-            ,{' '}
-            <Link href="/developers" className="text-foreground underline underline-offset-4">
-              /developers
-            </Link>
-            ,{' '}
-            <Link href="/free-ai-api" className="text-foreground underline underline-offset-4">
-              /free-ai-api
-            </Link>
-            , and{' '}
-            <Link href="/compare" className="text-foreground underline underline-offset-4">
-              /compare
-            </Link>
-            .
-          </p>
+          </div>
         </section>
       </article>
     </div>

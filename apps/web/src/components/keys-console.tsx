@@ -29,7 +29,6 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   X,
   Zap,
@@ -42,7 +41,6 @@ import {
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
-  type ComplianceGate,
   type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
@@ -413,63 +411,6 @@ const PROVIDER_BRAND_KEY_MAP: Readonly<Record<UpstreamProviderId, BrandKey>> = {
   inworld: 'inworld',
   'fish-audio': 'fish-audio',
 };
-
-const ROW_HIGHLIGHT_BADGES: Partial<
-  Record<UpstreamProviderId, { readonly label: string; readonly accent: 'emerald' | 'amber' | 'neutral' }>
-> = {
-  coarena: { label: '4 Free GPT-6 Models', accent: 'emerald' },
-  kado: { label: '1,000 RPD · Ad-Funded', accent: 'amber' },
-  'dl-new': { label: '10M tok/wk', accent: 'neutral' },
-  kitani: { label: 'Bittensor · 200 RPD', accent: 'neutral' },
-  tokenharbor: { label: '60 RPM · 7d Pool', accent: 'neutral' },
-  waterfall: { label: '16 Free Models', accent: 'neutral' },
-  llmtr: { label: '14 Free Models', accent: 'neutral' },
-  gonka: { label: '1.2M tok/mo', accent: 'neutral' },
-  runcrate: { label: 'Weekly Free', accent: 'neutral' },
-  routeway: { label: '200 RPD', accent: 'neutral' },
-  opentyphoon: { label: '200 RPM Lab', accent: 'neutral' },
-  malibu: { label: '1M TPD', accent: 'neutral' },
-  freeinference: { label: 'Harvard 1M Ctx', accent: 'amber' },
-};
-
-function formatCompliancePill(
-  gate: ComplianceGate | undefined,
-): { readonly label: string; readonly highlight: boolean } | null {
-  switch (gate) {
-    case 'data-sale-optin':
-      return { label: 'Dataset Licensing', highlight: true };
-    case 'ad-funded-non-zdr':
-      return { label: 'Ad-Funded', highlight: true };
-    case 'volunteer-gpu-non-zdr':
-      return { label: 'Volunteer GPUs', highlight: true };
-    case 'decentralized-miner-non-zdr':
-      return { label: 'Decentralized', highlight: true };
-    case 'prompt-archive-non-zdr':
-      return { label: 'Prompt Archive', highlight: true };
-    case 'free-tier-non-zdr':
-      return { label: 'Free Non-ZDR', highlight: true };
-    case 'upstream-free-non-zdr':
-      return { label: 'Upstream Non-ZDR', highlight: false };
-    case 'research-data-non-zdr':
-      return { label: 'Research Data', highlight: true };
-    case 'harvard-research-logging':
-      return { label: 'Academic Logging', highlight: true };
-    case 'amd-rocm-optin':
-      return { label: 'ROCm Opt-In', highlight: true };
-    case 'modelscope-cn-kyc':
-      return { label: 'CN KYC', highlight: true };
-    case 'nim-non-commercial':
-    case 'cohere-non-commercial':
-    case 'elevenlabs-non-commercial':
-    case 'cartesia-non-commercial':
-    case 'fish-non-commercial':
-      return { label: 'Non-Commercial', highlight: false };
-    case 'google-geo':
-      return { label: 'Regional', highlight: false };
-    default:
-      return null;
-  }
-}
 
 function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }) {
   if (policy === 'zdr') {
@@ -4135,19 +4076,14 @@ export function KeysConsole({
                   {/* SECTION 1 — 1-CLICK OAUTH CONNECT (Zero Key Copy-Paste!) */}
                   <section ref={oauthSectionRef} className="scroll-mt-6 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h2
-                          className={cn(
-                            'text-xs font-semibold text-muted-foreground',
-                            locale === 'en' && 'uppercase tracking-[0.06em]',
-                          )}
-                        >
-                          {t.keys.oauthProvidersTitle} ({visibleOAuthCards.length})
-                        </h2>
-                        <p className="mt-0.5 text-[11.5px] text-muted-foreground">
-                          {ui.oauthSectionSub}
-                        </p>
-                      </div>
+                      <h2
+                        className={cn(
+                          'text-xs font-semibold text-muted-foreground',
+                          locale === 'en' && 'uppercase tracking-[0.06em]',
+                        )}
+                      >
+                        {t.keys.oauthProvidersTitle} ({visibleOAuthCards.length})
+                      </h2>
                     </div>
 
                     <div className="grid gap-3.5 md:grid-cols-2">
@@ -4560,14 +4496,9 @@ export function KeysConsole({
                                 <PrivacyPolicyPill policy={meta.privacyPolicy} />
                               </div>
 
-                              <div className="space-y-0.5">
-                                <p dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-                                  {pool.defaultLabel}
-                                </p>
-                                <p dir="ltr" className="text-[11px] text-muted-foreground">
-                                  {pool.subtitle}
-                                </p>
-                              </div>
+                              <p dir="ltr" className="text-[11px] text-muted-foreground">
+                                {pool.subtitle}
+                              </p>
 
                               {/* Enabled slot strip */}
                               {storedList.length > 0 && (
@@ -4608,7 +4539,7 @@ export function KeysConsole({
 
                               {/* Transparent Non-ZDR Notice Checkbox */}
                               {compliance && (
-                                <label className="flex cursor-pointer items-start gap-2 border-s-2 border-degraded ps-2.5 text-[11px] text-foreground">
+                                <label className="flex cursor-pointer items-start gap-2 text-[11px] text-secondary-foreground">
                                   <input
                                     type="checkbox"
                                     checked={attested}
@@ -4620,10 +4551,7 @@ export function KeysConsole({
                                     }
                                     className="mt-0.5 size-3.5 shrink-0 accent-current"
                                   />
-                                  <span className="leading-snug text-secondary-foreground">
-                                    <strong className="text-degraded">{compliance.title}:</strong>{' '}
-                                    {compliance.checkbox}
-                                  </span>
+                                  <span className="leading-snug">{compliance.checkbox}</span>
                                 </label>
                               )}
 
@@ -4890,6 +4818,11 @@ export function KeysConsole({
                                       >
                                         {group.providers.length}
                                       </span>
+                                      {group.amberNotice && (
+                                        <span className="hidden text-[11px] text-degraded/80 sm:inline">
+                                          · {group.amberNotice}
+                                        </span>
+                                      )}
                                       {connectedInGroup > 0 && (
                                         <span className="rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified tabular-nums">
                                           {connectedInGroup} {ui.filterConnected.toLowerCase()}
@@ -4935,16 +4868,6 @@ export function KeysConsole({
                                         }
                                         className="overflow-hidden"
                                       >
-                                        {group.amberNotice && (
-                                          <div className="flex items-start gap-2 border-t border-degraded/30 bg-degraded/8 px-4 py-2.5 text-[11.5px] text-degraded">
-                                            <AlertTriangle
-                                              className="mt-0.5 size-3.5 shrink-0"
-                                              aria-hidden="true"
-                                            />
-                                            <span>{group.amberNotice}</span>
-                                          </div>
-                                        )}
-
                                         <div role="list" className="border-t border-border/80">
                                           {group.providers.map((providerMeta) => {
                                             const storedList =
@@ -5868,8 +5791,6 @@ function ProviderLedgerRow({
   const testing = feedback?.status === 'testing';
   const hasInput = inputValue.trim().length > 0;
   const isConnected = storedList.length > 0;
-  const highlightBadge = ROW_HIGHLIGHT_BADGES[providerMeta.id];
-  const compliancePill = formatCompliancePill(providerMeta.complianceGate);
 
   return (
     <div
@@ -5926,24 +5847,6 @@ function ProviderLedgerRow({
               >
                 {displayName}
               </span>
-              {highlightBadge && (
-                <span
-                  dir="ltr"
-                  className={cn(
-                    'hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold sm:inline-flex',
-                    highlightBadge.accent === 'emerald'
-                      ? 'border-verified-border bg-verified-bg text-verified'
-                      : highlightBadge.accent === 'amber'
-                        ? 'border-degraded/45 bg-degraded/10 text-degraded'
-                        : 'border-border bg-surface text-secondary-foreground',
-                  )}
-                >
-                  {providerMeta.id === 'coarena' && (
-                    <Sparkles className="size-2.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{highlightBadge.label}</span>
-                </span>
-              )}
               <span
                 dir="ltr"
                 className="hidden min-w-0 truncate text-xs text-muted-foreground xl:inline"
@@ -5960,19 +5863,6 @@ function ProviderLedgerRow({
               </span>
               <span>{modelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
             </span>
-
-            {!highlightBadge && compliancePill && (
-              <span
-                className={cn(
-                  'hidden shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium lg:inline-flex',
-                  compliancePill.highlight
-                    ? 'border-degraded/45 bg-degraded/10 text-degraded'
-                    : 'border-border text-muted-foreground',
-                )}
-              >
-                {compliancePill.label}
-              </span>
-            )}
 
             <span className="hidden sm:inline-flex">
               <PrivacyPolicyPill policy={providerMeta.privacyPolicy} />

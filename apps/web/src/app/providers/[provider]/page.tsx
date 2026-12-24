@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ExternalLink,
   KeyRound,
-  Lock,
   ShieldCheck,
   Terminal,
   Zap,
@@ -41,7 +40,6 @@ import {
   MEDIA_MODALITY_LABELS,
   PROVIDER_GROUP_META,
   SEO_LAST_UPDATED_ISO,
-  SEO_LAST_UPDATED_LABEL,
   type ProviderAccessSummary,
   type ProviderModelsSummary,
 } from '@/lib/seo-providers';
@@ -266,7 +264,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
   const encodedProviderId = encodeURIComponent(provider.id);
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd }}
@@ -302,177 +300,59 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
 
       {/* Hero Header */}
       <header className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-foreground">
-              <BrandIcon brandKey={brandKey} size={18} />
-            </span>
-            <span className="rounded border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
-              {groupMeta.shortTitle}
-            </span>
-            <span className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-              {provider.id}
-            </span>
-            {access.isZdr ? (
-              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-500">
-                <ShieldCheck className="size-3" aria-hidden="true" />
-                <span>ZDR</span>
-              </span>
-            ) : (
-              <span className="rounded border border-degraded-border bg-degraded-bg px-2 py-0.5 text-[11px] font-medium text-degraded">
-                {access.privacyShortLabel}
-              </span>
-            )}
-          </div>
-
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-500">
-            <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-            <span>Updated {SEO_LAST_UPDATED_LABEL}</span>
-          </span>
-        </div>
-
-        <div className="space-y-2.5">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            {formatProviderBaseName(provider.name)} Free API — 2026 Limits &amp; Models
-          </h1>
-          <p className="max-w-[74ch] text-sm leading-relaxed text-secondary-foreground">
-            {provider.name} ({access.accessLabel}) offers a recurring $0.00 hard-stop free tier with
-            zero credit card across{' '}
-            <strong className="font-semibold text-foreground">
-              {models.total} verified {models.total === 1 ? 'model' : 'models'}
-            </strong>{' '}
-            via Wireseal with 0% BYOK markup, cross-provider failover, and Ed25519 cryptographic
-            receipts.
-          </p>
-        </div>
-
-        {/* Answer-First 4-Stat Spec Card */}
-        <dl className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-          <div className="bg-background px-4 py-4">
-            <dt className="text-[11px] font-medium text-muted-foreground">Cost</dt>
-            <dd className="mt-1.5 text-sm font-semibold text-emerald-500">
-              $0.00 Recurring · No Card
-            </dd>
-            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-              Hard-stop free tier · 0% BYOK markup
-            </p>
-          </div>
-
-          <div className="bg-background px-4 py-4">
-            <dt className="text-[11px] font-medium text-muted-foreground">Limits</dt>
-            <dd className="mt-1.5 text-xs font-semibold leading-snug text-foreground">
-              {provider.freeLimits}
-            </dd>
-            <p className="mt-1 font-mono text-[10px] text-muted-foreground">
-              Est. {formatDailyEstimate(provider)}
-            </p>
-          </div>
-
-          <div className="bg-background px-4 py-4">
-            <dt className="text-[11px] font-medium text-muted-foreground">Reset</dt>
-            <dd className="mt-1.5 font-mono text-sm font-semibold text-foreground">
-              {provider.resetSchedule}
-            </dd>
-            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-              {provider.tokenExpiryDays
-                ? `OAuth TTL: ${provider.tokenExpiryDays}d · ${access.accessLabel}`
-                : access.accessLabel}
-            </p>
-          </div>
-
-          <div className="bg-background px-4 py-4">
-            <dt className="text-[11px] font-medium text-muted-foreground">Privacy</dt>
-            <dd
-              className={
-                access.isZdr
-                  ? 'mt-1.5 text-sm font-semibold text-emerald-500'
-                  : 'mt-1.5 text-sm font-semibold text-degraded'
-              }
-            >
-              {access.isZdr ? 'Zero Data Retention (ZDR)' : 'Non-ZDR · Auto-blocked on :zdr'}
-            </dd>
-            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-              {access.isZdr
-                ? 'Eligible for fail-closed :zdr routing'
-                : 'HTTP 422 on :zdr · pair with :redact'}
-            </p>
-          </div>
-        </dl>
-
-        {/* Compliance Disclosure Notice (when applicable) */}
-        {access.complianceNote && (
-          <div className="flex items-start gap-3 rounded-lg border border-degraded-border bg-degraded-bg px-4 py-3 text-xs">
-            <AlertTriangle
-              className="mt-0.5 size-4 shrink-0 text-degraded"
-              aria-hidden="true"
-            />
-            <div className="space-y-0.5">
-              <p className="font-semibold text-foreground">{access.complianceTitle}</p>
-              <p className="leading-relaxed text-secondary-foreground">{access.complianceNote}</p>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <BrandIcon brandKey={brandKey} size={18} className="text-foreground" />
+              <code dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
+                {provider.id}
+              </code>
+              <span>·</span>
+              <span>{groupMeta.shortTitle}</span>
+              <span>·</span>
+              {access.isZdr ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-verified">
+                  <ShieldCheck className="size-3" aria-hidden="true" />
+                  <span>ZDR</span>
+                </span>
+              ) : (
+                <span className="font-mono text-[11px] font-medium text-degraded">
+                  {access.privacyShortLabel}
+                </span>
+              )}
             </div>
-          </div>
-        )}
-      </header>
 
-      {/* Connect in Wireseal + Code Snippets */}
-      <section aria-labelledby="connect-heading" className="space-y-5">
-        <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1.5">
-            <h2 id="connect-heading" className="text-sm font-semibold text-foreground">
-              Connect {provider.name} in Wireseal
-            </h2>
-            <p className="max-w-[62ch] text-xs leading-relaxed text-muted-foreground">
-              {access.accessDetail}
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+              {formatProviderBaseName(provider.name)} Free API
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              {models.total} verified {models.total === 1 ? 'model' : 'models'} · {access.accessLabel} · $0.00 recurring · 0% BYOK markup.
             </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 font-mono text-[11px] text-muted-foreground">
-              <span>
-                Origin:{' '}
-                <code dir="ltr" className="text-secondary-foreground">
-                  {provider.inferenceBaseUrl}
-                </code>
-              </span>
-              <span>
-                Key format:{' '}
-                <code dir="ltr" className="text-secondary-foreground">
-                  {provider.keyPrefixHint}
-                </code>
-              </span>
-            </div>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {access.oauthStartPath ? (
-              <>
-                <a
-                  href={access.oauthStartPath}
-                  className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95"
-                >
-                  <Zap className="size-3.5" aria-hidden="true" />
-                  <span>1-Click OAuth ({provider.shortName})</span>
-                </a>
-                <Link
-                  href={`/keys?provider=${encodedProviderId}`}
-                  className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:border-border-strong"
-                >
-                  <KeyRound className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span>BYOK Vault</span>
-                </Link>
-              </>
+              <a
+                href={access.oauthStartPath}
+                className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+              >
+                <Zap className="size-3.5" aria-hidden="true" />
+                <span>1-Click OAuth</span>
+              </a>
             ) : (
               <Link
                 href={`/keys?provider=${encodedProviderId}`}
-                className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95"
+                className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
               >
                 <KeyRound className="size-3.5" aria-hidden="true" />
                 <span>Connect in Wireseal</span>
               </Link>
             )}
-
             <a
               href={provider.signupUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-secondary-foreground hover:border-border-strong hover:text-foreground"
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-secondary-foreground hover:border-border-strong hover:text-foreground"
             >
               <span>Official Signup</span>
               <ExternalLink className="size-3" aria-hidden="true" />
@@ -480,33 +360,78 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           </div>
         </div>
 
-        {/* Non-ZDR :redact Safety Tip */}
-        {!access.isZdr && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-xs">
-            <Lock className="mt-0.5 size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-            <p className="leading-relaxed text-secondary-foreground">
-              <strong className="font-semibold text-foreground">Privacy tip (:redact):</strong>{' '}
-              Because {provider.name} is non-ZDR, append{' '}
-              <code dir="ltr" className="font-mono text-emerald-500">
-                :redact
-              </code>{' '}
-              to your model slug (or pass{' '}
-              <code dir="ltr" className="font-mono text-emerald-500">
-                modifiers: {'{ redact: true }'}
-              </code>
-              ) to mask API keys, tokens, emails, and PII in RAM before upstream egress and restore
-              them cleanly in the response.
-            </p>
+        {/* Hairline 4-Stat Spec Strip */}
+        <dl className="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+          <div className="py-3.5 pe-4">
+            <dt className="text-[11px] text-muted-foreground">Cost</dt>
+            <dd className="mt-1 font-mono text-sm font-semibold text-verified">
+              $0.00 · No Card
+            </dd>
           </div>
+
+          <div className="py-3.5 lg:px-4">
+            <dt className="text-[11px] text-muted-foreground">Limits</dt>
+            <dd className="mt-1 text-xs font-medium leading-snug text-foreground">
+              {provider.freeLimits}
+            </dd>
+          </div>
+
+          <div className="py-3.5 pe-4 lg:px-4">
+            <dt className="text-[11px] text-muted-foreground">Reset</dt>
+            <dd className="mt-1 font-mono text-sm font-semibold text-foreground">
+              {provider.resetSchedule}
+            </dd>
+          </div>
+
+          <div className="py-3.5 lg:ps-4">
+            <dt className="text-[11px] text-muted-foreground">Privacy</dt>
+            <dd
+              className={
+                access.isZdr
+                  ? 'mt-1 text-sm font-semibold text-verified'
+                  : 'mt-1 text-sm font-semibold text-degraded'
+              }
+            >
+              {access.isZdr ? 'Zero Data Retention' : 'Non-ZDR · Blocked on :zdr'}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Subtle 1-Line Disclosures */}
+        {access.complianceNote && (
+          <p className="flex items-start gap-2 text-xs text-degraded">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              <strong className="font-medium">{access.complianceTitle}:</strong>{' '}
+              {access.complianceNote}
+            </span>
+          </p>
         )}
+      </header>
+
+      {/* Code Snippets (fixed min-w-0 so code never clips horizontally) */}
+      <section aria-labelledby="connect-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <h2 id="connect-heading" className="text-sm font-semibold text-foreground">
+            Quickstart Snippets
+          </h2>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground">
+            <span>
+              Origin: <code dir="ltr" className="text-secondary-foreground">{provider.inferenceBaseUrl}</code>
+            </span>
+            <span>
+              Key: <code dir="ltr" className="text-secondary-foreground">{provider.keyPrefixHint}</code>
+            </span>
+          </div>
+        </div>
 
         {/* Dual Snippets: Pin-Only cURL + Failover SDK */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset">
             <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2 text-[11px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <Terminal className="size-3.5 text-emerald-500" aria-hidden="true" />
-                <span>Pin {provider.shortName} Only (cURL)</span>
+                <Terminal className="size-3.5 text-verified" aria-hidden="true" />
+                <span>Pin {provider.shortName} (cURL)</span>
               </span>
               <code dir="ltr" className="font-mono text-[10px] text-muted-foreground">
                 POST {snippets.endpoint}
@@ -520,10 +445,10 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
             </pre>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset">
             <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2 text-[11px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <Zap className="size-3.5 text-emerald-500" aria-hidden="true" />
+                <Zap className="size-3.5 text-verified" aria-hidden="true" />
                 <span>{snippets.sdkLabel}</span>
               </span>
               <code dir="ltr" className="font-mono text-[10px] text-muted-foreground">
@@ -764,19 +689,25 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
         )}
       </section>
 
-      {/* Provider FAQ (matches FAQPage JSON-LD 1-to-1) */}
-      <section aria-labelledby="faq-heading" className="space-y-4">
-        <h2 id="faq-heading" className="text-base font-semibold text-foreground">
-          {formatProviderBaseName(provider.name)} Free API — Frequently Asked Questions
+      {/* Collapsible Provider FAQ (matches FAQPage JSON-LD 1-to-1) */}
+      <section aria-labelledby="faq-heading" className="space-y-3">
+        <h2 id="faq-heading" className="text-sm font-semibold text-foreground">
+          FAQ
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {faqs.map((faq) => (
-            <div key={faq.question} className="space-y-1.5 py-4">
-              <h3 className="text-xs font-semibold text-foreground">{faq.question}</h3>
-              <p className="max-w-[78ch] text-xs leading-relaxed text-secondary-foreground">
+            <details key={faq.question} className="group py-3.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>{faq.question}</span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+              </summary>
+              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </div>
+            </details>
           ))}
         </div>
       </section>
@@ -812,6 +743,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               <Link
                 key={other.id}
                 href={getProviderPageHref(other.id)}
+                prefetch={false}
                 className="group flex flex-col justify-between gap-3 bg-background p-4 transition-colors duration-150 hover:bg-surface"
               >
                 <div className="space-y-1.5">

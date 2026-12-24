@@ -40,7 +40,6 @@ import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import {
   formatContextLength,
   formatModalitiesLabel,
-  formatModelPrimaryAccessBadge,
   formatPrivacyPolicyBadge,
   formatProviderShort,
   getModelDirectOAuthStart,
@@ -709,7 +708,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         ];
 
   return (
-    <div className="mx-auto w-full max-w-[1160px] space-y-10 px-5 py-6 sm:px-8 sm:py-10">
+    <div className="mx-auto w-full max-w-[1360px] space-y-10 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd }}
@@ -789,103 +788,83 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 {model.name}
               </h1>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="inline-flex items-center gap-2 rounded-md border border-border bg-inset px-2.5 py-1 font-mono text-foreground">
-                  <code dir="ltr">{model.id}</code>
-                </span>
-                <CopyButton value={model.id} label="Copy Slug" copiedLabel="Copied" />
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
+                <code dir="ltr" className="font-mono text-foreground">
+                  {model.id}
+                </code>
+                <CopyButton value={model.id} label="Copy" copiedLabel="Copied" />
                 {resolved.kind === 'llm' && (
-                  <span
-                    className={
-                      statusInfo.isLive
-                        ? 'inline-flex items-center gap-1.5 rounded-md border border-verified-border bg-verified-bg px-2 py-1 text-[11px] font-medium text-verified'
-                        : 'inline-flex items-center gap-1.5 rounded-md border border-degraded-border bg-degraded-bg px-2 py-1 text-[11px] font-medium text-degraded'
-                    }
-                  >
+                  <>
+                    <span className="text-border-strong">·</span>
                     <span
-                      aria-hidden="true"
                       className={
                         statusInfo.isLive
-                          ? 'size-1.5 rounded-full bg-verified'
-                          : 'size-1.5 rounded-full bg-degraded'
+                          ? 'inline-flex items-center gap-1.5 font-medium text-verified'
+                          : 'inline-flex items-center gap-1.5 font-medium text-degraded'
                       }
-                    />
-                    {statusInfo.label}
-                  </span>
-                )}
-                <span className="rounded-md border border-border px-2 py-1 font-mono text-[11px] text-muted-foreground">
-                  Released {model.releasedAt ?? '2026'}
-                </span>
-                <span className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground">
-                  {model.license}
-                </span>
-              </div>
-
-              <p className="max-w-[68ch] text-sm leading-relaxed text-secondary-foreground">
-                {model.description}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="font-medium text-secondary-foreground">
-                  {resolved.kind === 'llm'
-                    ? formatModelPrimaryAccessBadge(resolved.model)
-                    : `${uniqueProviderCount} Zero-Card ${uniqueProviderCount === 1 ? 'Route' : 'Routes'}`}
-                </span>
-                <span>·</span>
-                <span>0% BYOK Markup Forever</span>
-                <span>·</span>
-                <span>Ed25519 Signed Receipts</span>
-                {llmSemanticAliases.length > 0 && (
-                  <>
-                    <span>·</span>
-                    <span>
-                      Aliases:{' '}
-                      {llmSemanticAliases.map((a, idx) => (
-                        <span key={a.id}>
-                          {idx > 0 ? ', ' : ''}
-                          <code dir="ltr" className="font-mono text-foreground">
-                            {a.id}
-                          </code>
-                        </span>
-                      ))}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={
+                          statusInfo.isLive
+                            ? 'size-1.5 rounded-full bg-verified'
+                            : 'size-1.5 rounded-full bg-degraded'
+                        }
+                      />
+                      {statusInfo.label}
                     </span>
                   </>
                 )}
+                <span className="text-border-strong">·</span>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {model.releasedAt ?? '2026'}
+                </span>
+                <span className="text-border-strong">·</span>
+                <span className="text-[11px] text-muted-foreground">{model.license}</span>
               </div>
+
+              <p className="max-w-[66ch] text-xs leading-relaxed text-secondary-foreground sm:text-sm">
+                {model.description}
+              </p>
+
+              {llmSemanticAliases.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                  <span>Aliases:</span>
+                  {llmSemanticAliases.map((a, idx) => (
+                    <span key={a.id}>
+                      {idx > 0 ? ', ' : ''}
+                      <code dir="ltr" className="font-mono text-foreground">
+                        {a.id}
+                      </code>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Primary CTAs */}
-          <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-col lg:items-stretch">
+          {/* Primary CTAs — clean single-line alignment (zero button text wrapping) */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href={`/keys?model=${encodedModelId}`}
-              className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:opacity-95"
+              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
               <span>Get Free Key</span>
             </Link>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href={`/connect?model=${encodedModelId}`}
-                className="instrument-press inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 py-2 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-              >
-                <Terminal className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <span>Connect Guide</span>
-              </Link>
-              <Link
-                href="/verify"
-                className="instrument-press inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 py-2 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-              >
-                <CheckCircle2 className="size-3.5 text-verified" aria-hidden="true" />
-                <span>Verify Receipts</span>
-              </Link>
-            </div>
             <Link
-              href="/models"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 py-2 text-xs font-medium text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground"
+              href={`/connect?model=${encodedModelId}`}
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-transparent px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
-              <span>Compare / Open in Catalog</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              <Terminal className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span>Connect</span>
+            </Link>
+            <Link
+              href="/verify"
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-transparent px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+            >
+              <CheckCircle2 className="size-3.5 text-verified" aria-hidden="true" />
+              <span>Verify</span>
             </Link>
           </div>
         </div>
@@ -1199,19 +1178,25 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         </section>
       )}
 
-      {/* Technical FAQ (matches embedded FAQPage JSON-LD 1-to-1) */}
-      <section aria-labelledby="faq-heading" className="space-y-4">
+      {/* Collapsible FAQ (matches embedded FAQPage JSON-LD 1-to-1, zero visual text wall) */}
+      <section aria-labelledby="faq-heading" className="space-y-3">
         <h2 id="faq-heading" className="text-sm font-semibold text-foreground">
-          Technical FAQ — {model.name} on Wireseal
+          FAQ
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {faqs.map((faq) => (
-            <div key={faq.question} className="space-y-1.5 py-4">
-              <h3 className="text-xs font-semibold text-foreground">{faq.question}</h3>
-              <p className="max-w-[78ch] text-xs leading-relaxed text-secondary-foreground">
+            <details key={faq.question} className="group py-3.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>{faq.question}</span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+              </summary>
+              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </div>
+            </details>
           ))}
         </div>
       </section>
@@ -1246,6 +1231,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                   <Link
                     key={rel.id}
                     href={getModelPageHref(rel.id)}
+                    prefetch={false}
                     className="group flex flex-col justify-between gap-3 bg-background p-4 transition-colors duration-150 hover:bg-surface"
                   >
                     <div className="space-y-1.5">
@@ -1284,6 +1270,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                   <Link
                     key={rel.id}
                     href={getModelPageHref(rel.id)}
+                    prefetch={false}
                     className="group flex flex-col justify-between gap-3 bg-background p-4 transition-colors duration-150 hover:bg-surface"
                   >
                     <div className="space-y-1.5">

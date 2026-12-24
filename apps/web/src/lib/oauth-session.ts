@@ -88,34 +88,11 @@ function randomId(prefix: string, bytesLength = 16): string {
   return prefix ? `${prefix}${bytesToBase64Url(buf)}` : bytesToBase64Url(buf);
 }
 
-function normalizeEmail(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim().toLowerCase();
-  if (trimmed.length < 5 || trimmed.length > 254) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return null;
-  return trimmed;
-}
-
 function normalizeDisplayName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   return trimmed.slice(0, 80);
-}
-
-function normalizeAvatarUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-  } catch {
-    // Ignore malformed image URL
-  }
-  return null;
 }
 
 function sanitizeSyntheticLocalPart(raw: string, fallbackHash: string): string {

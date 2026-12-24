@@ -152,14 +152,14 @@ export default async function ProvidersDirectoryPage() {
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd }}
       />
 
       {/* Breadcrumb Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
         <nav
           aria-label="Breadcrumb"
           className="flex flex-wrap items-center gap-1.5 text-muted-foreground"
@@ -173,37 +173,34 @@ export default async function ProvidersDirectoryPage() {
           </span>
         </nav>
 
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-500">
-          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span>Updated {SEO_LAST_UPDATED_LABEL}</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          Updated {SEO_LAST_UPDATED_LABEL}
         </span>
       </div>
 
-      {/* Answer-First Header */}
+      {/* Header */}
       <header className="space-y-6">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-3">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              {allProviders.length} Truly $0.00 Free AI API Providers (2026)
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+              {allProviders.length} Free AI API Providers
             </h1>
-            <p className="max-w-[72ch] text-sm leading-relaxed text-secondary-foreground">
-              All {allProviders.length} providers below enforce recurring $0.00 free tiers with zero
-              credit card and zero finite starter-credit traps, unified behind one Wireseal key with
-              0% BYOK markup.
+            <p className="text-xs text-muted-foreground">
+              Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
             </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               href="/keys"
-              className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95"
+              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
               <span>Connect Free Keys</span>
             </Link>
             <Link
               href="/models"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs font-medium text-foreground hover:border-border-strong"
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
               <span>All {totalModels} Models</span>
@@ -211,48 +208,36 @@ export default async function ProvidersDirectoryPage() {
           </div>
         </div>
 
-        {/* Summary Ledger Strip */}
-        <dl className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
-          <div className="bg-background px-4 py-3.5">
-            <dt className="text-[11px] font-medium text-muted-foreground">Zero-Card Providers</dt>
-            <dd className="mt-1 text-base font-semibold text-foreground tabular-nums">
-              {allProviders.length} Verified
+        {/* Hairline KPI Strip (matches /status) */}
+        <dl className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="py-3.5 pe-4">
+            <dt className="text-[11px] text-muted-foreground">Zero-Card Providers</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+              {allProviders.length}
             </dd>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              100% hard-stop recurring $0
-            </p>
           </div>
-          <div className="bg-background px-4 py-3.5">
-            <dt className="text-[11px] font-medium text-muted-foreground">Instant Connect</dt>
-            <dd className="mt-1 text-base font-semibold text-emerald-500 tabular-nums">
-              {oauthCount} OAuth · {zeroSignupCount} Zero-Signup
+          <div className="py-3.5 sm:px-4">
+            <dt className="text-[11px] text-muted-foreground">Instant Connect</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+              {oauthCount} OAuth · {zeroSignupCount} Keyless
             </dd>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              PKCE OAuth + keyless cloud
-            </p>
           </div>
-          <div className="bg-background px-4 py-3.5">
-            <dt className="text-[11px] font-medium text-muted-foreground">Zero Data Retention</dt>
-            <dd className="mt-1 text-base font-semibold text-emerald-500 tabular-nums">
-              {zdrCount} ZDR Providers
+          <div className="py-3.5 pe-4 sm:px-4">
+            <dt className="text-[11px] text-muted-foreground">Zero Data Retention</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+              {zdrCount} ZDR
             </dd>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Fail-closed HTTP 422 on :zdr
-            </p>
           </div>
-          <div className="bg-background px-4 py-3.5">
-            <dt className="text-[11px] font-medium text-muted-foreground">Unified Catalog</dt>
-            <dd className="mt-1 text-base font-semibold text-foreground tabular-nums">
-              {totalModels} Models
+          <div className="py-3.5 sm:ps-4">
+            <dt className="text-[11px] text-muted-foreground">Verified Models</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+              {totalModels}
             </dd>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              {ALL_MODELS.length} LLMs · {MEDIA_MODELS.length} Media/Decision
-            </p>
           </div>
         </dl>
 
-        {/* Tier Jump Navigation */}
-        <nav aria-label="Provider tiers" className="flex flex-wrap items-center gap-2 text-xs">
+        {/* Clean Underline Tier Navigation */}
+        <nav aria-label="Provider tiers" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border pb-2.5 text-xs">
           {PROVIDER_GROUP_ORDER.map((groupId) => {
             const meta = PROVIDER_GROUP_META[groupId];
             const count = providersByGroup.get(groupId)?.length ?? 0;
@@ -260,10 +245,10 @@ export default async function ProvidersDirectoryPage() {
               <a
                 key={groupId}
                 href={`#${meta.anchor}`}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground"
+                className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 <span>{meta.shortTitle}</span>
-                <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                <span className="font-mono text-[10.5px] opacity-70 tabular-nums">
                   {count}
                 </span>
               </a>
@@ -333,6 +318,7 @@ export default async function ProvidersDirectoryPage() {
                           <td className="whitespace-nowrap py-3 pe-3">
                             <Link
                               href={detailHref}
+                              prefetch={false}
                               className="group inline-flex items-center gap-2.5"
                             >
                               <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-foreground">
@@ -376,6 +362,7 @@ export default async function ProvidersDirectoryPage() {
                           <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-[11px] text-foreground tabular-nums">
                             <Link
                               href={detailHref}
+                              prefetch={false}
                               className="hover:text-emerald-500 hover:underline"
                             >
                               {models.total}

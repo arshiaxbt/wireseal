@@ -2015,9 +2015,7 @@ export function ConnectGuide() {
                 );
               })()}
             </span>
-          ) : (
-            <span>{copy.openAiSignedNote}</span>
-          )}
+          ) : null}
         </div>
       </section>
 
@@ -2054,7 +2052,7 @@ export function ConnectGuide() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(
             [
               { mod: ':zdr' as const, desc: copy.modDescZdr },

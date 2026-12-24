@@ -160,7 +160,7 @@ export const zh: Messages = {
     tabProvidersKeys: '供应商与密钥',
     tabFailoverCombos: '故障转移组合',
     quotaCalculatorBtn: '容量计算器',
-    oauthProvidersTitle: '一键 OAuth 供应商（免复制密钥 · $0 预算即用）',
+    oauthProvidersTitle: '一键 OAuth',
     byokProvidersTitle: '真正 $0.00 循环免费 BYOK 与免卡免费池',
     encryptedVault: '加密保险库',
     statelessHeader: '无状态请求头',
@@ -209,7 +209,7 @@ export const zh: Messages = {
   },
   status: {
     title: '实时状态',
-    subtitleTemplate: '{models} 个目录模型的实时可用性、速度与限额（{llms} 个实时探测 LLM）。',
+    subtitleTemplate: '{models} 个模型的实时可用性、速度与免费额度。',
     filterAll: '全部 LLM',
     filterOnline: '在线',
     filterZdr: '仅限 ZDR',
@@ -245,7 +245,7 @@ export const zh: Messages = {
   },
   verify: {
     title: '真实性验证',
-    subtitleTemplate: '验证 Ed25519 回执签名、C2SP 默克尔证明与上游模型切换告警。',
+    subtitleTemplate: '核验签名回执与实时模型真实性。',
     lookupTitle: '校验回执',
     lookupButton: '校验',
     radarTitle: '实时漂移、量化与工具劫持雷达',

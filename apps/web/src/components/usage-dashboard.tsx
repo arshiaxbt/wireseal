@@ -841,13 +841,13 @@ export function UsageDashboard({
         </div>
       )}
 
-      {/* 6-Cell KPI Metric Strip */}
+      {/* 6-Cell Hairline KPI Strip (3C Inline Ledger — zero muddy boxes) */}
       <section
         aria-label={ui.usageTitle}
-        className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+        className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0"
       >
         {/* 1. Total Requests */}
-        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+        <div className="min-w-0 py-3.5 pe-4">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiRequests}
           </div>
@@ -875,7 +875,7 @@ export function UsageDashboard({
         </div>
 
         {/* 2. Total Tokens (+ Prompt Cache Saved badge) */}
-        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+        <div className="min-w-0 py-3.5 sm:px-4">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiTokens}
           </div>
@@ -889,7 +889,7 @@ export function UsageDashboard({
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px]">
             {totals.cachedTokens > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-1.5 py-px font-mono text-[10px] font-medium text-verified">
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-verified">
                 <Sparkles className="size-2.5 shrink-0" aria-hidden="true" />
                 <span>
                   {formatMessage(ui.usageKpiPromptCacheBadge, {
@@ -907,7 +907,7 @@ export function UsageDashboard({
         </div>
 
         {/* 3. Edge Cache Hits */}
-        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+        <div className="min-w-0 py-3.5 pe-4 sm:px-4">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiCacheHits}
           </div>
@@ -927,7 +927,7 @@ export function UsageDashboard({
         </div>
 
         {/* 4. Failovers Dodged */}
-        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+        <div className="min-w-0 py-3.5 sm:px-4">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiFailovers}
           </div>
@@ -947,7 +947,7 @@ export function UsageDashboard({
         </div>
 
         {/* 5. Avg Latency */}
-        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+        <div className="min-w-0 py-3.5 pe-4 sm:px-4">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiAvgLatency}
           </div>
@@ -977,7 +977,7 @@ export function UsageDashboard({
         </div>
 
         {/* 6. Est. USD Saved */}
-        <div className="min-w-0 rounded-xl border border-border bg-surface px-3.5 py-3">
+        <div className="min-w-0 py-3.5 lg:ps-4">
           <div className="truncate text-[11px] font-medium text-muted-foreground">
             {ui.usageKpiUsdSaved}
           </div>
@@ -1007,7 +1007,7 @@ export function UsageDashboard({
             transform: 'translateY(0px)',
             transition: { duration: reduceMotion ? 0.01 : 0.2, ease: EASE_OUT },
           }}
-          className="rounded-2xl border border-border bg-surface px-6 py-10 text-center"
+          className="px-6 py-10 text-center"
         >
           <div className="mx-auto flex max-w-md flex-col items-center space-y-4">
             <span className="inline-flex size-11 items-center justify-center rounded-xl border border-border-strong bg-background/60 text-verified">

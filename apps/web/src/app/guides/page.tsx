@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowUpRight, BookOpen, CheckCircle2, ChevronRight, KeyRound, Terminal } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, KeyRound, Terminal } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
@@ -61,11 +61,11 @@ export default function GuidesIndexPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb & Updated Stamp */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
           <Link href="/" className="transition-colors hover:text-foreground">
             Home
@@ -76,76 +76,38 @@ export default function GuidesIndexPage() {
           </span>
         </nav>
 
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span>Updated: {SEO_UPDATED_LABEL}</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          Updated {SEO_UPDATED_LABEL}
         </span>
       </div>
 
-      {/* Hero + Answer-First Summary */}
-      <header className="space-y-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 rounded border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-500">
-              <BookOpen className="size-3" aria-hidden="true" />
-              <span>Copy-Paste Setup Playbooks</span>
-            </span>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Free AI API Developer Guides (2026)
-            </h1>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              href="/connect"
-              className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:opacity-95"
-            >
-              <Terminal className="size-3.5" aria-hidden="true" />
-              <span>Interactive Connect Guide</span>
-            </Link>
-            <Link
-              href="/free-ai-api"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3.5 py-2.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>All {STATS.providerCount} Free APIs</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Link>
-          </div>
+      {/* Header (clean Wireseal 3C Ledger — zero Answer-First box or kicker) */}
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+            Developer Setup Guides
+          </h1>
+          <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
+            Drop-in configs for Claude Code, Cursor, Cline, OpenCode, and fail-closed ZDR workflows across {STATS.providerCount} free providers.
+          </p>
         </div>
 
-        <section
-          aria-label="Answer-first summary"
-          className="space-y-3 rounded-xl border border-border bg-surface p-5"
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <CheckCircle2 className="size-4 text-emerald-500" aria-hidden="true" />
-            <span>Answer-First Summary</span>
-          </div>
-          <p className="text-sm leading-relaxed text-secondary-foreground">
-            Wire a single <strong className="font-semibold text-foreground">$0.00</strong> Wireseal
-            key (<strong className="font-semibold text-foreground">0% BYOK markup</strong>) into
-            Claude Code, Cursor IDE, Cline, OpenCode, Roo Code, Aider, or private Zero Data
-            Retention pipelines across{' '}
-            <strong className="font-semibold text-foreground">
-              {STATS.providerCount} zero-card providers
-            </strong>{' '}
-            and{' '}
-            <strong className="font-semibold text-foreground">
-              {STATS.totalModels} verified 2026 models
-            </strong>
-            . Every guide below uses exact copy-paste configs, fail-closed{' '}
-            <code dir="ltr" className="font-mono text-foreground">
-              :zdr
-            </code>{' '}
-            (<strong className="font-semibold text-foreground">HTTP 422</strong>), RAM-only{' '}
-            <code dir="ltr" className="font-mono text-foreground">
-              :redact
-            </code>{' '}
-            secret scrubbing, and Ed25519 receipts compacted every{' '}
-            <strong className="font-semibold text-foreground">15 min</strong> into an RFC 6962 C2SP
-            Merkle log.
-          </p>
-        </section>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link
+            href="/connect"
+            className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+          >
+            <Terminal className="size-3.5" aria-hidden="true" />
+            <span>Interactive Connect</span>
+          </Link>
+          <Link
+            href="/free-ai-api"
+            className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+          >
+            <span>All {STATS.providerCount} Free APIs</span>
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        </div>
       </header>
 
       {/* Quick Reference Matrix */}
@@ -286,19 +248,25 @@ export default function GuidesIndexPage() {
         </div>
       </section>
 
-      {/* FAQ Section */}
-      <section aria-labelledby="guides-faq-heading" className="space-y-4">
-        <h2 id="guides-faq-heading" className="text-base font-semibold text-foreground">
-          Frequently Asked Questions
+      {/* Collapsible FAQ Section */}
+      <section aria-labelledby="guides-faq-heading" className="space-y-3">
+        <h2 id="guides-faq-heading" className="text-sm font-semibold text-foreground">
+          FAQ
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {GUIDES_INDEX_FAQS.map((faq) => (
-            <div key={faq.question} className="space-y-1.5 py-4">
-              <h3 className="text-sm font-semibold text-foreground">{faq.question}</h3>
-              <p className="max-w-[78ch] text-xs leading-relaxed text-secondary-foreground">
+            <details key={faq.question} className="group py-3.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>{faq.question}</span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+              </summary>
+              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </div>
+            </details>
           ))}
         </div>
       </section>

@@ -381,11 +381,9 @@ function GetKeyModalDialog({
 
           {/* Free API Key Block */}
           <div className="border-y border-border py-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
-                Free API Key
-              </span>
-              {isSignedIn && (
+            {isSignedIn && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">API Key</span>
                 <button
                   type="button"
                   onClick={handleInstantMint}
@@ -399,8 +397,8 @@ function GetKeyModalDialog({
                   )}
                   {mintedKey ? 'Mint Another' : 'Create Key'}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
 
             {(isSignedIn || servingOAuthProviders.length > 0) && (
               <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-[11px] text-secondary-foreground select-none">
@@ -509,15 +507,10 @@ function GetKeyModalDialog({
                 </div>
               </div>
             ) : (
-              <div className="mt-2 flex flex-col gap-2">
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  <strong className="font-medium text-foreground">
-                    Free {primaryProviderName} key · Zero Card.
-                  </strong>{' '}
-                  Served exclusively by{' '}
-                  {model.routes.map((r) => formatProviderName(r.provider)).join(' & ')} — save your
-                  free key once in /keys (AES-256-GCM) or pass{' '}
-                  <code className="text-foreground">X-Provider-Key</code>.
+              <div className="flex flex-col gap-2">
+                <p className="text-[11px] text-muted-foreground">
+                  Uses your free {primaryProviderName} key (encrypted vault or{' '}
+                  <code className="text-foreground">X-Provider-Key</code>).
                 </p>
                 <Link
                   href={providerSetupHref}

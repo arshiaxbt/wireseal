@@ -541,51 +541,36 @@ export function McpConnectShowcase({
     <section
       aria-label={copy.title}
       data-mcp-showcase="true"
-      className="relative overflow-hidden rounded-2xl border border-border bg-surface-solid shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+      className="space-y-4 border-b border-border pb-8"
     >
-      {/* Subtle emerald specular top hairline */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-verified/65 to-transparent"
-      />
-      {/* Restrained radial emerald wash behind the Wireseal-to-MCP bridge */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-12 h-52 w-96 rounded-full bg-verified/[0.07] blur-3xl"
-      />
-
-      <div className="relative z-10 space-y-5 p-5 sm:p-6">
+      <div className="space-y-4">
         {/* Top Row: Brand Bridge + Title/Pitch | MCP URL Pill + Transport Toggle */}
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 space-y-2">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              {/* Wireseal L5 <-> MCP Protocol visual bridge */}
               <div
                 dir="ltr"
                 aria-hidden="true"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-background/80 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-surface px-2"
               >
-                <WiresealLogo size={16} className="text-foreground" />
-                <span className="h-px w-3 bg-gradient-to-r from-verified/40 via-verified to-verified/40" />
-                <span className="size-1.5 rounded-full bg-verified shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
-                <span className="h-px w-3 bg-gradient-to-r from-verified/40 via-verified to-verified/40" />
-                <ClientIcon client="mcp" size={15} className="text-foreground" />
+                <WiresealLogo size={14} className="text-foreground" />
+                <span className="size-1 rounded-full bg-verified" />
+                <ClientIcon client="mcp" size={14} className="text-foreground" />
               </div>
 
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground sm:text-[17px]">
+              <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground">
                 {copy.title}
               </h2>
 
               <span
                 dir="ltr"
-                className="inline-flex items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-verified"
+                className="font-mono text-[10.5px] font-medium text-verified"
               >
-                <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
                 {copy.protocolPill}
               </span>
             </div>
 
-            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {copy.pitch(modelCount)}
             </p>
           </div>
@@ -969,10 +954,10 @@ export function McpConnectShowcase({
                 )}
 
                 {selectedClient === 'claude' && (
-                  <div className="grid gap-4 lg:grid-cols-12">
-                    {/* Left: Claude.ai Web & Desktop Custom Connector */}
-                    <div className="flex flex-col justify-between gap-3 rounded-lg border border-border/80 bg-background/60 p-3.5 lg:col-span-5">
-                      <div className="space-y-1">
+                  <div className="grid gap-5 lg:grid-cols-12">
+                    {/* Left: Claude.ai Web & Desktop Custom Connector (zero duplicate URL box) */}
+                    <div className="flex flex-col justify-between gap-4 lg:col-span-5 lg:border-e lg:border-border lg:pe-5">
+                      <div className="space-y-1.5">
                         <div className="text-xs font-semibold text-foreground">
                           {copy.claudeConnectorTitle}
                         </div>
@@ -981,31 +966,20 @@ export function McpConnectShowcase({
                         </p>
                       </div>
 
-                      <div className="space-y-2">
-                        <ConnectorCopyField
-                          label={copy.mcpUrlField}
-                          value={mcpUrl}
-                          copyLabel={t.common.copy}
-                          copiedLabel={t.common.copied}
-                        />
-                        <ConnectorCopyField
-                          label={copy.authHeaderField}
-                          value={authHeaderValue}
-                          copyLabel={t.common.copy}
-                          copiedLabel={t.common.copied}
-                        />
-                      </div>
+                      <ConnectorCopyField
+                        label={copy.authHeaderField}
+                        value={authHeaderValue}
+                        copyLabel={t.common.copy}
+                        copiedLabel={t.common.copied}
+                      />
                     </div>
 
                     {/* Right: claude_desktop_config.json */}
                     <div className="flex min-w-0 flex-col gap-2 lg:col-span-7">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <span>{copy.claudeDesktopTitle}</span>
-                          <code dir="ltr" className="font-mono text-foreground">
-                            claude_desktop_config.json
-                          </code>
-                        </div>
+                        <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                          claude_desktop_config.json
+                        </code>
                         <CopyButton
                           value={claudeDesktopSnippet}
                           label={copy.copyConfig}
@@ -1054,45 +1028,20 @@ export function McpConnectShowcase({
           </div>
         </div>
 
-        {/* Subtle 1-Line OAuth 2.1 Discovery Note */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-center gap-1.5 font-medium text-verified',
-              locale === 'en' && 'font-mono text-[10.5px]',
-            )}
-          >
+        {/* Single Quiet Footer Strip: OAuth 2.1 + 4 Tools */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-1 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
             <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
-            <span>{copy.oauthReadyBadge}</span>
+            <span className="font-medium text-verified">{copy.oauthReadyBadge}</span>
           </span>
-          <span aria-hidden="true" className="opacity-35">
-            ·
-          </span>
-          <span>{copy.oauthReadyNote}</span>
-        </div>
-
-        {/* Quiet Tool Capabilities Strip at Bottom of Showcase */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/80 pt-3.5">
-          <span
-            className={cn(
-              'text-muted-foreground',
-              locale === 'en'
-                ? 'font-mono text-[10.5px] uppercase tracking-wider'
-                : 'text-[11.5px] font-medium',
-            )}
-          >
-            {copy.toolsLabel}
-          </span>
-          <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
-            {MCP_TOOLS.map((toolName) => (
-              <span
-                key={toolName}
-                title={copy.toolDesc[toolName]}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border/90 bg-inset px-2 py-0.5 font-mono text-[10.5px] text-secondary-foreground transition-colors hover:border-verified/45 hover:text-foreground"
-              >
-                <span className="size-1 rounded-full bg-verified/80" aria-hidden="true" />
-                <span>{toolName}</span>
-              </span>
+          <div dir="ltr" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10.5px]">
+            {MCP_TOOLS.map((toolName, idx) => (
+              <React.Fragment key={toolName}>
+                {idx > 0 && <span aria-hidden="true" className="opacity-35">·</span>}
+                <span title={copy.toolDesc[toolName]} className="hover:text-foreground">
+                  {toolName}
+                </span>
+              </React.Fragment>
             ))}
           </div>
         </div>

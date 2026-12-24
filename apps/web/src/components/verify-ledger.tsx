@@ -60,15 +60,15 @@ interface ReceiptLookupState {
 
 const CLI_COMMANDS = [
   {
-    label: 'Verify C2SP Merkle append-only log',
+    label: 'Verify Merkle log',
     cmd: 'npx wireseal-verify log-verify',
   },
   {
-    label: 'Run blind authenticity probe from your own IP',
+    label: 'Blind live probe',
     cmd: 'npx wireseal-verify probe prime-intellect/intellect-4:free',
   },
   {
-    label: 'Blind A/B diff against official BYOK key (key stays local)',
+    label: 'BYOK A/B diff',
     cmd: 'npx wireseal-verify diff prime-intellect/intellect-4:free --provider openrouter --byok $OFFICIAL_KEY',
   },
 ] as const;

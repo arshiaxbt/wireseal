@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowUpRight, CheckCircle2, ChevronRight, KeyRound, Scale } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, KeyRound } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
@@ -60,11 +60,11 @@ export default function CompareIndexPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb & Updated Stamp */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
           <Link href="/" className="transition-colors hover:text-foreground">
             Home
@@ -75,100 +75,38 @@ export default function CompareIndexPage() {
           </span>
         </nav>
 
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span>Updated: {SEO_UPDATED_LABEL}</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          Updated {SEO_UPDATED_LABEL}
         </span>
       </div>
 
-      {/* Header & Answer-First Summary */}
-      <header className="space-y-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 rounded border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-500">
-              <Scale className="size-3" aria-hidden="true" />
-              <span>2026 Feature &amp; Pricing Comparison</span>
-            </span>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Wireseal vs OpenRouter, LiteLLM, Requesty &amp; Portkey
-            </h1>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              href="/keys"
-              className="cta-glint instrument-press inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:opacity-95"
-            >
-              <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>Get Free Key</span>
-            </Link>
-            <Link
-              href="/free-ai-api"
-              className="instrument-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3.5 py-2.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>All {STATS.providerCount} Free APIs</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Link>
-          </div>
+      {/* Header (clean Wireseal 3C Ledger — zero Answer-First box or kicker chips) */}
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+            Wireseal vs OpenRouter, LiteLLM, Requesty &amp; Portkey
+          </h1>
+          <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
+            Side-by-side comparison of BYOK fees, recurring zero-card free pools, cryptographic receipts, and privacy modifiers.
+          </p>
         </div>
 
-        <section
-          aria-label="Answer-first comparison summary"
-          className="space-y-3 rounded-xl border border-border bg-surface p-5"
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <CheckCircle2 className="size-4 text-emerald-500" aria-hidden="true" />
-            <span>Answer-First Summary</span>
-          </div>
-          <p className="text-sm leading-relaxed text-secondary-foreground">
-            Every gateway below solves a distinct job.{' '}
-            <strong className="font-semibold text-foreground">Wireseal</strong> wins on{' '}
-            <strong className="font-semibold text-foreground">$0.00</strong> recurring multi-pool
-            stacking across{' '}
-            <strong className="font-semibold text-foreground">
-              {STATS.providerCount} zero-card providers
-            </strong>{' '}
-            ({STATS.totalModels} verified 2026 models),{' '}
-            <strong className="font-semibold text-foreground">0% BYOK markup forever</strong>,
-            Ed25519 receipts compacted every{' '}
-            <strong className="font-semibold text-foreground">15 min</strong> into an RFC 6962 C2SP
-            Merkle log, fail-closed{' '}
-            <code dir="ltr" className="font-mono text-foreground">
-              :zdr
-            </code>{' '}
-            (<strong className="font-semibold text-foreground">HTTP 422</strong>), built-in{' '}
-            <code dir="ltr" className="font-mono text-foreground">
-              :redact
-            </code>
-            /
-            <code dir="ltr" className="font-mono text-foreground">
-              :compact
-            </code>
-            /
-            <code dir="ltr" className="font-mono text-foreground">
-              :cache
-            </code>
-            /
-            <code dir="ltr" className="font-mono text-foreground">
-              :online
-            </code>
-            , and a zero-ops Cloudflare Workers edge runtime (see{' '}
-            <Link href="/about" className="text-foreground underline underline-offset-4">
-              Wireseal architecture &amp; licensing
-            </Link>
-            ,{' '}
-            <Link href="/developers" className="text-foreground underline underline-offset-4">
-              API &amp; MCP docs
-            </Link>
-            , or{' '}
-            <Link href="/contact" className="text-foreground underline underline-offset-4">
-              open-source support
-            </Link>
-            ). OpenRouter &amp; Requesty excel at prepaid paid-model billing; LiteLLM excels at
-            enterprise Python self-hosting with RBAC &amp; budgets; Portkey excels at commercial
-            SOC 2/HIPAA SaaS compliance.
-          </p>
-        </section>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link
+            href="/keys"
+            className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+          >
+            <KeyRound className="size-3.5" aria-hidden="true" />
+            <span>Get Free Key</span>
+          </Link>
+          <Link
+            href="/free-ai-api"
+            className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+          >
+            <span>All {STATS.providerCount} Free APIs</span>
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        </div>
       </header>
 
       {/* Master Summary Comparison Table */}
@@ -358,19 +296,25 @@ export default function CompareIndexPage() {
         </div>
       </section>
 
-      {/* FAQ Section */}
-      <section aria-labelledby="compare-faq-heading" className="space-y-4">
-        <h2 id="compare-faq-heading" className="text-base font-semibold text-foreground">
-          Frequently Asked Questions
+      {/* Collapsible FAQ Section */}
+      <section aria-labelledby="compare-faq-heading" className="space-y-3">
+        <h2 id="compare-faq-heading" className="text-sm font-semibold text-foreground">
+          FAQ
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {COMPARE_INDEX_FAQS.map((faq) => (
-            <div key={faq.question} className="space-y-1.5 py-4">
-              <h3 className="text-sm font-semibold text-foreground">{faq.question}</h3>
-              <p className="max-w-[78ch] text-xs leading-relaxed text-secondary-foreground">
+            <details key={faq.question} className="group py-3.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>{faq.question}</span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+              </summary>
+              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </div>
+            </details>
           ))}
         </div>
       </section>

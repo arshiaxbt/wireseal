@@ -358,8 +358,8 @@ export function QuotaCalculator({
                     : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
                 )}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
                     <span
                       className={cn(
                         'inline-flex size-4 shrink-0 items-center justify-center rounded border text-[10px]',
@@ -370,55 +370,42 @@ export function QuotaCalculator({
                     >
                       {checked && <Check className="size-2.5" />}
                     </span>
-                    <span className="truncate font-medium">{provider.shortName}</span>
+                    <span
+                      className="truncate font-medium"
+                      title={`${provider.name} · ${provider.freeLimits}`}
+                    >
+                      {provider.shortName}
+                    </span>
                     {provider.privacyPolicy === 'zdr' ? (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-verified">
+                      <span
+                        dir="ltr"
+                        title="Zero Data Retention"
+                        className="shrink-0 font-mono text-[9.5px] font-medium text-verified"
+                      >
                         ZDR
                       </span>
                     ) : provider.privacyPolicy === 'upstream-logs-no-train' ? (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-secondary-foreground">
-                        Logs · No Train
+                      <span
+                        dir="ltr"
+                        title="Logs prompts, no training"
+                        className="shrink-0 font-mono text-[9.5px] text-muted-foreground"
+                      >
+                        Logs
                       </span>
                     ) : (
-                      <span dir="ltr" className="rounded bg-degraded/10 px-1 py-0.5 font-mono text-[9px] text-degraded">
+                      <span
+                        dir="ltr"
+                        title="Non-ZDR / free tier may train"
+                        className="shrink-0 font-mono text-[9.5px] text-degraded"
+                      >
                         Non-ZDR
-                      </span>
-                    )}
-                    {provider.id === 'coarena' && (
-                      <span dir="ltr" className="rounded bg-verified-bg px-1 py-0.5 font-mono text-[9px] text-verified">
-                        GPT-6
-                      </span>
-                    )}
-                    {(provider.id === 'aihorde' || provider.id === 'blockrun') && (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-                        Zero-Signup
-                      </span>
-                    )}
-                    {provider.complianceGate === 'ad-funded-non-zdr' && (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-                        Ad-Funded
-                      </span>
-                    )}
-                    {provider.complianceGate === 'harvard-research-logging' && (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-                        Academic
-                      </span>
-                    )}
-                    {provider.complianceGate === 'amd-rocm-optin' && (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-                        ROCm Opt-In
-                      </span>
-                    )}
-                    {provider.id === 'modelscope' && (
-                      <span dir="ltr" className="rounded bg-surface-solid/80 px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-                        CN KYC
                       </span>
                     )}
                   </div>
                 </div>
-                <span dir="ltr" className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-                  {formatCompact(provider.estimatedDailyRequests * keysPerProvider)} req ·{' '}
-                  {formatCompact(provider.estimatedDailyTokens * keysPerProvider)} tok
+                <span dir="ltr" className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {formatCompact(provider.estimatedDailyRequests * keysPerProvider)}/d ·{' '}
+                  {formatCompact(provider.estimatedDailyTokens * keysPerProvider)}
                 </span>
               </button>
             );
@@ -502,7 +489,7 @@ export function QuotaCalculatorModal() {
       <div
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border-strong bg-background p-6 text-foreground shadow-2xl"
+        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border-strong bg-background p-6 text-foreground shadow-2xl"
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">

@@ -5,8 +5,6 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
-const LLM_COUNT = ALL_MODELS.length;
-const MEDIA_COUNT = MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
 const HOME_TITLE = `Wireseal — Truly $0.00 Recurring Verified AI Gateway · ${TOTAL_MODELS} Models`;

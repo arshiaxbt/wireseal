@@ -432,7 +432,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
           </AnimatePresence>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-3">
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {STARTER_COMBO_TEMPLATES.map((template, idx) => {
             const existing = combosBySlug.get(template.slug);
             const fullSlug = `${COMBO_MODEL_PREFIX}${template.slug}`;
@@ -445,7 +445,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                 key={template.slug}
                 className={cn(
                   'flex flex-col justify-between gap-4',
-                  idx > 0 && 'md:border-s md:border-border md:ps-6',
+                  idx > 0 && 'lg:border-s lg:border-border lg:ps-6',
                 )}
               >
                 <div className="space-y-1.5">

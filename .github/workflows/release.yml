@@ -127,12 +127,26 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Check whether wireseal version is already published on PyPI
+        id: pypi_check
+        run: |
+          PY_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("packages/python-sdk/pyproject.toml","rb"))["project"]["version"])')
+          echo "version=${PY_VER}" >> "${GITHUB_OUTPUT}"
+          if curl -fsS "https://pypi.org/pypi/wireseal/${PY_VER}/json" >/dev/null 2>&1; then
+            echo "Already published on PyPI: wireseal==${PY_VER} — skipping OIDC upload."
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Build Python sdist and wheel
+        if: steps.pypi_check.outputs.exists != 'true'
         run: |
           python3 -m pip install --upgrade build
           python3 -m build packages/python-sdk --outdir dist-pypi
 
       - name: Publish wireseal to PyPI via Trusted Publisher
+        if: steps.pypi_check.outputs.exists != 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist-pypi/

@@ -25,6 +25,10 @@ import {
   isModelLiveAvailable,
   isRouteLiveAvailable,
 } from '../lib/catalog-sync.js';
+import {
+  buildObservatorySnapshot,
+  type ObservatorySnapshot,
+} from '../lib/live-telemetry.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import { clearProviderCooldown, getUserDailyTelemetry } from '../lib/quota-do.js';
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
@@ -43,10 +47,12 @@ interface IsolateJsonCacheEntry {
 
 const statusIsolateCache = new Map<string, IsolateJsonCacheEntry>();
 const incidentsIsolateCache = new Map<string, IsolateJsonCacheEntry>();
+const observatoryIsolateCache = new Map<string, IsolateJsonCacheEntry>();
 
 export function resetStatusRouteCacheForTests(): void {
   statusIsolateCache.clear();
   incidentsIsolateCache.clear();
+  observatoryIsolateCache.clear();
 }
 
 const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
@@ -105,10 +111,14 @@ async function fetchQuarantineIncidentsFromPostgres(
 const ClearCooldownBodySchema = z
   .object({
     userId: z.string().trim().min(1).max(200).optional(),
-    provider: z.enum(UPSTREAM_PROVIDER_IDS),
+    provider: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
+    clearAll: z.boolean().optional(),
     keyLabel: z.string().trim().min(1).max(128).optional(),
   })
-  .strict();
+  .strict()
+  .refine((data) => Boolean(data.provider || data.clearAll), {
+    message: 'Either "provider" or "clearAll: true" is required.',
+  });
 
 export const statusRoute = new Hono<AppEnv>()
   .get('/v1/status', async (c) => {
@@ -307,6 +317,61 @@ export const statusRoute = new Hono<AppEnv>()
       safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
     }
 
+    return response;
+  })
+  .get('/v1/observatory', async (c) => {
+    const runtime = c.get('runtime');
+    const nowMs = runtime.now();
+
+    const edgeCache = getEdgeCache();
+    const cacheKey = new Request(c.req.url, { method: 'GET' });
+    if (edgeCache) {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        return cloneMutableResponse(cached);
+      }
+    }
+
+    const isolateKey = c.env.WIRESEAL_ORIGIN?.trim() || 'default';
+    const isolateHit = observatoryIsolateCache.get(isolateKey);
+    if (
+      isolateHit &&
+      nowMs >= isolateHit.cachedAtMs &&
+      nowMs - isolateHit.cachedAtMs < 60_000
+    ) {
+      const hitRes = new Response(isolateHit.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
+        },
+      });
+      if (edgeCache) {
+        safeWaitUntil(c, edgeCache.put(cacheKey, hitRes.clone()));
+      }
+      return hitRes;
+    }
+
+    const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
+    const snapshot: ObservatorySnapshot = await buildObservatorySnapshot({
+      env: c.env,
+      fetchImpl: runtime.fetchImpl,
+      nowMs,
+      receiptStore,
+    });
+    const responseBody = JSON.stringify(snapshot);
+    observatoryIsolateCache.set(isolateKey, { body: responseBody, cachedAtMs: nowMs });
+
+    const response = new Response(responseBody, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
+      },
+    });
+    if (edgeCache) {
+      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+    }
     return response;
   })
   .get('/v1/incidents', async (c) => {
@@ -614,7 +679,8 @@ export const statusRoute = new Hono<AppEnv>()
 
     const result = await clearProviderCooldown(c.env, {
       userId: targetUserId,
-      provider: parsed.data.provider,
+      ...(parsed.data.provider ? { provider: parsed.data.provider } : {}),
+      ...(parsed.data.clearAll ? { clearAll: true } : {}),
       ...(parsed.data.keyLabel ? { keyLabel: parsed.data.keyLabel } : {}),
     });
 

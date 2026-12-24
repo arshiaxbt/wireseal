@@ -17,8 +17,71 @@ permissions:
 
 jobs:
   verify:
-    name: OSS Boundaries, Typecheck, Test & Build
+    name: OSS Boundaries, Typecheck, Tests & Package Checks
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check OSS licensing, SPDX headers & boundary hygiene
+        run: pnpm run check:oss
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run JS/TS unit tests
+        run: pnpm test
+
+      - name: Run Python SDK unit tests
+        run: python3 -m unittest discover -s packages/python-sdk/tests -v
+
+      - name: Build all packages and apps
+        run: pnpm build
+
+      - name: Syntax-check internal scanner script
+        run: node --check scripts/scan-free-models.mjs
+
+      - name: Verify standalone CLI & npm pack --dry-run for publishable packages
+        run: |
+          set -euo pipefail
+          node packages/verify-cli/dist/cli.js --version
+
+          for pkg_dir in \
+            packages/shared \
+            packages/sdk \
+            packages/ai-sdk-provider \
+            packages/verify-cli \
+            packages/cli
+          do
+            if [ -f "${pkg_dir}/package.json" ]; then
+              echo "=== npm pack --dry-run: ${pkg_dir} ==="
+              (cd "${pkg_dir}" && npm pack --dry-run)
+            else
+              echo "Skipping optional package directory (not present): ${pkg_dir}"
+            fi
+          done
+
+  e2e:
+    name: Playwright & Axe E2E Smoke Suite
+    runs-on: ubuntu-latest
+    needs: verify
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,19 +98,29 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check OSS licensing, SPDX headers & boundary hygiene
-        run: pnpm run check:oss
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Run unit tests
-        run: pnpm test
-
-      - name: Build all packages and apps
-        run: pnpm build
-
-      - name: Verify standalone wireseal-verify CLI
+      - name: Build workspace dependencies & web portal
+        env:
+          NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_API_BASE_URL: https://api.wireseal.dev
         run: |
-          node packages/verify-cli/dist/cli.js --version
-          cd packages/verify-cli && npm pack --dry-run
+          pnpm --filter @wireseal/shared build
+          pnpm --filter @wireseal/db build
+          pnpm --filter @wireseal/web build
+
+      - name: Install ephemeral Playwright & axe runner
+        run: |
+          mkdir -p /tmp/pw-runner
+          npm --prefix /tmp/pw-runner install --no-save @playwright/test @axe-core/playwright
+          /tmp/pw-runner/node_modules/.bin/playwright install --with-deps chromium
+          # Node native ESM ignores NODE_PATH; symlink into apps/web/node_modules so dynamic import('@axe-core/playwright') resolves cleanly
+          ln -sfn /tmp/pw-runner/node_modules/@playwright apps/web/node_modules/@playwright
+          ln -sfn /tmp/pw-runner/node_modules/@axe-core apps/web/node_modules/@axe-core
+
+      - name: Run Playwright & axe E2E smoke tests
+        env:
+          CI: 'true'
+          E2E_BASE_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_API_BASE_URL: https://api.wireseal.dev
+        run: |
+          /tmp/pw-runner/node_modules/.bin/playwright test -c apps/web/playwright.config.ts

@@ -5,25 +5,33 @@ import { ArrowUpRight, ChevronRight, KeyRound, Terminal } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
-  GUIDE_PAGES,
-  SEO_API_URL,
   SEO_UPDATED_LABEL,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
+import { ALL_GUIDE_PAGES } from './guides-catalog';
 
-const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides — IDEs, Agents & ZDR';
+const GUIDES_INDEX_TITLE = 'Free AI API Setup & Error-Rescue Guides — IDEs, SDKs & ZDR';
 const GUIDES_INDEX_DESCRIPTION =
-  'Step-by-step setup guides for free AI APIs in Claude Code, Cursor, Cline, OpenCode, Aider, and fail-closed Zero Data Retention (ZDR) workflows.';
+  'Step-by-step setup and error-rescue guides for Claude Code, Cursor, Codex CLI, Windsurf, Continue, Aider, Cline, Open WebUI, LibreChat, Vercel AI SDK, LangChain & ZDR.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: GUIDES_INDEX_TITLE,
   description: GUIDES_INDEX_DESCRIPTION,
   canonicalPath: '/guides',
-  ogImageAlt: 'Wireseal Developer Setup Guides — Claude Code, Cursor, Cline, OpenCode & ZDR',
+  ogImageAlt: 'Wireseal Developer Setup & Error-Rescue Guides',
   keywords: [
     'free Claude Code API',
     'free API for Cursor IDE',
-    'free AI API for Cline OpenCode Roo Code Aider',
+    'free Codex CLI API',
+    'free Aider API',
+    'free Windsurf API',
+    'free Continue.dev API',
+    'free Open WebUI API',
+    'free LibreChat API',
+    'free Vercel AI SDK provider',
+    'free LangChain API',
+    'fix OpenAI 429 insufficient_quota free',
+    'OpenRouter 50 requests per day limit',
     'Zero Data Retention free LLM API',
   ],
 });
@@ -83,10 +91,10 @@ export default function GuidesIndexPage() {
       <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="space-y-1.5">
           <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-            Developer Setup Guides
+            Developer Setup &amp; Error-Rescue Guides
           </h1>
           <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
-            Drop-in configs for Claude Code, Cursor, Cline, OpenCode, and fail-closed ZDR workflows across zero-card free providers.
+            {ALL_GUIDE_PAGES.length} drop-in guides for coding IDEs, self-hosted chat UIs, TypeScript &amp; Python frameworks, ZDR compliance, and 429 quota rescue.
           </p>
         </div>
 
@@ -125,82 +133,25 @@ export default function GuidesIndexPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/80">
-              <tr className="transition-colors hover:bg-surface">
-                <td className="py-3 pe-3">
-                  <Link
-                    href="/guides/free-claude-code-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
-                  >
-                    Free Claude Code API
-                  </Link>
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
-                  {SEO_API_URL}/v1/messages
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
-                  wireseal/never-stop:redact:compact
-                </td>
-                <td className="py-3 ps-3 text-muted-foreground">
-                  Anti-StealC tool firewall + 1-command wireseal init
-                </td>
-              </tr>
-              <tr className="transition-colors hover:bg-surface">
-                <td className="py-3 pe-3">
-                  <Link
-                    href="/guides/free-cursor-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
-                  >
-                    Free Cursor IDE API
-                  </Link>
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
-                  {SEO_API_URL}/v1
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
-                  wireseal/never-stop:redact
-                </td>
-                <td className="py-3 ps-3 text-muted-foreground">
-                  Scoped Virtual Key auto-modifiers + MCP
-                </td>
-              </tr>
-              <tr className="transition-colors hover:bg-surface">
-                <td className="py-3 pe-3">
-                  <Link
-                    href="/guides/free-cline-opencode-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
-                  >
-                    Cline, OpenCode, Roo &amp; Aider
-                  </Link>
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
-                  {SEO_API_URL}/v1 + /mcp
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
-                  wireseal/never-stop:compact:redact
-                </td>
-                <td className="py-3 ps-3 text-muted-foreground">
-                  :compact stretches free TPM/TPD quotas
-                </td>
-              </tr>
-              <tr className="transition-colors hover:bg-surface">
-                <td className="py-3 pe-3">
-                  <Link
-                    href="/guides/zero-data-retention-free-llm-api"
-                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
-                  >
-                    Zero Data Retention (ZDR) LLMs
-                  </Link>
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
-                  {SEO_API_URL}/v1 (:zdr)
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
-                  deepseek/deepseek-v4.1-flash-1214:zdr:redact
-                </td>
-                <td className="py-3 ps-3 text-muted-foreground">
-                  Zero-card ZDR pools · Fail-closed HTTP 422
-                </td>
-              </tr>
+              {ALL_GUIDE_PAGES.map((guide) => (
+                <tr key={guide.slug} className="transition-colors hover:bg-surface">
+                  <td className="py-3 pe-3">
+                    <Link
+                      href={`/guides/${guide.slug}`}
+                      className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-verified"
+                    >
+                      {guide.shortTitle}
+                    </Link>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
+                    {guide.matrixEndpoint}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-verified">
+                    {guide.matrixSlug}
+                  </td>
+                  <td className="py-3 ps-3 text-muted-foreground">{guide.matrixAdvantage}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -213,7 +164,7 @@ export default function GuidesIndexPage() {
         </h2>
 
         <div className="grid grid-cols-1 gap-px border-y border-border bg-border md:grid-cols-2">
-          {GUIDE_PAGES.map((guide) => (
+          {ALL_GUIDE_PAGES.map((guide) => (
             <Link
               key={guide.slug}
               href={`/guides/${guide.slug}`}
@@ -283,6 +234,9 @@ export default function GuidesIndexPage() {
           </Link>
           <Link href="/providers" className="hover:text-foreground">
             All Providers
+          </Link>
+          <Link href="/observatory" className="hover:text-foreground">
+            Live Observatory
           </Link>
         </div>
         <Link

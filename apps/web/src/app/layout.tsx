@@ -18,6 +18,7 @@ import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { LazyOverlays } from '@/components/lazy-overlays';
+import { WebMcpBridge } from '@/components/webmcp-bridge';
 
 const geistSans = Geist({
   variable: '--font-geist',
@@ -256,7 +257,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
           'Session-sticky provider affinity, prompt-cache analytics, strict json_schema auto-repair, and granular provider: { order, ignore, only, sort } routing',
           'Scoped Virtual Keys (expiry, 1..120 RPM caps, model presets/allowlists, auto-modifiers) and 7d/30d Usage Analytics Dashboard',
           'Anti-StealC tool-call JSON schema firewall and fail-closed :zdr Zero-Data-Retention routing',
-          `1-Click OAuth (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter) + AES-256-GCM multi-key BYOK vault rotation (up to ${MAX_CREDENTIALS_PER_USER} slots across zero-card recurring free providers) with 0% BYOK markup`,
+          `1-Click OAuth (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado) + AES-256-GCM multi-key BYOK vault rotation (up to ${MAX_CREDENTIALS_PER_USER} slots across zero-card recurring free providers) with 0% BYOK markup`,
           'Zero-dependency Apache-2.0 TypeScript (@wireseal/sdk + @wireseal/sdk/ai-sdk), Python (wireseal), and offline verifier CLI (npx wireseal-verify)',
         ],
       },
@@ -350,6 +351,12 @@ export default async function RootLayout({
           href="/llms.txt"
           title="Wireseal AI Index (llms.txt)"
         />
+        <link
+          rel="alternate"
+          type="application/rss+xml"
+          href="/api/incidents?format=rss"
+          title="Wireseal Drift & Tool-Hijack Incidents RSS"
+        />
         <link rel="describedby" type="application/openapi+json" href="/openapi.json" />
         <script
           type="application/ld+json"
@@ -378,6 +385,7 @@ export default async function RootLayout({
           </a>
           <AppShell>{children}</AppShell>
           <LazyOverlays />
+          <WebMcpBridge apiBaseUrl={effectiveApiBaseUrl} />
         </AppProviders>
         {isProdPublicHost && (
           <script dangerouslySetInnerHTML={{ __html: CLARITY_DEFERRED_SCRIPT }} />

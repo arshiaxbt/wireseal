@@ -12,11 +12,14 @@ import {
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
-  COMPARE_PAGES,
-  getComparePageBySlug,
   getLiveCatalogStats,
   SEO_UPDATED_LABEL,
 } from '@/lib/seo-guides-data';
+import {
+  ALL_COMPARE_PAGES,
+  COMPARE_SOURCE_URLS,
+  getAllComparePageBySlug,
+} from '../compare-catalog';
 import { CopyButton } from '@/components/copy-button';
 
 interface CompareDetailPageProps {
@@ -24,12 +27,12 @@ interface CompareDetailPageProps {
 }
 
 export function generateStaticParams(): Array<{ slug: string }> {
-  return COMPARE_PAGES.map((page) => ({ slug: page.slug }));
+  return ALL_COMPARE_PAGES.map((page) => ({ slug: page.slug }));
 }
 
 export async function generateMetadata({ params }: CompareDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const page = getComparePageBySlug(slug);
+  const page = getAllComparePageBySlug(slug);
 
   if (!page) {
     return {
@@ -47,35 +50,16 @@ export async function generateMetadata({ params }: CompareDetailPageProps): Prom
   });
 }
 
-const COMPETITOR_SOURCE_URLS: Readonly<Record<string, { readonly label: string; readonly url: string }>> = {
-  'openrouter-vs-wireseal': {
-    label: 'OpenRouter Official Fees & BYOK Documentation',
-    url: 'https://openrouter.ai/docs/faq#credits-and-fees',
-  },
-  'litellm-vs-wireseal': {
-    label: 'LiteLLM Official Proxy & Enterprise Documentation',
-    url: 'https://docs.litellm.ai/docs/proxy/quick_start',
-  },
-  'requesty-vs-wireseal': {
-    label: 'Requesty Official Platform Documentation',
-    url: 'https://docs.requesty.ai/',
-  },
-  'portkey-vs-wireseal': {
-    label: 'Portkey Official Pricing & Enterprise Plans',
-    url: 'https://portkey.ai/docs',
-  },
-};
-
 export default async function CompareDetailPage({ params }: CompareDetailPageProps) {
   const { slug } = await params;
-  const page = getComparePageBySlug(slug);
+  const page = getAllComparePageBySlug(slug);
 
   if (!page) {
     notFound();
   }
 
   const stats = getLiveCatalogStats();
-  const siblingComparisons = COMPARE_PAGES.filter((c) => c.slug !== page.slug);
+  const siblingComparisons = ALL_COMPARE_PAGES.filter((c) => c.slug !== page.slug);
 
   const jsonLd = buildArticleGraphJsonLd({
     canonicalPath: `/compare/${page.slug}`,
@@ -224,15 +208,15 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
 
         <p className="text-[11px] leading-relaxed text-muted-foreground">
           Primary Sources:{' '}
-          {COMPETITOR_SOURCE_URLS[page.slug] && (
+          {COMPARE_SOURCE_URLS[page.slug] && (
             <>
               <a
-                href={COMPETITOR_SOURCE_URLS[page.slug]!.url}
+                href={COMPARE_SOURCE_URLS[page.slug]!.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline underline-offset-4 hover:text-foreground"
               >
-                {COMPETITOR_SOURCE_URLS[page.slug]!.label}
+                {COMPARE_SOURCE_URLS[page.slug]!.label}
               </a>
               {' · '}
             </>

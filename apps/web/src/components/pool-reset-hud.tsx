@@ -31,6 +31,7 @@ export interface PoolResetHudProps {
   readonly telemetry: AccountTelemetryPayload | null;
   readonly telemetryAvailable: boolean;
   readonly authHeaders: () => HeadersInit;
+  readonly onCooldownsCleared?: () => Promise<void> | void;
 }
 
 interface KeyProbeOutcome {
@@ -46,6 +47,12 @@ interface PoolHudStrings {
   readonly failovers: string;
   readonly resets: string;
   readonly cooldowns: string;
+  readonly activeCooldowns: string;
+  readonly clearAll: string;
+  readonly clearing: string;
+  readonly clearOne: string;
+  readonly cooldownTooltip: string;
+  readonly clearCooldownError: string;
   readonly testKeys: string;
   readonly probing: string;
   readonly authenticated: string;
@@ -61,6 +68,12 @@ const POOL_HUD_STRINGS: Readonly<Record<Locale, PoolHudStrings>> = {
     failovers: 'Failovers',
     resets: 'Resets',
     cooldowns: 'Cooldowns',
+    activeCooldowns: 'Active Cooldowns',
+    clearAll: 'Clear all',
+    clearing: 'Clearing...',
+    clearOne: 'Clear',
+    cooldownTooltip: 'Click to inspect or clear active cooldowns',
+    clearCooldownError: 'Failed to clear cooldown.',
     testKeys: 'Test keys',
     probing: 'Probing...',
     authenticated: 'Authenticated',
@@ -74,6 +87,12 @@ const POOL_HUD_STRINGS: Readonly<Record<Locale, PoolHudStrings>> = {
     failovers: 'جایگزینی‌ها',
     resets: 'ریست',
     cooldowns: 'توقف موقت',
+    activeCooldowns: 'توقف‌های موقت فعال',
+    clearAll: 'پاک کردن همه',
+    clearing: 'در حال پاک‌سازی...',
+    clearOne: 'پاک کردن',
+    cooldownTooltip: 'برای مشاهده یا پاک کردن توقف‌های فعال کلیک کنید',
+    clearCooldownError: 'پاک‌سازی توقف موقت ناموفق بود.',
     testKeys: 'تست کلیدها',
     probing: 'در حال بررسی...',
     authenticated: 'تأیید شد',
@@ -87,6 +106,12 @@ const POOL_HUD_STRINGS: Readonly<Record<Locale, PoolHudStrings>> = {
     failovers: '故障切换',
     resets: '重置',
     cooldowns: '冷却中',
+    activeCooldowns: '当前冷却',
+    clearAll: '全部清除',
+    clearing: '清除中...',
+    clearOne: '清除',
+    cooldownTooltip: '点击查看或清除当前冷却',
+    clearCooldownError: '清除冷却失败。',
     testKeys: '检测密钥',
     probing: '正在检测...',
     authenticated: '已通过认证',
@@ -100,6 +125,12 @@ const POOL_HUD_STRINGS: Readonly<Record<Locale, PoolHudStrings>> = {
     failovers: 'Failovers',
     resets: 'Reinicio',
     cooldowns: 'Enfriamientos',
+    activeCooldowns: 'Enfriamientos activos',
+    clearAll: 'Limpiar todo',
+    clearing: 'Limpiando...',
+    clearOne: 'Limpiar',
+    cooldownTooltip: 'Haz clic para revisar o limpiar los enfriamientos activos',
+    clearCooldownError: 'No se pudo limpiar el enfriamiento.',
     testKeys: 'Probar claves',
     probing: 'Probando...',
     authenticated: 'Autenticado',
@@ -157,6 +188,7 @@ export function PoolResetHud({
   telemetry,
   telemetryAvailable,
   authHeaders,
+  onCooldownsCleared,
 }: PoolResetHudProps) {
   const { t, locale } = useI18n();
   const s = POOL_HUD_STRINGS[locale];
@@ -279,6 +311,59 @@ export function PoolResetHud({
   }
 
   const probeEntries = Object.keys(probeResults);
+  const [cooldownMenuOpen, setCooldownMenuOpen] = React.useState(false);
+  const [clearingCooldown, setClearingCooldown] = React.useState(false);
+  const [cooldownError, setCooldownError] = React.useState<string | null>(null);
+  const cooldownMenuRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!cooldownMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (cooldownMenuRef.current && !cooldownMenuRef.current.contains(e.target as Node)) {
+        setCooldownMenuOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCooldownMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [cooldownMenuOpen]);
+
+  const handleClearCooldown = async (provider?: string, keyLabel?: string) => {
+    setClearingCooldown(true);
+    setCooldownError(null);
+    try {
+      const res = await fetch('/api/account/cooldowns/clear', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify(
+          provider ? { provider, ...(keyLabel ? { keyLabel } : {}) } : { clearAll: true },
+        ),
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setCooldownError(errJson.error ?? `${s.clearCooldownError} (HTTP ${res.status})`);
+        return;
+      }
+      setCooldownMenuOpen(false);
+      await onCooldownsCleared?.();
+    } catch {
+      setCooldownError(s.networkError);
+    } finally {
+      setClearingCooldown(false);
+    }
+  };
 
   return (
     <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-3.5">
@@ -340,17 +425,68 @@ export function PoolResetHud({
           </div>
 
           {telemetryAvailable && activeCooldowns.length > 0 && (
-            <span
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-degraded"
-              title={activeCooldowns
-                .map((cd) => `${cd.provider}:${cd.keyLabel} (${cd.liveRemainingSec}s)`)
-                .join(', ')}
-            >
-              <span>{s.cooldowns}:</span>
-              <span dir="ltr" className="font-mono tabular-nums">
-                {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
-              </span>
-            </span>
+            <div ref={cooldownMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={cooldownMenuOpen}
+                onClick={() => {
+                  setCooldownError(null);
+                  setCooldownMenuOpen((v) => !v);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-degraded/40 bg-degraded/10 px-1.5 py-0.5 text-[11px] font-semibold text-degraded hover:bg-degraded/20"
+                title={s.cooldownTooltip}
+              >
+                <span>{s.cooldowns}:</span>
+                <span dir="ltr" className="font-mono tabular-nums">
+                  {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
+                </span>
+              </button>
+              {cooldownMenuOpen && (
+                <div className="absolute start-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border-strong bg-surface-solid p-2.5 shadow-xl">
+                  <div className="flex items-center justify-between border-b border-border pb-1.5 text-[11px] font-semibold text-foreground">
+                    <span>{s.activeCooldowns}</span>
+                    <button
+                      type="button"
+                      disabled={clearingCooldown}
+                      onClick={() => void handleClearCooldown()}
+                      className="cursor-pointer font-mono text-[10px] text-verified hover:underline disabled:opacity-40"
+                    >
+                      {clearingCooldown ? s.clearing : s.clearAll}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 space-y-1.5">
+                    {activeCooldowns.map((cd) => (
+                      <div
+                        key={`${cd.provider}:${cd.keyLabel}`}
+                        className="flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-medium text-foreground">
+                            {formatProviderShort(cd.provider)}
+                          </span>{' '}
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {cd.keyLabel} · {cd.liveRemainingSec}s
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={clearingCooldown}
+                          onClick={() => void handleClearCooldown(cd.provider, cd.keyLabel)}
+                          className="shrink-0 cursor-pointer rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-surface-hover disabled:opacity-40"
+                        >
+                          {s.clearOne}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {cooldownError && (
+                    <p className="mt-2 border-t border-border/70 pt-1.5 text-[11px] text-failed">
+                      {cooldownError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
 

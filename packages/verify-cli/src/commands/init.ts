@@ -19,6 +19,7 @@ import {
   type FetchLike,
 } from '../lib/http.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
+import { readWiresealConfig } from '../lib/config.js';
 import { runReceiptVerification } from './receipt.js';
 
 export const SUPPORTED_INIT_CLIENTS = [
@@ -26,6 +27,13 @@ export const SUPPORTED_INIT_CLIENTS = [
   'cursor',
   'cline',
   'opencode',
+  'codex',
+  'windsurf',
+  'zed',
+  'continue',
+  'aider',
+  'roo-code',
+  'openwebui',
   'env',
   'all',
 ] as const;
@@ -71,7 +79,7 @@ export interface InitFileAction {
 }
 
 export interface InitInstructionSnippet {
-  readonly client: 'cursor' | 'cline';
+  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui';
   readonly title: string;
   readonly steps: readonly string[];
   readonly snippet: string;
@@ -147,21 +155,44 @@ export async function detectInstalledClients(
 ): Promise<ConcreteInitClient[]> {
   const detected: ConcreteInitClient[] = [];
 
-  const [hasClaude, hasOpencodeLocal, hasOpencodeGlobal, hasCursorLocal, hasCursorGlobal, hasCline, hasRoo] =
-    await Promise.all([
-      pathExists(path.join(homeDir, '.claude')),
-      pathExists(path.join(cwd, 'opencode.json')),
-      pathExists(path.join(homeDir, '.config', 'opencode')),
-      pathExists(path.join(cwd, '.cursor')),
-      pathExists(path.join(homeDir, '.cursor')),
-      pathExists(path.join(cwd, '.clinerules')),
-      pathExists(path.join(cwd, '.roo')),
-    ]);
+  const [
+    hasClaude,
+    hasOpencodeLocal,
+    hasOpencodeGlobal,
+    hasCodex,
+    hasZed,
+    hasContinue,
+    hasAider,
+    hasCursorLocal,
+    hasCursorGlobal,
+    hasCline,
+    hasWindsurf,
+    hasRoo,
+  ] = await Promise.all([
+    pathExists(path.join(homeDir, '.claude')),
+    pathExists(path.join(cwd, 'opencode.json')),
+    pathExists(path.join(homeDir, '.config', 'opencode')),
+    pathExists(path.join(homeDir, '.codex')),
+    pathExists(path.join(homeDir, '.config', 'zed')),
+    pathExists(path.join(homeDir, '.continue')),
+    pathExists(path.join(cwd, '.aider.conf.yml')),
+    pathExists(path.join(cwd, '.cursor')),
+    pathExists(path.join(homeDir, '.cursor')),
+    pathExists(path.join(cwd, '.clinerules')),
+    pathExists(path.join(homeDir, '.codeium', 'windsurf')),
+    pathExists(path.join(cwd, '.roo')),
+  ]);
 
   if (hasClaude) detected.push('claude-code');
   if (hasOpencodeLocal || hasOpencodeGlobal) detected.push('opencode');
+  if (hasCodex) detected.push('codex');
+  if (hasZed) detected.push('zed');
+  if (hasContinue) detected.push('continue');
+  if (hasAider) detected.push('aider');
   if (hasCursorLocal || hasCursorGlobal) detected.push('cursor');
-  if (hasCline || hasRoo) detected.push('cline');
+  if (hasCline) detected.push('cline');
+  if (hasWindsurf) detected.push('windsurf');
+  if (hasRoo) detected.push('roo-code');
   detected.push('env');
 
   return detected;
@@ -206,6 +237,20 @@ function maskKey(key: string): string {
   if (key === PLACEHOLDER_API_KEY) return key;
   if (key.length <= 14) return `${key.slice(0, 6)}••••`;
   return `${key.slice(0, 12)}…${key.slice(-4)}`;
+}
+
+function redactSecretsInContent(content: string, effectiveKey: string): string {
+  if (!effectiveKey || effectiveKey === PLACEHOLDER_API_KEY) {
+    return content;
+  }
+  return content.split(effectiveKey).join(maskKey(effectiveKey));
+}
+
+function applyZdrSuffix(modelId: string, zdrOnly: boolean): string {
+  if (!zdrOnly) return modelId;
+  const trimmed = modelId.trim();
+  if (!trimmed) return trimmed;
+  return /:zdr$/i.test(trimmed) ? trimmed : `${trimmed}:zdr`;
 }
 
 async function readJsonObjectOrEmpty(filePath: string): Promise<{
@@ -273,10 +318,11 @@ function resolveInitModel(options: {
 }): string {
   const { pinnedModel, neverStop, zdrOnly } = options;
   if (!pinnedModel) {
-    return neverStop ? 'wireseal/never-stop' : 'wireseal/auto-code';
+    const base = neverStop ? 'wireseal/never-stop' : 'wireseal/auto-code';
+    return applyZdrSuffix(base, zdrOnly);
   }
   if (!neverStop) {
-    return pinnedModel;
+    return applyZdrSuffix(pinnedModel, zdrOnly);
   }
   const parsedPin = parseModelSlugModifiers(pinnedModel);
   if (
@@ -284,12 +330,15 @@ function resolveInitModel(options: {
     parsedPin.modifiers.neverStop ||
     pinnedModel.includes(',')
   ) {
-    return pinnedModel;
+    return applyZdrSuffix(pinnedModel, zdrOnly);
   }
   if (getModelById(parsedPin.baseModelId)) {
-    return formatNeverStopChain(parsedPin.baseModelId, { zdrOnly });
+    return applyZdrSuffix(formatNeverStopChain(parsedPin.baseModelId, { zdrOnly }), zdrOnly);
   }
-  return `${pinnedModel}:never-stop`;
+  const baseWithNeverStop = parsedPin.modifiers.zdr
+    ? `${parsedPin.baseModelId}:never-stop`
+    : `${pinnedModel}:never-stop`;
+  return applyZdrSuffix(baseWithNeverStop, zdrOnly);
 }
 
 function buildClaudeCodeConfig(
@@ -311,8 +360,8 @@ function buildClaudeCodeConfig(
       ...existingEnv,
       ANTHROPIC_BASE_URL: apiBase,
       ANTHROPIC_AUTH_TOKEN: apiKey,
-      ANTHROPIC_MODEL: model,
-      ANTHROPIC_SMALL_FAST_MODEL: 'wireseal/fast',
+      ANTHROPIC_MODEL: applyZdrSuffix(model, zdrOnly),
+      ANTHROPIC_SMALL_FAST_MODEL: applyZdrSuffix('wireseal/fast', zdrOnly),
       WIRESEAL_ZDR_ONLY: zdrOnly ? 'true' : 'false',
       WIRESEAL_NEVER_STOP: neverStop ? 'true' : 'false',
     },
@@ -348,18 +397,29 @@ function buildOpenCodeConfig(
     options['headers'] = customHeaders;
   }
 
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
   const models: Record<string, { readonly name: string }> = {
-    'wireseal/never-stop': {
+    [applyZdrSuffix('wireseal/never-stop', zdrOnly)]: {
       name: 'Wireseal Never-Stop (Cross-Provider Flagship Auto-Failover)',
     },
-    'wireseal/auto-code': { name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)' },
-    'wireseal/reasoning': { name: 'Wireseal Reasoning (Nemotron 3 Ultra)' },
-    'wireseal/subagent': { name: 'Wireseal Subagent (Tool Calling & Agents)' },
-    'wireseal/fast': { name: 'Wireseal Fast (Qwen3.8 27B · 450 t/s)' },
+    [applyZdrSuffix('wireseal/auto-code', zdrOnly)]: {
+      name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)',
+    },
+    [applyZdrSuffix('wireseal/reasoning', zdrOnly)]: {
+      name: 'Wireseal Reasoning (Nemotron 3 Ultra)',
+    },
+    [applyZdrSuffix('wireseal/subagent', zdrOnly)]: {
+      name: 'Wireseal Subagent (Tool Calling & Agents)',
+    },
+    [applyZdrSuffix('wireseal/fast', zdrOnly)]: {
+      name: 'Wireseal Fast (Qwen3.8 27B · 450 t/s)',
+    },
   };
-  if (!Object.prototype.hasOwnProperty.call(models, model)) {
-    models[model] = {
-      name: neverStop ? `Wireseal Never-Stop Chain (${model})` : `Wireseal Pinned (${model})`,
+  if (!Object.prototype.hasOwnProperty.call(models, effectiveModel)) {
+    models[effectiveModel] = {
+      name: neverStop
+        ? `Wireseal Never-Stop Chain (${effectiveModel})`
+        : `Wireseal Pinned (${effectiveModel})`,
     };
   }
 
@@ -375,7 +435,7 @@ function buildOpenCodeConfig(
         models,
       },
     },
-    model: typeof existing['model'] === 'string' ? existing['model'] : `wireseal/${model}`,
+    model: typeof existing['model'] === 'string' ? existing['model'] : `wireseal/${effectiveModel}`,
   };
 }
 
@@ -388,7 +448,11 @@ function buildCursorInstruction(
 ): InitInstructionSnippet {
   const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
   const customModels = Array.from(
-    new Set([model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast']),
+    new Set(
+      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast'].map(
+        (id) => applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
   );
   const snippetObj: Record<string, unknown> = {
     'cursor.openaiBaseUrl': `${apiBase}/v1`,
@@ -457,9 +521,279 @@ function buildClineInstruction(
 
   return {
     client: 'cline',
-    title: 'Cline / Roo Code Configuration',
+    title: 'Cline Configuration',
     steps,
     snippet: JSON.stringify(snippetObj, null, 2),
+  };
+}
+
+function buildCodexConfigToml(
+  existingRaw: string | null,
+  apiBase: string,
+  model: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+): string {
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const customHeaders: string[] = [];
+  if (zdrOnly) {
+    customHeaders.push(`"${HEADER_WIRESEAL_ZDR_ONLY}" = "true"`);
+  }
+  if (neverStop) {
+    customHeaders.push(`"${HEADER_WIRESEAL_NEVER_STOP}" = "true"`);
+  }
+
+  const wiresealSectionLines = [
+    '# Wireseal AI Gateway (OpenAI Codex CLI)',
+    '[model_providers.wireseal]',
+    'name = "Wireseal"',
+    `base_url = "${apiBase}/v1"`,
+    'env_key = "WIRESEAL_API_KEY"',
+    'wire_api = "responses"',
+  ];
+  if (customHeaders.length > 0) {
+    wiresealSectionLines.push(`http_headers = { ${customHeaders.join(', ')} }`);
+  }
+  const wiresealSection = wiresealSectionLines.join('\n');
+
+  if (!existingRaw || existingRaw.trim().length === 0) {
+    return `model_provider = "wireseal"\nmodel = "${effectiveModel}"\n\n${wiresealSection}\n`;
+  }
+
+  let content = existingRaw.replace(/\r\n/g, '\n');
+  if (/^\s*model_provider\s*=/m.test(content)) {
+    content = content.replace(/^\s*model_provider\s*=.*$/m, 'model_provider = "wireseal"');
+  } else {
+    content = `model_provider = "wireseal"\n${content}`;
+  }
+  if (/^\s*model\s*=/m.test(content)) {
+    content = content.replace(/^\s*model\s*=.*$/m, `model = "${effectiveModel}"`);
+  } else {
+    content = `model = "${effectiveModel}"\n${content}`;
+  }
+
+  if (/^\[model_providers\.wireseal\]/m.test(content)) {
+    content = content.replace(
+      /(?:# Wireseal AI Gateway[^\n]*\n)?\[model_providers\.wireseal\][\s\S]*?(?=\n\[|$)/m,
+      wiresealSection,
+    );
+  } else {
+    content = `${content.trimEnd()}\n\n${wiresealSection}`;
+  }
+
+  return `${content.trimEnd()}\n`;
+}
+
+function buildZedSettingsConfig(
+  existing: Record<string, unknown>,
+  apiBase: string,
+  model: string,
+  zdrOnly: boolean,
+): Record<string, unknown> {
+  const existingLangModels =
+    existing['language_models'] &&
+    typeof existing['language_models'] === 'object' &&
+    !Array.isArray(existing['language_models'])
+      ? (existing['language_models'] as Record<string, unknown>)
+      : {};
+  const existingOpenAiCompat =
+    existingLangModels['openai_compatible'] &&
+    typeof existingLangModels['openai_compatible'] === 'object' &&
+    !Array.isArray(existingLangModels['openai_compatible'])
+      ? (existingLangModels['openai_compatible'] as Record<string, unknown>)
+      : {};
+
+  const modelIds = Array.from(
+    new Set(
+      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
+        applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
+  );
+
+  return {
+    ...existing,
+    language_models: {
+      ...existingLangModels,
+      openai_compatible: {
+        ...existingOpenAiCompat,
+        Wireseal: {
+          api_url: `${apiBase}/v1`,
+          available_models: modelIds.map((id) => ({
+            name: id,
+            display_name: id,
+            max_tokens: 131072,
+          })),
+        },
+      },
+    },
+  };
+}
+
+function buildContinueConfigYaml(
+  existingRaw: string | null,
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+): string {
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const blockLines = [
+    '# Wireseal AI Gateway',
+    `  - name: Wireseal (${effectiveModel})`,
+    '    provider: openai',
+    `    model: ${effectiveModel}`,
+    `    apiBase: ${apiBase}/v1`,
+    `    apiKey: ${apiKey}`,
+  ];
+  if (zdrOnly || neverStop) {
+    blockLines.push('    requestOptions:');
+    blockLines.push('      headers:');
+    if (zdrOnly) {
+      blockLines.push(`        ${HEADER_WIRESEAL_ZDR_ONLY}: "true"`);
+    }
+    if (neverStop) {
+      blockLines.push(`        ${HEADER_WIRESEAL_NEVER_STOP}: "true"`);
+    }
+  }
+  blockLines.push('    roles:', '      - chat', '      - edit', '      - apply');
+  const block = blockLines.join('\n');
+
+  if (!existingRaw || existingRaw.trim().length === 0) {
+    return `name: Wireseal Local Config\nversion: 1.0.0\nschema: v1\nmodels:\n${block}\n`;
+  }
+  if (existingRaw.includes('apiBase:') && existingRaw.includes('Wireseal')) {
+    return `${existingRaw.trimEnd()}\n`;
+  }
+  if (/^models:\s*$/m.test(existingRaw)) {
+    return existingRaw.replace(/^models:\s*$/m, `models:\n${block}`);
+  }
+  return `${existingRaw.trimEnd()}\n\nmodels:\n${block}\n`;
+}
+
+function buildAiderConfYml(
+  existingRaw: string | null,
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+): string {
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const updates: Record<string, string> = {
+    'openai-api-base': `${apiBase}/v1`,
+    'openai-api-key': apiKey,
+    model: `openai/${effectiveModel}`,
+  };
+  const lines = existingRaw !== null ? existingRaw.replace(/\r\n/g, '\n').split('\n') : [];
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const remaining = new Set(Object.keys(updates));
+  const merged = lines.map((line) => {
+    const match = /^\s*([a-z0-9-]+)\s*:/.exec(line);
+    if (match?.[1] && Object.prototype.hasOwnProperty.call(updates, match[1])) {
+      const k = match[1];
+      remaining.delete(k);
+      return `${k}: ${updates[k]}`;
+    }
+    return line;
+  });
+  if (remaining.size > 0) {
+    if (merged.length > 0 && merged[merged.length - 1] !== '') merged.push('');
+    if (!existingRaw?.includes('# Wireseal AI Gateway')) {
+      merged.push('# Wireseal AI Gateway');
+    }
+    for (const k of remaining) {
+      merged.push(`${k}: ${updates[k]}`);
+    }
+  }
+  return `${merged.join('\n')}\n`;
+}
+
+function buildWindsurfInstruction(
+  apiBase: string,
+  apiKey: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
+): InitInstructionSnippet {
+  const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const snippetObj = {
+    provider: 'openai-compatible',
+    baseUrl: `${apiBase}/v1`,
+    apiKey: displayKey,
+    model,
+    headers: {
+      ...(zdrOnly ? { [HEADER_WIRESEAL_ZDR_ONLY]: 'true' } : {}),
+      ...(neverStop ? { [HEADER_WIRESEAL_NEVER_STOP]: 'true' } : {}),
+    },
+  };
+  return {
+    client: 'windsurf',
+    title: 'Windsurf IDE Configuration',
+    steps: [
+      'Open Windsurf Settings → Cascade / Models → Add Custom OpenAI-Compatible Provider.',
+      `Set Base URL to: ${apiBase}/v1`,
+      `Set API Key to: ${displayKey}`,
+      `Add Model ID: ${model}`,
+    ],
+    snippet: JSON.stringify(snippetObj, null, 2),
+  };
+}
+
+function buildRooCodeInstruction(
+  apiBase: string,
+  apiKey: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
+): InitInstructionSnippet {
+  const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const openAiHeaders: Record<string, string> = {};
+  if (zdrOnly) openAiHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  if (neverStop) openAiHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+  const snippetObj = {
+    apiProvider: 'openai',
+    openAiBaseUrl: `${apiBase}/v1`,
+    openAiApiKey: displayKey,
+    openAiModelId: model,
+    ...(Object.keys(openAiHeaders).length > 0 ? { openAiHeaders } : {}),
+  };
+  return {
+    client: 'roo-code',
+    title: 'Roo Code Configuration',
+    steps: [
+      'Open Roo Code Settings → Providers → select "OpenAI Compatible".',
+      `Set Base URL to: ${apiBase}/v1`,
+      `Set API Key to: ${displayKey}`,
+      `Set Model to: ${model}`,
+    ],
+    snippet: JSON.stringify(snippetObj, null, 2),
+  };
+}
+
+function buildOpenWebUiInstruction(
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+): InitInstructionSnippet {
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const snippet = [
+    `OPENAI_API_BASE_URL=${apiBase}/v1`,
+    `OPENAI_API_KEY=${displayKey}`,
+    `DEFAULT_MODELS=${effectiveModel}`,
+  ].join('\n');
+  return {
+    client: 'openwebui',
+    title: 'Open WebUI Configuration',
+    steps: [
+      'Open WebUI Admin Panel → Settings → Connections → OpenAI API (or pass env vars to Docker).',
+      `Set URL to: ${apiBase}/v1`,
+      `Set API Key to: ${displayKey}`,
+      `Select default model: ${effectiveModel}`,
+    ],
+    snippet,
   };
 }
 
@@ -481,7 +815,7 @@ async function runLiveSmokeTest(options: {
   }
 
   const body = JSON.stringify({
-    model: 'wireseal/fast',
+    model: applyZdrSuffix('wireseal/fast', options.zdrOnly),
     messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
     max_tokens: 4,
     temperature: 0,
@@ -614,6 +948,12 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     webBaseUrl = webBaseUrl.slice(0, -1);
   }
   let rawApiKey = (options.apiKey ?? env['WIRESEAL_API_KEY'] ?? '').trim();
+  if (!rawApiKey) {
+    const saved = await readWiresealConfig(homeDir);
+    if (saved?.apiKey) {
+      rawApiKey = saved.apiKey;
+    }
+  }
   let keyConfigured = rawApiKey.length > 0 && rawApiKey !== PLACEHOLDER_API_KEY;
 
   const isTty = options.stdinIsTTY ?? Boolean(process.stdin.isTTY);
@@ -645,7 +985,20 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
 
   let selectedClients: ConcreteInitClient[];
   if (options.client === 'all') {
-    selectedClients = ['claude-code', 'opencode', 'cursor', 'cline', 'env'];
+    selectedClients = [
+      'claude-code',
+      'opencode',
+      'codex',
+      'zed',
+      'continue',
+      'aider',
+      'cursor',
+      'cline',
+      'windsurf',
+      'roo-code',
+      'openwebui',
+      'env',
+    ];
   } else if (options.client) {
     selectedClients = [options.client];
   } else {
@@ -710,6 +1063,7 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
         if (!dryRun) {
           await fs.mkdir(path.dirname(targetPath), { recursive: true });
           await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+          await fs.chmod(targetPath, 0o600);
         }
         files.push({
           client: 'claude-code',
@@ -722,7 +1076,7 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
               ? 'merge'
               : 'create',
           written: !dryRun,
-          content,
+          content: redactSecretsInContent(content, effectiveKey),
         });
       } catch (err) {
         errors.push(
@@ -749,7 +1103,7 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
               ? 'merge'
               : 'create',
           written: !dryRun,
-          content,
+          content: redactSecretsInContent(content, effectiveKey),
         });
       } catch (err) {
         errors.push(
@@ -781,6 +1135,7 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
         });
         if (!dryRun) {
           await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+          await fs.chmod(targetPath, 0o600);
         }
         files.push({
           client: 'env',
@@ -793,11 +1148,159 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
               ? 'merge'
               : 'create',
           written: !dryRun,
-          content,
+          content: redactSecretsInContent(content, effectiveKey),
         });
       } catch (err) {
         errors.push(
           `Failed to write .env (${targetPath}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } else if (client === 'codex') {
+      const targetPath = path.join(homeDir, '.codex', 'config.toml');
+      try {
+        let existingRaw: string | null = null;
+        try {
+          existingRaw = await fs.readFile(targetPath, 'utf8');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
+        const existed = existingRaw !== null;
+        const content = buildCodexConfigToml(
+          existingRaw,
+          apiBaseUrl,
+          effectiveModel,
+          zdrOnly,
+          neverStop,
+        );
+        if (!dryRun) {
+          await fs.mkdir(path.dirname(targetPath), { recursive: true });
+          await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+          await fs.chmod(targetPath, 0o600);
+        }
+        files.push({
+          client: 'codex',
+          filePath: targetPath,
+          action: dryRun
+            ? existed
+              ? 'dry-run-merge'
+              : 'dry-run-create'
+            : existed
+              ? 'merge'
+              : 'create',
+          written: !dryRun,
+          content: redactSecretsInContent(content, effectiveKey),
+        });
+      } catch (err) {
+        errors.push(
+          `Failed to configure Codex CLI (${targetPath}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } else if (client === 'zed') {
+      const targetPath = path.join(homeDir, '.config', 'zed', 'settings.json');
+      try {
+        const { existed, data } = await readJsonObjectOrEmpty(targetPath);
+        const merged = buildZedSettingsConfig(data, apiBaseUrl, effectiveModel, zdrOnly);
+        const content = `${JSON.stringify(merged, null, 2)}\n`;
+        if (!dryRun) {
+          await fs.mkdir(path.dirname(targetPath), { recursive: true });
+          await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o644 });
+        }
+        files.push({
+          client: 'zed',
+          filePath: targetPath,
+          action: dryRun
+            ? existed
+              ? 'dry-run-merge'
+              : 'dry-run-create'
+            : existed
+              ? 'merge'
+              : 'create',
+          written: !dryRun,
+          content: redactSecretsInContent(content, effectiveKey),
+        });
+      } catch (err) {
+        errors.push(
+          `Failed to configure Zed (${targetPath}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } else if (client === 'continue') {
+      const targetPath = path.join(homeDir, '.continue', 'config.yaml');
+      try {
+        let existingRaw: string | null = null;
+        try {
+          existingRaw = await fs.readFile(targetPath, 'utf8');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
+        const existed = existingRaw !== null;
+        const content = buildContinueConfigYaml(
+          existingRaw,
+          apiBaseUrl,
+          effectiveKey,
+          effectiveModel,
+          zdrOnly,
+          neverStop,
+        );
+        if (!dryRun) {
+          await fs.mkdir(path.dirname(targetPath), { recursive: true });
+          await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+          await fs.chmod(targetPath, 0o600);
+        }
+        files.push({
+          client: 'continue',
+          filePath: targetPath,
+          action: dryRun
+            ? existed
+              ? 'dry-run-merge'
+              : 'dry-run-create'
+            : existed
+              ? 'merge'
+              : 'create',
+          written: !dryRun,
+          content: redactSecretsInContent(content, effectiveKey),
+        });
+      } catch (err) {
+        errors.push(
+          `Failed to configure Continue (${targetPath}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } else if (client === 'aider') {
+      const targetPath = path.join(cwd, '.aider.conf.yml');
+      try {
+        let existingRaw: string | null = null;
+        try {
+          existingRaw = await fs.readFile(targetPath, 'utf8');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
+        const existed = existingRaw !== null;
+        const content = buildAiderConfYml(
+          existingRaw,
+          apiBaseUrl,
+          effectiveKey,
+          effectiveModel,
+          zdrOnly,
+        );
+        if (!dryRun) {
+          await fs.writeFile(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+          await fs.chmod(targetPath, 0o600);
+        }
+        files.push({
+          client: 'aider',
+          filePath: targetPath,
+          action: dryRun
+            ? existed
+              ? 'dry-run-merge'
+              : 'dry-run-create'
+            : existed
+              ? 'merge'
+              : 'create',
+          written: !dryRun,
+          content: redactSecretsInContent(content, effectiveKey),
+        });
+      } catch (err) {
+        errors.push(
+          `Failed to configure Aider (${targetPath}): ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     } else if (client === 'cursor') {
@@ -807,6 +1310,18 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     } else if (client === 'cline') {
       instructions.push(
         buildClineInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
+      );
+    } else if (client === 'windsurf') {
+      instructions.push(
+        buildWindsurfInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
+      );
+    } else if (client === 'roo-code') {
+      instructions.push(
+        buildRooCodeInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
+      );
+    } else if (client === 'openwebui') {
+      instructions.push(
+        buildOpenWebUiInstruction(apiBaseUrl, effectiveKey, effectiveModel, zdrOnly),
       );
     }
   }

@@ -16,14 +16,13 @@ import { getModelPageHref } from '@/lib/model-slugs';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
-  getGuidePageBySlug,
   getLiveCatalogStats,
   getProviderAccessLabel,
   getZdrProviderModels,
-  GUIDE_PAGES,
   resolveModelsByIds,
   SEO_UPDATED_LABEL,
 } from '@/lib/seo-guides-data';
+import { ALL_GUIDE_PAGES, getAllGuidePageBySlug } from '../guides-catalog';
 import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
@@ -34,12 +33,12 @@ interface GuideDetailPageProps {
 }
 
 export function generateStaticParams(): Array<{ slug: string }> {
-  return GUIDE_PAGES.map((guide) => ({ slug: guide.slug }));
+  return ALL_GUIDE_PAGES.map((guide) => ({ slug: guide.slug }));
 }
 
 export async function generateMetadata({ params }: GuideDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const guide = getGuidePageBySlug(slug);
+  const guide = getAllGuidePageBySlug(slug);
 
   if (!guide) {
     return {
@@ -52,14 +51,14 @@ export async function generateMetadata({ params }: GuideDetailPageProps): Promis
     title: guide.title,
     description: guide.metaDescription,
     canonicalPath: `/guides/${guide.slug}`,
-    ogImageAlt: `${guide.shortTitle} — Wireseal Developer Setup Guide`,
+    ogImageAlt: `${guide.shortTitle} — Wireseal Developer Guide`,
     keywords: guide.targetKeywords,
   });
 }
 
 export default async function GuideDetailPage({ params }: GuideDetailPageProps) {
   const { slug } = await params;
-  const guide = getGuidePageBySlug(slug);
+  const guide = getAllGuidePageBySlug(slug);
 
   if (!guide) {
     notFound();
@@ -67,7 +66,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
 
   const stats = getLiveCatalogStats();
   const recommendedModels = resolveModelsByIds(guide.recommendedModelIds);
-  const siblingGuides = GUIDE_PAGES.filter((g) => g.slug !== guide.slug);
+  const siblingGuides = ALL_GUIDE_PAGES.filter((g) => g.slug !== guide.slug).slice(0, 6);
 
   const jsonLd = buildArticleGraphJsonLd({
     canonicalPath: `/guides/${guide.slug}`,

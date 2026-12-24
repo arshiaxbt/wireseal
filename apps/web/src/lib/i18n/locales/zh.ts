@@ -29,6 +29,8 @@ export const zh: Messages = {
     arena: '竞技场',
     verify: '密码学验证',
     connect: '接入指南',
+    observatory: '观测台',
+    docs: '文档',
     status: '实时状态',
     quickSetup: '快速配置',
     search: '搜索',

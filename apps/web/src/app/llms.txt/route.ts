@@ -12,9 +12,12 @@ import {
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
 import { getModelPageHref } from '@/lib/model-slugs';
-import { COMPARE_PAGES, GUIDE_PAGES } from '@/lib/seo-guides-data';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { ALL_COMPARE_PAGES } from '../compare/compare-catalog';
+import { ALL_GUIDE_PAGES } from '../guides/guides-catalog';
+import { MULTIMODAL_HUB_LIST } from '../free/modality-hub';
+import { MODEL_FAMILY_HUBS } from '../free/family-catalog';
 
 export const dynamic = 'force-dynamic';
 
@@ -88,14 +91,23 @@ export async function GET() {
     `- [Connect Guide, SDKs & MCP](${appUrl}/connect): Drop-in configuration for @wireseal/sdk, Python wireseal, Claude Code, Cursor, Cline, OpenCode, and Streamable HTTP MCP.`,
     `- [Scoped Virtual Keys & Usage Analytics](${appUrl}/keys): Self-serve key minting (expiry, 1..120 RPM, allowlists, auto-modifiers), 24h/7d/30d analytics, and ${MAX_CREDENTIALS_PER_USER}-slot AES-256-GCM BYOK vault.`,
     `- [Ed25519 & C2SP Merkle Verifier](${appUrl}/verify): Offline browser WebCrypto receipt verifier, Merkle inclusion proof checker, and silent-swap drift telemetry.`,
+    `- [Live Telemetry Observatory](${appUrl}/observatory): Real-time free-AI speed, p50 TTFT, uptime, and 429 reliability leaderboard across zero-card providers.`,
     `- [Live Model Status & Uptime](${appUrl}/status): Real-time availability, 24h uptime sparklines, p50 TTFT, and quantization status.`,
     `- [Live Model Arena Sandbox](${appUrl}/playground): Stream 2–3 verified free models side by side from your browser with signed receipts.`,
     '',
+    '## Multimodal & Model-Family Hubs',
+    ...MULTIMODAL_HUB_LIST.map(
+      (hub) => `- [${hub.shortTitle}](${appUrl}/${hub.slug}): ${hub.metaDescription}`,
+    ),
+    ...MODEL_FAMILY_HUBS.map(
+      (hub) => `- [${hub.shortTitle}](${appUrl}/free/${hub.family}): ${hub.metaDescription}`,
+    ),
+    '',
     '## Comparisons & Setup Guides',
-    ...COMPARE_PAGES.map(
+    ...ALL_COMPARE_PAGES.map(
       (p) => `- [${p.title}](${appUrl}/compare/${p.slug}): ${p.verdictSummary}`,
     ),
-    ...GUIDE_PAGES.map(
+    ...ALL_GUIDE_PAGES.map(
       (g) => `- [${g.title}](${appUrl}/guides/${g.slug}): ${g.metaDescription}`,
     ),
     '',

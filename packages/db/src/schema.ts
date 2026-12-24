@@ -129,6 +129,8 @@ export interface ApiKeyMetadata {
   readonly redactSecrets?: boolean;
   readonly compactContext?: boolean;
   readonly cacheEnabled?: boolean;
+  readonly rateLimitRpd?: number;
+  readonly rateLimitTpd?: number;
   readonly scopePreset?: ApiKeyScopePreset;
   readonly allowedModels?: readonly string[];
   readonly oauthScopes?: readonly string[];
@@ -192,6 +194,18 @@ export function isApiKeyCompactEnabled(metadata: ApiKeyMetadataInput): boolean {
 
 export function isApiKeyCacheEnabled(metadata: ApiKeyMetadataInput): boolean {
   return parseApiKeyMetadata(metadata).cacheEnabled === true;
+}
+
+export function getApiKeyRpdLimit(metadata: ApiKeyMetadataInput): number | null {
+  const raw = parseApiKeyMetadata(metadata).rateLimitRpd;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null;
+  return Math.min(1_000_000, Math.floor(raw));
+}
+
+export function getApiKeyTpdLimit(metadata: ApiKeyMetadataInput): number | null {
+  const raw = parseApiKeyMetadata(metadata).rateLimitTpd;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null;
+  return Math.min(1_000_000_000, Math.floor(raw));
 }
 
 export function getApiKeyOAuthScopes(metadata: ApiKeyMetadataInput): readonly string[] | undefined {
@@ -358,6 +372,35 @@ export const userRoutingPresets = pgTable(
 );
 
 /**
+ * Opt-in user Broadcast Observability & Smart Alert endpoints (OTLP, Langfuse, Helicone,
+ * PostHog, Sentry, Discord, or signed Webhook). Endpoint URLs and optional auth tokens
+ * are encrypted at rest with AES-256-GCM; strictly zero-PII metadata is emitted via waitUntil.
+ */
+export const userObservabilityConfigs = pgTable(
+  'user_observability_configs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    targetType: text('target_type').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    endpointCiphertext: text('endpoint_ciphertext').notNull(),
+    endpointIv: text('endpoint_iv').notNull(),
+    endpointAuthTag: text('endpoint_auth_tag').notNull(),
+    endpointHint: text('endpoint_hint').notNull(),
+    secretCiphertext: text('secret_ciphertext'),
+    secretIv: text('secret_iv'),
+    secretAuthTag: text('secret_auth_tag'),
+    eventsJson: text('events_json').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_user_observability_configs_user_id').on(table.userId)],
+);
+
+/**
  * Compact 15-minute authenticity verification probe summaries written by apps/verifier.
  * Never stores plaintext prompts or model outputs.
  */
@@ -421,6 +464,7 @@ export const schema = {
   apikey,
   userProviderCredentials,
   userRoutingPresets,
+  userObservabilityConfigs,
   modelProbeRuns,
   modelQuarantineEvents,
 };

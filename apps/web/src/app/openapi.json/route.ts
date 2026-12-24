@@ -82,8 +82,8 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V5.0 Public Multimodal Gateway, MCP & Authenticity API',
-      version: '5.0.0',
+      title: 'Wireseal V5.1 Public Multimodal Gateway, MCP & Authenticity API',
+      version: '5.1.0',
       description:
         'Open-source Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D & Video) routing recurring free providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret scrubbing, :compact context compaction, :cache $0 edge cache, :online live web search), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs. Versioning & Deprecation Policy (RFC 8594): all endpoints are URL-versioned under /v1/ and emit Deprecation and Sunset headers at least 90 calendar days prior to any breaking change or retirement. Rate Limits: responses include standard RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset headers (plus Retry-After on HTTP 429).',
       contact: {
@@ -801,6 +801,51 @@ export async function GET() {
             '401': { description: 'Authentication required.' },
           },
         },
+        patch: {
+          summary:
+            'Update a Scoped Virtual Key in place (name, enabled/paused, RPM, daily RPD/TPD budgets, ZDR-only, scope preset, model allowlist, auto-modifiers) or rotate its secret while purging Edge KV',
+          security: [{ SessionCookieAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['id'],
+                  properties: {
+                    id: { type: 'string', minLength: 1 },
+                    action: { type: 'string', enum: ['update', 'rotate'], default: 'update' },
+                    name: { type: 'string', minLength: 1, maxLength: 64 },
+                    enabled: { type: 'boolean' },
+                    rateLimitMax: { type: 'integer', minimum: 1, maximum: 120 },
+                    rateLimitRpd: { type: ['integer', 'null'], minimum: 1, maximum: 1_000_000 },
+                    rateLimitTpd: { type: ['integer', 'null'], minimum: 1000, maximum: 1_000_000_000 },
+                    zdrOnly: { type: 'boolean' },
+                    scopePreset: {
+                      type: 'string',
+                      enum: ['all', 'zdr', 'fast', 'flagship', 'custom'],
+                    },
+                    allowedModels: {
+                      type: 'array',
+                      maxItems: 50,
+                      items: { type: 'string' },
+                    },
+                    redactSecrets: { type: 'boolean' },
+                    compactContext: { type: 'boolean' },
+                    cacheEnabled: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Updated key metadata or rotated plaintext secret (returned once).',
+            },
+            '401': { description: 'Authentication required.' },
+            '404': { description: 'API key not found.' },
+          },
+        },
         delete: {
           summary: 'Revoke a Scoped Virtual Key and purge its SHA-256 cache entry from Edge KV',
           security: [{ SessionCookieAuth: [] }],
@@ -888,6 +933,56 @@ export async function GET() {
             '200': {
               description: 'Consolidated live model status dictionary and array.',
             },
+          },
+        },
+      },
+      '/v1/observatory': {
+        get: {
+          summary:
+            'Live 24-hour Free AI Observatory telemetry (p50/p95 TTFT, tokens/sec, success rate, 429 rate, and fastest observed model routes across zero-card providers)',
+          responses: {
+            '200': {
+              description: 'ObservatorySnapshot JSON with summary, providers, and fastest_routes.',
+            },
+          },
+        },
+      },
+      '/v1/account/cooldowns/clear': {
+        post: {
+          summary:
+            'Clear active HTTP 402/429 provider cooldowns for the authenticated account (either a specific provider/keyLabel or clearAll: true)',
+          security: [{ BearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    provider: {
+                      type: 'string',
+                      enum: PROVIDER_LIST.map((p) => p.id),
+                      description: 'Target upstream provider to clear (mutually exclusive with clearAll: true).',
+                    },
+                    keyLabel: {
+                      type: 'string',
+                      minLength: 1,
+                      maxLength: 64,
+                      description: 'Optional credential slot label (e.g. primary, backup-2).',
+                    },
+                    clearAll: {
+                      type: 'boolean',
+                      description: 'Set true to clear all active provider cooldowns for the account.',
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': { description: 'Cooldown reset confirmation payload.' },
+            '401': { description: 'Personal Wireseal API key (wsl_live_...) required.' },
+            '403': { description: 'Insufficient scope or mismatched userId.' },
           },
         },
       },
@@ -1191,6 +1286,11 @@ export async function GET() {
       successSchemaRef: '#/components/schemas/GenericJsonObject',
       oauthScopes: ['keys:manage'],
     },
+    'patch /api/keys': {
+      operationId: 'updateOrRotateScopedKey',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['keys:manage'],
+    },
     'delete /api/keys': {
       operationId: 'revokeScopedKey',
       successSchemaRef: '#/components/schemas/GenericJsonObject',
@@ -1230,6 +1330,16 @@ export async function GET() {
       operationId: 'getGatewayStatus',
       successSchemaRef: '#/components/schemas/GenericJsonObject',
       oauthScopes: ['models:read'],
+    },
+    'get /v1/observatory': {
+      operationId: 'getObservatoryTelemetry',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['models:read'],
+    },
+    'post /v1/account/cooldowns/clear': {
+      operationId: 'clearAccountCooldowns',
+      successSchemaRef: '#/components/schemas/GenericJsonObject',
+      oauthScopes: ['inference:write'],
     },
     'get /v1/incidents': {
       operationId: 'listGatewayIncidents',

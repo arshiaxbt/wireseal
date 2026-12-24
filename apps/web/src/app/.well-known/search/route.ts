@@ -2,8 +2,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { COMPARE_PAGES, GUIDE_PAGES } from '@/lib/seo-guides-data';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { ALL_COMPARE_PAGES } from '../../compare/compare-catalog';
+import { ALL_GUIDE_PAGES } from '../../guides/guides-catalog';
+import { MULTIMODAL_HUB_LIST } from '../../free/modality-hub';
+import { MODEL_FAMILY_HUBS } from '../../free/family-catalog';
 
 interface SearchDoc {
   readonly title: string;
@@ -41,12 +44,20 @@ function buildSearchCorpus(): readonly SearchDoc[] {
       keywords: 'best free ai api zero credit card recurring providers oauth byok zdr no card free llm api',
     },
     {
-      title: 'AI Gateway Comparisons — Wireseal vs OpenRouter, LiteLLM, Requesty & Portkey',
+      title: `AI Gateway Comparisons (${ALL_COMPARE_PAGES.length} Head-to-Head Reviews) — Wireseal vs OpenRouter, LiteLLM, Cloudflare, Vercel, Helicone & More`,
       url: `${APP_ORIGIN}/compare`,
       category: 'Comparison',
       summary:
-        'Side-by-side comparison across BYOK markup (0% forever vs 5% fee), free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, RAM-only :redact secret scrubbing, and Cloudflare Workers edge deployment.',
-      keywords: 'compare openrouter litellm requesty portkey alternative byok fee markup comparison benchmark',
+        'Side-by-side comparisons of Wireseal against OpenRouter, LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across BYOK markup (0% forever), zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
+      keywords: 'compare openrouter litellm requesty portkey cloudflare ai gateway vercel ai gateway helicone kilo gateway one api new api bifrost alternative byok fee markup comparison benchmark',
+    },
+    {
+      title: `Wireseal Setup & Error-Rescue Guides (${ALL_GUIDE_PAGES.length} Guides)`,
+      url: `${APP_ORIGIN}/guides`,
+      category: 'Guide',
+      summary:
+        'Copy-paste setup guides for Claude Code, Cursor, Cline, OpenCode, Aider, Codex CLI, Windsurf, Continue.dev, Open WebUI, LibreChat, Vercel AI SDK, LangChain, and Zero-Data-Retention routing, plus error-rescue playbooks for OpenAI 429 insufficient_quota and OpenRouter 50 requests/day limits.',
+      keywords: 'guides setup claude code cursor cline opencode aider codex cli windsurf continue open webui librechat vercel ai sdk langchain zdr openai 429 insufficient_quota openrouter 50 rpd',
     },
     {
       title: 'About Wireseal — Open-Core Architecture & Licensing',
@@ -77,15 +88,43 @@ function buildSearchCorpus(): readonly SearchDoc[] {
       keywords: 'verify receipt ed25519 signature merkle c2sp jwks cryptographic proof quantization audit',
     },
     {
+      title: 'Live Free-AI Telemetry Observatory',
+      url: `${APP_ORIGIN}/observatory`,
+      category: 'Observatory',
+      summary:
+        'Live free-AI speed, uptime, p50 TTFT, and 429 reliability leaderboard powered by real gateway telemetry across zero-card providers.',
+      keywords: 'observatory live latency ttft uptime 429 reliability leaderboard benchmark speed',
+    },
+    {
       title: 'Connect IDEs, Coding Agents & MCP Clients',
       url: `${APP_ORIGIN}/connect`,
       category: 'Integration',
-      summary: '1-command setup (npx wireseal-verify init) and copy-paste configs for Claude Code, OpenCode, Cursor, Cline, Codex CLI, Windsurf, Zed, Continue, Aider, Vercel AI SDK, and Official MCP Registry (dev.wireseal/gateway).',
-      keywords: 'connect ide claude code cursor cline opencode codex windsurf zed mcp server setup',
+      summary: '1-command setup (npx wireseal-verify init) and copy-paste configs for Claude Code, OpenCode, Cursor, Cline, Roo Code, Codex CLI, Windsurf, Zed, Continue, Aider, Open WebUI, Vercel AI SDK, and Official MCP Registry (dev.wireseal/gateway).',
+      keywords: 'connect ide claude code cursor cline roo code opencode codex windsurf zed continue aider open webui mcp server setup',
     },
   ];
 
-  for (const comp of COMPARE_PAGES) {
+  for (const hub of MULTIMODAL_HUB_LIST) {
+    docs.push({
+      title: hub.headline,
+      url: `${APP_ORIGIN}/${hub.slug}`,
+      category: 'Multimodal Hub',
+      summary: hub.metaDescription,
+      keywords: `${hub.shortTitle} ${hub.slug} ${hub.endpointLabel} ${hub.keywords.join(' ')}`,
+    });
+  }
+
+  for (const hub of MODEL_FAMILY_HUBS) {
+    docs.push({
+      title: hub.headline,
+      url: `${APP_ORIGIN}/free/${hub.family}`,
+      category: 'Model Family',
+      summary: hub.metaDescription,
+      keywords: `${hub.shortTitle} ${hub.family} ${hub.familyLabel} ${hub.keywords.join(' ')}`,
+    });
+  }
+
+  for (const comp of ALL_COMPARE_PAGES) {
     docs.push({
       title: comp.headline,
       url: `${APP_ORIGIN}/compare/${comp.slug}`,
@@ -95,7 +134,7 @@ function buildSearchCorpus(): readonly SearchDoc[] {
     });
   }
 
-  for (const guide of GUIDE_PAGES) {
+  for (const guide of ALL_GUIDE_PAGES) {
     docs.push({
       title: guide.headline,
       url: `${APP_ORIGIN}/guides/${guide.slug}`,

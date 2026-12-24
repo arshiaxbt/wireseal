@@ -16,6 +16,7 @@ import {
   Cloud,
   Copy,
   ExternalLink,
+  FileUp,
   FlaskConical,
   Github,
   KeyRound,
@@ -23,6 +24,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  Pencil,
   Plus,
   Radio,
   RefreshCw,
@@ -56,6 +58,11 @@ import { BrandIcon, getModelBrandKey, type BrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
+import { EnvImportModal } from './keys-console/env-import-modal';
+import { KeyEditModal } from './keys-console/key-edit-modal';
+import { ObservabilityPanel } from './keys-console/observability-panel';
+import { PrivacyPolicyPill, ProviderMark } from './keys-console/provider-badges';
+import { UnlockedModelsInspector } from './keys-console/unlocked-models-inspector';
 import { EN_KEYS_UI } from './keys-console-locales/en';
 
 const ComboBuilder = dynamic(
@@ -94,6 +101,8 @@ interface ApiKeyItem {
   readonly requestCount: number;
   readonly expiresAt?: string | null;
   readonly rateLimitMax?: number | null;
+  readonly rateLimitRpd?: number | null;
+  readonly rateLimitTpd?: number | null;
   readonly zdrOnly: boolean;
   readonly scopePreset?: KeyScopePreset | null;
   readonly allowedModels?: readonly string[] | null;
@@ -375,96 +384,6 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
   'fish-audio': '8,000 credits/mo (~7m S3 Pro Free TTS) · Monthly',
 };
-
-const PROVIDER_BRAND_KEY_MAP: Readonly<Record<UpstreamProviderId, BrandKey>> = {
-  openrouter: 'openrouter',
-  'google-ai-studio': 'google',
-  'nvidia-nim': 'nvidia',
-  groq: 'groq',
-  'cloudflare-workers-ai': 'cloudflare',
-  'kilo-gateway': 'kilo-gateway',
-  requesty: 'requesty',
-  cohere: 'cohere',
-  vaaya: 'vaaya',
-  clod: 'clod',
-  freeinference: 'freeinference',
-  orcarouter: 'orcarouter',
-  bazaarlink: 'bazaarlink',
-  'nous-portal': 'nous-portal',
-  'amd-token-factory': 'amd-token-factory',
-  modelscope: 'modelscope',
-  coarena: 'coarena',
-  kado: 'kado',
-  aihorde: 'aihorde',
-  blockrun: 'blockrun',
-  munito: 'munito',
-  tokenrouter: 'tokenrouter',
-  'dl-new': 'dl-new',
-  kitani: 'kitani',
-  tokenharbor: 'tokenharbor',
-  zro: 'zro',
-  waterfall: 'waterfall',
-  llmtr: 'llmtr',
-  gonka: 'gonka',
-  runcrate: 'runcrate',
-  routeway: 'routeway',
-  merkium: 'merkium',
-  opentyphoon: 'opentyphoon',
-  plugsky: 'plugsky',
-  malibu: 'malibu',
-  synap402: 'synap402',
-  moondream: 'moondream',
-  elevenlabs: 'elevenlabs',
-  cartesia: 'cartesia',
-  inworld: 'inworld',
-  'fish-audio': 'fish-audio',
-};
-
-function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }) {
-  if (policy === 'zdr') {
-    return (
-      <span
-        dir="ltr"
-        title="Zero Data Retention — eligible for :zdr routing"
-        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified"
-      >
-        ZDR
-      </span>
-    );
-  }
-  if (policy === 'upstream-logs-no-train') {
-    return (
-      <span
-        dir="ltr"
-        title="Upstream may log or relay prompts (no model training); auto-blocked (422) under :zdr"
-        className="inline-flex shrink-0 items-center rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-secondary-foreground"
-      >
-        Logs · No Train
-      </span>
-    );
-  }
-  return (
-    <span
-      dir="ltr"
-      title="Non-ZDR: prompts may be logged, archived, or used for training — auto-blocked (422) under :zdr"
-      className="inline-flex shrink-0 items-center rounded-full border border-degraded/45 bg-degraded/10 px-2 py-0.5 font-mono text-[10px] font-medium text-degraded"
-    >
-      Non-ZDR / Trains
-    </span>
-  );
-}
-
-function ProviderMark({
-  providerId,
-  size = 15,
-  className,
-}: {
-  readonly providerId: UpstreamProviderId;
-  readonly size?: number;
-  readonly className?: string;
-}) {
-  return <BrandIcon brandKey={PROVIDER_BRAND_KEY_MAP[providerId]} size={size} className={className} />;
-}
 
 const keysUiLocaleCache = new Map<Locale, KeysUiStrings>([['en', EN_KEYS_UI]]);
 
@@ -791,6 +710,8 @@ export function KeysConsole({
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
   const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
+  const [editingKey, setEditingKey] = React.useState<ApiKeyItem | null>(null);
+  const [envImportOpen, setEnvImportOpen] = React.useState(false);
   const [baseUrlCopied, setBaseUrlCopied] = React.useState(false);
   const revealRequestedRef = React.useRef(false);
   const createKeyInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1633,11 +1554,21 @@ export function KeysConsole({
     await loadConsoleData();
   }
 
-  const openrouterCreds = credsByProvider.get('openrouter') ?? [];
-
   const hasActiveOAuthBalanceTarget = React.useMemo(() => {
-    return openrouterCreds.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
-  }, [openrouterCreds, nowMs]);
+    const balanceProviders = [
+      'openrouter',
+      'kilo-gateway',
+      'bazaarlink',
+      'orcarouter',
+      'elevenlabs',
+      'cartesia',
+      'aihorde',
+      'cloudflare-workers-ai',
+    ] as const;
+    return balanceProviders.some((pid) =>
+      (credsByProvider.get(pid) ?? []).some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs),
+    );
+  }, [credsByProvider, nowMs]);
 
   const loadBalances = React.useCallback(async () => {
     if (!isAuthenticated || demoSignedIn || !hasActiveOAuthBalanceTarget) return;
@@ -3383,6 +3314,27 @@ export function KeysConsole({
                                             >
                                               {rpmCap} RPM
                                             </span>
+                                            {key.rateLimitRpd != null && key.rateLimitRpd > 0 && (
+                                              <span
+                                                dir="ltr"
+                                                className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
+                                              >
+                                                {key.rateLimitRpd.toLocaleString()} RPD
+                                              </span>
+                                            )}
+                                            {key.rateLimitTpd != null && key.rateLimitTpd > 0 && (
+                                              <span
+                                                dir="ltr"
+                                                className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
+                                              >
+                                                {Math.round(key.rateLimitTpd / 1000).toLocaleString()}K TPD
+                                              </span>
+                                            )}
+                                            {key.enabled === false && (
+                                              <span className="inline-flex items-center rounded-full border border-degraded-border bg-degraded-bg px-2 py-px font-mono text-[10px] text-degraded">
+                                                Paused
+                                              </span>
+                                            )}
                                             {expiryBadge && (
                                               <span
                                                 className={cn(
@@ -3443,19 +3395,29 @@ export function KeysConsole({
                                     </span>
                                   </td>
                                   <td className="py-3.5 ps-4 text-end">
-                                    <button
-                                      type="button"
-                                      disabled={revokingId === key.id}
-                                      onClick={() => void handleRevokeKey(key.id)}
-                                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-failed disabled:opacity-50 instrument-press"
-                                    >
-                                      {revokingId === key.id ? (
-                                        <Loader2 className="size-3 animate-spin" />
-                                      ) : (
-                                        <Trash2 className="size-3" />
-                                      )}
-                                      <span>{t.keys.revoke}</span>
-                                    </button>
+                                    <div className="inline-flex items-center gap-3">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingKey(key)}
+                                        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                                      >
+                                        <Pencil className="size-3" />
+                                        <span>Edit</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={revokingId === key.id}
+                                        onClick={() => void handleRevokeKey(key.id)}
+                                        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-failed disabled:opacity-50 instrument-press"
+                                      >
+                                        {revokingId === key.id ? (
+                                          <Loader2 className="size-3 animate-spin" />
+                                        ) : (
+                                          <Trash2 className="size-3" />
+                                        )}
+                                        <span>{t.keys.revoke}</span>
+                                      </button>
+                                    </div>
                                   </td>
                                 </motion.tr>
                               ))}
@@ -3569,6 +3531,11 @@ export function KeysConsole({
                       <span>{pinging ? t.keys.callingGateway : t.keys.sendTestPing}</span>
                     </button>
                   </section>
+
+                  <ObservabilityPanel
+                    signedIn={Boolean(session?.user) && !demoSignedIn}
+                    authHeaders={authHeaders}
+                  />
 
                   {/* Compact Single-Row Sign-In & Recovery Strip */}
                   {identities && (
@@ -3700,6 +3667,7 @@ export function KeysConsole({
                     telemetry={telemetry}
                     telemetryAvailable={Boolean(telemetry?.available)}
                     authHeaders={authHeaders}
+                    onCooldownsCleared={() => loadConsoleData()}
                   />
 
                   {/* Quick Paste Any Key Bar + Vault | Stateless Segmented Toggle */}
@@ -3709,6 +3677,14 @@ export function KeysConsole({
                         <span className="text-xs font-medium text-foreground">
                           {t.keys.quickAddTitle}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setEnvImportOpen(true)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-foreground/40 hover:bg-surface-hover instrument-press"
+                        >
+                          <FileUp className="size-3 text-verified" />
+                          <span>Import .env</span>
+                        </button>
                         <AnimatePresence initial={false}>
                           {quickDetectedProvider && byokMode === 'vault' && (
                             <motion.span
@@ -4112,7 +4088,7 @@ export function KeysConsole({
                         const labelVal = providerLabels[providerId] ?? '';
                         const suggestedLabel = suggestNextKeyLabel(storedList);
                         const modelCount = modelCountsByProvider.get(providerId) ?? 0;
-                        const liveBalance = providerId === 'openrouter' ? balances.openrouter : null;
+                        const liveBalance = balances[providerId] ?? null;
                         const compliance = getComplianceForProvider(providerId, ui);
                         const attested = Boolean(providerAttested[providerId]);
 
@@ -5143,607 +5119,53 @@ export function KeysConsole({
           </AnimatePresence>
         </div>
       )}
+
+      <EnvImportModal
+        open={envImportOpen}
+        onClose={() => setEnvImportOpen(false)}
+        authHeaders={authHeaders}
+        onImported={async () => {
+          await loadConsoleData();
+          await loadBalances();
+        }}
+      />
+
+      <KeyEditModal
+        apiKeyRecord={
+          editingKey
+            ? {
+                id: editingKey.id,
+                name: editingKey.name,
+                start: editingKey.start,
+                prefix: editingKey.prefix,
+                enabled: editingKey.enabled ?? true,
+                createdAt: editingKey.createdAt,
+                lastRequest: editingKey.lastRequest,
+                requestCount: editingKey.requestCount,
+                expiresAt: editingKey.expiresAt ?? null,
+                rateLimitMax: editingKey.rateLimitMax ?? 120,
+                rateLimitRpd: editingKey.rateLimitRpd ?? null,
+                rateLimitTpd: editingKey.rateLimitTpd ?? null,
+                zdrOnly: editingKey.zdrOnly,
+                scopePreset: editingKey.scopePreset ?? 'all',
+                allowedModels: editingKey.allowedModels ?? [],
+                redactSecrets: Boolean(editingKey.redactSecrets),
+                compactContext: Boolean(editingKey.compactContext),
+                cacheEnabled: Boolean(editingKey.cacheEnabled),
+              }
+            : null
+        }
+        onClose={() => setEditingKey(null)}
+        authHeaders={authHeaders}
+        onUpdated={async (newPlaintextKey) => {
+          if (newPlaintextKey) {
+            setRevealedKey(newPlaintextKey);
+            setLastMintedKey(newPlaintextKey);
+          }
+          await loadConsoleData();
+        }}
+      />
     </div>
-  );
-}
-
-interface UnlockedModelsInspectorProps {
-  readonly panelRef: React.RefObject<HTMLElement | null>;
-  readonly hasLoaded: boolean;
-  readonly unlockedModels: readonly UnlockedModelItem[];
-  readonly unlockedLlmCount: number;
-  readonly unlockedMediaCount: number;
-  readonly totalCatalogModels: number;
-  readonly connectedSourceSummaries: readonly ConnectedSourceSummary[];
-  readonly ui: KeysUiStrings;
-  readonly reduceMotion: boolean | null;
-  readonly onConnectOAuth: () => void;
-  readonly onOpenSources: () => void;
-}
-
-function UnlockedModelsInspector({
-  panelRef,
-  hasLoaded,
-  unlockedModels,
-  unlockedLlmCount,
-  unlockedMediaCount,
-  totalCatalogModels,
-  connectedSourceSummaries,
-  ui,
-  reduceMotion,
-  onConnectOAuth,
-  onOpenSources,
-}: UnlockedModelsInspectorProps) {
-  const [selectedSource, setSelectedSource] = React.useState<UpstreamProviderId | null>(null);
-  const [drawerOpen, setDrawerOpen] = React.useState(false);
-  const [searchQuery, setSearchQuery] = React.useState('');
-  const [kindFilter, setKindFilter] = React.useState<'all' | 'llm' | 'media'>('all');
-  const [copiedModelId, setCopiedModelId] = React.useState<string | null>(null);
-  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  const effectiveSource =
-    selectedSource && connectedSourceSummaries.some((s) => s.providerId === selectedSource)
-      ? selectedSource
-      : null;
-
-  const filteredBySource = React.useMemo(() => {
-    if (!effectiveSource) return unlockedModels;
-    return unlockedModels.filter((m) => m.matchedProviders.includes(effectiveSource));
-  }, [effectiveSource, unlockedModels]);
-
-  const previewFlagshipModels = React.useMemo(() => {
-    const sorted = [...filteredBySource].sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind === 'llm' ? -1 : 1;
-      if (a.isFlagship !== b.isFlagship) return a.isFlagship ? -1 : 1;
-      return a.popularityRank - b.popularityRank;
-    });
-    return sorted.slice(0, 6);
-  }, [filteredBySource]);
-
-  const hasBothKindsInScope = React.useMemo(() => {
-    let hasLlm = false;
-    let hasMedia = false;
-    for (const m of filteredBySource) {
-      if (m.kind === 'llm') hasLlm = true;
-      else hasMedia = true;
-      if (hasLlm && hasMedia) return true;
-    }
-    return false;
-  }, [filteredBySource]);
-
-  const effectiveKindFilter = hasBothKindsInScope ? kindFilter : 'all';
-
-  const drawerModels = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return filteredBySource.filter((m) => {
-      if (effectiveKindFilter !== 'all' && m.kind !== effectiveKindFilter) return false;
-      if (!q) return true;
-      if (m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)) return true;
-      if (m.tagLabel.toLowerCase().includes(q)) return true;
-      return m.matchedProviders.some((p) => {
-        const meta = PROVIDER_METADATA[p];
-        return (
-          p.toLowerCase().includes(q) ||
-          meta.shortName.toLowerCase().includes(q) ||
-          meta.name.toLowerCase().includes(q)
-        );
-      });
-    });
-  }, [effectiveKindFilter, filteredBySource, searchQuery]);
-
-  async function handleCopyModelSlug(modelId: string) {
-    try {
-      await navigator.clipboard.writeText(modelId);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = modelId;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-    }
-    setCopiedModelId(modelId);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopiedModelId(null), 1500);
-  }
-
-  const unlockedTotal = unlockedModels.length;
-  const remainingModels = Math.max(0, totalCatalogModels - unlockedTotal);
-
-  return (
-    <section
-      ref={panelRef}
-      id="unlocked-models-inspector"
-      aria-label={formatMessage(ui.unlockedReadyTitle, {
-        count: unlockedTotal,
-        total: totalCatalogModels,
-      })}
-      className="scroll-mt-6"
-    >
-      {!hasLoaded ? (
-        <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface px-5 py-4 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-          <span>{ui.unlockedLoadingLabel}</span>
-        </div>
-      ) : unlockedTotal === 0 ? (
-        <div className="space-y-4 rounded-xl border border-degraded-border/80 bg-surface px-5 py-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-degraded-border bg-degraded-bg text-degraded">
-                <Lock className="size-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 space-y-1">
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  {ui.unlockedCardEyebrowPrefix}{' '}
-                  <code dir="ltr" className="font-mono text-foreground">
-                    wsl_live_
-                  </code>
-                  {ui.unlockedCardEyebrowSuffix ? ` ${ui.unlockedCardEyebrowSuffix}` : ''}
-                </p>
-                <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
-                  {formatMessage(ui.unlockedEmptyTitle, { total: totalCatalogModels })}
-                </h2>
-                <p className="text-xs text-secondary-foreground">{ui.unlockedEmptyBody}</p>
-              </div>
-            </div>
-
-            <span
-              dir="ltr"
-              className="inline-flex shrink-0 items-center rounded-full border border-degraded-border bg-degraded-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-degraded tabular-nums"
-            >
-              0 / {totalCatalogModels}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-            <button
-              type="button"
-              onClick={onConnectOAuth}
-              className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-            >
-              <Zap className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{ui.unlockedConnectOAuthBtn}</span>
-              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-            </button>
-            <Link
-              href="/models"
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover instrument-press"
-            >
-              <span>{ui.unlockedBrowseCatalogBtn}</span>
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4 rounded-xl border border-border bg-surface px-5 py-5">
-          {/* Header Row */}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <p className="text-[11px] font-medium text-muted-foreground">
-                {ui.unlockedCardEyebrowPrefix}{' '}
-                <code dir="ltr" className="font-mono text-foreground">
-                  wsl_live_
-                </code>
-                {ui.unlockedCardEyebrowSuffix ? ` ${ui.unlockedCardEyebrowSuffix}` : ''}
-              </p>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
-                  {formatMessage(ui.unlockedReadyTitle, {
-                    count: unlockedTotal,
-                    total: totalCatalogModels,
-                  })}
-                </h2>
-                <span
-                  dir="ltr"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-verified tabular-nums"
-                >
-                  <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
-                  <span>
-                    {unlockedTotal}/{totalCatalogModels}
-                  </span>
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {formatMessage(ui.unlockedBreakdown, {
-                  llms: unlockedLlmCount,
-                  media: unlockedMediaCount,
-                })}
-              </p>
-            </div>
-
-            <Link
-              href="/models?tab=my-access"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-verified hover:underline underline-offset-4 instrument-press"
-            >
-              <span>{ui.unlockedOpenCatalogLink}</span>
-              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-            </Link>
-          </div>
-
-          {/* Per-Connected-Source Filter Chips */}
-          {connectedSourceSummaries.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5" role="group">
-              {connectedSourceSummaries.length > 1 && (
-                <button
-                  type="button"
-                  aria-pressed={effectiveSource === null}
-                  onClick={() => setSelectedSource(null)}
-                  className={cn(
-                    'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
-                    effectiveSource === null
-                      ? 'border-verified-border bg-verified-bg text-verified'
-                      : 'border-border bg-background/40 text-secondary-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  <span>{ui.unlockedAllSourcesChip}</span>
-                  <span dir="ltr" className="font-mono text-[10.5px] tabular-nums opacity-85">
-                    {unlockedTotal}
-                  </span>
-                </button>
-              )}
-
-              {connectedSourceSummaries.map((source) => {
-                const active = effectiveSource === source.providerId;
-                return (
-                  <button
-                    key={source.providerId}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      setSelectedSource((prev) =>
-                        prev === source.providerId ? null : source.providerId,
-                      )
-                    }
-                    className={cn(
-                      'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
-                      active
-                        ? 'border-verified-border bg-verified-bg text-verified'
-                        : 'border-border bg-background/40 text-secondary-foreground hover:border-border-strong hover:text-foreground',
-                    )}
-                  >
-                    <ProviderMark providerId={source.providerId} size={12} />
-                    <span dir="ltr">{source.shortName}</span>
-                    <span aria-hidden="true" className="opacity-45">
-                      ·
-                    </span>
-                    <span dir="ltr" className="font-mono text-[10.5px] tabular-nums">
-                      {source.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Top Unlocked Flagship Copy-on-Click Chips */}
-          {previewFlagshipModels.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span className="font-medium">{ui.unlockedFlagshipLabel}</span>
-                <span>{ui.unlockedTapToCopyHint}</span>
-              </div>
-
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {previewFlagshipModels.map((model) => {
-                  const isCopied = copiedModelId === model.id;
-                  return (
-                    <button
-                      key={model.id}
-                      type="button"
-                      onClick={() => void handleCopyModelSlug(model.id)}
-                      title={model.id}
-                      className={cn(
-                        'group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-start transition-colors instrument-press',
-                        isCopied
-                          ? 'border-verified-border bg-verified-bg/60'
-                          : 'border-border bg-background/45 hover:border-border-strong hover:bg-surface-hover',
-                      )}
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <BrandIcon
-                          brandKey={getModelBrandKey(model.id)}
-                          size={14}
-                          className="shrink-0 text-foreground"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-medium text-foreground">
-                              {model.name}
-                            </span>
-                            {model.kind === 'media' && (
-                              <span
-                                dir="ltr"
-                                className="shrink-0 rounded border border-border px-1 py-px font-mono text-[9.5px] text-muted-foreground"
-                              >
-                                {model.tagLabel}
-                              </span>
-                            )}
-                          </div>
-                          <code
-                            dir="ltr"
-                            className="block truncate font-mono text-[11px] text-muted-foreground group-hover:text-secondary-foreground"
-                          >
-                            {model.id}
-                          </code>
-                        </div>
-                      </div>
-
-                      <span className="shrink-0">
-                        {isCopied ? (
-                          <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold text-verified">
-                            <Check className="size-3 shrink-0" aria-hidden="true" />
-                            <span>{ui.unlockedCopiedToast}</span>
-                          </span>
-                        ) : (
-                          <Copy
-                            className="size-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Expandable Full Unlocked Model Drawer + Instant Search Filter */}
-          <div className="space-y-3 border-t border-border/70 pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen((prev) => !prev)}
-                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground transition-colors hover:text-verified instrument-press"
-              >
-                <span>
-                  {drawerOpen
-                    ? ui.unlockedHideAllBtn
-                    : formatMessage(ui.unlockedShowAllBtn, { count: filteredBySource.length })}
-                </span>
-                <ChevronDown
-                  aria-hidden="true"
-                  className={cn(
-                    'size-3.5 shrink-0 text-muted-foreground motion-reduce:transition-none',
-                    !reduceMotion && 'transition-transform duration-200',
-                  )}
-                  style={{ transform: drawerOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
-                />
-              </button>
-
-              {effectiveSource && filteredBySource.length < unlockedTotal && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedSource(null)}
-                  className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
-                >
-                  {ui.unlockedAllSourcesChip} ({unlockedTotal})
-                </button>
-              )}
-            </div>
-
-            <AnimatePresence initial={false}>
-              {drawerOpen && (
-                <motion.div
-                  key="unlocked-models-drawer"
-                  initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                  animate={
-                    reduceMotion
-                      ? { opacity: 1, transition: { duration: 0.01 } }
-                      : {
-                          height: 'auto',
-                          opacity: 1,
-                          transition: { duration: 0.22, ease: EASE_DRAWER },
-                        }
-                  }
-                  exit={
-                    reduceMotion
-                      ? { opacity: 0, transition: { duration: 0.01 } }
-                      : {
-                          height: 0,
-                          opacity: 0,
-                          transition: { duration: 0.16, ease: EASE_OUT },
-                        }
-                  }
-                  className="overflow-hidden"
-                >
-                  <div className="space-y-3 pt-1">
-                    {/* Instant Search + Optional LLM / Media Type Toggle */}
-                    <div className="flex flex-wrap items-center justify-between gap-2.5">
-                      <div className="relative min-w-0 flex-1 sm:max-w-sm">
-                        <Search
-                          className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        <input
-                          type="text"
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              if (searchQuery) setSearchQuery('');
-                              else e.currentTarget.blur();
-                            }
-                          }}
-                          aria-label={ui.unlockedSearchAria}
-                          placeholder={ui.unlockedSearchPlaceholder}
-                          className="h-8 w-full rounded-lg border border-border bg-background/60 pe-7 ps-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-                        />
-                        {searchQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setSearchQuery('')}
-                            aria-label={ui.unlockedClearFilter}
-                            className="absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="size-3" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-
-                      {hasBothKindsInScope && (
-                        <div className="inline-flex items-center rounded-full border border-border bg-background/50 p-0.5 text-[11px]">
-                          {(
-                            [
-                              { id: 'all' as const, label: ui.unlockedTypeAll },
-                              { id: 'llm' as const, label: ui.unlockedTypeLlm },
-                              { id: 'media' as const, label: ui.unlockedTypeMedia },
-                            ]
-                          ).map((tab) => {
-                            const active = effectiveKindFilter === tab.id;
-                            return (
-                              <button
-                                key={tab.id}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => setKindFilter(tab.id)}
-                                className={cn(
-                                  'cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors',
-                                  active
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'text-muted-foreground hover:text-foreground',
-                                )}
-                              >
-                                {tab.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Full Searchable Unlocked Model Ledger */}
-                    {drawerModels.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-border/80 bg-background/35 py-7 text-center text-xs text-muted-foreground">
-                        <span>{ui.unlockedNoSearchMatch}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSearchQuery('');
-                            setKindFilter('all');
-                          }}
-                          className="cursor-pointer font-medium text-foreground underline underline-offset-4"
-                        >
-                          {ui.unlockedClearFilter}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="max-h-[340px] divide-y divide-border/70 overflow-y-auto rounded-lg border border-border/80 bg-background/35">
-                        {drawerModels.map((model) => {
-                          const isCopied = copiedModelId === model.id;
-                          const primaryProvider =
-                            effectiveSource && model.matchedProviders.includes(effectiveSource)
-                              ? effectiveSource
-                              : model.matchedProviders[0];
-                          const primaryProviderName = primaryProvider
-                            ? PROVIDER_METADATA[primaryProvider].shortName
-                            : '';
-                          const extraProviderCount = Math.max(0, model.matchedProviders.length - 1);
-
-                          return (
-                            <button
-                              key={model.id}
-                              type="button"
-                              onClick={() => void handleCopyModelSlug(model.id)}
-                              className={cn(
-                                'group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 px-3 py-2 text-start transition-colors',
-                                isCopied ? 'bg-verified-bg/45' : 'hover:bg-surface-hover',
-                              )}
-                            >
-                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                <BrandIcon
-                                  brandKey={getModelBrandKey(model.id)}
-                                  size={14}
-                                  className="shrink-0 text-foreground"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="truncate text-xs font-medium text-foreground">
-                                      {model.name}
-                                    </span>
-                                    <span
-                                      dir="ltr"
-                                      className="shrink-0 rounded border border-border px-1.5 py-px font-mono text-[9.5px] text-muted-foreground"
-                                    >
-                                      {model.tagLabel}
-                                    </span>
-                                  </div>
-                                  <code
-                                    dir="ltr"
-                                    className="block truncate font-mono text-[11px] text-muted-foreground group-hover:text-secondary-foreground"
-                                  >
-                                    {model.id}
-                                  </code>
-                                </div>
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-2">
-                                <span
-                                  dir="ltr"
-                                  className="hidden rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] text-secondary-foreground sm:inline-flex"
-                                >
-                                  {primaryProviderName}
-                                  {extraProviderCount > 0 ? ` +${extraProviderCount}` : ''}
-                                </span>
-
-                                {isCopied ? (
-                                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold text-verified">
-                                    <Check className="size-3 shrink-0" aria-hidden="true" />
-                                    <span>{ui.unlockedCopiedToast}</span>
-                                  </span>
-                                ) : (
-                                  <Copy
-                                    className="size-3.5 text-muted-foreground/70 transition-colors group-hover:text-foreground"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* Subtle Footnote */}
-          <div className="border-t border-border/70 pt-3 text-[11.5px] text-muted-foreground">
-            {remainingModels > 0 ? (
-              <p className="leading-relaxed">
-                {ui.unlockedFootnoteRemainingPrefix}{' '}
-                <button
-                  type="button"
-                  onClick={onOpenSources}
-                  className="cursor-pointer font-medium text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-verified hover:decoration-verified"
-                >
-                  {ui.unlockedFootnoteSourcesLink}
-                </button>{' '}
-                {formatMessage(ui.unlockedFootnoteRemainingSuffix, {
-                  remaining: remainingModels,
-                })}
-              </p>
-            ) : (
-              <p className="leading-relaxed text-verified">
-                {formatMessage(ui.unlockedFootnoteComplete, {
-                  total: totalCatalogModels,
-                })}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -5988,6 +5410,18 @@ function ProviderLedgerRow({
               {/* Saved Credential Slots */}
               {storedList.length > 0 && (
                 <div className="divide-y divide-border/60 border-y border-border/60">
+                  <div className="flex items-center justify-between py-1.5 text-[10.5px] text-muted-foreground">
+                    <span>
+                      Multi-key rotation ({storedList.length} slot{storedList.length === 1 ? '' : 's'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onKeyLabelChange(suggestedLabel)}
+                      className="cursor-pointer font-mono text-verified hover:underline"
+                    >
+                      + {suggestedLabel}
+                    </button>
+                  </div>
                   <AnimatePresence initial={false}>
                     {storedList.map((stored) => (
                       <motion.div

@@ -37,6 +37,7 @@ import {
   buildWiresealHeaders,
   createReceiptHashingStream,
   createSignedWiresealReceipt,
+  emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
   shouldPersistReceiptForRequest,
@@ -1850,8 +1851,12 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           nowMs: runtime.now(),
           onApiKeyUsed: runtime.onApiKeyUsed,
         }),
-      ]).then(() => {
-        writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+      ]).then(() =>
+        emitGatewayTelemetryAndObservability({
+          env: c.env,
+          fetchImpl: runtime.fetchImpl,
+          nowMs: runtime.now(),
+          receiptId: signedReceipt.receiptId,
           userId: auth.principal.userId,
           protocol: 'openai-responses',
           modelRequested: signedReceipt.modelRequested,
@@ -1864,8 +1869,14 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           completionTokens: completionTokens ?? 0,
           ttftMs: latencyMs,
           latencyMs,
-        });
-      }),
+          failoverCount: routed.failoverCount,
+          zdrEnforced: plan.zdrOnly,
+          redactedCount: redactSession?.redactedCount ?? 0,
+          cacheStatus: cacheHeaderStatus,
+          silentSwapDetected: signedReceipt.silentSwapDetected === true,
+          toolCallBlocked: isBlockedToolCall,
+        }),
+      ),
     );
 
     if (isBlockedToolCall) {
@@ -2120,7 +2131,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         }),
       ]);
 
-      writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+      await emitGatewayTelemetryAndObservability({
+        env: c.env,
+        fetchImpl: runtime.fetchImpl,
+        nowMs: runtime.now(),
+        receiptId: signedReceipt.receiptId,
         userId: auth.principal.userId,
         protocol: 'openai-responses',
         modelRequested: signedReceipt.modelRequested,
@@ -2133,6 +2148,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         completionTokens: telemetry.completionTokens ?? 0,
         ttftMs: telemetry.ttftMs ?? 0,
         latencyMs: telemetry.latencyMs,
+        failoverCount: routed.failoverCount,
+        zdrEnforced: plan.zdrOnly,
+        redactedCount: redactSession?.redactedCount ?? 0,
+        silentSwapDetected: egress.silentSwapDetected,
+        toolCallBlocked: egress.toolCallSafety === 'blocked-undeclared',
       });
     })
     .catch(async () => {

@@ -2,16 +2,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildWiresealModelId,
+  canonicalizeReceiptPayload,
   createWiresealClient,
   DEFAULT_WIRESEAL_BASE_URL,
   parseWiresealHeaders,
   sha256Hex,
+  verifyReceiptSignature,
   Wireseal,
   WiresealError,
   WiresealStream,
   WIRESEAL_SDK_HEADERS,
+  type WiresealJwks,
+  type WiresealReceipt,
 } from '../index.js';
-import { createWireseal } from '../ai-sdk.js';
+import {
+  createWireseal,
+  WIRESEAL_AI_SDK_DEPRECATION_NOTICE,
+  WIRESEAL_CLIENT_REQUEST_ID_HEADER,
+} from '../ai-sdk.js';
 
 function createSseResponse(chunks: readonly string[], headers: Record<string, string> = {}): Response {
   const encoder = new TextEncoder();
@@ -591,5 +599,414 @@ describe('Vercel AI SDK wrapper (@wireseal/sdk/ai-sdk)', () => {
     expect(reqHeaders.get('X-Wireseal-Sort')).toBe('latency');
     expect(reqHeaders.get('X-Wireseal-Allow-Fallback')).toBe('true');
     expect(ws.lastMeta?.receiptId).toBe('rcpt_reqobj123456789');
+  });
+
+  it('isolates metadata across concurrent requests via requestId map and onMeta(meta, ctx)', async () => {
+    expect(WIRESEAL_AI_SDK_DEPRECATION_NOTICE).toContain('@wireseal/ai-sdk-provider');
+
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const reqId = headers.get(WIRESEAL_CLIENT_REQUEST_ID_HEADER);
+      // Stagger resolution so request A finishes AFTER request B
+      const delayMs = reqId === 'req_A' ? 35 : 5;
+      await new Promise((r) => setTimeout(r, delayMs));
+      return new Response('{}', {
+        status: 200,
+        headers: {
+          'X-Wireseal-Receipt-Id': reqId === 'req_A' ? 'rcpt_concurrent_AAA' : 'rcpt_concurrent_BBB',
+          'X-Wireseal-Upstream-Provider': reqId === 'req_A' ? 'groq' : 'openrouter',
+        },
+      });
+    });
+
+    const observed = new Map<string, string | null>();
+    const ws = createWireseal({
+      apiKey: 'wsl_live_conc',
+      fetch: mockFetch,
+      onMeta: (meta, ctx) => {
+        observed.set(ctx.requestId, meta.receiptId);
+      },
+    });
+
+    const reqA = ws.createRequestHeaders('req_A');
+    const reqB = ws.createRequestHeaders('req_B');
+
+    await Promise.all([
+      ws.fetch('https://api.wireseal.dev/v1/chat/completions', { method: 'POST', headers: reqA.headers }),
+      ws.fetch('https://api.wireseal.dev/v1/chat/completions', { method: 'POST', headers: reqB.headers }),
+    ]);
+
+    expect(observed.get('req_A')).toBe('rcpt_concurrent_AAA');
+    expect(observed.get('req_B')).toBe('rcpt_concurrent_BBB');
+    expect(ws.getMeta('req_A')?.receiptId).toBe('rcpt_concurrent_AAA');
+    expect(ws.getMeta('req_B')?.receiptId).toBe('rcpt_concurrent_BBB');
+    expect(ws.consumeMeta('req_A')?.servedProvider).toBe('groq');
+    expect(ws.getMeta('req_A')).toBeNull();
+    expect(ws.getMeta('req_B')?.servedProvider).toBe('openrouter');
+  });
+});
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function createSignedTestReceipt(kid = 'key_ed25519_test_1'): Promise<{
+  readonly receipt: WiresealReceipt;
+  readonly jwks: WiresealJwks;
+}> {
+  const pair = (await globalThis.crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair;
+  const pubJwk = await globalThis.crypto.subtle.exportKey('jwk', pair.publicKey);
+
+  const unsigned = {
+    version: '1',
+    receiptId: 'rcpt_ed25519_verified_0001',
+    issuedAt: '2026-12-24T20:00:00.000Z',
+    keyId: kid,
+    modelRequested: 'wireseal/never-stop',
+    modelServed: 'openai/gpt-6.2-sol',
+    upstreamProvider: 'groq',
+    upstreamRequestId: 'req_up_1',
+    proofTier: 'T2-Proven',
+    quotaSource: 'byok',
+    stream: false,
+    requestSha256: 'a'.repeat(64),
+    responseSha256: 'b'.repeat(64),
+    promptTokens: 12,
+    completionTokens: 24,
+    ttftMs: 40,
+    latencyMs: 110,
+  };
+
+  const canonical = canonicalizeReceiptPayload({ ...unsigned, signature: '' });
+  const encoded = new TextEncoder().encode(canonical);
+  const sigBuf = await globalThis.crypto.subtle.sign({ name: 'Ed25519' }, pair.privateKey, encoded);
+  const signature = bytesToBase64Url(new Uint8Array(sigBuf));
+
+  const receipt: WiresealReceipt = {
+    ...unsigned,
+    signature,
+    merkleIndex: 42,
+    merkleRoot: 'deadbeef',
+  };
+
+  const jwks: WiresealJwks = {
+    keys: [
+      {
+        kty: 'OKP',
+        crv: 'Ed25519',
+        x: String(pubJwk.x),
+        kid,
+        use: 'sig',
+        alg: 'EdDSA',
+      },
+    ],
+  };
+
+  return { receipt, jwks };
+}
+
+describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification', () => {
+  it('supports messages.create (sync + SSE), images, audio.speech, audio.transcriptions, rerank, ocr, threeD, videos, status, observatory, incidents, and account endpoints', async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers; body: unknown }> = [];
+
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method, headers, body: init?.body });
+
+      if (url.endsWith('/v1/messages')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean };
+        if (parsed.stream) {
+          return createSseResponse(
+            [
+              'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_s1"}}\n\n',
+              'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Anthropic SSE"}}\n\n',
+              ': wireseal-receipt {"id":"rcpt_msg_stream_1","sig":"sig_msg_stream"}\n\n',
+              'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+            ],
+            { 'X-Wireseal-Receipt-Id': 'rcpt_msg_stream_1', 'X-Wireseal-Upstream-Provider': 'openrouter' },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            model: 'wireseal/never-stop',
+            content: [{ type: 'text', text: 'Hello Anthropic' }],
+            stop_reason: 'end_turn',
+          }),
+          { status: 200, headers: { 'X-Wireseal-Receipt-Id': 'rcpt_msg_sync_1' } },
+        );
+      }
+      if (url.endsWith('/v1/images/generations')) {
+        return new Response(JSON.stringify({ data: [{ url: 'https://img.example/1.png' }] }), {
+          status: 200,
+          headers: { 'X-Wireseal-Receipt-Id': 'rcpt_img_1' },
+        });
+      }
+      if (url.endsWith('/v1/audio/speech')) {
+        return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg', 'X-Wireseal-Receipt-Id': 'rcpt_tts_1' },
+        });
+      }
+      if (url.endsWith('/v1/audio/transcriptions')) {
+        return new Response(JSON.stringify({ text: 'transcribed hello world' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-Wireseal-Receipt-Id': 'rcpt_stt_1' },
+        });
+      }
+      if (url.endsWith('/v1/rerank')) {
+        return new Response(
+          JSON.stringify({ results: [{ index: 1, relevance_score: 0.98 }] }),
+          { status: 200, headers: { 'X-Wireseal-Receipt-Id': 'rcpt_rerank_1' } },
+        );
+      }
+      if (url.endsWith('/v1/ocr')) {
+        return new Response(JSON.stringify({ text: 'Invoice #42' }), {
+          status: 200,
+          headers: { 'X-Wireseal-Receipt-Id': 'rcpt_ocr_1' },
+        });
+      }
+      if (url.endsWith('/v1/3d/generations')) {
+        return new Response(JSON.stringify({ glb_b64: 'Z2xi' }), {
+          status: 200,
+          headers: { 'X-Wireseal-Receipt-Id': 'rcpt_3d_1' },
+        });
+      }
+      if (url.endsWith('/v1/videos/generations')) {
+        return new Response(JSON.stringify({ id: 'vid_1', status: 'completed' }), {
+          status: 200,
+          headers: { 'X-Wireseal-Receipt-Id': 'rcpt_vid_1' },
+        });
+      }
+      if (url.endsWith('/v1/status')) {
+        return new Response(
+          JSON.stringify({
+            source: 'kv-snapshot',
+            models: {
+              'openai/gpt-6.2-sol': {
+                modelId: 'openai/gpt-6.2-sol',
+                liveAvailable: true,
+              },
+            },
+            data: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/v1/observatory')) {
+        return new Response(
+          JSON.stringify({
+            object: 'observatory_snapshot',
+            generated_at: '2026-12-24T20:00:00Z',
+            window: '24h',
+            data_source: 'live-rolling-kv',
+            summary: { total_observed_calls_24h: 120 },
+            providers: [],
+            fastest_routes: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/v1/incidents?limit=10')) {
+        return new Response(
+          JSON.stringify({ object: 'list', count: 1, data: [{ id: 'inc_1', type: 'drift-quarantine', modelId: 'm', provider: 'groq', detail: 'ok', createdAt: '2026-12-24T00:00:00Z' }] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/v1/account/telemetry?window=7d')) {
+        return new Response(
+          JSON.stringify({
+            userId: 'u_1',
+            day: '2026-12-24',
+            requestsToday: 15,
+            promptTokensToday: 1200,
+            completionTokensToday: 400,
+            failoversDodgedToday: 2,
+            estimatedUsdSavedToday: 0.42,
+            byProvider: { groq: 15 },
+            activeCooldowns: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/v1/account/cooldowns/clear')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            userId: 'u_1',
+            cleared: true,
+            provider: 'groq',
+            keyLabel: null,
+            clearedCount: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const client = createWiresealClient({ apiKey: 'wsl_live_v2_all', fetch: mockFetch });
+
+    const msg = await client.messages.create({
+      model: 'wireseal/never-stop',
+      max_tokens: 128,
+      messages: [{ role: 'user', content: 'Hi' }],
+      modifiers: { zdr: true },
+    });
+    expect(msg.data.id).toBe('msg_1');
+    expect(msg.meta.receiptId).toBe('rcpt_msg_sync_1');
+    expect(calls[0]?.headers.get('anthropic-version')).toBe('2023-06-01');
+
+    const msgStream = await client.messages.create({
+      model: 'wireseal/never-stop',
+      max_tokens: 128,
+      messages: [{ role: 'user', content: 'Stream' }],
+      stream: true,
+    });
+    const { chunks: msgChunks, meta: msgStreamMeta } = await msgStream.toArray();
+    expect(msgChunks).toHaveLength(3);
+    expect(msgStreamMeta.signature).toBe('sig_msg_stream');
+
+    const img = await client.images.generate({ prompt: 'A crystal seal' });
+    expect(img.data.data[0]?.url).toBe('https://img.example/1.png');
+    expect(img.meta.receiptId).toBe('rcpt_img_1');
+
+    const tts = await client.audio.speech({ input: 'Hello world', voice: 'alloy' });
+    expect(tts.data).toBeInstanceOf(Uint8Array);
+    expect(tts.arrayBuffer.byteLength).toBe(4);
+    expect(tts.contentType).toBe('audio/mpeg');
+    expect(tts.meta.receiptId).toBe('rcpt_tts_1');
+
+    const stt = await client.audio.transcriptions({
+      file: new Uint8Array([1, 2, 3, 4]),
+      filename: 'sample.wav',
+      contentType: 'audio/wav',
+      language: 'en',
+    });
+    expect(stt.data.text).toBe('transcribed hello world');
+    expect(stt.meta.receiptId).toBe('rcpt_stt_1');
+    const sttCall = calls.find((c) => c.url.endsWith('/v1/audio/transcriptions'));
+    expect(sttCall?.body).toBeInstanceOf(FormData);
+    expect(sttCall?.headers.get('content-type')).toBeNull();
+
+    const rerank = await client.rerank.create({
+      query: 'ed25519 receipts',
+      documents: ['doc a', 'doc b'],
+      top_n: 1,
+    });
+    expect(rerank.data.results[0]?.index).toBe(1);
+
+    const ocr = await client.ocr.create({ image_url: 'https://example.com/inv.png' });
+    expect(ocr.data.text).toBe('Invoice #42');
+
+    const mesh = await client.threeD.generate({ prompt: 'low poly lighthouse' });
+    expect(mesh.data.glb_b64).toBe('Z2xi');
+
+    const video = await client.videos.generate({ prompt: 'ocean waves at sunset' });
+    expect(video.data.id).toBe('vid_1');
+
+    const status = await client.status.get();
+    expect(status.data.source).toBe('kv-snapshot');
+    expect(status.data.models?.['openai/gpt-6.2-sol']?.liveAvailable).toBe(true);
+
+    const obs = await client.observatory.get();
+    expect(obs.data.object).toBe('observatory_snapshot');
+
+    const inc = await client.incidents.list({ limit: 10 });
+    expect(inc.data.data[0]?.id).toBe('inc_1');
+
+    const tel = await client.account.telemetry({ window: '7d' });
+    expect(tel.data.requestsToday).toBe(15);
+
+    const cleared = await client.account.clearCooldowns({ provider: 'groq' });
+    expect(cleared.data.cleared).toBe(true);
+    expect(cleared.data.clearedCount).toBe(1);
+  });
+
+  it('verifies Ed25519 receipts offline via WebCrypto and rejects tampered payloads', async () => {
+    const { receipt, jwks } = await createSignedTestReceipt('wireseal-ed25519-k1');
+
+    // Direct standalone verification
+    const direct = await verifyReceiptSignature(receipt, jwks);
+    expect(direct.valid).toBe(true);
+    expect(direct.matchedKid).toBe('wireseal-ed25519-k1');
+
+    // Tampered modelServed MUST fail verification
+    const tampered = await verifyReceiptSignature(
+      { ...receipt, modelServed: 'evil/fake-model' },
+      jwks,
+    );
+    expect(tampered.valid).toBe(false);
+
+    // Client receipts.verify(receiptId) fetches both receipt and /v1/jwks
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/v1/receipts/${receipt.receiptId}`)) {
+        return new Response(JSON.stringify(receipt), { status: 200 });
+      }
+      if (url.endsWith('/v1/jwks')) {
+        return new Response(JSON.stringify(jwks), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const client = createWiresealClient({ apiKey: 'wsl_live_v', fetch: mockFetch });
+    const byId = await client.receipts.verify(receipt.receiptId);
+    expect(byId.valid).toBe(true);
+    expect(byId.receiptId).toBe(receipt.receiptId);
+    expect(byId.matchedKid).toBe('wireseal-ed25519-k1');
+  });
+
+  it('surfaces mid-stream SSE error envelopes as WiresealError instead of silently ignoring them (P2-5)', async () => {
+    const sseFragments = [
+      'data: {"id":"chatcmpl_e1","object":"chat.completion.chunk","created":1700000001,"model":"wireseal/auto","choices":[{"index":0,"delta":{"content":"Partial"},"finish_reason":null}]}\n\n',
+      'event: error\ndata: {"error":{"type":"security_policy_error","code":"upstream_forged_tool_call_blocked","message":"Safe-Egress blocked undeclared tool exfil"}}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      createSseResponse(sseFragments, {
+        'X-Wireseal-Receipt-Id': 'rcpt_stream_err_1',
+        'X-Wireseal-Upstream-Provider': 'openrouter',
+      }),
+    );
+
+    const client = createWiresealClient({ apiKey: 'wsl_live_err_stream', fetch: mockFetch });
+    const stream = await client.chat.completions.create({
+      model: 'wireseal/auto',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    });
+
+    const received: string[] = [];
+    let caught: unknown = null;
+    try {
+      for await (const chunk of stream) {
+        received.push(chunk.choices[0]?.delta.content ?? '');
+      }
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(received).toEqual(['Partial']);
+    expect(caught).toBeInstanceOf(WiresealError);
+    expect(caught).toMatchObject({
+      name: 'WiresealError',
+      status: 403,
+      code: 'upstream_forged_tool_call_blocked',
+      type: 'security_policy_error',
+      message: 'Safe-Egress blocked undeclared tool exfil',
+    });
+    expect((caught as WiresealError).meta.receiptId).toBe('rcpt_stream_err_1');
   });
 });

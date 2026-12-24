@@ -66,6 +66,8 @@ export interface Messages {
     readonly arena: string;
     readonly verify: string;
     readonly connect: string;
+    readonly observatory: string;
+    readonly docs: string;
     readonly status: string;
     readonly quickSetup: string;
     readonly search: string;

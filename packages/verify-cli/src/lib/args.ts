@@ -17,6 +17,11 @@ const BOOLEAN_FLAGS = new Set([
   'no-never-stop',
   'non-interactive',
   'dry-run',
+  'redact',
+  'online',
+  'compact',
+  'cache',
+  'no-open',
 ]);
 
 /**

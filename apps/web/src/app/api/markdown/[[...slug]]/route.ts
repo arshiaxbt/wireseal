@@ -10,11 +10,24 @@ import {
 import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { getModelPageHref, resolveModelFromSlugSegments } from '@/lib/model-slugs';
 import {
-  COMPARE_PAGES,
-  getComparePageBySlug,
-  getGuidePageBySlug,
-  GUIDE_PAGES,
-} from '@/lib/seo-guides-data';
+  ALL_COMPARE_PAGES,
+  getAllComparePageBySlug,
+} from '@/app/compare/compare-catalog';
+import {
+  ALL_GUIDE_PAGES,
+  getAllGuidePageBySlug,
+} from '@/app/guides/guides-catalog';
+import {
+  MULTIMODAL_HUB_CONFIGS,
+  MULTIMODAL_HUB_LIST,
+  type ModalityHubConfig,
+} from '@/app/free/modality-hub';
+import {
+  getFamilyMediaModels,
+  getFamilyModels,
+  getModelFamilyHub,
+  MODEL_FAMILY_HUBS,
+} from '@/app/free/family-catalog';
 import {
   formatDailyEstimate,
   getProviderAccessSummary,
@@ -98,9 +111,13 @@ function renderHomeMarkdown(): string {
 ## Flagship Verified Models
 ${flagship.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)}`).join('\n')}
 
+## Multimodal & Model Family Hubs
+${MULTIMODAL_HUB_LIST.map((hub) => `- [${hub.shortTitle}](${APP_URL}/${hub.slug}) (\`${hub.endpointLabel}\`): ${hub.metaDescription}`).join('\n')}
+${MODEL_FAMILY_HUBS.map((hub) => `- [${hub.shortTitle}](${APP_URL}/free/${hub.family}): ${hub.metaDescription}`).join('\n')}
+
 ## Guides & Comparisons
-${COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}
-${GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaDescription}`).join('\n')}`;
+${ALL_COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}
+${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaDescription}`).join('\n')}`;
 }
 
 function renderDevelopersMarkdown(): string {
@@ -294,12 +311,12 @@ ${[...summary.llms, ...summary.media].map((m) => `  - [${m.name}](${APP_URL}${ge
       status: 200,
       markdown: `# Compare Wireseal vs Other AI Gateways
 
-${COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}`,
+${ALL_COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${p.verdictSummary}`).join('\n')}`,
     };
   }
   if (normalized.startsWith('/compare/')) {
     const slug = normalized.slice('/compare/'.length);
-    const page = getComparePageBySlug(slug);
+    const page = getAllComparePageBySlug(slug);
     if (!page) {
       return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
     }
@@ -325,12 +342,12 @@ ${APP_URL}/compare/${page.slug}`,
       status: 200,
       markdown: `# Wireseal Setup & Architecture Guides
 
-${GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaDescription}`).join('\n')}`,
+${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.metaDescription}`).join('\n')}`,
     };
   }
   if (normalized.startsWith('/guides/')) {
     const slug = normalized.slice('/guides/'.length);
-    const guide = getGuidePageBySlug(slug);
+    const guide = getAllGuidePageBySlug(slug);
     if (!guide) {
       return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
     }
@@ -345,6 +362,87 @@ ${guide.tldr}
 - **Canonical Guide:** ${APP_URL}/guides/${guide.slug}
 - **Connect Setup:** ${APP_URL}/connect
 - **Developer Portal:** ${APP_URL}/developers`,
+    };
+  }
+  if (normalized === '/observatory') {
+    return {
+      status: 200,
+      markdown: `# Wireseal Free AI Observatory — Live Speed, TTFT & Reliability
+
+> Live 24-hour p50/p95 time-to-first-token (TTFT), token throughput, success rate, and HTTP 429 rate-limit telemetry across recurring zero-card free AI providers feeding Wireseal dynamic \`:fast\` routing.
+
+- **Canonical URL:** ${APP_URL}/observatory
+- **Live JSON Telemetry API:** \`GET ${API_URL}/v1/observatory\`
+- **Portal Status & Sparklines:** ${APP_URL}/status
+- **Zero-Card Providers (${PROVIDER_LIST.length}):** ${APP_URL}/providers
+- **Verified Model Catalog:** ${APP_URL}/models
+
+## Tracked Metrics
+- **p50 / p95 TTFT:** Observed streaming time-to-first-token per provider and route.
+- **Token Throughput (tok/s):** Real observed streaming completion speeds.
+- **Success Rate & 429 Rate:** Live 24-hour reliability and rate-limit percentages powering automatic \`:never-stop\` failover.
+- **Zero-Data-Retention (ZDR) Filter:** Compare strict ZDR pools vs 1-Click OAuth and BYOK tiers.`,
+    };
+  }
+  const modalityHubSlug = normalized.slice(1) as ModalityHubConfig['slug'];
+  if (Object.prototype.hasOwnProperty.call(MULTIMODAL_HUB_CONFIGS, modalityHubSlug)) {
+    const hub = MULTIMODAL_HUB_CONFIGS[modalityHubSlug];
+    const models = MEDIA_MODELS.filter((m) => hub.modalities.includes(m.modality)).sort(
+      (a, b) => a.popularityRank - b.popularityRank,
+    );
+    return {
+      status: 200,
+      markdown: `# ${hub.headline}
+
+> ${hub.metaDescription}
+
+- **Canonical URL:** ${APP_URL}/${hub.slug}
+- **Endpoint:** \`${hub.endpointLabel}\` (\`${API_URL}\`)
+- **Semantic Aliases:** ${hub.semanticAliases.map((a) => `\`${a}\``).join(', ')}
+- **Free Key Setup:** ${APP_URL}/keys
+
+## Verified Zero-Card Models (${models.length})
+${models.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.specLabel} · ${m.privacyPolicy.toUpperCase()} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
+
+## Quickstart (cURL)
+\`\`\`bash
+${hub.curlCode}
+\`\`\`
+
+## Frequently Asked Questions
+${hub.faqs.map((faq) => `### ${faq.question}\n${faq.answer}`).join('\n\n')}`,
+    };
+  }
+  if (normalized.startsWith('/free/')) {
+    const familySlug = normalized.slice('/free/'.length);
+    const hub = getModelFamilyHub(familySlug);
+    if (!hub) {
+      return { status: 404, markdown: renderNotFoundMarkdown(normalized) };
+    }
+    const llms = getFamilyModels(hub);
+    const media = getFamilyMediaModels(hub);
+    return {
+      status: 200,
+      markdown: `# ${hub.headline}
+
+> ${hub.metaDescription}
+
+- **Canonical URL:** ${APP_URL}/free/${hub.family}
+- **Family:** ${hub.familyLabel}
+- **OpenAI Endpoint:** \`POST ${API_URL}/v1/chat/completions\`
+- **Anthropic Endpoint:** \`POST ${API_URL}/v1/messages\`
+- **Free Key Setup:** ${APP_URL}/keys
+
+## Verified ${hub.familyLabel} LLMs (${llms.length})
+${llms.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
+${
+  media.length > 0
+    ? `\n## Verified ${hub.familyLabel} Multimodal & Decision Models (${media.length})\n${media.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.modality} · \`POST ${m.endpoint}\` · ${m.privacyPolicy.toUpperCase()}`).join('\n')}`
+    : ''
+}
+
+## Frequently Asked Questions
+${hub.faqs.map((faq) => `### ${faq.question}\n${faq.answer}`).join('\n\n')}`,
     };
   }
   if (normalized === '/connect') {

@@ -159,6 +159,10 @@ export interface GatewayBindings {
   USER_BYOK_RPM?: string;
   USER_DEFAULT_RPD?: string;
   USER_DEFAULT_TPD?: string;
+  /** Optional Cloudflare Analytics Engine SQL API credentials for Observatory 7d/30d aggregation. */
+  CF_ACCOUNT_ID?: string;
+  CF_AE_API_TOKEN?: string;
+  CF_AE_DATASET?: string;
   RECEIPTS_D1?: D1DatabaseLike;
   RECEIPTS_R2?: R2BucketLike;
   GATEWAY_KV?: KVNamespaceLike;

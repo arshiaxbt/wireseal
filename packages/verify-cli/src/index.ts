@@ -1,5 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
-export { runCli, CLI_VERSION, type CliIo } from './cli.js';
+export { runCli, CLI_VERSION, type CliIo } from './run-cli.js';
+export {
+  runLogin,
+  formatLoginResult,
+  DEFAULT_KEYS_DASHBOARD_URL,
+  type LoginCommandOptions,
+  type LoginResult,
+} from './commands/login.js';
+export {
+  runModels,
+  formatModelsResult,
+  type ModelsCommandOptions,
+  type CliModelEntry,
+  type ModelsResult,
+} from './commands/models.js';
+export {
+  runUsage,
+  formatUsageResult,
+  isSupportedUsageWindow,
+  SUPPORTED_USAGE_WINDOWS,
+  type UsageWindow,
+  type UsageCommandOptions,
+  type UsageResult,
+} from './commands/usage.js';
+export {
+  runChat,
+  formatChatResult,
+  type ChatCommandOptions,
+  type ChatResult,
+} from './commands/chat.js';
+export {
+  runCombos,
+  formatCombosResult,
+  type CombosCommandOptions,
+  type CliComboEntry,
+  type CombosResult,
+} from './commands/combos.js';
+export {
+  runCooldownsClear,
+  formatCooldownsClearResult,
+  type CooldownsClearOptions,
+  type ClearedCooldownEntry,
+  type CooldownsClearResult,
+} from './commands/cooldowns.js';
 export {
   runInit,
   formatInitResult,
@@ -63,6 +106,13 @@ export {
   type DiffPromptComparison,
 } from './commands/diff.js';
 export { parseArgs, getStringFlag, getBooleanFlag, hasFlag, type ParsedArgs } from './lib/args.js';
+export {
+  getWiresealConfigPath,
+  readWiresealConfig,
+  writeWiresealConfig,
+  resolveSavedApiKey,
+  type WiresealCliConfig,
+} from './lib/config.js';
 export { createStyler, isColorDisabled, type Styler } from './lib/format.js';
 export {
   DEFAULT_API_BASE_URL,

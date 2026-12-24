@@ -86,7 +86,11 @@ describe('wireseal init', () => {
     expect(code).toBe(0);
     expect(networkCalls).toBe(0);
 
-    const parsed = JSON.parse(cap.out.join('\n')) as {
+    const rawJsonOut = cap.out.join('\n');
+    // P0-6: --json stdout must NEVER leak plaintext API key
+    expect(rawJsonOut).not.toContain('wsl_live_dryrun_key_123456');
+
+    const parsed = JSON.parse(rawJsonOut) as {
       ok: boolean;
       dryRun: boolean;
       inGitRepo: boolean;
@@ -103,25 +107,39 @@ describe('wireseal init', () => {
     expect(parsed.inGitRepo).toBe(true);
     expect(parsed.zdrOnly).toBe(true);
     expect(parsed.neverStop).toBe(true);
-    expect(parsed.model).toBe('wireseal/never-stop');
+    expect(parsed.model).toBe('wireseal/never-stop:zdr');
     expect(parsed.smokeTest.ran).toBe(false);
     expect(parsed.files.every((f) => f.written === false)).toBe(true);
-    expect(parsed.files.map((f) => f.client)).toEqual(['claude-code', 'opencode', 'env']);
-    expect(parsed.instructions.map((i) => i.client)).toEqual(['cursor', 'cline']);
+    expect(parsed.files.map((f) => f.client)).toEqual([
+      'claude-code',
+      'opencode',
+      'codex',
+      'zed',
+      'continue',
+      'aider',
+      'env',
+    ]);
+    expect(parsed.instructions.map((i) => i.client)).toEqual([
+      'cursor',
+      'cline',
+      'windsurf',
+      'roo-code',
+      'openwebui',
+    ]);
 
     // Verify zero files were written to disk in dry-run
     await expect(fs.access(path.join(cwd, '.env'))).rejects.toThrow();
     await expect(fs.access(path.join(cwd, 'opencode.json'))).rejects.toThrow();
     await expect(fs.access(path.join(homeDir, '.claude', 'settings.json'))).rejects.toThrow();
 
-    // Verify generated contents (Never-Stop ON by default when no --model is pinned)
+    // Verify generated contents (Never-Stop + ZDR ON by default in git repo, key masked in JSON output)
     const claudePreview = JSON.parse(
       parsed.files.find((f) => f.client === 'claude-code')!.content,
     ) as { env: Record<string, string> };
     expect(claudePreview.env['ANTHROPIC_BASE_URL']).toBe('https://api.wireseal.dev');
-    expect(claudePreview.env['ANTHROPIC_AUTH_TOKEN']).toBe('wsl_live_dryrun_key_123456');
-    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/never-stop');
-    expect(claudePreview.env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('wireseal/fast');
+    expect(claudePreview.env['ANTHROPIC_AUTH_TOKEN']).toBe('wsl_live_dry…3456');
+    expect(claudePreview.env['ANTHROPIC_MODEL']).toBe('wireseal/never-stop:zdr');
+    expect(claudePreview.env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('wireseal/fast:zdr');
     expect(claudePreview.env['WIRESEAL_ZDR_ONLY']).toBe('true');
     expect(claudePreview.env['WIRESEAL_NEVER_STOP']).toBe('true');
 
@@ -136,36 +154,68 @@ describe('wireseal init', () => {
         };
       };
     };
-    expect(opencodePreview.model).toBe('wireseal/wireseal/never-stop');
-    expect(opencodePreview.provider.wireseal.models['wireseal/never-stop']).toBeDefined();
-    expect(opencodePreview.provider.wireseal.models['wireseal/auto-code']).toBeDefined();
+    expect(opencodePreview.model).toBe('wireseal/wireseal/never-stop:zdr');
+    expect(opencodePreview.provider.wireseal.models['wireseal/never-stop:zdr']).toBeDefined();
+    expect(opencodePreview.provider.wireseal.models['wireseal/auto-code:zdr']).toBeDefined();
     expect(opencodePreview.provider.wireseal.options.baseURL).toBe('https://api.wireseal.dev/v1');
     expect(opencodePreview.provider.wireseal.options.apiKey).toBe('{env:WIRESEAL_API_KEY}');
     expect(opencodePreview.provider.wireseal.options.headers?.[HEADER_WIRESEAL_ZDR_ONLY]).toBe('true');
     expect(opencodePreview.provider.wireseal.options.headers?.[HEADER_WIRESEAL_NEVER_STOP]).toBe('true');
 
+    const codexPreview = parsed.files.find((f) => f.client === 'codex')!.content;
+    expect(codexPreview).toContain('model = "wireseal/never-stop:zdr"');
+    expect(codexPreview).toContain(`"${HEADER_WIRESEAL_ZDR_ONLY}" = "true"`);
+
+    const zedPreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'zed')!.content,
+    ) as {
+      language_models: {
+        openai_compatible: {
+          Wireseal: { available_models: Array<{ name: string }> };
+        };
+      };
+    };
+    expect(
+      zedPreview.language_models.openai_compatible.Wireseal.available_models.every((m) =>
+        m.name.endsWith(':zdr'),
+      ),
+    ).toBe(true);
+
+    const continuePreview = parsed.files.find((f) => f.client === 'continue')!.content;
+    expect(continuePreview).toContain('model: wireseal/never-stop:zdr');
+    expect(continuePreview).toContain(`${HEADER_WIRESEAL_ZDR_ONLY}: "true"`);
+    expect(continuePreview).toContain('apiKey: wsl_live_dry…3456');
+
+    const aiderPreview = parsed.files.find((f) => f.client === 'aider')!.content;
+    expect(aiderPreview).toContain('model: openai/wireseal/never-stop:zdr');
+    expect(aiderPreview).toContain('openai-api-key: wsl_live_dry…3456');
+
     const envPreview = parsed.files.find((f) => f.client === 'env')!.content;
     expect(envPreview).toContain('OPENAI_BASE_URL=https://api.wireseal.dev/v1');
-    expect(envPreview).toContain('OPENAI_API_KEY=wsl_live_dryrun_key_123456');
-    expect(envPreview).toContain('OPENAI_MODEL=wireseal/never-stop');
+    expect(envPreview).toContain('OPENAI_API_KEY=wsl_live_dry…3456');
+    expect(envPreview).toContain('OPENAI_MODEL=wireseal/never-stop:zdr');
     expect(envPreview).toContain('ANTHROPIC_BASE_URL=https://api.wireseal.dev');
-    expect(envPreview).toContain('ANTHROPIC_AUTH_TOKEN=wsl_live_dryrun_key_123456');
-    expect(envPreview).toContain('ANTHROPIC_MODEL=wireseal/never-stop');
+    expect(envPreview).toContain('ANTHROPIC_AUTH_TOKEN=wsl_live_dry…3456');
+    expect(envPreview).toContain('ANTHROPIC_MODEL=wireseal/never-stop:zdr');
     expect(envPreview).toContain('WIRESEAL_ZDR_ONLY=true');
     expect(envPreview).toContain('WIRESEAL_NEVER_STOP=true');
 
     const cursorSnippet = JSON.parse(
       parsed.instructions.find((i) => i.client === 'cursor')!.snippet,
     ) as { 'cursor.customModels': string[]; 'wireseal.neverStop'?: boolean };
-    expect(cursorSnippet['cursor.customModels']).toContain('wireseal/never-stop');
-    expect(cursorSnippet['cursor.customModels']).toContain('wireseal/auto-code');
+    expect(cursorSnippet['cursor.customModels']).toContain('wireseal/never-stop:zdr');
+    expect(cursorSnippet['cursor.customModels']).toContain('wireseal/auto-code:zdr');
     expect(cursorSnippet['wireseal.neverStop']).toBe(true);
 
     const clineSnippet = JSON.parse(
       parsed.instructions.find((i) => i.client === 'cline')!.snippet,
     ) as { openAiModelId: string; openAiHeaders?: Record<string, string> };
-    expect(clineSnippet.openAiModelId).toBe('wireseal/never-stop');
+    expect(clineSnippet.openAiModelId).toBe('wireseal/never-stop:zdr');
     expect(clineSnippet.openAiHeaders?.[HEADER_WIRESEAL_NEVER_STOP]).toBe('true');
+    expect(clineSnippet.openAiHeaders?.[HEADER_WIRESEAL_ZDR_ONLY]).toBe('true');
+
+    const openWebUiSnippet = parsed.instructions.find((i) => i.client === 'openwebui')!.snippet;
+    expect(openWebUiSnippet).toContain('DEFAULT_MODELS=wireseal/never-stop:zdr');
   });
 
   it('merges into existing Claude Code, OpenCode, and .env files cleanly and runs a verified 4-token smoke test', async () => {
@@ -296,7 +346,9 @@ describe('wireseal init', () => {
     ) as { theme: string; env: Record<string, string> };
     expect(claudeSaved.theme).toBe('dark');
     expect(claudeSaved.env['EXISTING_VAR']).toBe('keep-me');
-    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/never-stop');
+    expect(claudeSaved.env['ANTHROPIC_AUTH_TOKEN']).toBe('wsl_live_real_test_key_99999');
+    expect(claudeSaved.env['ANTHROPIC_MODEL']).toBe('wireseal/never-stop:zdr');
+    expect(claudeSaved.env['ANTHROPIC_SMALL_FAST_MODEL']).toBe('wireseal/fast:zdr');
     expect(claudeSaved.env['WIRESEAL_NEVER_STOP']).toBe('true');
 
     const opencodeSaved = JSON.parse(
@@ -404,17 +456,17 @@ describe('wireseal init', () => {
     );
     expect(deriveWebBaseUrl('https://api.wireseal.dev')).toBe('https://wireseal.dev');
 
-    expect(CLI_VERSION).toBe('3.4.1');
+    expect(CLI_VERSION).toBe('4.0.0');
     const verCap = captureCli();
     expect(await runCli(['--version'], verCap.io)).toBe(0);
-    expect(verCap.out.join('\n')).toBe('3.4.1');
+    expect(verCap.out.join('\n')).toBe('4.0.0');
 
     const helpCap = captureCli();
     expect(await runCli(['--help'], helpCap.io)).toBe(0);
     expect(helpCap.out.join('\n')).toContain('--web-url');
     expect(helpCap.out.join('\n')).toContain('--never-stop');
     expect(helpCap.out.join('\n')).toContain('--model');
-    expect(helpCap.out.join('\n')).toContain('v3.4.1');
+    expect(helpCap.out.join('\n')).toContain('v4.0.0');
   });
 
   it('supports --no-never-stop, pinned --model (strict zero-swap default), and --model + --never-stop peer chain expansion', async () => {
@@ -482,5 +534,63 @@ describe('wireseal init', () => {
     );
     expect(chainParsed.files[0]?.content).toContain(`OPENAI_MODEL=${chainParsed.model}`);
     expect(chainParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=true');
+  });
+
+  it('tightens existing 0644 secret files to 0600 and masks keys in live --json output while writing real keys to disk (P0-6)', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
+
+    const claudePath = path.join(homeDir, '.claude', 'settings.json');
+    const envPath = path.join(cwd, '.env');
+    const continuePath = path.join(homeDir, '.continue', 'config.yaml');
+    const aiderPath = path.join(cwd, '.aider.conf.yml');
+
+    await fs.mkdir(path.dirname(claudePath), { recursive: true });
+    await fs.mkdir(path.dirname(continuePath), { recursive: true });
+    await fs.writeFile(claudePath, '{}\n', { mode: 0o644 });
+    await fs.chmod(claudePath, 0o644);
+    await fs.writeFile(envPath, 'APP=1\n', { mode: 0o644 });
+    await fs.chmod(envPath, 0o644);
+    await fs.writeFile(continuePath, 'name: test\nmodels:\n', { mode: 0o644 });
+    await fs.chmod(continuePath, 0o644);
+    await fs.writeFile(aiderPath, 'auto-commits: false\n', { mode: 0o644 });
+    await fs.chmod(aiderPath, 0o644);
+
+    const secretKey = 'wsl_live_super_secret_do_not_leak_98765';
+    const mockFetch: FetchLike = async () =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 });
+
+    const cap = captureCli();
+    const code = await runCli(
+      [
+        'init',
+        '--client',
+        'all',
+        '--key',
+        secretKey,
+        '--non-interactive',
+        '--json',
+      ],
+      { ...cap.io, cwd, homeDir, fetchFn: mockFetch, env: { NO_COLOR: '1' } },
+    );
+
+    expect(code).toBe(0);
+    const jsonStdout = cap.out.join('\n');
+    // Plaintext API key MUST NEVER appear in --json stdout
+    expect(jsonStdout).not.toContain(secretKey);
+
+    const parsed = JSON.parse(jsonStdout) as {
+      ok: boolean;
+      files: Array<{ client: string; content: string }>;
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.files.find((f) => f.client === 'env')!.content).toContain('wsl_live_sup…8765');
+
+    // Disk files MUST contain the real unmasked API key AND have 0600 permissions
+    for (const secretFile of [claudePath, envPath, continuePath, aiderPath]) {
+      const stat = await fs.stat(secretFile);
+      expect(stat.mode & 0o777).toBe(0o600);
+      const diskContent = await fs.readFile(secretFile, 'utf8');
+      expect(diskContent).toContain(secretKey);
+    }
   });
 });

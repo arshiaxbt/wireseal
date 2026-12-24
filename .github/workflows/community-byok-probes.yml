@@ -1,0 +1,91 @@
+name: Community BYOK Authenticity Probes
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Optional canonical model ID to probe (defaults to flagship set)'
+        required: false
+        default: 'deepseek/deepseek-v4.1-flash-1214'
+        type: string
+
+concurrency:
+  group: community-byok-probes
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Zero-Operator-Spend Community BYOK Probes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check whether optional community BYOK secrets are configured
+        id: gate
+        env:
+          WIRESEAL_CANARY_API_KEY: ${{ secrets.WIRESEAL_CANARY_API_KEY }}
+          WIRESEAL_INTERNAL_SECRET: ${{ secrets.WIRESEAL_INTERNAL_SECRET }}
+          BYOK_OPENROUTER_API_KEY: ${{ secrets.BYOK_OPENROUTER_API_KEY }}
+          BYOK_GROQ_API_KEY: ${{ secrets.BYOK_GROQ_API_KEY }}
+          BYOK_GOOGLE_AI_STUDIO_API_KEY: ${{ secrets.BYOK_GOOGLE_AI_STUDIO_API_KEY }}
+          BYOK_CLOUDFLARE_WORKERS_AI_KEY: ${{ secrets.BYOK_CLOUDFLARE_WORKERS_AI_KEY }}
+        run: |
+          if [ -z "${WIRESEAL_CANARY_API_KEY}" ] && [ -z "${BYOK_OPENROUTER_API_KEY}" ] && [ -z "${BYOK_GROQ_API_KEY}" ] && [ -z "${BYOK_GOOGLE_AI_STUDIO_API_KEY}" ] && [ -z "${BYOK_CLOUDFLARE_WORKERS_AI_KEY}" ]; then
+            echo "No optional BYOK_* or WIRESEAL_CANARY_API_KEY secrets configured — skipping cleanly ($0 operator spend)."
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Setup pnpm
+        if: steps.gate.outputs.configured == 'true'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        if: steps.gate.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Build wireseal-verify CLI
+        if: steps.gate.outputs.configured == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @wireseal/shared build
+          pnpm --filter wireseal-verify build
+
+      - name: Run zero-operator-spend BYOK probes
+        if: steps.gate.outputs.configured == 'true'
+        env:
+          TARGET_MODEL: ${{ inputs.model || 'deepseek/deepseek-v4.1-flash-1214' }}
+          WIRESEAL_API_KEY: ${{ secrets.WIRESEAL_CANARY_API_KEY }}
+          WIRESEAL_VERIFIER_URL: ${{ secrets.WIRESEAL_VERIFIER_URL }}
+          WIRESEAL_INTERNAL_SECRET: ${{ secrets.WIRESEAL_INTERNAL_SECRET }}
+          BYOK_OPENROUTER_API_KEY: ${{ secrets.BYOK_OPENROUTER_API_KEY }}
+          BYOK_GROQ_API_KEY: ${{ secrets.BYOK_GROQ_API_KEY }}
+          BYOK_GOOGLE_AI_STUDIO_API_KEY: ${{ secrets.BYOK_GOOGLE_AI_STUDIO_API_KEY }}
+          BYOK_CLOUDFLARE_WORKERS_AI_KEY: ${{ secrets.BYOK_CLOUDFLARE_WORKERS_AI_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${WIRESEAL_API_KEY}" ]; then
+            echo "Running blind authenticity probe for ${TARGET_MODEL} via wireseal-verify..."
+            node packages/verify-cli/dist/cli.js probe "${TARGET_MODEL}" --api https://api.wireseal.dev
+          fi
+
+          if [ -n "${WIRESEAL_VERIFIER_URL}" ] && [ -n "${WIRESEAL_INTERNAL_SECRET}" ] && [ -n "${BYOK_GROQ_API_KEY}" ]; then
+            echo "Triggering stateless verifier /internal/live-proof probe using caller BYOK key..."
+            NONCE="ci_probe_$(date +%s)"
+            curl -fsS -X POST "${WIRESEAL_VERIFIER_URL%/}/internal/live-proof" \
+              -H "X-Wireseal-Internal-Secret: ${WIRESEAL_INTERNAL_SECRET}" \
+              -H "X-Provider-Key: ${BYOK_GROQ_API_KEY}" \
+              -H "Content-Type: application/json" \
+              -d "{\"modelId\":\"qwen/qwen3.8-27b\",\"nonce\":\"${NONCE}\",\"upstreamOverride\":\"groq\"}" >/dev/null
+            echo "Stateless live-proof probe succeeded."
+          fi

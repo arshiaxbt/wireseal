@@ -133,6 +133,7 @@ export type AcquireQuotaResult =
 
 export interface ReleaseQuotaInput {
   readonly userId?: string;
+  readonly apiKeyId?: string | null;
   readonly leaseId: string;
   readonly actualTokens: number;
   readonly nowMs?: number;
@@ -197,13 +198,14 @@ export interface CooldownRecord {
 
 export interface ClearCooldownInput {
   readonly userId: string;
-  readonly provider: string;
+  readonly provider?: string;
+  readonly clearAll?: boolean;
   readonly keyLabel?: string;
 }
 
 export interface ClearCooldownResult {
   readonly cleared: boolean;
-  readonly provider: string;
+  readonly provider: string | null;
   readonly keyLabel: string | null;
   readonly clearedCount: number;
 }
@@ -661,6 +663,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private readonly inMemMinuteReq = new Map<string, MinuteCounterEntry>();
 
   private readonly userDayCache = new Map<string, CachedUserDayCounter>();
+  private readonly keyDayCache = new Map<string, CachedUserDayCounter>();
   private readonly dirtyUserDays = new Map<string, DirtyUserDayDelta>();
 
   private readonly globalDayCache = new Map<string, CachedGlobalDayCounter>();
@@ -740,6 +743,32 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       tokens: Number(rows[0]?.tokens ?? 0),
     };
     this.userDayCache.set(key, state);
+    return state;
+  }
+
+  private getOrHydrateKeyDay(userId: string, apiKeyId: string, day: string): CachedUserDayCounter {
+    const cacheKey = `${userId}:${apiKeyId}:${day}`;
+    const cached = this.keyDayCache.get(cacheKey);
+    if (cached) return cached;
+
+    const rows = this.sql
+      .exec<{ requests: number; tokens: number }>(
+        `SELECT requests, (prompt_tokens + completion_tokens) AS tokens
+         FROM key_usage_metrics
+         WHERE day = ? AND user_id = ? AND api_key_id = ?`,
+        day,
+        userId,
+        apiKeyId,
+      )
+      .toArray();
+    const dirtyKey = this.dirtyKeyUsage.get(`${userId}:${day}:${apiKeyId}`);
+    const state: CachedUserDayCounter = {
+      requests: Number(rows[0]?.requests ?? 0) + (dirtyKey?.requests ?? 0),
+      tokens:
+        Number(rows[0]?.tokens ?? 0) +
+        (dirtyKey ? dirtyKey.promptTokens + dirtyKey.completionTokens : 0),
+    };
+    this.keyDayCache.set(cacheKey, state);
     return state;
   }
 
@@ -1613,19 +1642,34 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       resolveLimits(this.env, quotaSource).rpm,
     );
 
+    const usePerKeyDailyBudget =
+      Boolean(input.apiKeyId) &&
+      isUserOwnedQuotaSource(quotaSource) &&
+      (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
+
     let userReservedTokens = 0;
     let globalReservedTokens = 0;
     if (limits.enforceDailyUserCaps || quotaSource === 'sandbox') {
       for (const lease of this.inMemLeases.values()) {
         if (lease.dayBucket !== day) continue;
-        if (lease.userId === input.userId) userReservedTokens += lease.estimatedTokens;
+        if (usePerKeyDailyBudget) {
+          if (lease.userId === input.userId && lease.apiKeyId === input.apiKeyId) {
+            userReservedTokens += lease.estimatedTokens;
+          }
+        } else if (lease.userId === input.userId) {
+          userReservedTokens += lease.estimatedTokens;
+        }
         if (lease.quotaSource === 'sandbox') globalReservedTokens += lease.estimatedTokens;
       }
     }
 
     const userDayState = this.getOrHydrateUserDay(input.userId, day);
-    const userRpdUsed = limits.enforceDailyUserCaps ? userDayState.requests : 0;
-    const userDayTokensCommitted = limits.enforceDailyUserCaps ? userDayState.tokens : 0;
+    const keyDayState = input.apiKeyId
+      ? this.getOrHydrateKeyDay(input.userId, input.apiKeyId, day)
+      : null;
+    const effectiveDayState = usePerKeyDailyBudget && keyDayState ? keyDayState : userDayState;
+    const userRpdUsed = limits.enforceDailyUserCaps ? effectiveDayState.requests : 0;
+    const userDayTokensCommitted = limits.enforceDailyUserCaps ? effectiveDayState.tokens : 0;
 
     let globalDayState: CachedGlobalDayCounter | null = null;
     let globalRpdUsed = 0;
@@ -1722,6 +1766,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.inMemLeases.set(leaseId, {
       leaseId,
       userId: input.userId,
+      apiKeyId: input.apiKeyId ?? null,
       quotaSource,
       estimatedTokens,
       dayBucket: day,
@@ -1745,6 +1790,9 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const wasClean = !this.hasDirtyState();
     userDayState.requests += 1;
+    if (keyDayState) {
+      keyDayState.requests += 1;
+    }
     this.addDirtyUserDay(input.userId, day, 1, 0);
 
     if (quotaSource === 'sandbox' && globalDayState) {
@@ -1796,6 +1844,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       if (input.userId && actualTokens > 0) {
         const dayBucket = utcDayBucket(input.nowMs ?? Date.now());
         const userDayState = this.getOrHydrateUserDay(input.userId, dayBucket);
+        if (input.apiKeyId) {
+          const keyDayState = this.getOrHydrateKeyDay(input.userId, input.apiKeyId, dayBucket);
+          keyDayState.tokens += actualTokens;
+        }
         const wasClean = !this.hasDirtyState();
         userDayState.tokens += actualTokens;
         this.addDirtyUserDay(input.userId, dayBucket, 0, actualTokens);
@@ -1818,10 +1870,15 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.inMemLeases.delete(input.leaseId);
 
     const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
+    const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
     const wasClean = !this.hasDirtyState();
 
     if (actualTokens > 0) {
       userDayState.tokens += actualTokens;
+      if (keyIdForRelease) {
+        const keyDayState = this.getOrHydrateKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
+        keyDayState.tokens += actualTokens;
+      }
       this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
     }
 
@@ -1872,6 +1929,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   ): Promise<ReleaseAndRecordCallResult> {
     const release = await this.release({
       userId: input.userId,
+      apiKeyId: input.apiKeyId ?? null,
       leaseId: input.leaseId,
       actualTokens: input.actualTokens,
       nowMs: input.nowMs,
@@ -1976,25 +2034,43 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
   async clearCooldown(input: ClearCooldownInput): Promise<ClearCooldownResult> {
     this.ensureSchema();
-    const trimmedLabel = input.keyLabel?.trim() || null;
+    const clearAll = input.clearAll === true || !input.provider;
+    const trimmedProvider = input.provider?.trim() || null;
+    const trimmedLabel = clearAll ? null : input.keyLabel?.trim() || null;
     const userMap = this.getOrHydrateUserCooldowns(input.userId);
 
     let clearedCount = 0;
+    if (clearAll || !trimmedProvider) {
+      clearedCount = userMap.size;
+      userMap.clear();
+      this.sql.exec(
+        `DELETE FROM provider_key_cooldowns
+         WHERE user_id = ?`,
+        input.userId,
+      );
+      return {
+        cleared: clearedCount > 0,
+        provider: null,
+        keyLabel: null,
+        clearedCount,
+      };
+    }
+
     if (trimmedLabel) {
-      const cacheKey = `${input.provider}:${trimmedLabel}`;
+      const cacheKey = `${trimmedProvider}:${trimmedLabel}`;
       if (userMap.delete(cacheKey)) {
         clearedCount = 1;
         this.sql.exec(
           `DELETE FROM provider_key_cooldowns
            WHERE user_id = ? AND provider = ? AND key_label = ?`,
           input.userId,
-          input.provider,
+          trimmedProvider,
           trimmedLabel,
         );
       }
     } else {
       for (const [k, item] of userMap.entries()) {
-        if (item.provider === input.provider) {
+        if (item.provider === trimmedProvider) {
           userMap.delete(k);
           clearedCount++;
         }
@@ -2004,14 +2080,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           `DELETE FROM provider_key_cooldowns
            WHERE user_id = ? AND provider = ?`,
           input.userId,
-          input.provider,
+          trimmedProvider,
         );
       }
     }
 
     return {
       cleared: clearedCount > 0,
-      provider: input.provider,
+      provider: trimmedProvider,
       keyLabel: trimmedLabel,
       clearedCount,
     };
@@ -2961,6 +3037,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 interface InMemoryLease {
   readonly leaseId: string;
   readonly userId: string;
+  readonly apiKeyId?: string | null;
   readonly quotaSource: QuotaSource;
   readonly estimatedTokens: number;
   readonly dayBucket: string;
@@ -2992,6 +3069,8 @@ export class FallbackInMemoryQuotaLimiter {
   private readonly userMinuteReq = new Map<string, number>();
   private readonly userDayReq = new Map<string, number>();
   private readonly userDayTokens = new Map<string, number>();
+  private readonly keyDayReq = new Map<string, number>();
+  private readonly keyDayTokens = new Map<string, number>();
   private readonly globalDayReq = new Map<string, number>();
   private readonly globalDayTokens = new Map<string, number>();
   private readonly dailyTelemetry = new Map<string, InMemoryDailyTelemetry>();
@@ -3020,11 +3099,22 @@ export class FallbackInMemoryQuotaLimiter {
     const minKey = `${input.userId}:${minute}`;
     const keyMinKey = input.apiKeyId ? `key:${input.apiKeyId}:${minute}` : null;
     const userDayKey = `${input.userId}:${day}`;
+    const keyDayKey = input.apiKeyId ? `${input.userId}:${input.apiKeyId}:${day}` : null;
+    const usePerKeyDailyBudget =
+      Boolean(keyDayKey) &&
+      isUserOwnedQuotaSource(quotaSource) &&
+      (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
     const userRpmUsed = this.userMinuteReq.get(minKey) ?? 0;
     const keyRpmUsed = keyMinKey ? (this.userMinuteReq.get(keyMinKey) ?? 0) : 0;
     const accountRpmCap = Math.max(limits.rpm, resolveLimits(env, quotaSource).rpm);
-    const userRpdUsed = this.userDayReq.get(userDayKey) ?? 0;
-    const userCommitted = this.userDayTokens.get(userDayKey) ?? 0;
+    const userRpdUsed =
+      usePerKeyDailyBudget && keyDayKey
+        ? (this.keyDayReq.get(keyDayKey) ?? 0)
+        : (this.userDayReq.get(userDayKey) ?? 0);
+    const userCommitted =
+      usePerKeyDailyBudget && keyDayKey
+        ? (this.keyDayTokens.get(keyDayKey) ?? 0)
+        : (this.userDayTokens.get(userDayKey) ?? 0);
     const globalRpdUsed = this.globalDayReq.get(day) ?? 0;
     const globalCommitted = this.globalDayTokens.get(day) ?? 0;
 
@@ -3032,7 +3122,13 @@ export class FallbackInMemoryQuotaLimiter {
     let globalReserved = 0;
     for (const lease of this.leases.values()) {
       if (lease.dayBucket !== day) continue;
-      if (lease.userId === input.userId) userReserved += lease.estimatedTokens;
+      if (usePerKeyDailyBudget) {
+        if (lease.userId === input.userId && lease.apiKeyId === input.apiKeyId) {
+          userReserved += lease.estimatedTokens;
+        }
+      } else if (lease.userId === input.userId) {
+        userReserved += lease.estimatedTokens;
+      }
       if (lease.quotaSource === 'sandbox') globalReserved += lease.estimatedTokens;
     }
 
@@ -3113,6 +3209,7 @@ export class FallbackInMemoryQuotaLimiter {
     this.leases.set(leaseId, {
       leaseId,
       userId: input.userId,
+      apiKeyId: input.apiKeyId ?? null,
       quotaSource,
       estimatedTokens,
       dayBucket: day,
@@ -3122,7 +3219,10 @@ export class FallbackInMemoryQuotaLimiter {
     if (keyMinKey) {
       this.userMinuteReq.set(keyMinKey, keyRpmUsed + 1);
     }
-    this.userDayReq.set(userDayKey, userRpdUsed + 1);
+    this.userDayReq.set(userDayKey, (this.userDayReq.get(userDayKey) ?? 0) + 1);
+    if (keyDayKey) {
+      this.keyDayReq.set(keyDayKey, (this.keyDayReq.get(keyDayKey) ?? 0) + 1);
+    }
     if (quotaSource === 'sandbox') {
       this.globalDayReq.set(day, globalRpdUsed + 1);
     }
@@ -3168,6 +3268,11 @@ export class FallbackInMemoryQuotaLimiter {
     const userDayKey = `${lease.userId}:${lease.dayBucket}`;
     const nextUser = (this.userDayTokens.get(userDayKey) ?? 0) + actualTokens;
     this.userDayTokens.set(userDayKey, nextUser);
+    const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
+    if (keyIdForRelease && actualTokens > 0) {
+      const keyDayKey = `${lease.userId}:${keyIdForRelease}:${lease.dayBucket}`;
+      this.keyDayTokens.set(keyDayKey, (this.keyDayTokens.get(keyDayKey) ?? 0) + actualTokens);
+    }
 
     let nextGlobal = this.globalDayTokens.get(lease.dayBucket) ?? 0;
     if (lease.quotaSource === 'sandbox') {
@@ -3196,6 +3301,7 @@ export class FallbackInMemoryQuotaLimiter {
   releaseAndRecordCall(input: ReleaseAndRecordCallInput): ReleaseAndRecordCallResult {
     const release = this.release({
       userId: input.userId,
+      apiKeyId: input.apiKeyId ?? null,
       leaseId: input.leaseId,
       actualTokens: input.actualTokens,
       nowMs: input.nowMs,
@@ -3253,16 +3359,32 @@ export class FallbackInMemoryQuotaLimiter {
   }
 
   clearCooldown(input: ClearCooldownInput): ClearCooldownResult {
-    const trimmedLabel = input.keyLabel?.trim() || null;
+    const clearAll = input.clearAll === true || !input.provider;
+    const trimmedProvider = input.provider?.trim() || null;
+    const trimmedLabel = clearAll ? null : input.keyLabel?.trim() || null;
     let clearedCount = 0;
+    if (clearAll || !trimmedProvider) {
+      for (const [key, item] of this.cooldowns.entries()) {
+        if (item.userId === input.userId) {
+          this.cooldowns.delete(key);
+          clearedCount++;
+        }
+      }
+      return {
+        cleared: clearedCount > 0,
+        provider: null,
+        keyLabel: null,
+        clearedCount,
+      };
+    }
     if (trimmedLabel) {
-      const key = `${input.userId}:${input.provider}:${trimmedLabel}`;
+      const key = `${input.userId}:${trimmedProvider}:${trimmedLabel}`;
       if (this.cooldowns.delete(key)) {
         clearedCount = 1;
       }
     } else {
       for (const [key, item] of this.cooldowns.entries()) {
-        if (item.userId === input.userId && item.provider === input.provider) {
+        if (item.userId === input.userId && item.provider === trimmedProvider) {
           this.cooldowns.delete(key);
           clearedCount++;
         }
@@ -3270,7 +3392,7 @@ export class FallbackInMemoryQuotaLimiter {
     }
     return {
       cleared: clearedCount > 0,
-      provider: input.provider,
+      provider: trimmedProvider,
       keyLabel: trimmedLabel,
       clearedCount,
     };
@@ -3928,6 +4050,8 @@ export class FallbackInMemoryQuotaLimiter {
     this.userMinuteReq.clear();
     this.userDayReq.clear();
     this.userDayTokens.clear();
+    this.keyDayReq.clear();
+    this.keyDayTokens.clear();
     this.globalDayReq.clear();
     this.globalDayTokens.clear();
     this.dailyTelemetry.clear();

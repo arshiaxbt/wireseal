@@ -1,0 +1,192 @@
+name: Release & OIDC Trusted Publish
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (defaults to current ref)'
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Pre-Release Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run OSS boundary check, typecheck, tests & build
+        run: |
+          pnpm run check:oss
+          pnpm typecheck
+          pnpm test
+          python3 -m unittest discover -s packages/python-sdk/tests -v
+          pnpm build
+
+  publish-npm:
+    name: Publish npm Packages (OIDC Trusted Publishing)
+    runs-on: ubuntu-latest
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22 with npm registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+          cache: pnpm
+
+      - name: Install and build publishable workspace packages
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Publish packages with npm OIDC provenance
+        run: |
+          set -euo pipefail
+          for pkg_dir in \
+            packages/shared \
+            packages/sdk \
+            packages/ai-sdk-provider \
+            packages/verify-cli \
+            packages/cli
+          do
+            if [ ! -f "${pkg_dir}/package.json" ]; then
+              echo "Skipping optional package directory: ${pkg_dir}"
+              continue
+            fi
+
+            PKG_NAME=$(node -p "JSON.parse(require('fs').readFileSync('${pkg_dir}/package.json','utf8')).name")
+            PKG_VER=$(node -p "JSON.parse(require('fs').readFileSync('${pkg_dir}/package.json','utf8')).version")
+            PKG_PRIVATE=$(node -p "Boolean(JSON.parse(require('fs').readFileSync('${pkg_dir}/package.json','utf8')).private)")
+
+            if [ "${PKG_PRIVATE}" = "true" ]; then
+              echo "Skipping private package: ${PKG_NAME}"
+              continue
+            fi
+
+            if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+              echo "Already published: ${PKG_NAME}@${PKG_VER} — skipping."
+              continue
+            fi
+
+            echo "Publishing ${PKG_NAME}@${PKG_VER} from ${pkg_dir}..."
+            (cd "${pkg_dir}" && pnpm publish --provenance --access public --no-git-checks)
+          done
+
+  publish-pypi:
+    name: Publish Python SDK to PyPI (OIDC Trusted Publisher)
+    runs-on: ubuntu-latest
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Python sdist and wheel
+        run: |
+          python3 -m pip install --upgrade build
+          python3 -m build packages/python-sdk --outdir dist-pypi
+
+      - name: Publish wireseal to PyPI via Trusted Publisher
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-pypi/
+          skip-existing: true
+
+  github-release:
+    name: Create GitHub Release from CHANGELOG.md
+    runs-on: ubuntu-latest
+    needs:
+      - publish-npm
+      - publish-pypi
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract changelog notes and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${REF_NAME}}"
+          if [ -z "${TAG}" ] || [ "${TAG}" = "main" ]; then
+            echo "No release tag specified; skipping GitHub Release creation."
+            exit 0
+          fi
+
+          TAG="${TAG}" node <<'EOF'
+          const fs = require("node:fs");
+          const tag = process.env.TAG || "";
+          const changelog = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8") : "";
+          const lines = changelog.split(/\r?\n/);
+          const headerPrefix = `## [${tag}]`;
+          const startIdx = lines.findIndex((line) => line.startsWith(headerPrefix));
+          let body = "";
+          if (startIdx >= 0) {
+            const collected = [];
+            for (let i = startIdx + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("## [")) break;
+              collected.push(lines[i]);
+            }
+            body = collected.join("\n").trim();
+          }
+          const notes = body
+            ? `## ${tag}\n\n${body}\n`
+            : `Release ${tag} published with npm OIDC provenance and PyPI Trusted Publishing.\n`;
+          fs.writeFileSync("/tmp/release-notes.md", notes, "utf8");
+          EOF
+
+          if gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --repo "${{ github.repository }}" --notes-file /tmp/release-notes.md
+          else
+            gh release create "${TAG}" --repo "${{ github.repository }}" --title "Wireseal ${TAG}" --notes-file /tmp/release-notes.md
+          fi

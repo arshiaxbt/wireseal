@@ -32,6 +32,10 @@ const REQUIRED_FILES = [
   'packages/verify-cli/NOTICE',
   'packages/sdk/LICENSE',
   'packages/sdk/NOTICE',
+  'packages/ai-sdk-provider/LICENSE',
+  'packages/ai-sdk-provider/NOTICE',
+  'packages/cli/LICENSE',
+  'packages/cli/NOTICE',
   'packages/python-sdk/LICENSE',
   'packages/python-sdk/NOTICE',
   'packages/db/LICENSE',
@@ -70,6 +74,8 @@ if (missingLegal === 0) {
     'packages/shared/LICENSE',
     'packages/verify-cli/LICENSE',
     'packages/sdk/LICENSE',
+    'packages/ai-sdk-provider/LICENSE',
+    'packages/cli/LICENSE',
     'packages/python-sdk/LICENSE',
   ]) {
     const content = readFileSync(path.join(repoRoot, apacheFile), 'utf8');
@@ -86,6 +92,8 @@ const WORKSPACE_SPDX = new Map([
   ['packages/shared', 'Apache-2.0'],
   ['packages/verify-cli', 'Apache-2.0'],
   ['packages/sdk', 'Apache-2.0'],
+  ['packages/ai-sdk-provider', 'Apache-2.0'],
+  ['packages/cli', 'Apache-2.0'],
   ['packages/db', 'AGPL-3.0-only'],
   ['apps/gateway', 'AGPL-3.0-only'],
   ['apps/verifier', 'AGPL-3.0-only'],
@@ -158,7 +166,13 @@ if (spdxMissing.length > 0) {
 // ---------------------------------------------------------------------------
 // 3. No copyleft contamination: Apache-2.0 packages must not import AGPL/EE
 // ---------------------------------------------------------------------------
-const APACHE_SRC_DIRS = ['packages/shared/src', 'packages/verify-cli/src', 'packages/sdk/src'];
+const APACHE_SRC_DIRS = [
+  'packages/shared/src',
+  'packages/verify-cli/src',
+  'packages/sdk/src',
+  'packages/ai-sdk-provider/src',
+  'packages/cli/src',
+];
 const IMPORT_SPECIFIER_RE =
   /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]|(?:import|require)\(\s*['"]([^'"]+)['"]\s*\)/g;
 const FORBIDDEN_IMPORT_RE =
@@ -217,19 +231,25 @@ for (const filePath of allTextFiles) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. packages/verify-cli/package.json must have ZERO workspace:* runtime deps
+// 5. Standalone published CLI packages must have ZERO workspace:* runtime deps
 // ---------------------------------------------------------------------------
-const verifyCliPkgPath = path.join(repoRoot, 'packages/verify-cli/package.json');
-if (!existsSync(verifyCliPkgPath)) {
-  errors.push('[verify-cli] Missing packages/verify-cli/package.json');
-} else {
-  const pkg = JSON.parse(readFileSync(verifyCliPkgPath, 'utf8'));
-  const deps = pkg.dependencies ?? {};
-  for (const [depName, depVer] of Object.entries(deps)) {
-    if (String(depVer).startsWith('workspace:') || depName.startsWith('@wireseal/')) {
-      errors.push(
-        `[verify-cli] Runtime dependency "${depName}": "${depVer}" is forbidden in packages/verify-cli/package.json (bundle with esbuild instead)`,
-      );
+for (const cliPkgRel of ['packages/verify-cli/package.json', 'packages/cli/package.json']) {
+  const cliPkgPath = path.join(repoRoot, cliPkgRel);
+  if (!existsSync(cliPkgPath)) {
+    errors.push(`[cli-deps] Missing ${cliPkgRel}`);
+  } else {
+    const pkg = JSON.parse(readFileSync(cliPkgPath, 'utf8'));
+    const deps = pkg.dependencies ?? {};
+    for (const [depName, depVer] of Object.entries(deps)) {
+      if (
+        String(depVer).startsWith('workspace:') ||
+        depName.startsWith('@wireseal/') ||
+        depName === 'wireseal-verify'
+      ) {
+        errors.push(
+          `[cli-deps] Runtime dependency "${depName}": "${depVer}" is forbidden in ${cliPkgRel} (bundle with esbuild instead)`,
+        );
+      }
     }
   }
 }

@@ -500,6 +500,8 @@ export interface MaskedApiKeyRecord {
   readonly requestCount: number;
   readonly expiresAt: string | null;
   readonly rateLimitMax: number;
+  readonly rateLimitRpd?: number | null;
+  readonly rateLimitTpd?: number | null;
   readonly zdrOnly: boolean;
   readonly scopePreset: ApiKeyScopePreset;
   readonly allowedModels: readonly string[];

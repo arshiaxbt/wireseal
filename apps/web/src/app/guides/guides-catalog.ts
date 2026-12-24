@@ -1,0 +1,1474 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  GUIDE_PAGES,
+  SEO_API_URL,
+  type GuidePageData,
+  type GuideSafetyTip,
+  type GuideStep,
+  type SeoFaqItem,
+} from '@/lib/seo-guides-data';
+
+export interface GuideEntry extends Omit<GuidePageData, 'slug'> {
+  readonly slug: string;
+  readonly group: 'setup' | 'error-rescue';
+  readonly matrixEndpoint: string;
+  readonly matrixSlug: string;
+  readonly matrixAdvantage: string;
+}
+
+const EXISTING_GUIDE_MATRIX: Readonly<
+  Record<
+    string,
+    {
+      readonly group: 'setup' | 'error-rescue';
+      readonly matrixEndpoint: string;
+      readonly matrixSlug: string;
+      readonly matrixAdvantage: string;
+    }
+  >
+> = {
+  'free-claude-code-api': {
+    group: 'setup',
+    matrixEndpoint: `${SEO_API_URL}/v1/messages`,
+    matrixSlug: 'wireseal/never-stop:redact:compact',
+    matrixAdvantage: 'Anti-StealC tool firewall + 1-command wireseal init',
+  },
+  'free-cursor-api': {
+    group: 'setup',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:redact',
+    matrixAdvantage: 'Scoped Virtual Key auto-modifiers + MCP',
+  },
+  'free-cline-opencode-api': {
+    group: 'setup',
+    matrixEndpoint: `${SEO_API_URL}/v1 + /mcp`,
+    matrixSlug: 'wireseal/never-stop:compact:redact',
+    matrixAdvantage: ':compact stretches free TPM/TPD quotas',
+  },
+  'zero-data-retention-free-llm-api': {
+    group: 'setup',
+    matrixEndpoint: `${SEO_API_URL}/v1 (:zdr)`,
+    matrixSlug: 'deepseek/deepseek-v4.1-flash-1214:zdr:redact',
+    matrixAdvantage: 'Zero-card ZDR pools · Fail-closed HTTP 422',
+  },
+};
+
+const EXTENDED_GUIDE_PAGES: readonly GuideEntry[] = [
+  {
+    slug: 'free-aider-api',
+    group: 'setup',
+    shortTitle: 'Free Aider API',
+    categoryBadge: 'Terminal Coding',
+    title: 'Free Aider API — Zero-Card OpenAI Endpoint Setup',
+    metaDescription:
+      'Run Aider at $0.00 recurring cost via Wireseal: OPENAI_API_BASE config, .aider.conf.yml, multi-pool :never-stop failover, :compact & fail-closed :zdr.',
+    headline: 'How to Run Aider with a Free AI API (Zero-Card Guide)',
+    targetKeywords: [
+      'free Aider API',
+      'Aider free LLM no credit card',
+      'Aider OPENAI_API_BASE Wireseal',
+      'Aider zero data retention free models',
+    ],
+    tldr:
+      'Point Aider at Wireseal using OPENAI_API_BASE=https://api.wireseal.dev/v1 and a $0.00 wsl_live_ key to stack zero-card recurring providers with :never-stop failover, :compact repo-map trimming, RAM-only :redact secret scrubbing, and Ed25519 receipts.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact',
+    matrixAdvantage: 'Architect/editor split + fail-closed :zdr in git repos',
+    quickSpecs: [
+      {
+        label: 'OpenAI Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Export as OPENAI_API_BASE',
+        mono: true,
+      },
+      {
+        label: 'Recommended Flag',
+        value: '--model openai/wireseal/never-stop:compact:redact',
+        detail: 'Cross-provider 429 failover',
+        mono: true,
+      },
+      {
+        label: 'Private Repo Mode',
+        value: ':zdr:redact',
+        detail: 'Fail-closed HTTP 422 · zero training',
+        mono: true,
+      },
+      {
+        label: 'Cost & Markup',
+        value: '$0.00 · 0% BYOK',
+        detail: 'Zero credit card · Ed25519 receipts',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Mint a free key and connect 2–4 zero-card coding pools',
+        description:
+          'Open /keys, link OpenRouter Free, Kilo Gateway, or Cloudflare Workers AI with 1-Click OAuth, and optionally add Groq, Google AI Studio, or Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash).',
+      },
+      {
+        stepNumber: 2,
+        title: 'Launch Aider with OPENAI_API_BASE pointed at Wireseal',
+        description:
+          'Aider uses LiteLLM’s openai/ prefix for OpenAI-compatible gateways. Export OPENAI_API_BASE and OPENAI_API_KEY, then pass any Wireseal model slug with :never-stop:compact:redact.',
+        codeTitle: 'Terminal — Instant Aider session',
+        code: `export OPENAI_API_BASE="https://api.wireseal.dev/v1"
+export OPENAI_API_KEY="wsl_live_YOUR_KEY"
+
+aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Persist defaults in .aider.conf.yml (with Architect + Weak model)',
+        description:
+          'Split heavy planning from fast commit messages and repo-map edits by combining a frontier coding model with a fast ZDR subagent model.',
+        codeTitle: '~/.aider.conf.yml',
+        code: `openai-api-base: https://api.wireseal.dev/v1
+model: openai/deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:compact:redact
+weak-model: openai/qwen/qwen3.8-27b:zdr:fast
+auto-commits: true`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Verify Ed25519 receipts and daily usage',
+        description:
+          'Inspect per-model throughput, compaction ratios, and active cooldowns on /keys or /observatory, and verify any response offline via npx wireseal-verify.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'particle-ai/particle-1:free',
+      'cohere/north-mini-code-1.0',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Lock private git repos to Zero Data Retention',
+        detail:
+          'Include :zdr in .aider.conf.yml so Aider never leaks private diffs to a training free tier (returns HTTP 422 if no ZDR route is connected).',
+      },
+      {
+        modifier: ':compact',
+        title: 'Compress repetitive pytest/tsc error output',
+        detail:
+          'When Aider auto-runs tests and feeds logs back, :compact trims duplicate stack frames before counting against upstream TPM caps.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Scrub secrets in tracked .env or fixture files',
+        detail:
+          ':redact replaces API keys, JWTs, and DB URLs in RAM before egress and restores them cleanly so Aider diffs apply without corruption.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Survive 429 bursts on multi-file edits',
+        detail:
+          'Rotates across distinct upstream providers on HTTP 402/429 without breaking your Aider git history.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why does Aider need the openai/ prefix before Wireseal model IDs?',
+        answer:
+          'Aider routes custom OpenAI-compatible endpoints via LiteLLM, which uses the leading openai/ prefix to select OPENAI_API_BASE instead of treating deepseek/ or qwen/ as direct vendor SDK routes.',
+      },
+      {
+        question: 'Can I configure Aider automatically via the Wireseal CLI?',
+        answer:
+          'Yes. Run npx --package=wireseal-verify wireseal init --client aider to write clean Wireseal configuration and check connectivity.',
+      },
+      {
+        question: 'Which free model works best as Aider’s weak-model?',
+        answer:
+          'qwen/qwen3.8-27b:zdr:fast (on Groq and Cloudflare Workers AI) or google/gemma-4-31b-it:free:zdr give sub-second commit messages and repo-map summaries.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-codex-cli-api',
+    group: 'setup',
+    shortTitle: 'Free Codex CLI API',
+    categoryBadge: 'Responses API CLI',
+    title: 'Free Codex CLI API — OpenAI /v1/responses Setup',
+    metaDescription:
+      'Connect OpenAI Codex CLI to Wireseal at $0.00: ~/.codex/config.toml setup using POST /v1/responses, wireseal/never-stop failover, :redact & ZDR.',
+    headline: 'How to Run Codex CLI Free (OpenAI /v1/responses Gateway)',
+    targetKeywords: [
+      'free Codex CLI API',
+      'Codex CLI custom base URL free',
+      'OpenAI Responses API free gateway',
+      'Codex CLI config.toml Wireseal',
+    ],
+    tldr:
+      'Wireseal natively implements POST /v1/responses alongside /v1/chat/completions, letting OpenAI Codex CLI run across recurring zero-card free models with ~/.codex/config.toml, RAM-only :redact secret scrubbing, :never-stop failover, and Ed25519 receipts.',
+    matrixEndpoint: `${SEO_API_URL}/v1/responses`,
+    matrixSlug: 'wireseal/never-stop:redact:compact',
+    matrixAdvantage: 'Native /v1/responses streaming + Anti-StealC firewall',
+    quickSpecs: [
+      {
+        label: 'Responses Endpoint',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Serves POST /v1/responses natively',
+        mono: true,
+      },
+      {
+        label: 'Config File',
+        value: '~/.codex/config.toml',
+        detail: 'wire_api = "responses"',
+        mono: true,
+      },
+      {
+        label: 'Recommended Model',
+        value: 'wireseal/never-stop:redact:compact',
+        detail: 'Cross-provider failover + tool safety',
+        mono: true,
+      },
+      {
+        label: 'CLI Helper',
+        value: 'wireseal init --client codex',
+        detail: 'Auto-configures Codex CLI',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Create a $0.00 Wireseal key and link free pools',
+        description:
+          'Generate a wsl_live_ key at /keys and connect 1-Click OAuth providers (OpenRouter, Kilo Gateway, Cloudflare Workers AI, Kado) plus any zero-card BYOK pools (Groq, Google AI Studio, NVIDIA NIM, CoArena).',
+      },
+      {
+        stepNumber: 2,
+        title: 'Add Wireseal as a custom provider in ~/.codex/config.toml',
+        description:
+          'Configure wire_api = "responses" (or "chat") pointing at https://api.wireseal.dev/v1 and reference WIRESEAL_API_KEY so secrets stay out of TOML.',
+        codeTitle: '~/.codex/config.toml',
+        code: `model_provider = "wireseal"
+model = "wireseal/never-stop:redact:compact"
+
+[model_providers.wireseal]
+name = "Wireseal"
+base_url = "https://api.wireseal.dev/v1"
+env_key = "WIRESEAL_API_KEY"
+wire_api = "responses"`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Export WIRESEAL_API_KEY and start Codex CLI',
+        description:
+          'Run codex inside any repository. Append :zdr on private codebases to enforce fail-closed Zero Data Retention (HTTP 422 if unavailable).',
+        codeTitle: 'Terminal — Run Codex CLI on Wireseal',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_KEY"
+codex --model "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:redact"`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Optional: Add Wireseal MCP tools to Codex',
+        description:
+          'Point Codex MCP config at https://api.wireseal.dev/mcp so Codex can inspect live model availability and verify Ed25519 receipts.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'openai/gpt-6.2-sol',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'particle-ai/particle-1:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':redact',
+        title: 'Keep shell tokens out of upstream prompts',
+        detail:
+          'Codex executes shell commands that can print environment tokens. :redact scrubs keys and JWTs in edge RAM before upstream egress.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Shrink long build logs between agent turns',
+        detail:
+          'Collapses repeated compiler diagnostics and stale tool outputs without mangling code blocks.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Enforce strict no-training routing on private code',
+        detail:
+          'Fail-closed HTTP 422 prevents accidental spillover into non-ZDR free tiers.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Continuous multi-provider execution on 429s',
+        detail:
+          'Automatic cross-provider failover keeps long Codex refactoring loops alive.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does Wireseal natively support the OpenAI Responses API used by Codex CLI?',
+        answer:
+          'Yes. Wireseal implements POST https://api.wireseal.dev/v1/responses with SSE streaming, tool calling, all 8 composable modifiers, Anti-StealC tool validation, and Ed25519 receipts.',
+      },
+      {
+        question: 'Can I use GPT-6 models free with Codex CLI?',
+        answer:
+          'Yes. Connect CoArena Free in /keys (explicit dataset-licensing opt-in, zero credit card) to route openai/gpt-6.2-sol, openai/gpt-6.1-terra, and openai/gpt-6-luna, or use ZDR models like DeepSeek V4.1 Flash and GLM-5.3 on private repos.',
+      },
+      {
+        question: 'How do I switch Codex CLI between ZDR-only and all pools?',
+        answer:
+          'Pass :zdr in the model slug (e.g. wireseal/never-stop:zdr:redact) or mint a Scoped Virtual Key with ZDR-Only enabled in /keys.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-windsurf-api',
+    group: 'setup',
+    shortTitle: 'Free Windsurf API',
+    categoryBadge: 'IDE & MCP',
+    title: 'Free Windsurf API — Custom Provider & MCP Setup',
+    metaDescription:
+      'Use free zero-card AI models and Streamable HTTP MCP inside Windsurf IDE via Wireseal: OpenAI-compatible setup, mcp_config.json, :redact & ZDR.',
+    headline: 'How to Connect Free AI Models & MCP to Windsurf IDE',
+    targetKeywords: [
+      'free Windsurf API',
+      'Windsurf custom OpenAI provider free',
+      'Windsurf MCP server Wireseal',
+      'Windsurf BYOK free models',
+    ],
+    tldr:
+      'Connect Windsurf to Wireseal via OpenAI-compatible BYOK (https://api.wireseal.dev/v1) and native Streamable HTTP MCP (~/.codeium/windsurf/mcp_config.json) to delegate Cascade tasks across recurring zero-card free pools at 0% markup with :redact and fail-closed :zdr.',
+    matrixEndpoint: `${SEO_API_URL}/v1 + /mcp`,
+    matrixSlug: 'wireseal/never-stop:redact',
+    matrixAdvantage: 'Cascade MCP tool delegation + Scoped Virtual Keys',
+    quickSpecs: [
+      {
+        label: 'OpenAI Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Custom OpenAI-compatible provider',
+        mono: true,
+      },
+      {
+        label: 'MCP Config Path',
+        value: '~/.codeium/windsurf/mcp_config.json',
+        detail: 'Streamable HTTP /mcp',
+        mono: true,
+      },
+      {
+        label: 'Recommended Slug',
+        value: 'wireseal/never-stop:redact',
+        detail: 'Auto-failover + secret shield',
+        mono: true,
+      },
+      {
+        label: 'Cost & Markup',
+        value: '$0.00 · 0% BYOK',
+        detail: 'Scoped RPM & daily budgets',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Mint a Scoped Virtual Key for Windsurf',
+        description:
+          'In /keys, link 2–4 zero-card pools and create a dedicated "windsurf-ide" Scoped Virtual Key with auto-:redact and (for proprietary repos) ZDR-Only toggled on.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Add Wireseal as an OpenAI-Compatible BYOK provider',
+        description:
+          'In Windsurf Settings → Models / Custom Providers, enter https://api.wireseal.dev/v1 as the Base URL, your wsl_live_ key, and custom model ID wireseal/never-stop:redact.',
+        codeTitle: 'Windsurf Custom OpenAI Provider Settings',
+        code: `Base URL:  https://api.wireseal.dev/v1
+API Key:   wsl_live_YOUR_SCOPED_KEY
+Model ID:  wireseal/never-stop:redact`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Connect Wireseal Streamable HTTP MCP to Cascade',
+        description:
+          'Add Wireseal to ~/.codeium/windsurf/mcp_config.json so Cascade can delegate reasoning, OCR, embeddings, or decision subtasks to free zero-card models and verify Ed25519 receipts.',
+        codeTitle: '~/.codeium/windsurf/mcp_config.json',
+        code: `{
+  "mcpServers": {
+    "wireseal": {
+      "serverUrl": "https://api.wireseal.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wsl_live_YOUR_SCOPED_KEY"
+      }
+    }
+  }
+}`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+      'google/gemini-helium',
+    ],
+    safetyTips: [
+      {
+        modifier: ':redact',
+        title: 'Protect open tabs from credential leakage',
+        detail:
+          'Key-level auto-:redact masks API tokens and DB strings in RAM before prompts leave Wireseal.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Enforce Zero Data Retention server-side',
+        detail:
+          'Toggle ZDR-Only on your Windsurf Scoped Virtual Key so every Cascade request fails closed with HTTP 422 rather than hitting a training pool.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Keep long Cascade sessions inside free TPM limits',
+        detail:
+          'Trims stale tool payloads and repeated stack traces automatically.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Smooth failover across zero-card pools',
+        detail:
+          'Dodges 429 rate limits by switching upstream pools transparently.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Can Windsurf Cascade call Wireseal MCP tools without custom BYOK models?',
+        answer:
+          'Yes. Adding https://api.wireseal.dev/mcp in ~/.codeium/windsurf/mcp_config.json gives Cascade direct access to wireseal_delegate_subtask, wireseal_ocr, wireseal_embed, wireseal_decide, and receipt verification on your $0.00 key.',
+      },
+      {
+        question: 'Does Wireseal charge any fee on top of free providers?',
+        answer:
+          'No. Wireseal charges $0.00 platform fees and 0% BYOK markup forever.',
+      },
+      {
+        question: 'How do I revoke Windsurf access without rotating my upstream keys?',
+        answer:
+          'Pause or delete your dedicated "windsurf-ide" Scoped Virtual Key in /keys — your AES-256-GCM provider vault stays untouched.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-continue-dev-api',
+    group: 'setup',
+    shortTitle: 'Free Continue.dev API',
+    categoryBadge: 'VS Code & JetBrains',
+    title: 'Free Continue.dev API — config.yaml Setup',
+    metaDescription:
+      'Configure Continue.dev in VS Code & JetBrains with free zero-card models via Wireseal: config.yaml for chat, edit & autocomplete, :redact & ZDR.',
+    headline: 'Free AI API Setup for Continue.dev (VS Code & JetBrains)',
+    targetKeywords: [
+      'free Continue.dev API',
+      'Continue config.yaml free models',
+      'Continue VS Code JetBrains free LLM',
+      'free autocomplete API Continue',
+    ],
+    tldr:
+      'Drop Wireseal into ~/.continue/config.yaml to power Continue.dev chat, edit, apply, and tab autocomplete roles across zero-card free models at 0% markup — pairing fast ZDR models for autocomplete with :never-stop flagship models for chat.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:compact:redact',
+    matrixAdvantage: 'Separate fast autocomplete + flagship chat in one config.yaml',
+    quickSpecs: [
+      {
+        label: 'Config File',
+        value: '~/.continue/config.yaml',
+        detail: 'provider: openai · apiBase: /v1',
+        mono: true,
+      },
+      {
+        label: 'Chat Model',
+        value: 'wireseal/never-stop:compact:redact',
+        detail: 'Multi-pool coding & edit failover',
+        mono: true,
+      },
+      {
+        label: 'Autocomplete Model',
+        value: 'qwen/qwen3.8-27b:zdr:fast',
+        detail: 'Ultra-low latency ZDR completions',
+        mono: true,
+      },
+      {
+        label: 'IDE Support',
+        value: 'VS Code & JetBrains',
+        detail: 'Single wsl_live_ key across both',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect fast + flagship zero-card pools in /keys',
+        description:
+          'Link Groq Free and Cloudflare Workers AI for sub-second tab autocomplete, plus OpenRouter, Kado, Google AI Studio, or Munito for deep multi-file chat and refactoring.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Add Wireseal models to ~/.continue/config.yaml',
+        description:
+          'Use provider: openai with apiBase: https://api.wireseal.dev/v1. Assigning distinct roles keeps fast autocomplete snappy while chat uses :never-stop failover.',
+        codeTitle: '~/.continue/config.yaml',
+        code: `name: Wireseal Free Stack
+version: 1.0.0
+schema: v1
+
+models:
+  - name: Wireseal Never-Stop (Chat & Edit)
+    provider: openai
+    model: wireseal/never-stop:compact:redact
+    apiBase: https://api.wireseal.dev/v1
+    apiKey: \${{ secrets.WIRESEAL_API_KEY }}
+    roles:
+      - chat
+      - edit
+      - apply
+
+  - name: Wireseal Fast ZDR (Autocomplete)
+    provider: openai
+    model: qwen/qwen3.8-27b:zdr:fast
+    apiBase: https://api.wireseal.dev/v1
+    apiKey: \${{ secrets.WIRESEAL_API_KEY }}
+    roles:
+      - autocomplete
+
+  - name: Wireseal Embeddings (Codebase Index)
+    provider: openai
+    model: wireseal/embed:zdr
+    apiBase: https://api.wireseal.dev/v1
+    apiKey: \${{ secrets.WIRESEAL_API_KEY }}
+    roles:
+      - embed`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Verify live status and Ed25519 receipts',
+        description:
+          'Test a chat turn in Continue, then inspect your 30-day usage and cache hit metrics in /keys or check live model speed on /observatory.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'z-ai/glm-5.3:free',
+      'google/gemma-4-31b-it:free',
+      'cohere/north-mini-code-1.0',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Zero Data Retention for codebase indexing & autocomplete',
+        detail:
+          'Autocomplete sends surrounding lines continuously. Pair :zdr on both autocomplete and wireseal/embed:zdr so repository fragments never hit training tiers.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Automatic secret masking on @file mentions',
+        detail:
+          'Scrubs leaked keys and connection URLs in RAM whenever you attach files in Continue chat.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Fit larger @codebase context windows into free TPM caps',
+        detail:
+          'Compresses noisy terminal and diagnostic blocks automatically.',
+      },
+      {
+        modifier: ':cache',
+        title: 'Cache deterministic codebase embeddings at $0 quota',
+        detail:
+          'Append :cache on non-ZDR embedding runs when indexing open-source repositories repeatedly.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Can Continue.dev use Wireseal for chat, autocomplete, and embeddings on one key?',
+        answer:
+          'Yes. Wireseal serves /v1/chat/completions, /v1/embeddings (wireseal/embed), and /v1/rerank (wireseal/rerank) behind the same $0.00 wsl_live_ key.',
+      },
+      {
+        question: 'Does this setup work identically in JetBrains IDEs and VS Code?',
+        answer:
+          'Yes. Continue reads the same ~/.continue/config.yaml schema across VS Code, IntelliJ IDEA, PyCharm, WebStorm, and GoLand.',
+      },
+      {
+        question: 'How do I stop autocomplete from burning my daily request budget?',
+        answer:
+          'Route autocomplete to high-allowance ZDR models like qwen/qwen3.8-27b:zdr:fast on Cloudflare Workers AI (10K Neurons/day) + Groq, and set a per-key RPM/RPD cap on a Scoped Virtual Key.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-open-webui-api',
+    group: 'setup',
+    shortTitle: 'Free Open WebUI API',
+    categoryBadge: 'Self-Hosted Chat UI',
+    title: 'Free Open WebUI API — OpenAI & Audio Setup',
+    metaDescription:
+      'Connect Open WebUI to Wireseal at $0.00: Docker OPENAI_API_BASE_URL setup, auto model discovery, free TTS/STT/Image endpoints, :online & ZDR.',
+    headline: 'How to Connect Open WebUI to Free AI APIs (Chat, TTS, STT & Image)',
+    targetKeywords: [
+      'free Open WebUI API',
+      'Open WebUI OPENAI_API_BASE_URL free',
+      'Open WebUI free TTS STT image API',
+      'self-hosted ChatGPT free API',
+    ],
+    tldr:
+      'Point Open WebUI at https://api.wireseal.dev/v1 with one wsl_live_ key to auto-populate verified free LLMs plus OpenAI-compatible TTS (/v1/audio/speech), Whisper STT (/v1/audio/transcriptions), FLUX images (/v1/images/generations), and :online web grounding at $0.00.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:online',
+    matrixAdvantage: 'Auto-populates LLMs + TTS/STT/Images on one key',
+    quickSpecs: [
+      {
+        label: 'OpenAI API URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Admin Panel → Connections → OpenAI',
+        mono: true,
+      },
+      {
+        label: 'Model Discovery',
+        value: 'GET /v1/models',
+        detail: 'Auto-lists your connected free pools',
+        mono: true,
+      },
+      {
+        label: 'Multimodal Parity',
+        value: 'TTS · STT · Image · RAG',
+        detail: 'Same wsl_live_ key for voice & images',
+      },
+      {
+        label: 'Multi-User Safety',
+        value: 'Scoped Virtual Keys',
+        detail: 'Per-instance RPM & daily RPD/TPD caps',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect free LLM + multimodal pools in /keys',
+        description:
+          'Link OpenRouter, Cloudflare Workers AI, Google AI Studio, and Groq (unlocking LLMs, Whisper STT, Orpheus TTS, and FLUX images), then mint a Scoped Virtual Key for your Open WebUI instance.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Configure Open WebUI via Docker env or Admin Panel',
+        description:
+          'Set OPENAI_API_BASE_URL and OPENAI_API_KEY in Docker Compose, or paste them into Admin Panel → Settings → Connections → OpenAI API.',
+        codeTitle: 'docker-compose.yml — Open WebUI + Wireseal',
+        code: `services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    ports:
+      - "3000:8080"
+    environment:
+      OPENAI_API_BASE_URL: "https://api.wireseal.dev/v1"
+      OPENAI_API_KEY: "wsl_live_YOUR_SCOPED_KEY"
+      AUDIO_TTS_ENGINE: "openai"
+      AUDIO_TTS_OPENAI_API_BASE_URL: "https://api.wireseal.dev/v1"
+      AUDIO_TTS_OPENAI_API_KEY: "wsl_live_YOUR_SCOPED_KEY"
+      AUDIO_TTS_MODEL: "wireseal/tts"
+      AUDIO_STT_ENGINE: "openai"
+      AUDIO_STT_OPENAI_API_BASE_URL: "https://api.wireseal.dev/v1"
+      AUDIO_STT_OPENAI_API_KEY: "wsl_live_YOUR_SCOPED_KEY"
+      AUDIO_STT_MODEL: "wireseal/stt"`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Optional: Enable free FLUX images & :online web search',
+        description:
+          'Point Open WebUI Image Generation (OpenAI engine) to https://api.wireseal.dev/v1 with model wireseal/image, and add custom model alias wireseal/never-stop:online for zero-key live web search grounding.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'google/gemini-helium',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':never-stop',
+        title: 'Prevent family/team chat stalls on 429 limits',
+        detail:
+          'Set wireseal/never-stop as Open WebUI’s default model so concurrent chats automatically cascade across connected free pools.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Private self-hosted chat with zero upstream training',
+        detail:
+          'Toggle ZDR-Only on your Open WebUI Scoped Virtual Key to enforce fail-closed HTTP 422 on non-ZDR routes.',
+      },
+      {
+        modifier: ':online',
+        title: 'Zero-key live web search across any free LLM',
+        detail:
+          'Add a workspace model ending in :online to get live web grounding without setting up SearXNG or paid Tavily keys.',
+      },
+      {
+        modifier: ':cache',
+        title: 'Cache deterministic RAG embeddings & repeat prompts',
+        detail:
+          'Saves upstream daily quotas across shared workspace documents.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does Open WebUI automatically fetch the Wireseal model list?',
+        answer:
+          'Yes. Open WebUI calls GET https://api.wireseal.dev/v1/models with your wsl_live_ key and populates every model available across your connected zero-card pools.',
+      },
+      {
+        question: 'Can I use free TTS, Whisper STT, and FLUX image generation inside Open WebUI?',
+        answer:
+          'Yes. Wireseal exposes OpenAI-compatible /v1/audio/speech (wireseal/tts), /v1/audio/transcriptions (wireseal/stt), and /v1/images/generations (wireseal/image) on the same wsl_live_ key.',
+      },
+      {
+        question: 'How do I limit Open WebUI usage so it never exhausts my personal vault?',
+        answer:
+          'Mint a Scoped Virtual Key in /keys with custom RPM (1..120) and daily RPD/TPD budgets dedicated to Open WebUI.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-librechat-api',
+    group: 'setup',
+    shortTitle: 'Free LibreChat API',
+    categoryBadge: 'Self-Hosted Workspace',
+    title: 'Free LibreChat API — librechat.yaml Setup',
+    metaDescription:
+      'Add free zero-card AI models to LibreChat via Wireseal: copy-paste librechat.yaml custom endpoint, auto model fetch, :never-stop, :online & ZDR.',
+    headline: 'How to Add Free AI Models to LibreChat (librechat.yaml Guide)',
+    targetKeywords: [
+      'free LibreChat API',
+      'librechat.yaml free OpenAI endpoint',
+      'LibreChat Wireseal setup',
+      'LibreChat free models no credit card',
+    ],
+    tldr:
+      'Register Wireseal under endpoints.custom in librechat.yaml to unlock recurring zero-card free models inside LibreChat with automatic /v1/models discovery, :never-stop failover, :redact secret scrubbing, and Ed25519 receipts at 0% markup.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:redact',
+    matrixAdvantage: 'Custom librechat.yaml endpoint with live model fetch',
+    quickSpecs: [
+      {
+        label: 'Config File',
+        value: 'librechat.yaml',
+        detail: 'endpoints.custom entry',
+        mono: true,
+      },
+      {
+        label: 'Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'fetch: true auto-lists models',
+        mono: true,
+      },
+      {
+        label: 'Default Model',
+        value: 'wireseal/never-stop:redact',
+        detail: 'Multi-provider 429 failover',
+        mono: true,
+      },
+      {
+        label: 'MCP Support',
+        value: `${SEO_API_URL}/mcp`,
+        detail: 'Optional Streamable HTTP MCP',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Create a Scoped Virtual Key in /keys',
+        description:
+          'Connect your zero-card pools in /keys, then mint a Scoped Virtual Key with your preferred RPM and daily RPD/TPD caps and export it as WIRESEAL_API_KEY in LibreChat’s .env file.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Add Wireseal to librechat.yaml',
+        description:
+          'Define a custom OpenAI-compatible endpoint pointing at https://api.wireseal.dev/v1. Setting fetch: true dynamically lists your connected Wireseal models alongside wireseal/never-stop.',
+        codeTitle: 'librechat.yaml',
+        code: `version: 1.2.1
+cache: true
+
+endpoints:
+  custom:
+    - name: "Wireseal"
+      apiKey: "\${WIRESEAL_API_KEY}"
+      baseURL: "https://api.wireseal.dev/v1"
+      models:
+        default:
+          - "wireseal/never-stop:redact"
+          - "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop"
+          - "z-ai/glm-5.3:free:zdr"
+          - "google/gemini-helium"
+        fetch: true
+      headers:
+        X-Wireseal-Redact: "true"
+      titleConvo: true
+      titleModel: "qwen/qwen3.8-27b:zdr:fast"
+      summarize: false`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Restart LibreChat and select Wireseal',
+        description:
+          'Mount librechat.yaml into your LibreChat container, set WIRESEAL_API_KEY in .env, and pick Wireseal from the endpoint dropdown.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'google/gemini-helium',
+      'qwen/qwen3.8-27b',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':redact',
+        title: 'Default header redaction across all LibreChat chats',
+        detail:
+          'Setting X-Wireseal-Redact: "true" in librechat.yaml headers scrubs leaked tokens and credentials automatically for every user.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Enforce Zero Data Retention for internal workspaces',
+        detail:
+          'Add X-Wireseal-Zdr-Only: "true" in headers (or toggle ZDR-Only on the Scoped Virtual Key) to guarantee fail-closed HTTP 422 privacy.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Automatic multi-pool failover for concurrent users',
+        detail:
+          'Prevents 429 errors when multiple LibreChat sessions chat simultaneously.',
+      },
+      {
+        modifier: ':online',
+        title: 'Live web search model preset',
+        detail:
+          'Add wireseal/never-stop:online to models.default for one-click web-grounded answers.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why set titleModel to qwen/qwen3.8-27b:zdr:fast in librechat.yaml?',
+        answer:
+          'LibreChat generates a short title after every first message. Routing title generation to a fast ZDR model preserves flagship daily quotas for actual conversations.',
+      },
+      {
+        question: 'Can LibreChat connect to Wireseal’s MCP server too?',
+        answer:
+          'Yes. LibreChat supports remote Streamable HTTP MCP servers — point an mcpServers entry at https://api.wireseal.dev/mcp with Bearer wsl_live_ auth.',
+      },
+      {
+        question: 'Does Wireseal log LibreChat conversations?',
+        answer:
+          'No. Wireseal enforces zero prompt and completion logging across all endpoints.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-vercel-ai-sdk-api',
+    group: 'setup',
+    shortTitle: 'Free Vercel AI SDK API',
+    categoryBadge: 'TypeScript SDK',
+    title: 'Free Vercel AI SDK Provider — Next.js & Edge Setup',
+    metaDescription:
+      'Use free zero-card AI models in Vercel AI SDK with @wireseal/ai-sdk-provider: generateText, streamText, strict json_schema, Ed25519 receipts & ZDR.',
+    headline: 'How to Use Free AI Models in Vercel AI SDK (@wireseal/ai-sdk-provider)',
+    targetKeywords: [
+      'free Vercel AI SDK provider',
+      'Vercel AI SDK free models no credit card',
+      '@wireseal/ai-sdk-provider',
+      'Next.js free streaming AI API',
+    ],
+    tldr:
+      'Install @wireseal/ai-sdk-provider (Apache-2.0) to call recurring zero-card free models from Vercel AI SDK’s generateText, streamText, and generateObject with isolated per-call Ed25519 receipt metadata, strict json_schema auto-repair, :never-stop failover, and fail-closed :zdr.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:redact',
+    matrixAdvantage: 'Native @wireseal/ai-sdk-provider + per-call receipt metadata',
+    quickSpecs: [
+      {
+        label: 'Install Package',
+        value: 'npm i @wireseal/ai-sdk-provider ai',
+        detail: 'Apache-2.0 · Node & Edge ready',
+        mono: true,
+      },
+      {
+        label: 'Structured Output',
+        value: 'generateObject + auto-repair',
+        detail: 'Native json_schema routing + validation',
+      },
+      {
+        label: 'Receipt Metadata',
+        value: 'providerMetadata.wireseal',
+        detail: 'Isolated per-call Ed25519 receipt ID',
+        mono: true,
+      },
+      {
+        label: 'Cost & Markup',
+        value: '$0.00 · 0% BYOK',
+        detail: 'Works on Vercel, Cloudflare & Node',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Install @wireseal/ai-sdk-provider and ai',
+        description:
+          'Add the official Apache-2.0 Wireseal provider alongside Vercel AI SDK (works in Next.js App Router, Cloudflare Workers, Deno, Bun, and Node >= 20).',
+        codeTitle: 'Terminal — Install packages',
+        code: `npm install @wireseal/ai-sdk-provider ai`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Stream text in a Next.js Route Handler with :never-stop and :redact',
+        description:
+          'Configure defaultModifiers and defaultProviderRouting once. Every call returns isolated per-request Wireseal metadata without shared-closure race conditions.',
+        codeTitle: 'app/api/chat/route.ts',
+        code: `import { streamText } from "ai";
+import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
+
+const wireseal = createWiresealProvider({
+  apiKey: process.env.WIRESEAL_API_KEY!,
+  defaultModifiers: { neverStop: true, redact: true },
+  defaultProviderRouting: { sort: "latency" },
+});
+
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+  const result = streamText({
+    model: wireseal("deepseek/deepseek-v4.1-flash-1214"),
+    messages,
+  });
+  return result.toUIMessageStreamResponse();
+}`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Use generateObject with strict JSON Schema auto-repair',
+        description:
+          'Wireseal automatically prefers native json_schema upstream providers and runs a schema validator + single repair pass when routing through non-native free tiers.',
+        codeTitle: 'lib/extract.ts — Typed structured extraction',
+        code: `import { generateObject } from "ai";
+import { z } from "zod";
+import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
+
+const wireseal = createWiresealProvider({
+  apiKey: process.env.WIRESEAL_API_KEY!,
+  defaultModifiers: { zdr: true, cache: true },
+});
+
+const { object, providerMetadata } = await generateObject({
+  model: wireseal("qwen/qwen3.8-27b"),
+  schema: z.object({
+    summary: z.string(),
+    severity: z.enum(["low", "medium", "high"]),
+  }),
+  prompt: "Classify this incident report.",
+});
+console.log(object, providerMetadata?.wireseal);`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'google/gemini-helium',
+      'z-ai/glm-5.3:free',
+      'nvidia/nemotron-3.5-lightning:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':never-stop',
+        title: 'Keep production demo apps online across free resets',
+        detail:
+          'Automatically rotates across connected pools when a single provider hits RPM/RPD caps.',
+      },
+      {
+        modifier: ':cache',
+        title: 'Serve deterministic repeat prompts from Cloudflare Edge',
+        detail:
+          'Ideal for public docs Q&A or classification routes with temperature: 0 (auto-bypassed on :zdr or :redact).',
+      },
+      {
+        modifier: ':redact',
+        title: 'Scrub end-user secrets before upstream LLM calls',
+        detail:
+          'Masks API keys, emails, and JWTs in edge RAM and restores them cleanly in SSE streams.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed privacy on user-submitted documents',
+        detail:
+          'Returns HTTP 422 rather than silently routing to a training provider.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'What is the difference between @wireseal/ai-sdk-provider and @wireseal/sdk/ai-sdk?',
+        answer:
+          '@wireseal/ai-sdk-provider is a native Vercel AI SDK provider package that attaches Ed25519 receipt metadata directly to each call’s providerMetadata (zero shared-closure race conditions under concurrent requests). @wireseal/sdk/ai-sdk remains available as a lightweight wrapper for @ai-sdk/openai-compatible.',
+      },
+      {
+        question: 'Does @wireseal/ai-sdk-provider work on Edge runtimes (Cloudflare Workers & Vercel Edge)?',
+        answer:
+          'Yes. It uses standard Web Fetch APIs with zero Node-only runtime dependencies.',
+      },
+      {
+        question: 'How do I inspect the served provider and Ed25519 receipt ID in Vercel AI SDK?',
+        answer:
+          'Read providerMetadata?.wireseal on generateText/generateObject results (or await result.providerMetadata after streamText completes) to inspect receiptId, servedModel, servedProvider, and zdrEnforced.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-langchain-api',
+    group: 'setup',
+    shortTitle: 'Free LangChain API',
+    categoryBadge: 'Python & JS Agents',
+    title: 'Free LangChain API — ChatOpenAI & Tool Calling Setup',
+    metaDescription:
+      'Run LangChain & LangGraph agents free via Wireseal: ChatOpenAI base_url setup in Python & JS, Anti-StealC tool firewall, :never-stop & ZDR.',
+    headline: 'How to Run LangChain & LangGraph Agents on Free AI APIs',
+    targetKeywords: [
+      'free LangChain API',
+      'LangChain ChatOpenAI free base_url',
+      'LangGraph free LLM no credit card',
+      'free LangChain embeddings rerank API',
+    ],
+    tldr:
+      'Point LangChain’s ChatOpenAI and OpenAIEmbeddings at https://api.wireseal.dev/v1 to run multi-step LangGraph agents, RAG pipelines, and tool-calling workflows on recurring zero-card free models with Anti-StealC tool validation, :never-stop failover, and Ed25519 receipts.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:compact:redact',
+    matrixAdvantage: 'ChatOpenAI + Embeddings + LangChain Raven-1 decisions',
+    quickSpecs: [
+      {
+        label: 'Python / JS Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Works with langchain-openai & @langchain/openai',
+        mono: true,
+      },
+      {
+        label: 'Tool Calling Safety',
+        value: 'Anti-StealC Firewall',
+        detail: 'Validates every tool call against schema',
+      },
+      {
+        label: 'RAG & Judge Parity',
+        value: '/v1/embeddings · /v1/decisions',
+        detail: 'Includes LangChain Raven-1 trace judge',
+        mono: true,
+      },
+      {
+        label: 'Python SDK Helper',
+        value: 'pip install wireseal',
+        detail: 'Zero-dep sync + AsyncWireseal client',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect zero-card providers in /keys',
+        description:
+          'Link OpenRouter, Groq, Cloudflare Workers AI, and Google AI Studio in /keys so LangChain has both fast tool-calling LLMs and free embeddings/rerank models on one wsl_live_ key.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Configure ChatOpenAI & OpenAIEmbeddings in Python',
+        description:
+          'Pass base_url="https://api.wireseal.dev/v1" and default_headers for sticky session caching and redaction. LangChain tool calling and with_structured_output work out of the box.',
+        codeTitle: 'agent.py — LangChain Python + Wireseal',
+        code: `import os
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+
+llm = ChatOpenAI(
+    base_url="https://api.wireseal.dev/v1",
+    api_key=os.environ["WIRESEAL_API_KEY"],
+    model="deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact",
+    default_headers={"X-Wireseal-Session-Id": "langgraph-run-01"},
+)
+
+embeddings = OpenAIEmbeddings(
+    base_url="https://api.wireseal.dev/v1",
+    api_key=os.environ["WIRESEAL_API_KEY"],
+    model="wireseal/embed:zdr",
+)
+
+print(llm.invoke("Summarize RFC 6962 Merkle proofs in 2 bullets.").content)`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Configure @langchain/openai in TypeScript',
+        description:
+          'Use configuration.baseURL in @langchain/openai to get identical zero-card routing, failover, and Ed25519 verification in Node or Edge runtimes.',
+        codeTitle: 'agent.ts — LangChain.js + Wireseal',
+        code: `import { ChatOpenAI } from "@langchain/openai";
+
+const llm = new ChatOpenAI({
+  model: "wireseal/never-stop:compact:redact",
+  apiKey: process.env.WIRESEAL_API_KEY,
+  configuration: {
+    baseURL: "https://api.wireseal.dev/v1",
+    defaultHeaders: { "X-Wireseal-Zdr-Only": "true" },
+  },
+});
+
+const res = await llm.invoke("List 3 deterministic RAG checks.");
+console.log(res.content);`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'google/gemini-helium',
+    ],
+    safetyTips: [
+      {
+        modifier: ':compact',
+        title: 'Keep long LangGraph state histories under free TPM caps',
+        detail:
+          'Compresses verbose intermediate tool outputs older than the last 4 turns while preserving recent state and system prompts.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Prevent mid-graph 429 crashes',
+        detail:
+          'Automatically fails over across distinct zero-card providers so multi-node graphs complete reliably.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Mask secrets injected by retrieval tools',
+        detail:
+          'Replaces credentials in retrieved chunks in edge RAM before forwarding to upstream LLMs.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Zero Data Retention for enterprise RAG corpora',
+        detail:
+          'Pair :zdr on both chat and wireseal/embed:zdr so private documents never hit training tiers.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does LangChain with_structured_output work on Wireseal?',
+        answer:
+          'Yes. Wireseal routes response_format: json_schema preferentially to native json_schema providers and validates/auto-repairs malformed JSON when falling back across free pools.',
+      },
+      {
+        question: 'Can I evaluate LangGraph trajectories free on Wireseal?',
+        answer:
+          'Yes. Wireseal includes LangChain Raven-1 (5M context trajectory judge) and 13 other calibrated Decision models via POST /v1/decisions (or wireseal/decision).',
+      },
+      {
+        question: 'How does Wireseal protect LangChain tool calling?',
+        answer:
+          'Wireseal’s Anti-StealC firewall validates every upstream tool call against the exact tools bound in ChatOpenAI.bind_tools(), rejecting undeclared or injected invocations.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'fix-openai-429-insufficient-quota-free',
+    group: 'error-rescue',
+    shortTitle: 'Fix OpenAI 429 insufficient_quota',
+    categoryBadge: 'Error Rescue',
+    title: 'Fix OpenAI 429 insufficient_quota Free — 60s Drop-In',
+    metaDescription:
+      'Fix OpenAI HTTP 429 insufficient_quota without adding a credit card: why prepaid billing blocks new keys & 60-second drop-in swap to Wireseal $0 pools.',
+    headline: 'How to Fix OpenAI Error 429 (insufficient_quota) Without a Credit Card',
+    targetKeywords: [
+      'fix OpenAI 429 insufficient_quota free',
+      'You exceeded your current quota OpenAI API free',
+      'OpenAI API 429 no credit card fix',
+      'free drop-in replacement for OpenAI API',
+    ],
+    tldr:
+      'OpenAI returns HTTP 429 insufficient_quota whenever an account has $0 prepaid API credit (a ChatGPT Plus subscription does not fund API calls). Swap baseURL to https://api.wireseal.dev/v1 with a $0.00 wsl_live_ key and model wireseal/never-stop to resume OpenAI SDK, LangChain, Cursor, or Aider traffic immediately across recurring zero-card free pools.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:redact',
+    matrixAdvantage: '1-line baseURL swap resolves $0 OpenAI billing wall',
+    quickSpecs: [
+      {
+        label: 'Root Cause',
+        value: 'HTTP 429 insufficient_quota',
+        detail: '$0 prepaid OpenAI API credit balance',
+        mono: true,
+      },
+      {
+        label: 'Drop-In Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Zero SDK refactor required',
+        mono: true,
+      },
+      {
+        label: 'Resilient Model Slug',
+        value: 'wireseal/never-stop',
+        detail: 'Cascades across zero-card pools on 429',
+        mono: true,
+      },
+      {
+        label: 'Card Required',
+        value: 'No ($0.00 Recurring)',
+        detail: '0% BYOK markup · no trial expiry trap',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Confirm whether your 429 is billing (insufficient_quota) or rate-limit (rate_limit_exceeded)',
+        description:
+          'OpenAI uses HTTP 429 for two different conditions: insufficient_quota means your prepaid API credit balance is $0 (ChatGPT Plus/Pro does not include API credits, and free starter credits expire); rate_limit_exceeded means you hit RPM/TPM caps. Neither is fixed by simply regenerating the OpenAI key.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Mint a $0.00 Wireseal key and connect 2–3 zero-card pools (30 seconds)',
+        description:
+          'Open /keys and link 1-Click OAuth pools (OpenRouter Free, Cloudflare Workers AI, Kilo Gateway, or Kado — zero credit card) or add a free Google AI Studio or Groq key. Wireseal stores keys encrypted with AES-256-GCM and issues one wsl_live_ key.',
+      },
+      {
+        stepNumber: 3,
+        title: 'Change two lines in your OpenAI SDK client (baseURL + apiKey)',
+        description:
+          'Keep your existing chat.completions.create, embeddings.create, or responses.create code intact. Using wireseal/never-stop also protects you from future upstream 429 rate limits by cascading across distinct healthy providers.',
+        codeTitle: 'Drop-in fix — Python & TypeScript OpenAI SDK',
+        code: `# --- Python (openai SDK) ---
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://api.wireseal.dev/v1",
+    api_key="wsl_live_YOUR_KEY",
+)
+res = client.chat.completions.create(
+    model="wireseal/never-stop",
+    messages=[{"role": "user", "content": "Hello without 429s!"}],
+)
+
+# --- TypeScript / JavaScript (openai SDK) ---
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "https://api.wireseal.dev/v1",
+  apiKey: process.env.WIRESEAL_API_KEY,
+});`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Check live provider health and clear temporary cooldowns if needed',
+        description:
+          'Visit /observatory to inspect live 429 rates and p50 TTFT per provider, or click Clear Cooldowns in /keys (or run wireseal cooldowns clear) after a pool resets at 00:00 UTC.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'openai/gpt-6.2-sol',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'google/gemini-helium',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':never-stop',
+        title: 'Eliminate single-provider 429 crashes',
+        detail:
+          'When one free pool hits its RPM or daily ceiling, Wireseal automatically switches to the next connected provider and reports X-Wireseal-Failover-Count.',
+      },
+      {
+        modifier: ':cache',
+        title: 'Zero upstream quota on repeated dev/test calls',
+        detail:
+          'Append :cache during local testing so identical deterministic prompts return instantly from Cloudflare Edge Cache without consuming RPD.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Avoid TPM 429s on long prompts',
+        detail:
+          'Trims noisy stack traces and redundant tool payloads before counting against upstream token-per-minute limits.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Stay private when migrating off paid OpenAI',
+        detail:
+          'Add :zdr to guarantee Zero Data Retention across eligible free providers (fails closed with HTTP 422 if none are connected).',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why did I get 429 insufficient_quota even though I pay for ChatGPT Plus?',
+        answer:
+          'ChatGPT Plus and the OpenAI Developer API are billed separately. Calling api.openai.com requires a positive prepaid API credit balance; pointing your SDK to Wireseal lets you run verified zero-card recurring free models instead.',
+      },
+      {
+        question: 'Will Wireseal free tiers expire after 30 days like starter credits?',
+        answer:
+          'No. Wireseal strictly excludes finite one-time starter-credit traps. Every provider in the Wireseal catalog offers a truly $0.00 recurring allowance (daily, weekly, or monthly reset) with zero credit card required.',
+      },
+      {
+        question: 'Do I have to rewrite my OpenAI SDK tool calls or streaming parser?',
+        answer:
+          'No. Wireseal implements standard OpenAI /v1/chat/completions, /v1/responses, /v1/embeddings, /v1/audio/speech, /v1/audio/transcriptions, and /v1/images/generations SSE and JSON schemas.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'openrouter-50-requests-per-day-limit',
+    group: 'error-rescue',
+    shortTitle: 'OpenRouter 50 RPD Limit Fix',
+    categoryBadge: 'Error Rescue',
+    title: 'OpenRouter 50 Requests/Day Limit — Free Stacking Fix',
+    metaDescription:
+      'Hit OpenRouter’s 50 RPD free limit? Keep OpenRouter via 1-Click OAuth inside Wireseal and stack high-quota zero-card pools with :never-stop & :cache.',
+    headline: 'How to Move Past OpenRouter’s 50 Requests/Day Limit Without Paying',
+    targetKeywords: [
+      'OpenRouter 50 requests per day limit',
+      'OpenRouter free limit exceeded 429',
+      'exceed OpenRouter 50 RPD free',
+      'stack free AI API providers',
+    ],
+    tldr:
+      'OpenRouter caps $0-balance accounts at 20 RPM and 50 RPD (raising to 1,000 RPD only after a ≥$10 lifetime top-up). Instead of paying or violating terms with alt accounts, link OpenRouter Free via 1-Click OAuth inside Wireseal /keys and stack high-allowance zero-card pools (Kado 1,000 RPD, Cloudflare Workers AI 10K Neurons/day ZDR, Google AI Studio, Groq, Munito 1M TPD ZDR) under :never-stop failover at 0% markup.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:cache:compact',
+    matrixAdvantage: 'Stacks OpenRouter + Kado + Cloudflare + Groq + Munito automatically',
+    quickSpecs: [
+      {
+        label: 'OpenRouter $0 Cap',
+        value: '20 RPM / 50 RPD',
+        detail: 'Resets 00:00 UTC · 1,000 RPD requires ≥$10',
+        mono: true,
+      },
+      {
+        label: 'Compliant Fix',
+        value: 'Multi-Pool Stacking',
+        detail: 'OpenRouter OAuth + Kado + CF AI + Groq + Munito',
+      },
+      {
+        label: 'Quota Multipliers',
+        value: ':never-stop:cache:compact',
+        detail: 'Auto-failover + edge cache + log trimming',
+        mono: true,
+      },
+      {
+        label: 'BYOK Markup',
+        value: '0% Forever',
+        detail: 'vs 5% OpenRouter BYOK fee',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Keep OpenRouter Free as Pool #1 via 1-Click OAuth',
+        description:
+          'You do not have to abandon OpenRouter. Link OpenRouter Free in /keys with 1-Click OAuth PKCE so Wireseal uses your 50 daily ZDR requests cleanly until 00:00 UTC.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Add 3–4 high-allowance zero-card pools in /keys (no card required)',
+        description:
+          'Stack legitimate recurring pools behind the same wsl_live_ key: Kado (1-Click OAuth, 1,000 RPD / 2M TPD), Cloudflare Workers AI (1-Click OAuth, 10,000 Neurons/day ZDR), Google AI Studio (~250–1,500 RPD LLMs + 10K RPD Decisions), Groq Free (100 RPD/model ZDR), Requesty Free (200 RPD), and Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash).',
+      },
+      {
+        stepNumber: 3,
+        title: 'Swap baseURL to Wireseal and enable :never-stop failover',
+        description:
+          'Keep OpenRouter preferred first if you like, and let Wireseal automatically fail over to your other connected zero-card pools the moment request #51 returns HTTP 429.',
+        codeTitle: 'TypeScript — Prefer OpenRouter, auto-failover past 50 RPD',
+        code: `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: process.env.WIRESEAL_API_KEY!,
+  defaultModifiers: { neverStop: true, compact: true, cache: true },
+  defaultProviderRouting: {
+    order: ["openrouter", "cloudflare-workers-ai", "groq", "kado", "google-ai-studio"],
+  },
+});
+
+const { data, meta } = await client.chat.completions.create({
+  model: "deepseek/deepseek-v4.1-flash-1214",
+  messages: [{ role: "user", content: "Review this pull request." }],
+});
+console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount);`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Track per-pool resets and live 429 reliability',
+        description:
+          'Watch your live daily pool reset countdowns in /keys and check real-time 429 rates across all providers on /observatory.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':never-stop',
+        title: 'Seamless rollover on request #51',
+        detail:
+          'Automatically rotates off OpenRouter onto your next healthy connected pool when OpenRouter returns HTTP 429.',
+      },
+      {
+        modifier: ':cache',
+        title: 'Zero RPD spent on duplicate deterministic queries',
+        detail:
+          'Cloudflare Edge Cache serves repeat temperature=0 prompts without touching OpenRouter’s 50 RPD counter.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Reduce multi-turn token burn across coding agents',
+        detail:
+          'Trims noisy compiler traces and stale tool outputs so each request stays well inside upstream TPM limits.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Keep rollover strictly Zero Data Retention',
+        detail:
+          'Append :zdr so rollover past OpenRouter only hits ZDR peers (Cloudflare Workers AI, Groq, Munito, TokenRouter, Vaaya, CLōD) and never spills onto training pools.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does stacking providers in Wireseal violate OpenRouter’s terms of service?',
+        answer:
+          'No. You use a single legitimate OpenRouter account via official OAuth 2.1 PKCE, respect OpenRouter’s 50 RPD limit, and route overflow traffic to completely separate providers (such as Cloudflare Workers AI, Groq, Kado, Google AI Studio, and Munito) under your own accounts.',
+      },
+      {
+        question: 'Can I keep strict Zero Data Retention after OpenRouter hits 50 RPD?',
+        answer:
+          'Yes. Connect ZDR zero-card providers like Cloudflare Workers AI, Groq, Munito EU ZDR, TokenRouter, Vaaya, or CLōD and append :zdr:never-stop so failover stays 100% ZDR.',
+      },
+      {
+        question: 'Why does Wireseal charge 0% BYOK markup while OpenRouter charges 5%?',
+        answer:
+          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+];
+
+export const ALL_GUIDE_PAGES: readonly GuideEntry[] = [
+  ...GUIDE_PAGES.map((guide) => {
+    const extra = EXISTING_GUIDE_MATRIX[guide.slug] ?? {
+      group: 'setup' as const,
+      matrixEndpoint: `${SEO_API_URL}/v1`,
+      matrixSlug: 'wireseal/never-stop:redact',
+      matrixAdvantage: '0% BYOK markup · Ed25519 receipts',
+    };
+    return {
+      ...guide,
+      ...extra,
+    };
+  }),
+  ...EXTENDED_GUIDE_PAGES,
+];
+
+export function getAllGuidePageBySlug(slug: string): GuideEntry | undefined {
+  return ALL_GUIDE_PAGES.find((guide) => guide.slug === slug);
+}

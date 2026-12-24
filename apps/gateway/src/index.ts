@@ -175,12 +175,13 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         {
           name: 'Wireseal AI Gateway',
           status: 'ok',
-          version: '5.0.0',
+          version: '5.1.0',
           docs: 'https://wireseal.dev/developers',
           openapi: 'https://wireseal.dev/openapi.json',
           endpoints: {
             health: '/health',
             models: '/v1/models',
+            observatory: '/v1/observatory',
             chat_completions: '/v1/chat/completions',
             responses: '/v1/responses',
             messages: '/v1/messages',

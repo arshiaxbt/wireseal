@@ -1,8 +1,8 @@
 {
   "name": "@wireseal/sdk",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "private": false,
-  "description": "Official zero-dependency TypeScript/JavaScript SDK and Vercel AI SDK helper for Wireseal AI Gateway",
+  "description": "Official zero-dependency TypeScript/JavaScript SDK for Wireseal AI Gateway across all 17 endpoints with offline Ed25519 verification",
   "license": "Apache-2.0",
   "homepage": "https://wireseal.dev",
   "bugs": "https://github.com/arshiaxbt/wireseal/issues",
@@ -10,6 +10,9 @@
     "type": "git",
     "url": "https://github.com/arshiaxbt/wireseal.git",
     "directory": "packages/sdk"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "wireseal",

@@ -1117,12 +1117,12 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           };
         }>;
       };
-      expect(getJson.version).toBe('5.0.0');
+      expect(getJson.version).toBe('5.1.0');
       expect(getJson.protocolVersion).toBe('2025-03-26');
       expect(getJson.oauthProtectedResource).toBe(
         'http://api.wireseal.dev/.well-known/oauth-protected-resource',
       );
-      expect(getJson.tools).toHaveLength(4);
+      expect(getJson.tools).toHaveLength(8);
       expect(getJson.tools.every((t) => typeof t.annotations?.title === 'string')).toBe(true);
 
       // 2. initialize + notifications/initialized + ping + tools/list
@@ -1140,7 +1140,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         result: { protocolVersion: string; serverInfo: { version: string } };
       };
       expect(initJson.result.protocolVersion).toBe('2025-03-26');
-      expect(initJson.result.serverInfo.version).toBe('5.0.0');
+      expect(initJson.result.serverInfo.version).toBe('5.1.0');
 
       const notifRes = await app.request(
         'http://api.wireseal.dev/mcp',
@@ -1170,6 +1170,10 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'wireseal_verify_receipt',
         'wireseal_check_pool_health',
         'wireseal_delegate_subtask',
+        'wireseal_decide',
+        'wireseal_ocr',
+        'wireseal_embed',
+        'wireseal_image',
       ]);
 
       // 3. Public tool: wireseal_list_live_models
@@ -1730,9 +1734,37 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           idempotentHint: false,
           openWorldHint: true,
         },
+        wireseal_decide: {
+          title: 'Calibrated Decision Scoring',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        wireseal_ocr: {
+          title: 'Document & Image OCR',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        wireseal_embed: {
+          title: 'Generate Text Embeddings',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+        wireseal_image: {
+          title: 'Generate Free AI Image',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
       };
 
-      // 1. tools/list returns exact official annotations on all 4 tools without auth
+      // 1. tools/list returns exact official annotations on all 8 tools without auth
       const listRes = await app.request(
         'https://api.wireseal.dev/mcp',
         {
@@ -1752,12 +1784,12 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           }>;
         };
       };
-      expect(listJson.result.tools).toHaveLength(4);
+      expect(listJson.result.tools).toHaveLength(8);
       for (const tool of listJson.result.tools) {
         expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
       }
 
-      // 2. GET /mcp exposes annotations, version 5.0.0, and oauthProtectedResource URL
+      // 2. GET /mcp exposes annotations, version 5.1.0, and oauthProtectedResource URL
       const infoRes = await app.request('https://api.wireseal.dev/mcp', {}, env);
       expect(infoRes.status).toBe(200);
       const infoJson = (await infoRes.json()) as {
@@ -1768,7 +1800,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           annotations: (typeof expectedAnnotations)[keyof typeof expectedAnnotations];
         }>;
       };
-      expect(infoJson.version).toBe('5.0.0');
+      expect(infoJson.version).toBe('5.1.0');
       expect(infoJson.oauthProtectedResource).toBe(
         'https://api.wireseal.dev/.well-known/oauth-protected-resource',
       );

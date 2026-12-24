@@ -29,6 +29,8 @@ export const fa: Messages = {
     arena: 'آرنا',
     verify: 'راستی‌آزمایی',
     connect: 'اتصال',
+    observatory: 'رصدخانه',
+    docs: 'مستندات',
     status: 'وضعیت زنده',
     quickSetup: 'راه‌اندازی سریع',
     search: 'جستجو',

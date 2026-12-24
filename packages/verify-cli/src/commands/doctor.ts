@@ -11,6 +11,7 @@ import {
   type FetchLike,
 } from '../lib/http.js';
 import { readApiKeyFromDotEnv } from './mcp.js';
+import { readWiresealConfig } from '../lib/config.js';
 
 export interface DoctorCommandOptions {
   readonly apiBaseUrl?: string;
@@ -31,7 +32,7 @@ export interface DoctorResult {
   readonly ok: boolean;
   readonly apiBaseUrl: string;
   readonly hasApiKey: boolean;
-  readonly apiKeySource: 'flag' | 'env' | 'dotenv' | 'claude-settings' | 'none';
+  readonly apiKeySource: 'flag' | 'env' | 'dotenv' | 'config' | 'claude-settings' | 'none';
   readonly connectedModelsCount: number | null;
   readonly treeSize: number | null;
   readonly checks: readonly DoctorCheckItem[];
@@ -73,10 +74,16 @@ export async function runDoctor(options: DoctorCommandOptions = {}): Promise<Doc
       resolvedKey = fromDotEnv;
       apiKeySource = 'dotenv';
     } else {
-      const fromClaude = await detectApiKeyFromClaudeSettings(options.homeDir);
-      if (fromClaude) {
-        resolvedKey = fromClaude;
-        apiKeySource = 'claude-settings';
+      const fromConfig = await readWiresealConfig(options.homeDir);
+      if (fromConfig?.apiKey) {
+        resolvedKey = fromConfig.apiKey;
+        apiKeySource = 'config';
+      } else {
+        const fromClaude = await detectApiKeyFromClaudeSettings(options.homeDir);
+        if (fromClaude) {
+          resolvedKey = fromClaude;
+          apiKeySource = 'claude-settings';
+        }
       }
     }
   }

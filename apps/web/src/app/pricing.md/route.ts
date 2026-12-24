@@ -11,7 +11,7 @@ import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
-const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.0.0)
+const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 
 > Last verified: 2026-12-24 · Wireseal is 100% free ($0.00/month) with 0% BYOK markup forever and zero credit card required.
 
@@ -26,14 +26,15 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.0.0)
   - Zero-signup remote cloud pools (AI Horde, BlockRun)
   - Encrypted AES-256-GCM BYOK vault (up to ${MAX_CREDENTIALS_PER_USER} credential slots per account)
   - Stateless per-request passthrough via \`X-Provider-Key\` header (zero storage)
-- **Scoped Virtual Keys:** Up to 25 active \`wsl_live_...\` keys per account, configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM per key), scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
+- **Scoped Virtual Keys:** Up to 25 active \`wsl_live_...\` keys per account, configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM + optional daily RPD/TPD budgets per key), pause/resume, in-place secret rotation, scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
 - **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
 - **Included Features ($0.00):**
   - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
   - Per-response Ed25519 cryptographic receipts (100% signed; persisted to D1 on incidents, 1% default sampling, or \`X-Wireseal-Persist-Receipt: true\`) + RFC 6962 C2SP Merkle compactor (15-minute cadence, up to 500 persisted receipts per batch)
   - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4/1K on paid routers), \`:cache\` ($0 edge exact-match caching)
   - 24h / 7d / 30d Usage Analytics Dashboard (zero prompt logging)
-  - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), Python (\`wireseal\`), and offline verifier CLI (\`wireseal-verify\`)
+  - Broadcast Observability & Smart Alerts (zero-PII OTLP, Langfuse, Helicone, PostHog, Sentry, Discord, signed Webhooks) + Live Free AI Observatory (\`/observatory\`)
+  - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), native Vercel AI SDK (\`@wireseal/ai-sdk-provider\`), Python (\`wireseal\` + \`AsyncWireseal\`), and CLI (\`@wireseal/cli\` / \`wireseal-verify\`)
 
 ## Self-Hosted Open-Core Deployment
 - **Server License:** AGPL-3.0-only (Gateway, Verifier, Web Portal, DB schema)

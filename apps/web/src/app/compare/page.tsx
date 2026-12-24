@@ -5,23 +5,29 @@ import { ArrowUpRight, ChevronRight, KeyRound } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
-  COMPARE_PAGES,
   SEO_UPDATED_LABEL,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
+import { ALL_COMPARE_PAGES } from './compare-catalog';
 
 const COMPARE_INDEX_TITLE = 'AI Gateway Comparisons — OpenRouter, LiteLLM & More';
 const COMPARE_INDEX_DESCRIPTION =
-  'Compare Wireseal vs OpenRouter, LiteLLM, Requesty, and Portkey across BYOK fees, zero-card free pools, Ed25519 receipts, ZDR, and failover.';
+  'Compare Wireseal against 10 AI gateways — OpenRouter, LiteLLM, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo, Requesty, Portkey, One API & Bifrost.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: COMPARE_INDEX_TITLE,
   description: COMPARE_INDEX_DESCRIPTION,
   canonicalPath: '/compare',
-  ogImageAlt: 'Wireseal AI Gateway Comparisons — OpenRouter, LiteLLM, Requesty & Portkey',
+  ogImageAlt: 'Wireseal AI Gateway Comparisons — 10 Gateways Compared',
   keywords: [
     'OpenRouter alternative',
     'LiteLLM alternative',
+    'Cloudflare AI Gateway vs Wireseal',
+    'Vercel AI Gateway alternative',
+    'Helicone vs Wireseal',
+    'Kilo Gateway vs Wireseal',
+    'One API alternative',
+    'Bifrost vs Wireseal',
     'Requesty vs Wireseal',
     'Portkey alternative',
     'free AI API gateway comparison',
@@ -30,19 +36,19 @@ export const metadata: Metadata = buildSeoMetadata({
 
 const COMPARE_INDEX_FAQS: readonly SeoFaqItem[] = [
   {
-    question: 'What makes Wireseal different from OpenRouter, LiteLLM, Requesty, and Portkey?',
+    question: 'What makes Wireseal different from other AI gateways?',
     answer:
       'Wireseal is an open-source edge gateway built specifically for recurring zero-card free-tier stacking at 0% BYOK markup, signing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, plus fail-closed :zdr (HTTP 422) and RAM-only :redact secret scrubbing.',
   },
   {
     question: 'When should I choose a competitor instead of Wireseal?',
     answer:
-      'Choose OpenRouter or Requesty when you want one prepaid wallet for commercial paid models; choose LiteLLM for self-hosted enterprise Python/Kubernetes VPCs with AWS Bedrock/Vertex chargebacks and SSO; choose Portkey for commercial SOC 2/HIPAA managed SaaS contracts and a hosted Prompt Hub.',
+      'Choose OpenRouter, Vercel AI Gateway, Kilo, or Requesty for prepaid wallets across commercial paid models; choose LiteLLM, One API, or Bifrost for self-hosted VPC/Kubernetes proxies with custom billing; choose Helicone, Portkey, or Cloudflare AI Gateway for persistent prompt logging and enterprise compliance contracts.',
   },
   {
-    question: 'Can I use OpenRouter Free or Requesty Free inside Wireseal?',
+    question: 'Can I use OpenRouter, Cloudflare Workers AI, Kilo Gateway, or Requesty inside Wireseal?',
     answer:
-      'Yes. Wireseal integrates OpenRouter Free via 1-Click OAuth PKCE and Requesty Free via AES-256-GCM BYOK in /keys, allowing both free pools to stack alongside other zero-card providers under :never-stop failover.',
+      'Yes. Wireseal integrates OpenRouter, Cloudflare Workers AI, and Kilo Gateway via 1-Click OAuth and Requesty Free via AES-256-GCM BYOK in /keys, allowing all of them to stack alongside other zero-card providers under :never-stop failover.',
   },
 ];
 
@@ -83,10 +89,10 @@ export default function CompareIndexPage() {
       <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="space-y-1.5">
           <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-            Wireseal vs OpenRouter, LiteLLM, Requesty &amp; Portkey
+            AI Gateway Comparisons
           </h1>
           <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
-            Side-by-side comparison of BYOK fees, recurring zero-card free pools, cryptographic receipts, and privacy modifiers.
+            Side-by-side audits of Wireseal against {ALL_COMPARE_PAGES.length} gateways across BYOK markup, recurring zero-card free pools, cryptographic receipts, and privacy modifiers.
           </p>
         </div>
 
@@ -151,7 +157,7 @@ export default function CompareIndexPage() {
                 </td>
               </tr>
 
-              {COMPARE_PAGES.map((comp) => (
+              {ALL_COMPARE_PAGES.map((comp) => (
                 <tr key={comp.slug} className="transition-colors hover:bg-surface">
                   <td className="whitespace-nowrap py-3.5 pe-3">
                     <Link
@@ -256,7 +262,7 @@ export default function CompareIndexPage() {
         </h2>
 
         <div className="grid grid-cols-1 gap-px border-y border-border bg-border md:grid-cols-2">
-          {COMPARE_PAGES.map((comp) => (
+          {ALL_COMPARE_PAGES.map((comp) => (
             <Link
               key={comp.slug}
               href={`/compare/${comp.slug}`}
@@ -326,6 +332,9 @@ export default function CompareIndexPage() {
           </Link>
           <Link href="/providers" className="hover:text-foreground">
             All Providers
+          </Link>
+          <Link href="/observatory" className="hover:text-foreground">
+            Live Observatory
           </Link>
           <Link href="/guides" className="hover:text-foreground">
             Developer Setup Guides

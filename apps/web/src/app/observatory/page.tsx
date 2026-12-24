@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { Metadata } from 'next';
+import { ObservatoryView, type ObservatorySnapshot } from '@/components/observatory-view';
+import { getGatewayServiceBinding } from '@/lib/runtime-env';
+import {
+  buildSeoMetadata,
+  SEO_APP_URL,
+  serializeJsonLd,
+} from '@/lib/seo-guides-data';
+import { getPublicApiBaseUrl } from '@/lib/utils';
+
+export const dynamic = 'force-dynamic';
+
+const OBSERVATORY_TITLE = 'Free AI Observatory — Live Speed, TTFT & Reliability';
+const OBSERVATORY_DESCRIPTION =
+  'Live 24-hour p50/p95 TTFT, token throughput, success rate, and 429 rate-limit telemetry across zero-card free AI providers feeding Wireseal dynamic routing.';
+
+export const metadata: Metadata = buildSeoMetadata({
+  title: OBSERVATORY_TITLE,
+  description: OBSERVATORY_DESCRIPTION,
+  canonicalPath: '/observatory',
+  ogImageAlt: 'Wireseal Free AI Observatory — Live Speed, TTFT & 429 Reliability Leaderboard',
+  keywords: [
+    'free AI speed benchmark',
+    'free LLM TTFT leaderboard',
+    'zero-card AI provider reliability',
+    'free AI API latency observatory',
+    'Wireseal observatory',
+  ],
+});
+
+const OBSERVATORY_JSON_LD = serializeJsonLd({
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'BreadcrumbList',
+      '@id': `${SEO_APP_URL}/observatory#breadcrumb`,
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Wireseal', item: SEO_APP_URL },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Free AI Observatory',
+          item: `${SEO_APP_URL}/observatory`,
+        },
+      ],
+    },
+    {
+      '@type': 'WebPage',
+      '@id': `${SEO_APP_URL}/observatory#webpage`,
+      url: `${SEO_APP_URL}/observatory`,
+      name: `${OBSERVATORY_TITLE} · Wireseal`,
+      description: OBSERVATORY_DESCRIPTION,
+      isPartOf: { '@id': `${SEO_APP_URL}/#website` },
+      breadcrumb: { '@id': `${SEO_APP_URL}/observatory#breadcrumb` },
+    },
+    {
+      '@type': 'Dataset',
+      '@id': `${SEO_APP_URL}/observatory#dataset`,
+      name: 'Wireseal 24h Free AI Provider Latency & Reliability Telemetry',
+      description: OBSERVATORY_DESCRIPTION,
+      url: `${SEO_APP_URL}/observatory`,
+      creator: { '@type': 'Organization', name: 'Wireseal', url: SEO_APP_URL },
+      license: 'https://www.gnu.org/licenses/agpl-3.0.en.html',
+      distribution: [
+        {
+          '@type': 'DataDownload',
+          encodingFormat: 'application/json',
+          contentUrl: 'https://api.wireseal.dev/v1/observatory',
+        },
+      ],
+    },
+  ],
+});
+
+async function fetchInitialObservatory(): Promise<ObservatorySnapshot | null> {
+  const apiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
+  const targetUrl = `${apiBase}/v1/observatory`;
+  try {
+    const gw = await getGatewayServiceBinding();
+    const res = gw
+      ? await gw.fetch(targetUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(4_500),
+        })
+      : await fetch(targetUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(4_500),
+        });
+    if (!res.ok) return null;
+    return (await res.json()) as ObservatorySnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export default async function ObservatoryPage() {
+  const initialData = await fetchInitialObservatory();
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: OBSERVATORY_JSON_LD }}
+      />
+      <ObservatoryView initialData={initialData} />
+    </>
+  );
+}

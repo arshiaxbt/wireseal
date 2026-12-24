@@ -4,6 +4,10 @@ import { headers } from 'next/headers';
 import { UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { getAllCanonicalModelPaths } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { ALL_COMPARE_PAGES } from './compare/compare-catalog';
+import { ALL_GUIDE_PAGES } from './guides/guides-catalog';
+import { MULTIMODAL_HUB_LIST } from './free/modality-hub';
+import { MODEL_FAMILY_HUBS } from './free/family-catalog';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +28,7 @@ const CORE_ROUTES: ReadonlyArray<{
   { path: '/guides', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/connect', changeFrequency: 'weekly', priority: 0.85 },
   { path: '/verify', changeFrequency: 'daily', priority: 0.85 },
+  { path: '/observatory', changeFrequency: 'hourly', priority: 0.9 },
   { path: '/status', changeFrequency: 'hourly', priority: 0.85 },
   { path: '/about', changeFrequency: 'monthly', priority: 0.7 },
   { path: '/contact', changeFrequency: 'monthly', priority: 0.65 },
@@ -32,19 +37,21 @@ const CORE_ROUTES: ReadonlyArray<{
   { path: '/terms', changeFrequency: 'monthly', priority: 0.5 },
 ];
 
-const COMPARISON_ROUTES: readonly string[] = [
-  '/compare/openrouter-vs-wireseal',
-  '/compare/litellm-vs-wireseal',
-  '/compare/requesty-vs-wireseal',
-  '/compare/portkey-vs-wireseal',
-];
+const COMPARISON_ROUTES: readonly string[] = ALL_COMPARE_PAGES.map(
+  (page) => `/compare/${page.slug}`,
+);
 
-const GUIDE_ROUTES: readonly string[] = [
-  '/guides/free-claude-code-api',
-  '/guides/free-cursor-api',
-  '/guides/free-cline-opencode-api',
-  '/guides/zero-data-retention-free-llm-api',
-];
+const GUIDE_ROUTES: readonly string[] = ALL_GUIDE_PAGES.map(
+  (guide) => `/guides/${guide.slug}`,
+);
+
+const MULTIMODAL_HUB_ROUTES: readonly string[] = MULTIMODAL_HUB_LIST.map(
+  (hub) => `/${hub.slug}`,
+);
+
+const FAMILY_HUB_ROUTES: readonly string[] = MODEL_FAMILY_HUBS.map(
+  (hub) => `/free/${hub.family}`,
+);
 
 function parseModelLastModified(releasedAt: string, fallback: Date): Date {
   const parsed = new Date(`${releasedAt}T00:00:00Z`);
@@ -96,6 +103,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.85,
   }));
 
+  const multimodalEntries: MetadataRoute.Sitemap = MULTIMODAL_HUB_ROUTES.map((path) => ({
+    url: `${rawAppUrl}${path}`,
+    lastModified: SITE_LAST_UPDATED,
+    changeFrequency: 'weekly',
+    priority: 0.9,
+  }));
+
+  const familyEntries: MetadataRoute.Sitemap = FAMILY_HUB_ROUTES.map((path) => ({
+    url: `${rawAppUrl}${path}`,
+    lastModified: SITE_LAST_UPDATED,
+    changeFrequency: 'weekly',
+    priority: 0.9,
+  }));
+
   const providerEntries: MetadataRoute.Sitemap = UPSTREAM_PROVIDER_IDS.map((id) => ({
     url: `${rawAppUrl}/providers/${id}`,
     lastModified: SITE_LAST_UPDATED,
@@ -112,6 +133,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   return [
     ...coreEntries,
+    ...multimodalEntries,
+    ...familyEntries,
     ...comparisonEntries,
     ...guideEntries,
     ...providerEntries,

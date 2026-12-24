@@ -31,11 +31,14 @@ import {
   apikey,
   createNeonHttpDb,
   getApiKeyAllowedModels,
+  getApiKeyRpdLimit,
   getApiKeyScopePreset,
+  getApiKeyTpdLimit,
   isApiKeyCacheEnabled,
   isApiKeyCompactEnabled,
   isApiKeyRedactEnabled,
   isApiKeyZdrOnly,
+  parseApiKeyMetadata,
   serializeApiKeyMetadata,
   type ApiKeyMetadata,
   type ApiKeyScopePreset,
@@ -92,6 +95,10 @@ const CreateKeySchema = z.object({
   expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
   /** Optional per-key RPM ceiling (`1..120`, default `120`). */
   rateLimitMax: z.number().int().min(1).max(DEFAULT_USER_API_KEY_RPM).optional(),
+  /** Optional per-key daily request budget (`1..1000000`, or `null` for unlimited). */
+  rateLimitRpd: z.number().int().min(1).max(1_000_000).nullable().optional(),
+  /** Optional per-key daily token budget (`1000..1000000000`, or `null` for unlimited). */
+  rateLimitTpd: z.number().int().min(1000).max(1_000_000_000).nullable().optional(),
   /** Optional model scope preset (`'all' | 'zdr' | 'fast' | 'flagship' | 'custom'`). */
   scopePreset: z.enum(API_KEY_SCOPE_PRESETS).optional(),
   /** Optional allowlist of up to 50 canonical model IDs / slugs (trimmed & deduplicated). */
@@ -124,6 +131,25 @@ const CreateKeySchema = z.object({
 
 const DeleteKeySchema = z.object({
   id: z.string().min(1),
+});
+
+const PatchKeySchema = z.object({
+  id: z.string().min(1),
+  action: z.enum(['update', 'rotate']).default('update'),
+  name: z.string().trim().min(1).max(64).optional(),
+  enabled: z.boolean().optional(),
+  rateLimitMax: z.number().int().min(1).max(DEFAULT_USER_API_KEY_RPM).optional(),
+  rateLimitRpd: z.number().int().min(1).max(1_000_000).nullable().optional(),
+  rateLimitTpd: z.number().int().min(1000).max(1_000_000_000).nullable().optional(),
+  zdrOnly: z.boolean().optional(),
+  scopePreset: z.enum(API_KEY_SCOPE_PRESETS).optional(),
+  allowedModels: z
+    .array(z.string().max(160))
+    .max(MAX_ALLOWED_MODELS_PER_KEY)
+    .optional(),
+  redactSecrets: z.boolean().optional(),
+  compactContext: z.boolean().optional(),
+  cacheEnabled: z.boolean().optional(),
 });
 
 const DEFAULT_PING_MAX_TOKENS = 512;
@@ -255,6 +281,8 @@ export async function GET(request: Request) {
       requestCount: row.requestCount,
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
       rateLimitMax: row.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM,
+      rateLimitRpd: getApiKeyRpdLimit(row.metadata),
+      rateLimitTpd: getApiKeyTpdLimit(row.metadata),
       zdrOnly: isApiKeyZdrOnly(row.metadata),
       scopePreset: getApiKeyScopePreset(row.metadata),
       allowedModels: [...getApiKeyAllowedModels(row.metadata)],
@@ -275,6 +303,8 @@ export async function GET(request: Request) {
       enabled: item.enabled ?? true,
       expiresAt: item.expiresAt ?? null,
       rateLimitMax: item.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM,
+      rateLimitRpd: item.rateLimitRpd ?? null,
+      rateLimitTpd: item.rateLimitTpd ?? null,
       zdrOnly: Boolean(item.zdrOnly || item.scopePreset === 'zdr'),
       scopePreset:
         item.scopePreset ??
@@ -638,6 +668,8 @@ export async function POST(request: Request) {
   const compactContext = Boolean(parsed.data.compactContext);
   const cacheEnabled = Boolean(parsed.data.cacheEnabled);
   const rateLimitMax = parsed.data.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
+  const rateLimitRpd = parsed.data.rateLimitRpd ?? null;
+  const rateLimitTpd = parsed.data.rateLimitTpd ?? null;
   const expiresAt =
     parsed.data.expiresInDays != null
       ? new Date(now.getTime() + parsed.data.expiresInDays * MS_PER_DAY)
@@ -650,6 +682,8 @@ export async function POST(request: Request) {
     redactSecrets,
     compactContext,
     cacheEnabled,
+    ...(rateLimitRpd !== null ? { rateLimitRpd } : {}),
+    ...(rateLimitTpd !== null ? { rateLimitTpd } : {}),
   };
   const serializedMetadata = serializeApiKeyMetadata(keyMetadata);
 
@@ -709,6 +743,8 @@ export async function POST(request: Request) {
       requestCount: 0,
       expiresAt: expiresAt ? expiresAt.toISOString() : null,
       rateLimitMax,
+      rateLimitRpd,
+      rateLimitTpd,
       zdrOnly,
       scopePreset,
       allowedModels: [...allowedModels],
@@ -728,6 +764,8 @@ export async function POST(request: Request) {
       enabled: true,
       expiresAt: expiresAt ? expiresAt.toISOString() : null,
       rateLimitMax,
+      rateLimitRpd,
+      rateLimitTpd,
       zdrOnly,
       scopePreset,
       allowedModels: [...allowedModels],
@@ -738,6 +776,234 @@ export async function POST(request: Request) {
       createdAt: now.toISOString(),
     },
     { status: 201, headers: { 'Cache-Control': 'private, no-store' } },
+  );
+}
+
+export async function PATCH(request: Request) {
+  const requestUrl = new URL(request.url);
+  const reqHeaders = await headers();
+  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  if (!actor) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Malformed JSON body.' }, { status: 400 });
+  }
+
+  const parsed = PatchKeySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid API key update payload.' }, { status: 400 });
+  }
+
+  const now = new Date();
+  const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+
+  if (!actor.isDemo) {
+    if (!databaseUrl) {
+      return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
+    }
+    const db = createNeonHttpDb(databaseUrl);
+    const existingRows = await db
+      .select()
+      .from(apikey)
+      .where(
+        and(
+          eq(apikey.id, parsed.data.id),
+          eq(apikey.userId, actor.userId),
+          isNull(apikey.revokedAt),
+        ),
+      )
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) {
+      return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
+    }
+
+    if (parsed.data.action === 'rotate') {
+      const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
+      globalThis.crypto.getRandomValues(rawSecretBytes);
+      const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
+      const newHash = await sha256Hex(plaintextKey);
+      const newStart = plaintextKey.slice(0, 15);
+
+      await db
+        .update(apikey)
+        .set({
+          key: newHash,
+          start: newStart,
+          updatedAt: now,
+        })
+        .where(and(eq(apikey.id, existing.id), eq(apikey.userId, actor.userId)));
+
+      await purgeKeyHashFromKv(existing.key);
+
+      return NextResponse.json(
+        {
+          id: existing.id,
+          start: newStart,
+          plaintextKey,
+          rotated: true,
+          updatedAt: now.toISOString(),
+        },
+        { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
+
+    const prevMeta = parseApiKeyMetadata(existing.metadata);
+    const nextAllowedModels =
+      parsed.data.allowedModels !== undefined
+        ? Array.from(new Set(parsed.data.allowedModels.map((s) => s.trim()).filter(Boolean)))
+        : [...getApiKeyAllowedModels(prevMeta)];
+    const prevScopePreset = getApiKeyScopePreset(prevMeta);
+    const nextScopePreset: ApiKeyScopePreset =
+      parsed.data.scopePreset !== undefined
+        ? parsed.data.scopePreset
+        : parsed.data.zdrOnly === false && prevScopePreset === 'zdr'
+          ? 'all'
+          : prevScopePreset;
+    const nextZdrOnly =
+      parsed.data.zdrOnly !== undefined
+        ? parsed.data.zdrOnly || nextScopePreset === 'zdr'
+        : isApiKeyZdrOnly(prevMeta) || nextScopePreset === 'zdr';
+    const nextRpd =
+      parsed.data.rateLimitRpd !== undefined
+        ? parsed.data.rateLimitRpd
+        : getApiKeyRpdLimit(prevMeta);
+    const nextTpd =
+      parsed.data.rateLimitTpd !== undefined
+        ? parsed.data.rateLimitTpd
+        : getApiKeyTpdLimit(prevMeta);
+
+    const nextMetadata: ApiKeyMetadata = {
+      ...prevMeta,
+      zdrOnly: nextZdrOnly,
+      scopePreset: nextScopePreset,
+      allowedModels: nextAllowedModels,
+      redactSecrets:
+        parsed.data.redactSecrets !== undefined
+          ? parsed.data.redactSecrets
+          : isApiKeyRedactEnabled(prevMeta),
+      compactContext:
+        parsed.data.compactContext !== undefined
+          ? parsed.data.compactContext
+          : isApiKeyCompactEnabled(prevMeta),
+      cacheEnabled:
+        parsed.data.cacheEnabled !== undefined
+          ? parsed.data.cacheEnabled
+          : isApiKeyCacheEnabled(prevMeta),
+    };
+    if (nextRpd !== null) {
+      (nextMetadata as Record<string, unknown>).rateLimitRpd = nextRpd;
+    } else {
+      delete (nextMetadata as Record<string, unknown>).rateLimitRpd;
+    }
+    if (nextTpd !== null) {
+      (nextMetadata as Record<string, unknown>).rateLimitTpd = nextTpd;
+    } else {
+      delete (nextMetadata as Record<string, unknown>).rateLimitTpd;
+    }
+
+    const nextName = parsed.data.name ?? existing.name ?? 'Wireseal Key';
+    const nextEnabled = parsed.data.enabled ?? existing.enabled;
+    const nextRpm = parsed.data.rateLimitMax ?? existing.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
+
+    await db
+      .update(apikey)
+      .set({
+        name: nextName,
+        enabled: nextEnabled,
+        rateLimitMax: nextRpm,
+        metadata: serializeApiKeyMetadata(nextMetadata),
+        updatedAt: now,
+      })
+      .where(and(eq(apikey.id, existing.id), eq(apikey.userId, actor.userId)));
+
+    await purgeKeyHashFromKv(existing.key);
+
+    return NextResponse.json(
+      {
+        key: {
+          id: existing.id,
+          name: nextName,
+          start: existing.start ?? 'wsl_live_',
+          prefix: existing.prefix,
+          enabled: nextEnabled,
+          createdAt: existing.createdAt.toISOString(),
+          lastRequest: existing.lastRequest ? existing.lastRequest.toISOString() : null,
+          requestCount: existing.requestCount,
+          expiresAt: existing.expiresAt ? existing.expiresAt.toISOString() : null,
+          rateLimitMax: nextRpm,
+          rateLimitRpd: nextRpd,
+          rateLimitTpd: nextTpd,
+          zdrOnly: nextZdrOnly,
+          scopePreset: nextScopePreset,
+          allowedModels: nextAllowedModels,
+          redactSecrets: Boolean(nextMetadata.redactSecrets),
+          compactContext: Boolean(nextMetadata.compactContext),
+          cacheEnabled: Boolean(nextMetadata.cacheEnabled),
+        },
+      },
+      { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+
+  // Demo mode PATCH
+  const demoList = getDemoKeysStore().get(actor.userId) ?? [];
+  const idx = demoList.findIndex((item) => item.id === parsed.data.id);
+  if (idx === -1) {
+    return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
+  }
+  const current = demoList[idx]!;
+  if (parsed.data.action === 'rotate') {
+    const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
+    globalThis.crypto.getRandomValues(rawSecretBytes);
+    const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
+    const newStart = plaintextKey.slice(0, 15);
+    const next = [...demoList];
+    next[idx] = { ...current, start: newStart };
+    getDemoKeysStore().set(actor.userId, next);
+    return NextResponse.json(
+      { id: current.id, start: newStart, plaintextKey, rotated: true, updatedAt: now.toISOString() },
+      { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+  const prevDemoScopePreset: ApiKeyScopePreset = current.scopePreset ?? 'all';
+  const nextDemoScopePreset: ApiKeyScopePreset =
+    parsed.data.scopePreset !== undefined
+      ? parsed.data.scopePreset
+      : parsed.data.zdrOnly === false && prevDemoScopePreset === 'zdr'
+        ? 'all'
+        : prevDemoScopePreset;
+  const nextDemoZdrOnly =
+    parsed.data.zdrOnly !== undefined
+      ? parsed.data.zdrOnly || nextDemoScopePreset === 'zdr'
+      : Boolean(current.zdrOnly) || nextDemoScopePreset === 'zdr';
+  const updated: MaskedApiKeyRecord = {
+    ...current,
+    name: parsed.data.name ?? current.name,
+    enabled: parsed.data.enabled ?? current.enabled,
+    rateLimitMax: parsed.data.rateLimitMax ?? current.rateLimitMax,
+    rateLimitRpd:
+      parsed.data.rateLimitRpd !== undefined ? parsed.data.rateLimitRpd : (current.rateLimitRpd ?? null),
+    rateLimitTpd:
+      parsed.data.rateLimitTpd !== undefined ? parsed.data.rateLimitTpd : (current.rateLimitTpd ?? null),
+    zdrOnly: nextDemoZdrOnly,
+    scopePreset: nextDemoScopePreset,
+    allowedModels: parsed.data.allowedModels ?? current.allowedModels,
+    redactSecrets: parsed.data.redactSecrets ?? current.redactSecrets,
+    compactContext: parsed.data.compactContext ?? current.compactContext,
+    cacheEnabled: parsed.data.cacheEnabled ?? current.cacheEnabled,
+  };
+  const next = [...demoList];
+  next[idx] = updated;
+  getDemoKeysStore().set(actor.userId, next);
+  return NextResponse.json(
+    { key: updated },
+    { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
   );
 }
 

@@ -1,0 +1,62 @@
+{
+  "name": "@wireseal/cli",
+  "version": "4.0.0",
+  "private": false,
+  "description": "Official zero-dependency CLI for Wireseal AI Gateway — login, init, chat, models, usage, combos, cooldowns, MCP bridge, and Ed25519 receipt verification",
+  "license": "Apache-2.0",
+  "homepage": "https://wireseal.dev",
+  "bugs": "https://github.com/arshiaxbt/wireseal/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arshiaxbt/wireseal.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "wireseal",
+    "cli",
+    "ai-gateway",
+    "ed25519",
+    "merkle",
+    "mcp",
+    "never-stop",
+    "zdr"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "wireseal": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.build.json --emitDeclarationOnly && node scripts/build.mjs --verify-dts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.0",
+    "vitest": "^4.1.12",
+    "wireseal-verify": "workspace:*"
+  }
+}

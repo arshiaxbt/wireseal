@@ -5,7 +5,9 @@ import {
   createNeonHttpDb,
   getApiKeyAllowedModels,
   getApiKeyOAuthScopes,
+  getApiKeyRpdLimit,
   getApiKeyScopePreset,
+  getApiKeyTpdLimit,
   hasApiKeyInferenceScope,
   isApiKeyCacheEnabled,
   isApiKeyCompactEnabled,
@@ -99,6 +101,8 @@ export interface CachedApiKeyRecord {
   readonly revokedAt: string | null;
   readonly expiresAt: string | null;
   readonly rateLimitMax?: number | null;
+  readonly rateLimitRpd?: number | null;
+  readonly rateLimitTpd?: number | null;
   readonly zdrOnly?: boolean;
   readonly scopePreset?: ApiKeyScopePreset;
   readonly allowedModels?: readonly string[];
@@ -384,6 +388,8 @@ async function lookupApiKeyInPostgres(
         revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
         expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
         rateLimitMax: row.rateLimitMax ?? null,
+        rateLimitRpd: getApiKeyRpdLimit(row.metadata),
+        rateLimitTpd: getApiKeyTpdLimit(row.metadata),
         zdrOnly: isApiKeyZdrOnly(row.metadata),
         ...(hasExplicitScopeInMetadata || allowedModels.length > 0
           ? { scopePreset }
@@ -893,6 +899,12 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
         ...(record.cacheEnabled === true ? { cacheEnabled: true } : {}),
         ...(record.rateLimitMax && record.rateLimitMax > 0
           ? { rateLimitRpm: record.rateLimitMax }
+          : {}),
+        ...(record.rateLimitRpd && record.rateLimitRpd > 0
+          ? { rateLimitRpd: record.rateLimitRpd }
+          : {}),
+        ...(record.rateLimitTpd && record.rateLimitTpd > 0
+          ? { rateLimitTpd: record.rateLimitTpd }
           : {}),
         ...(statelessProviderKey ? { statelessProviderKey, statelessProviderAuth } : {}),
         ...(preferredProvider ? { preferredProvider } : {}),

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import sys
 import threading
@@ -18,15 +20,22 @@ _PKG_ROOT = Path(__file__).resolve().parent.parent
 if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
+import wireseal  # noqa: E402
 from wireseal import (  # noqa: E402
+    AsyncWireseal,
+    AsyncWiresealStream,
+    ReceiptVerificationResult,
     Wireseal,
+    WiresealBinaryResponse,
     WiresealError,
     WiresealMeta,
     WiresealResponse,
     WiresealStream,
     build_model_id,
+    canonicalize_receipt_payload,
     create_openai_client,
     parse_wireseal_headers,
+    verify_receipt_signature,
 )
 
 
@@ -49,43 +58,96 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
             state.last_headers = {k.lower(): v for k, v in self.headers.items()}
             length = int(self.headers.get("Content-Length", "0") or "0")
             if length > 0:
-                raw = self.rfile.read(length).decode("utf-8")
+                raw_bytes = self.rfile.read(length)
+                ct = state.last_headers.get("content-type", "")
+                if ct.startswith("multipart/form-data"):
+                    state.last_body = {"_multipart_raw": raw_bytes.decode("latin-1")}
+                    return state.last_body
+                raw = raw_bytes.decode("utf-8")
                 state.last_body = json.loads(raw)
                 return state.last_body
             state.last_body = None
             return None
 
+        def _send_json(
+            self,
+            payload: dict[str, Any],
+            *,
+            status: int = 200,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            if headers:
+                for k, v in headers.items():
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self) -> None:  # noqa: N802
             self._capture_request()
             if self.path.startswith("/v1/models"):
-                payload = {
-                    "object": "list",
-                    "data": [
-                        {"id": "openai/gpt-6.2-sol", "object": "model"},
-                        {"id": "wireseal/decision", "object": "model"},
-                    ],
-                }
-                body = json.dumps(payload).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._send_json(
+                    {
+                        "object": "list",
+                        "data": [
+                            {"id": "openai/gpt-6.2-sol", "object": "model"},
+                            {"id": "wireseal/decision", "object": "model"},
+                        ],
+                    }
+                )
                 return
 
             if self.path.startswith("/v1/receipts/"):
                 receipt_id = self.path.split("/v1/receipts/", 1)[1]
-                payload = {
-                    "version": "1",
-                    "receiptId": receipt_id,
-                    "signature": "sig_receipt_lookup",
-                }
-                body = json.dumps(payload).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                signed_store = getattr(state, "signed_receipts", {})
+                if receipt_id in signed_store:
+                    self._send_json(signed_store[receipt_id])
+                    return
+                self._send_json(
+                    {
+                        "version": "1",
+                        "receiptId": receipt_id,
+                        "signature": "sig_receipt_lookup",
+                    }
+                )
+                return
+
+            if self.path == "/v1/jwks":
+                jwks_payload = getattr(state, "jwks", {"keys": []})
+                self._send_json(jwks_payload)
+                return
+
+            if self.path == "/v1/status":
+                self._send_json({"source": "kv-snapshot", "models": []})
+                return
+
+            if self.path == "/v1/observatory":
+                self._send_json(
+                    {
+                        "object": "observatory_snapshot",
+                        "window": "24h",
+                        "providers": [],
+                        "fastest_routes": [],
+                    }
+                )
+                return
+
+            if self.path.startswith("/v1/incidents"):
+                self._send_json({"object": "list", "count": 1, "data": [{"id": "inc_py_1"}]})
+                return
+
+            if self.path.startswith("/v1/account/telemetry"):
+                self._send_json(
+                    {
+                        "userId": "u_py",
+                        "day": "2026-12-24",
+                        "requestsToday": 12,
+                        "activeCooldowns": [],
+                    }
+                )
                 return
 
             self.send_response(404)
@@ -169,19 +231,117 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
                 return
 
             if self.path == "/v1/decisions":
-                payload = {
-                    "model": "wireseal/decision",
-                    "provider": "google-ai-studio",
-                    "answers": {"approve": True, "risk": "low"},
-                }
-                body = json.dumps(payload).encode("utf-8")
+                self._send_json(
+                    {
+                        "model": "wireseal/decision",
+                        "provider": "google-ai-studio",
+                        "answers": {"approve": True, "risk": "low"},
+                    },
+                    headers={
+                        "X-Wireseal-Receipt-Id": "rcpt_pydec12345678901",
+                        "X-Wireseal-Structured-Output": "native",
+                    },
+                )
+                return
+
+            if self.path == "/v1/messages":
+                if parsed.get("stream") is True:
+                    sse = (
+                        'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"Hi"}}\n\n'
+                        ': wireseal-receipt {"id":"rcpt_py_msg_s1","sig":"sig_py_msg_s1"}\n\n'
+                        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("X-Wireseal-Receipt-Id", "rcpt_py_msg_s1")
+                    self.send_header("Content-Length", str(len(sse)))
+                    self.end_headers()
+                    self.wfile.write(sse)
+                    return
+                self._send_json(
+                    {
+                        "id": "msg_py_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "Hello Anthropic"}],
+                    },
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_msg_1"},
+                )
+                return
+
+            if self.path == "/v1/embeddings":
+                self._send_json(
+                    {
+                        "object": "list",
+                        "model": parsed.get("model", "wireseal/embed"),
+                        "data": [{"object": "embedding", "index": 0, "embedding": [0.25, 0.75]}],
+                    },
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_embed_1"},
+                )
+                return
+
+            if self.path == "/v1/images/generations":
+                self._send_json(
+                    {"data": [{"url": "https://img.example/py.png"}]},
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_img_1"},
+                )
+                return
+
+            if self.path == "/v1/audio/speech":
+                audio_bytes = b"ID3\x04\x00\x00"
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("X-Wireseal-Receipt-Id", "rcpt_pydec12345678901")
-                self.send_header("X-Wireseal-Structured-Output", "native")
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("X-Wireseal-Receipt-Id", "rcpt_py_tts_1")
+                self.send_header("Content-Length", str(len(audio_bytes)))
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(audio_bytes)
+                return
+
+            if self.path == "/v1/audio/transcriptions":
+                self._send_json(
+                    {"text": "python whisper transcription"},
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_stt_1"},
+                )
+                return
+
+            if self.path == "/v1/rerank":
+                self._send_json(
+                    {"results": [{"index": 0, "relevance_score": 0.99}]},
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_rerank_1"},
+                )
+                return
+
+            if self.path == "/v1/ocr":
+                self._send_json(
+                    {"text": "OCR extracted text"},
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_ocr_1"},
+                )
+                return
+
+            if self.path == "/v1/3d/generations":
+                self._send_json(
+                    {"glb_b64": "Z2xi"},
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_3d_1"},
+                )
+                return
+
+            if self.path == "/v1/videos/generations":
+                self._send_json(
+                    {"id": "vid_py_1", "status": "completed"},
+                    headers={"X-Wireseal-Receipt-Id": "rcpt_py_vid_1"},
+                )
+                return
+
+            if self.path == "/v1/account/cooldowns/clear":
+                self._send_json(
+                    {
+                        "ok": True,
+                        "userId": "u_py",
+                        "cleared": True,
+                        "provider": parsed.get("provider"),
+                        "clearedCount": 1,
+                    }
+                )
                 return
 
             self.send_response(404)
@@ -476,6 +636,451 @@ class TestCreateOpenAIClient(unittest.TestCase):
             with self.assertRaises(ImportError) as ctx:
                 create_openai_client(api_key="wsl_live_oai")
         self.assertIn("wireseal[openai]", str(ctx.exception))
+
+
+def _make_signed_receipt_and_jwks(kid: str = "py-ed25519-k1") -> tuple[dict[str, Any], dict[str, Any]]:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    priv = Ed25519PrivateKey.generate()
+    pub_raw = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    x_b64u = base64.urlsafe_b64encode(pub_raw).rstrip(b"=").decode("ascii")
+
+    unsigned: dict[str, Any] = {
+        "version": "1",
+        "receiptId": "rcpt_py_verified_ed25519_01",
+        "issuedAt": "2026-12-24T20:00:00.000Z",
+        "keyId": kid,
+        "modelRequested": "wireseal/never-stop",
+        "modelServed": "openai/gpt-6.2-sol",
+        "upstreamProvider": "groq",
+        "upstreamRequestId": "req_1",
+        "proofTier": "T2-Proven",
+        "quotaSource": "byok",
+        "stream": False,
+        "requestSha256": "a" * 64,
+        "responseSha256": "b" * 64,
+        "promptTokens": 10,
+        "completionTokens": 20,
+        "ttftMs": 35,
+        "latencyMs": 95,
+    }
+    canonical = canonicalize_receipt_payload(unsigned).encode("utf-8")
+    sig_b64u = base64.urlsafe_b64encode(priv.sign(canonical)).rstrip(b"=").decode("ascii")
+    receipt = {
+        **unsigned,
+        "signature": sig_b64u,
+        "merkleIndex": 7,
+        "merkleRoot": "cafebabe",
+    }
+    jwks = {
+        "keys": [
+            {"kty": "OKP", "crv": "Ed25519", "x": x_b64u, "kid": kid, "use": "sig", "alg": "EdDSA"}
+        ]
+    }
+    return receipt, jwks
+
+
+class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
+    server: ThreadingHTTPServer
+    thread: threading.Thread
+    state: _MockGatewayState
+    base_url: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.state = _MockGatewayState()
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(cls.state))
+        port = cls.server.server_address[1]
+        cls.base_url = f"http://127.0.0.1:{port}/v1"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_version_and_py_typed_marker_present(self) -> None:
+        self.assertEqual(wireseal.__version__, "2.0.0")
+        py_typed = Path(__file__).resolve().parent.parent / "wireseal" / "py.typed"
+        self.assertTrue(py_typed.is_file(), "wireseal/py.typed PEP 561 marker must exist")
+
+    def test_sync_all_new_v2_endpoints(self) -> None:
+        client = Wireseal(api_key="wsl_live_py_v2", base_url=self.base_url)
+
+        msg = client.messages(
+            model="wireseal/never-stop",
+            messages=[{"role": "user", "content": "Hello"}],
+            max_tokens=64,
+            zdr=True,
+        )
+        assert isinstance(msg, WiresealResponse)
+        self.assertEqual(msg.data["id"], "msg_py_1")
+        self.assertEqual(self.state.last_headers["anthropic-version"], "2023-06-01")
+
+        msg_stream = client.messages(
+            model="wireseal/never-stop",
+            messages=[{"role": "user", "content": "Stream"}],
+            stream=True,
+        )
+        assert isinstance(msg_stream, WiresealStream)
+        with msg_stream:
+            events = list(msg_stream)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(msg_stream.meta.signature, "sig_py_msg_s1")
+
+        img = client.images_generate("a seal on ice")
+        self.assertEqual(img.data["data"][0]["url"], "https://img.example/py.png")
+
+        tts = client.audio_speech("Hello world", voice="alloy")
+        self.assertIsInstance(tts, WiresealBinaryResponse)
+        self.assertEqual(tts.content, b"ID3\x04\x00\x00")
+        self.assertEqual(tts.content_type, "audio/mpeg")
+        self.assertEqual(tts.meta.receipt_id, "rcpt_py_tts_1")
+
+        stt = client.audio_transcriptions(b"RIFF\x00\x00", filename="clip.wav", language="en")
+        self.assertEqual(stt.data["text"], "python whisper transcription")
+        assert self.state.last_body is not None
+        self.assertIn('filename="clip.wav"', self.state.last_body["_multipart_raw"])
+
+        rerank = client.rerank("ed25519", ["a", "b"], top_n=1)
+        self.assertEqual(rerank.data["results"][0]["index"], 0)
+
+        ocr = client.ocr("https://example.com/doc.png")
+        self.assertEqual(ocr.data["text"], "OCR extracted text")
+
+        mesh = client.generate_3d("lighthouse")
+        self.assertEqual(mesh.data["glb_b64"], "Z2xi")
+
+        vid = client.generate_video("ocean sunset")
+        self.assertEqual(vid.data["id"], "vid_py_1")
+
+        st = client.status()
+        self.assertEqual(st.data["source"], "kv-snapshot")
+
+        obs = client.observatory()
+        self.assertEqual(obs.data["object"], "observatory_snapshot")
+
+        inc = client.incidents(limit=5)
+        self.assertEqual(self.state.last_path, "/v1/incidents?limit=5")
+        self.assertEqual(inc.data["data"][0]["id"], "inc_py_1")
+
+        tel = client.account_telemetry(window="7d")
+        self.assertEqual(self.state.last_path, "/v1/account/telemetry?window=7d")
+        self.assertEqual(tel.data["requestsToday"], 12)
+
+        clr = client.clear_cooldowns("groq")
+        self.assertTrue(clr.data["cleared"])
+        self.assertEqual(clr.data["provider"], "groq")
+
+    def test_verify_receipt_with_ed25519_and_missing_cryptography_fallback(self) -> None:
+        receipt, jwks = _make_signed_receipt_and_jwks("py-ed25519-k1")
+        self.state.signed_receipts = {receipt["receiptId"]: receipt}  # type: ignore[attr-defined]
+        self.state.jwks = jwks  # type: ignore[attr-defined]
+
+        client = Wireseal(api_key="wsl_live_verify", base_url=self.base_url)
+
+        # Fetches both receipt and /v1/jwks and verifies Ed25519 signature
+        res = client.verify_receipt(receipt["receiptId"])
+        self.assertIsInstance(res, ReceiptVerificationResult)
+        self.assertTrue(res.cryptography_installed)
+        self.assertTrue(res.valid)
+        self.assertEqual(res.matched_kid, "py-ed25519-k1")
+
+        # Tampered payload must fail
+        tampered = verify_receipt_signature({**receipt, "modelServed": "evil/swap"}, jwks)
+        self.assertTrue(tampered.cryptography_installed)
+        self.assertFalse(tampered.valid)
+
+        # Graceful structured status when cryptography is absent
+        with mock.patch.dict(
+            sys.modules,
+            {
+                "cryptography": None,
+                "cryptography.exceptions": None,
+                "cryptography.hazmat": None,
+                "cryptography.hazmat.primitives": None,
+                "cryptography.hazmat.primitives.asymmetric": None,
+                "cryptography.hazmat.primitives.asymmetric.ed25519": None,
+            },
+        ):
+            missing = verify_receipt_signature(receipt, jwks)
+            self.assertFalse(missing.cryptography_installed)
+            self.assertFalse(missing.valid)
+            self.assertIn("cryptography", missing.reason or "")
+
+    def test_async_wireseal_stdlib_fallback_and_streaming(self) -> None:
+        receipt, jwks = _make_signed_receipt_and_jwks("py-async-k1")
+        self.state.signed_receipts = {receipt["receiptId"]: receipt}  # type: ignore[attr-defined]
+        self.state.jwks = jwks  # type: ignore[attr-defined]
+
+        async def run_all() -> None:
+            async with AsyncWireseal(
+                api_key="wsl_live_async",
+                base_url=self.base_url,
+                prefer_httpx=False,
+            ) as client:
+                self.assertEqual(client.backend, "stdlib-thread")
+                chat = await client.chat_completions(
+                    model="openai/gpt-6.2-sol",
+                    messages=[{"role": "user", "content": "Async hello"}],
+                    zdr=True,
+                )
+                assert isinstance(chat, WiresealResponse)
+                self.assertEqual(chat.meta.receipt_id, "rcpt_pysync1234567890")
+
+                stream = await client.chat_completions(
+                    model="openai/gpt-6.2-sol",
+                    messages=[{"role": "user", "content": "Async stream"}],
+                    stream=True,
+                )
+                self.assertIsInstance(stream, AsyncWiresealStream)
+                assert isinstance(stream, AsyncWiresealStream)
+                chunks = [chunk async for chunk in stream]
+                self.assertEqual(len(chunks), 2)
+                self.assertEqual(stream.meta.signature, "sig_py_stream_final")
+
+                obs, tel, ver = await asyncio.gather(
+                    client.observatory(),
+                    client.account_telemetry(window="24h"),
+                    client.verify_receipt(receipt["receiptId"]),
+                )
+                self.assertEqual(obs.data["object"], "observatory_snapshot")
+                self.assertEqual(tel.data["requestsToday"], 12)
+                self.assertTrue(ver.valid)
+
+                clr = await client.clear_cooldowns("groq")
+                self.assertTrue(clr.data["cleared"])
+
+        asyncio.run(run_all())
+
+    def test_async_wireseal_uses_injected_httpx_client(self) -> None:
+        class FakeHttpxResponse:
+            status_code = 200
+            headers = {
+                "Content-Type": "application/json",
+                "X-Wireseal-Receipt-Id": "rcpt_httpx_mock_1",
+            }
+            text = json.dumps({"object": "observatory_snapshot", "window": "24h"})
+            content = b""
+
+        class FakeHttpxAsyncClient:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, str]] = []
+
+            async def request(
+                self, method: str, url: str, content: Any = None, headers: Any = None
+            ) -> FakeHttpxResponse:
+                self.calls.append((method, url))
+                return FakeHttpxResponse()
+
+            async def aclose(self) -> None:
+                return None
+
+        fake_httpx = FakeHttpxAsyncClient()
+
+        async def run_httpx() -> None:
+            async with AsyncWireseal(
+                api_key="wsl_live_httpx",
+                base_url="https://api.wireseal.dev/v1",
+                httpx_client=fake_httpx,
+            ) as client:
+                self.assertEqual(client.backend, "httpx")
+                res = await client.observatory()
+                self.assertEqual(res.data["object"], "observatory_snapshot")
+                self.assertEqual(res.meta.receipt_id, "rcpt_httpx_mock_1")
+
+        asyncio.run(run_httpx())
+        self.assertEqual(fake_httpx.calls, [("GET", "https://api.wireseal.dev/v1/observatory")])
+
+    def test_base_url_normalization_sync_async_and_openai_helper(self) -> None:
+        self.assertEqual(
+            Wireseal(base_url="https://api.wireseal.dev").base_url,
+            "https://api.wireseal.dev/v1",
+        )
+        self.assertEqual(
+            Wireseal(base_url="https://api.wireseal.dev/").base_url,
+            "https://api.wireseal.dev/v1",
+        )
+        self.assertEqual(
+            Wireseal(base_url="https://api.wireseal.dev/v1/").base_url,
+            "https://api.wireseal.dev/v1",
+        )
+        self.assertEqual(
+            Wireseal(base_url="https://proxy.example.com/custom/path/").base_url,
+            "https://proxy.example.com/custom/path",
+        )
+        self.assertEqual(
+            AsyncWireseal(base_url="https://api.wireseal.dev", prefer_httpx=False).base_url,
+            "https://api.wireseal.dev/v1",
+        )
+
+        # Verify sync client hits /v1/models when initialized with root origin
+        root_origin = self.base_url.removesuffix("/v1")
+        root_client = Wireseal(api_key="wsl_live_root", base_url=root_origin)
+        self.assertEqual(root_client.base_url, self.base_url)
+        res = root_client.models()
+        self.assertEqual(self.state.last_path, "/v1/models")
+        self.assertEqual(res.status_code, 200)
+
+        captured: dict[str, Any] = {}
+
+        class FakeOpenAI:
+            def __init__(self, **kwargs: Any) -> None:
+                captured.update(kwargs)
+
+        fake_module = types.ModuleType("openai")
+        fake_module.OpenAI = FakeOpenAI  # type: ignore[attr-defined]
+        with mock.patch.dict(sys.modules, {"openai": fake_module}):
+            create_openai_client(api_key="wsl_live_oai", base_url="https://api.wireseal.dev")
+        self.assertEqual(captured["base_url"], "https://api.wireseal.dev/v1")
+
+    def test_embeddings_modifiers_routing_and_session_in_sync_and_async(self) -> None:
+        client = Wireseal(
+            api_key="wsl_live_embed",
+            base_url=self.base_url,
+            session_id="default_embed_sess",
+            default_provider_routing={"order": ["cloudflare-workers-ai"]},
+        )
+        emb = client.embeddings(
+            "wireseal/embed",
+            "hello world",
+            dimensions=256,
+            zdr=True,
+            redact=True,
+            cache=True,
+            provider_routing={"ignore": ["aihorde"]},
+        )
+        self.assertEqual(emb.meta.receipt_id, "rcpt_py_embed_1")
+        self.assertEqual(self.state.last_path, "/v1/embeddings")
+        assert self.state.last_body is not None
+        self.assertEqual(self.state.last_body["model"], "wireseal/embed:zdr:redact:cache")
+        self.assertEqual(self.state.last_body["dimensions"], 256)
+        self.assertEqual(
+            self.state.last_body["provider"],
+            {"order": ["cloudflare-workers-ai"], "ignore": ["aihorde"]},
+        )
+        self.assertEqual(self.state.last_headers["x-wireseal-zdr-only"], "true")
+        self.assertEqual(self.state.last_headers["x-wireseal-redact"], "true")
+        self.assertEqual(self.state.last_headers["x-wireseal-cache"], "true")
+        self.assertEqual(self.state.last_headers["x-wireseal-session-id"], "default_embed_sess")
+        self.assertEqual(self.state.last_headers["x-wireseal-provider-order"], "cloudflare-workers-ai")
+        self.assertEqual(self.state.last_headers["x-wireseal-provider-ignore"], "aihorde")
+
+        # Async httpx path
+        captured_httpx: dict[str, Any] = {}
+
+        class FakeHttpxResponse:
+            status_code = 200
+            headers = {"Content-Type": "application/json", "X-Wireseal-Receipt-Id": "rcpt_async_emb"}
+            text = json.dumps({"object": "list", "data": []})
+            content = b""
+
+        class FakeHttpxAsyncClient:
+            async def request(
+                self, method: str, url: str, content: Any = None, headers: Any = None
+            ) -> FakeHttpxResponse:
+                captured_httpx["method"] = method
+                captured_httpx["url"] = url
+                captured_httpx["body"] = json.loads(content.decode("utf-8"))
+                captured_httpx["headers"] = headers
+                return FakeHttpxResponse()
+
+            async def aclose(self) -> None:
+                return None
+
+        async def run_async_embed() -> None:
+            async with AsyncWireseal(
+                api_key="wsl_live_aemb",
+                base_url="https://api.wireseal.dev",
+                session_id="async_sess_1",
+                default_provider_routing={"order": ["groq"]},
+                httpx_client=FakeHttpxAsyncClient(),
+            ) as async_client:
+                await async_client.embeddings(
+                    "wireseal/embed",
+                    ["a", "b"],
+                    zdr=True,
+                    redact=True,
+                    cache=True,
+                )
+
+        asyncio.run(run_async_embed())
+        self.assertEqual(captured_httpx["url"], "https://api.wireseal.dev/v1/embeddings")
+        self.assertEqual(captured_httpx["body"]["model"], "wireseal/embed:zdr:redact:cache")
+        self.assertEqual(captured_httpx["body"]["provider"], {"order": ["groq"]})
+        self.assertEqual(captured_httpx["headers"]["X-Wireseal-Zdr-Only"], "true")
+        self.assertEqual(captured_httpx["headers"]["X-Wireseal-Redact"], "true")
+        self.assertEqual(captured_httpx["headers"]["X-Wireseal-Cache"], "true")
+        self.assertEqual(captured_httpx["headers"]["X-Wireseal-Session-Id"], "async_sess_1")
+
+    def test_canonicalize_receipt_normalizes_whole_number_floats(self) -> None:
+        canonical = canonicalize_receipt_payload(
+            {
+                "promptTokens": 10.0,
+                "completionTokens": 20.0,
+                "latencyMs": 95.5,
+                "nested": {"count": 3.0, "list": [1.0, 2.5]},
+                "stream": False,
+                "signature": "ignored",
+            }
+        )
+        self.assertEqual(
+            canonical,
+            '{"completionTokens":20,"latencyMs":95.5,"nested":{"count":3,"list":[1,2.5]},"promptTokens":10,"stream":false}',
+        )
+
+    def test_multipart_strips_crlf_and_async_transcription_uses_to_thread(self) -> None:
+        client = Wireseal(api_key="wsl_live_mp", base_url=self.base_url)
+        client.audio_transcriptions(
+            b"RIFF\x00\x00",
+            filename='clip\r\nX-Injected: evil"\n.wav',
+            content_type="audio/wav\r\nX-Evil: 1",
+        )
+        assert self.state.last_body is not None
+        raw_mp = self.state.last_body["_multipart_raw"]
+        self.assertNotIn("X-Injected", raw_mp.split('filename="', 1)[1].split('"', 1)[0].split("\r\n")[0] if "\r\n" in raw_mp.split('filename="', 1)[1].split('"', 1)[0] else "")
+        self.assertIn('filename="clipX-Injected: evil_.wav"\r\n', raw_mp)
+        self.assertIn("Content-Type: audio/wavX-Evil: 1\r\n\r\n", raw_mp)
+
+        # Verify AsyncWireseal.audio_transcriptions calls asyncio.to_thread for _read_binary_file
+        class FakeHttpxResponse:
+            status_code = 200
+            headers = {"Content-Type": "application/json", "X-Wireseal-Receipt-Id": "rcpt_stt_async"}
+            text = json.dumps({"text": "ok"})
+            content = b""
+
+        class FakeHttpxAsyncClient:
+            async def request(
+                self, method: str, url: str, content: Any = None, headers: Any = None
+            ) -> FakeHttpxResponse:
+                return FakeHttpxResponse()
+
+            async def aclose(self) -> None:
+                return None
+
+        called_via_to_thread = False
+        orig_to_thread = asyncio.to_thread
+
+        async def spy_to_thread(fn: Any, *args: Any, **kwargs: Any) -> Any:
+            nonlocal called_via_to_thread
+            if getattr(fn, "__name__", "") == "_read_binary_file":
+                called_via_to_thread = True
+            return await orig_to_thread(fn, *args, **kwargs)
+
+        async def run_stt() -> None:
+            with mock.patch("asyncio.to_thread", side_effect=spy_to_thread):
+                async with AsyncWireseal(
+                    api_key="wsl_live_stt",
+                    base_url="https://api.wireseal.dev",
+                    httpx_client=FakeHttpxAsyncClient(),
+                ) as async_client:
+                    res = await async_client.audio_transcriptions(b"RIFF\x00", filename="a.wav")
+                    self.assertEqual(res.data["text"], "ok")
+
+        asyncio.run(run_stt())
+        self.assertTrue(called_via_to_thread)
 
 
 if __name__ == "__main__":

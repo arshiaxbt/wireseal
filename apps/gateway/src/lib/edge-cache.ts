@@ -77,6 +77,8 @@ export function resolveEdgeCacheDecision(options: {
   readonly stream: boolean;
   readonly redactActive: boolean;
   readonly redactedCount: number;
+  /** When true (e.g., /v1/ocr images), secrets may reside inside opaque binary/image input so any active :redact bypasses caching. */
+  readonly opaquePayload?: boolean;
   readonly onlineActive: boolean;
 }): EdgeCacheDecision {
   const headerRaw = options.headers.get(WIRESEAL_HEADERS.CACHE)?.trim().toLowerCase() ?? '';
@@ -123,7 +125,7 @@ export function resolveEdgeCacheDecision(options: {
     options.zdrOnly ||
     options.stream ||
     options.principal?.isLiveProof === true ||
-    (options.redactActive && options.redactedCount > 0) ||
+    (options.redactActive && (options.redactedCount > 0 || options.opaquePayload === true)) ||
     options.onlineActive;
 
   if (mustBypass) {

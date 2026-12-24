@@ -252,6 +252,17 @@ export const AnthropicMessagesRequestSchema = z.object({
     .optional(),
   provider: z.unknown().optional(),
   prompt_cache_key: z.string().min(1).max(256).nullable().optional(),
+  response_format: z.record(z.string(), z.unknown()).nullable().optional(),
+  output_format: z
+    .object({
+      type: z.literal('json_schema'),
+      schema: z.record(z.string(), z.unknown()),
+      name: z.string().optional(),
+      strict: z.boolean().optional(),
+    })
+    .passthrough()
+    .nullable()
+    .optional(),
 });
 
 export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSchema>;
@@ -863,6 +874,19 @@ export function anthropicToOpenAiRequest(
 
   const reasoningEffort = mapThinkingToReasoningEffort(req.thinking);
 
+  const normalizedResponseFormat =
+    req.response_format ??
+    (req.output_format && req.output_format.type === 'json_schema'
+      ? {
+          type: 'json_schema',
+          json_schema: {
+            name: req.output_format.name ?? 'response',
+            strict: req.output_format.strict ?? true,
+            schema: req.output_format.schema,
+          },
+        }
+      : undefined);
+
   return {
     model: req.model,
     messages,
@@ -874,6 +898,7 @@ export function anthropicToOpenAiRequest(
     ...(tools && tools.length > 0 ? { tools } : {}),
     ...(req.tool_choice != null ? { tool_choice: mapToolChoice(req.tool_choice) } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(normalizedResponseFormat ? { response_format: normalizedResponseFormat } : {}),
     ...(req.metadata?.user_id ? { user: req.metadata.user_id } : {}),
     ...(req.prompt_cache_key ? { prompt_cache_key: req.prompt_cache_key } : {}),
   };

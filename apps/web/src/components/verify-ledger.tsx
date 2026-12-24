@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
@@ -145,6 +146,52 @@ export function VerifyLedger({
     },
   );
   const [refreshingRadar, setRefreshingRadar] = React.useState(false);
+  const [poolProbeRunning, setPoolProbeRunning] = React.useState(false);
+  const [poolProbeOutcome, setPoolProbeOutcome] = React.useState<{
+    readonly error?: string;
+    readonly code?: string;
+    readonly status?: number;
+    readonly results?: ReadonlyArray<{
+      readonly modelId: string;
+      readonly ok: boolean;
+      readonly passed?: boolean;
+      readonly provider?: string;
+      readonly receiptId?: string;
+      readonly trustScore?: number;
+      readonly latencyMs?: number;
+      readonly error?: string;
+    }>;
+  } | null>(null);
+
+  const runPoolTrustChallenge = React.useCallback(async () => {
+    setPoolProbeRunning(true);
+    setPoolProbeOutcome(null);
+    try {
+      const res = await fetch('/api/verify/live/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxModels: 3 }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+        results?: NonNullable<typeof poolProbeOutcome>['results'];
+      };
+      if (!res.ok) {
+        setPoolProbeOutcome({
+          error: json.error ?? `HTTP ${res.status}`,
+          code: json.code,
+          status: res.status,
+        });
+      } else {
+        setPoolProbeOutcome({ results: json.results ?? [] });
+      }
+    } catch {
+      setPoolProbeOutcome({ error: 'Network error running BYOK pool challenge.' });
+    } finally {
+      setPoolProbeRunning(false);
+    }
+  }, []);
 
   const filteredModels = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
@@ -331,7 +378,21 @@ export function VerifyLedger({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <button
+            type="button"
+            disabled={poolProbeRunning}
+            onClick={() => void runPoolTrustChallenge()}
+            title="Run 1-click opt-in BYOK TrustScore challenges across up to 3 connected free models ($0 operator spend)"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 font-medium text-foreground hover:border-foreground/40 disabled:opacity-50 instrument-press"
+          >
+            {poolProbeRunning ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <Shield className="size-3 text-verified" />
+            )}
+            <span>{poolProbeRunning ? 'Probing pool...' : 'Verify with my pool'}</span>
+          </button>
           {incidents.length === 0 ? (
             <span className="inline-flex items-center gap-1.5 font-mono text-verified">
               <CheckCircle2 className="size-3.5 shrink-0" />
@@ -345,6 +406,73 @@ export function VerifyLedger({
           )}
         </div>
       </header>
+
+      {poolProbeOutcome && (
+        <section className="rounded-lg border border-border bg-surface/50 px-3.5 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">Opt-In BYOK TrustScore Challenge</span>
+            <button
+              type="button"
+              onClick={() => setPoolProbeOutcome(null)}
+              className="cursor-pointer text-muted-foreground hover:text-foreground"
+              aria-label="Dismiss"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          {poolProbeOutcome.error ? (
+            <p className="mt-1 text-degraded">
+              <span>{poolProbeOutcome.error}</span>
+              {(poolProbeOutcome.status === 401 ||
+                poolProbeOutcome.code === 'auth_required' ||
+                poolProbeOutcome.code === 'no_connected_providers') && (
+                <Link
+                  href="/keys"
+                  className="ms-1.5 font-medium text-foreground underline underline-offset-2 hover:text-verified"
+                >
+                  Open /keys →
+                </Link>
+              )}
+            </p>
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(poolProbeOutcome.results ?? []).map((item) => (
+                <div
+                  key={item.modelId}
+                  className="inline-flex items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1 font-mono text-[11px]"
+                >
+                  <span
+                    className={
+                      item.ok
+                        ? item.passed
+                          ? 'text-verified'
+                          : 'text-degraded'
+                        : 'text-failed'
+                    }
+                  >
+                    {item.ok ? `${item.trustScore ?? (item.passed ? 85 : 35)}/100` : 'ERR'}
+                  </span>
+                  <span className="text-foreground">{item.modelId}</span>
+                  {item.receiptId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLookupId(item.receiptId!);
+                        void runReceiptLookup(item.receiptId!);
+                      }}
+                      className="cursor-pointer text-muted-foreground underline hover:text-foreground"
+                    >
+                      {truncateMiddle(item.receiptId, 8, 4)}
+                    </button>
+                  ) : (
+                    <span className="text-muted-foreground">{item.error}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Borderless Receipt Lookup Bar (Direct on Canvas — Zero Gray Box) */}
       <section className="space-y-4 border-b border-border pb-7">

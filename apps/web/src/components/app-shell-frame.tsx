@@ -5,9 +5,11 @@ import * as React from 'react';
 import Link from 'next/link';
 import {
   Activity,
+  BookOpen,
   ChevronRight,
   Code2,
   Columns2,
+  Gauge,
   KeyRound,
   Layers,
   Monitor,
@@ -156,6 +158,8 @@ export function AppShellFrame({
   }, [navItems, pathname]);
 
   const isStatusActive = pathname === '/status' || pathname.startsWith('/status/');
+  const isObservatoryActive = pathname === '/observatory' || pathname.startsWith('/observatory/');
+  const isDevelopersActive = pathname === '/developers' || pathname.startsWith('/developers/');
 
   const handleThemeClick = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -324,6 +328,82 @@ export function AppShellFrame({
 
         {/* Bottom Utility Stack */}
         <div className="flex flex-col gap-1 border-t border-border/70 pt-3">
+          <div className="rail-item relative flex items-center">
+            {isObservatoryActive && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
+              />
+            )}
+            <Link
+              href="/observatory"
+              aria-current={isObservatoryActive ? 'page' : undefined}
+              aria-label={t.nav.observatory}
+              className={cn(
+                'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium instrument-press',
+                isObservatoryActive
+                  ? 'bg-surface font-semibold text-verified'
+                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+              )}
+            >
+              <Gauge className="size-4 shrink-0" aria-hidden="true" />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.observatory}
+              </span>
+            </Link>
+            {!sidebarExpanded && (
+              <span
+                aria-hidden="true"
+                className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg"
+              >
+                {t.nav.observatory}
+              </span>
+            )}
+          </div>
+
+          <div className="rail-item relative flex items-center">
+            {isDevelopersActive && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
+              />
+            )}
+            <Link
+              href="/developers"
+              aria-current={isDevelopersActive ? 'page' : undefined}
+              aria-label={t.nav.docs}
+              className={cn(
+                'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium instrument-press',
+                isDevelopersActive
+                  ? 'bg-surface font-semibold text-verified'
+                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+              )}
+            >
+              <BookOpen className="size-4 shrink-0" aria-hidden="true" />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {t.nav.docs}
+              </span>
+            </Link>
+            {!sidebarExpanded && (
+              <span
+                aria-hidden="true"
+                className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg"
+              >
+                {t.nav.docs}
+              </span>
+            )}
+          </div>
+
           <div className="rail-item relative flex items-center">
             {isStatusActive && (
               <span
@@ -559,7 +639,19 @@ export function AppShellFrame({
             )}
           >
             <span className="font-mono text-[10.5px]">Wireseal</span>
-            <nav aria-label="Legal" className="flex items-center gap-3">
+            <nav aria-label="Legal" className="flex flex-wrap items-center gap-3">
+              <Link href="/observatory" className="hover:text-foreground md:hidden">
+                {t.nav.observatory}
+              </Link>
+              <span aria-hidden="true" className="opacity-35 md:hidden">
+                ·
+              </span>
+              <Link href="/developers" className="hover:text-foreground md:hidden">
+                {t.nav.docs}
+              </Link>
+              <span aria-hidden="true" className="opacity-35 md:hidden">
+                ·
+              </span>
               <Link href="/privacy" className="hover:text-foreground">
                 {t.common.privacy}
               </Link>

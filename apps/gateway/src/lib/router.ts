@@ -57,6 +57,11 @@ import {
   type PromptComplexityResult,
 } from './complexity-classifier.js';
 import {
+  getLiveProviderSpeedMap,
+  getWarmLiveProviderSpeedMapSync,
+  type LiveProviderSpeedScore,
+} from './live-telemetry.js';
+import {
   acquireQuotaWithCooldowns,
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
@@ -793,13 +798,43 @@ function computeMicroQueueWaitMs(waitSeconds: number): number {
   return Math.max(100, Math.min(MAX_MICRO_QUEUE_MS, rawMs));
 }
 
-function sortProviderRoutesByFastest(candidates: readonly RouteCandidate[]): RouteCandidate[] {
+function getEffectiveProviderSpeedScore(
+  provider: UpstreamProviderId,
+  sortMode: 'latency' | 'throughput',
+  liveSpeedMap: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
+): number {
+  const staticRank = PROVIDER_STATIC_SPEED_RANK[provider] ?? 99;
+  const live = liveSpeedMap?.get(provider);
+  if (sortMode === 'throughput') {
+    if (live && live.observedCalls >= 3 && live.p50TokPerSec !== null && live.p50TokPerSec > 0) {
+      // Higher tok/s => lower sort key; add failure penalty so flaky providers drop
+      const penalty = (1 - live.successRate) * 500 + live.rateLimit429Rate * 400;
+      return Math.round(1000 - Math.min(900, live.p50TokPerSec * 2) + penalty);
+    }
+    // Keep unit scale consistent (>1000) when throughput is unobserved so unknown-tok/s routes
+    // never outrank verified high-throughput providers.
+    return 1000 + staticRank * 20;
+  }
+  if (live && live.observedCalls >= 3) {
+    return live.compositeRankMs;
+  }
+  // Unsampled latency fallback: top static fast providers (Groq/Cloudflare/Google) start around
+  // 480..720ms so a sluggish >1000ms sampled provider cannot permanently starve them.
+  return 400 + staticRank * 80;
+}
+
+function sortProviderRoutesByFastest(
+  candidates: readonly RouteCandidate[],
+  nowMs: number,
+  liveSpeedMapOverride?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
+): RouteCandidate[] {
   if (candidates.length <= 1) return [...candidates];
+  const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
   return [...candidates].sort((a, b) => {
-    const aProv = PROVIDER_STATIC_SPEED_RANK[a.route.provider] ?? 99;
-    const bProv = PROVIDER_STATIC_SPEED_RANK[b.route.provider] ?? 99;
-    if (aProv !== bProv) {
-      return aProv - bProv;
+    const aScore = getEffectiveProviderSpeedScore(a.route.provider, 'latency', liveSpeedMap);
+    const bScore = getEffectiveProviderSpeedScore(b.route.provider, 'latency', liveSpeedMap);
+    if (aScore !== bScore) {
+      return aScore - bScore;
     }
     return a.route.priority - b.route.priority;
   });
@@ -1014,6 +1049,8 @@ function expandCandidatesForModel(options: {
   readonly isFallbackModel: boolean;
   readonly ignoreCooldowns?: boolean;
   readonly skipBalanceExhaustedCooldowns?: boolean;
+  readonly nowMs?: number;
+  readonly liveSpeedMap?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null;
 }): {
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
@@ -1040,6 +1077,8 @@ function expandCandidatesForModel(options: {
     isFallbackModel,
     ignoreCooldowns,
     skipBalanceExhaustedCooldowns,
+    nowMs = Date.now(),
+    liveSpeedMap: liveSpeedMapOverride,
   } = options;
 
   const candidates: RouteCandidate[] = [];
@@ -1110,8 +1149,9 @@ function expandCandidatesForModel(options: {
       const bZdr = b.privacyPolicy === 'zdr' ? 0 : 1;
       if (aZdr !== bZdr) return aZdr - bZdr;
     } else if (providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput') {
-      const aSpeed = PROVIDER_STATIC_SPEED_RANK[a.provider] ?? 99;
-      const bSpeed = PROVIDER_STATIC_SPEED_RANK[b.provider] ?? 99;
+      const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
+      const aSpeed = getEffectiveProviderSpeedScore(a.provider, providerPrefs.sort, liveSpeedMap);
+      const bSpeed = getEffectiveProviderSpeedScore(b.provider, providerPrefs.sort, liveSpeedMap);
       if (aSpeed !== bSpeed) return aSpeed - bSpeed;
     }
     if (preferNativeJsonSchema) {
@@ -1405,9 +1445,12 @@ export async function planRouteExecution(options: {
           runtimeResolver: options.resolveUserCombos,
         })
       : Promise.resolve(null),
+    preferFast || providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput'
+      ? getLiveProviderSpeedMap(options.env, nowMs).catch(() => null)
+      : Promise.resolve(getWarmLiveProviderSpeedMapSync(nowMs)),
   ]);
 
-  const [statusRes, catalogRes, credsRes, doRes, combosRes] = settled;
+  const [statusRes, catalogRes, credsRes, doRes, combosRes, speedMapRes] = settled;
   const firstRejection = settled.find(
     (item): item is PromiseRejectedResult => item.status === 'rejected',
   );
@@ -1444,6 +1487,10 @@ export async function planRouteExecution(options: {
       Awaited<ReturnType<typeof loadUserRoutingPresets>> | null
     >
   ).value;
+  const liveSpeedMap =
+    speedMapRes.status === 'fulfilled'
+      ? (speedMapRes.value as ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null)
+      : null;
 
   let acquiredLease: Extract<AcquireQuotaResult, { readonly allowed: true }> | undefined;
   let activeCooldowns: readonly CooldownRecord[];
@@ -1520,6 +1567,8 @@ export async function planRouteExecution(options: {
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: idx > 0,
           ignoreCooldowns,
+          nowMs,
+          liveSpeedMap,
         });
         if (!ignoreCooldowns) {
           if (res.skippedZdr) anySkippedZdr = true;
@@ -1537,7 +1586,7 @@ export async function planRouteExecution(options: {
           }
         }
         const stepCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates)
+          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
           : res.candidates;
         list.push(...stepCandidates);
       }
@@ -1672,6 +1721,8 @@ export async function planRouteExecution(options: {
           zdrOnly: comboZdrOnly,
           isFallbackModel: false,
           ignoreCooldowns,
+          nowMs,
+          liveSpeedMap,
         });
         if (!ignoreCooldowns) {
           if (res.skippedZdr) anySkippedZdr = true;
@@ -1690,7 +1741,7 @@ export async function planRouteExecution(options: {
         }
         // Sort provider routes within each combo step when :fast is active, strictly preserving Step 1 -> Step 2 -> Step 3 priority
         const stepCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates)
+          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
           : res.candidates;
         list.push(...stepCandidates);
       }
@@ -1836,6 +1887,8 @@ export async function planRouteExecution(options: {
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: false,
           ignoreCooldowns,
+          nowMs,
+          liveSpeedMap,
         });
         if (!ignoreCooldowns) {
           if (res.skippedZdr) anySkippedZdr = true;
@@ -1854,7 +1907,7 @@ export async function planRouteExecution(options: {
         }
         // Sort provider routes within each model when :fast is active, preserving complexity tiering & semantic alias ranking.
         const modelCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates)
+          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
           : res.candidates;
         list.push(...modelCandidates);
       }
@@ -1983,11 +2036,13 @@ export async function planRouteExecution(options: {
     preferNativeJsonSchema,
     zdrOnly: effectiveZdrOnly,
     isFallbackModel: false,
+    nowMs,
+    liveSpeedMap,
   });
 
   let primaryCandidates = [...primary.candidates];
   if (preferFast && primaryCandidates.length > 1) {
-    primaryCandidates = sortProviderRoutesByFastest(primaryCandidates);
+    primaryCandidates = sortProviderRoutesByFastest(primaryCandidates, nowMs, liveSpeedMap);
   }
 
   let fallbackModelIds: string[] = [];
@@ -2015,9 +2070,11 @@ export async function planRouteExecution(options: {
         isFallbackModel: true,
         ignoreCooldowns,
         skipBalanceExhaustedCooldowns,
+        nowMs,
+        liveSpeedMap,
       });
       let stepCandidates = preferFast
-        ? sortProviderRoutesByFastest(fb.candidates)
+        ? sortProviderRoutesByFastest(fb.candidates, nowMs, liveSpeedMap)
         : fb.candidates;
       if (effectiveNeverStop) {
         // Prioritize routes on distinct upstream providers ahead of targetModel's primary pool so 402/429 hops providers immediately!
@@ -2111,10 +2168,12 @@ export async function planRouteExecution(options: {
       isFallbackModel: false,
       ignoreCooldowns: true,
       skipBalanceExhaustedCooldowns: true,
+      nowMs,
+      liveSpeedMap,
     });
     if (cooledPrimary.candidates.length > 0) {
       const sortedPrimary = preferFast
-        ? sortProviderRoutesByFastest(cooledPrimary.candidates)
+        ? sortProviderRoutesByFastest(cooledPrimary.candidates, nowMs, liveSpeedMap)
         : cooledPrimary.candidates;
       const cooledFallbacks = allowModelFailover ? expandFallbackCandidates(true, true) : [];
       allCandidates = [...sortedPrimary, ...cooledFallbacks];

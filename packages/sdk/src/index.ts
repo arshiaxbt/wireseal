@@ -1,4 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  canonicalizeReceiptPayload,
+  verifyReceiptSignature,
+  type Ed25519PublicJwk,
+  type ReceiptVerificationResult,
+  type VerifiableReceipt,
+  type WiresealJwks,
+} from './verify.js';
+
+export {
+  canonicalizeReceiptPayload,
+  verifyReceiptSignature,
+  type Ed25519PublicJwk,
+  type ReceiptVerificationResult,
+  type VerifiableReceipt,
+  type WiresealJwks,
+};
 
 /**
  * Default Wireseal AI Gateway OpenAI-compatible base URL.
@@ -156,6 +173,14 @@ export interface WiresealRequestOptions {
 
 export interface WiresealResult<T> {
   readonly data: T;
+  readonly meta: WiresealResponseMeta;
+  readonly status: number;
+}
+
+export interface WiresealBinaryResult {
+  readonly data: Uint8Array;
+  readonly arrayBuffer: ArrayBuffer;
+  readonly contentType: string;
   readonly meta: WiresealResponseMeta;
   readonly status: number;
 }
@@ -426,6 +451,287 @@ export interface WiresealReceipt {
   readonly signature: string;
   readonly merkleIndex?: number | null;
   readonly merkleRoot?: string | null;
+  readonly [key: string]: unknown;
+}
+
+export interface ReceiptVerifyOptions {
+  readonly jwks?: WiresealJwks;
+  readonly headers?: Record<string, string>;
+  readonly signal?: AbortSignal;
+}
+
+// ---------------------------------------------------------------------------
+// Anthropic Messages API (/v1/messages)
+// ---------------------------------------------------------------------------
+
+export interface AnthropicMessageParam {
+  readonly role: 'user' | 'assistant';
+  readonly content: string | readonly Record<string, unknown>[];
+}
+
+export interface AnthropicMessageCreateParamsBase extends WiresealRequestOptions {
+  readonly model: string;
+  readonly max_tokens: number;
+  readonly messages: readonly AnthropicMessageParam[];
+  readonly system?: string | readonly Record<string, unknown>[];
+  readonly temperature?: number;
+  readonly top_p?: number;
+  readonly top_k?: number;
+  readonly stop_sequences?: readonly string[];
+  readonly tools?: readonly Record<string, unknown>[];
+  readonly tool_choice?: Record<string, unknown>;
+  readonly metadata?: Record<string, unknown>;
+  readonly thinking?: Record<string, unknown>;
+  readonly anthropicVersion?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface AnthropicMessageCreateParamsNonStreaming
+  extends AnthropicMessageCreateParamsBase {
+  readonly stream?: false;
+}
+
+export interface AnthropicMessageCreateParamsStreaming
+  extends AnthropicMessageCreateParamsBase {
+  readonly stream: true;
+}
+
+export type AnthropicMessageCreateParams =
+  | AnthropicMessageCreateParamsNonStreaming
+  | AnthropicMessageCreateParamsStreaming
+  | (AnthropicMessageCreateParamsBase & { readonly stream?: boolean });
+
+export interface AnthropicMessageResponse {
+  readonly id: string;
+  readonly type: 'message' | string;
+  readonly role: 'assistant' | string;
+  readonly model: string;
+  readonly content: readonly Record<string, unknown>[];
+  readonly stop_reason: string | null;
+  readonly stop_sequence?: string | null;
+  readonly usage?: {
+    readonly input_tokens: number;
+    readonly output_tokens: number;
+    readonly [key: string]: unknown;
+  };
+  readonly [key: string]: unknown;
+}
+
+export interface AnthropicStreamEvent {
+  readonly type: string;
+  readonly [key: string]: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Media, Rerank, OCR, 3D & Video APIs
+// ---------------------------------------------------------------------------
+
+export interface ImageGenerateParams extends WiresealRequestOptions {
+  readonly prompt: string;
+  readonly model?: string;
+  readonly size?: string;
+  readonly n?: number;
+  readonly quality?: string;
+  readonly response_format?: 'url' | 'b64_json' | string;
+  readonly seed?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface ImageGenerationItem {
+  readonly url?: string;
+  readonly b64_json?: string;
+  readonly revised_prompt?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface ImageGenerationResponse {
+  readonly created?: number;
+  readonly data: readonly ImageGenerationItem[];
+  readonly [key: string]: unknown;
+}
+
+export interface AudioSpeechParams extends WiresealRequestOptions {
+  readonly input: string;
+  readonly model?: string;
+  readonly voice?: string;
+  readonly response_format?: 'mp3' | 'opus' | 'aac' | 'flac' | 'wav' | 'pcm' | string;
+  readonly speed?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface AudioTranscriptionParams extends WiresealRequestOptions {
+  readonly file: Blob | Uint8Array | ArrayBuffer;
+  readonly filename?: string;
+  readonly contentType?: string;
+  readonly model?: string;
+  readonly language?: string;
+  readonly prompt?: string;
+  readonly response_format?: 'json' | 'text' | 'srt' | 'verbose_json' | 'vtt' | string;
+  readonly temperature?: number;
+}
+
+export interface AudioTranscriptionResponse {
+  readonly text: string;
+  readonly language?: string;
+  readonly duration?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface RerankCreateParams extends WiresealRequestOptions {
+  readonly query: string;
+  readonly documents: readonly (string | Record<string, unknown>)[];
+  readonly model?: string;
+  readonly top_n?: number;
+  readonly return_documents?: boolean;
+  readonly [key: string]: unknown;
+}
+
+export interface RerankResultItem {
+  readonly index: number;
+  readonly relevance_score: number;
+  readonly document?: string | Record<string, unknown>;
+  readonly [key: string]: unknown;
+}
+
+export interface RerankResponse {
+  readonly id?: string;
+  readonly model?: string;
+  readonly results: readonly RerankResultItem[];
+  readonly [key: string]: unknown;
+}
+
+export interface OcrCreateParams extends WiresealRequestOptions {
+  readonly image_url: string;
+  readonly model?: string;
+  readonly prompt?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface OcrResponse {
+  readonly text?: string;
+  readonly markdown?: string;
+  readonly pages?: readonly Record<string, unknown>[];
+  readonly [key: string]: unknown;
+}
+
+export interface ThreeDGenerateParams extends WiresealRequestOptions {
+  readonly prompt?: string;
+  readonly image?: string;
+  readonly model?: string;
+  readonly seed?: number;
+  readonly slat_cfg_scale?: number;
+  readonly ss_cfg_scale?: number;
+  readonly samples?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface ThreeDGenerateResponse {
+  readonly [key: string]: unknown;
+}
+
+export interface VideoGenerateParams extends WiresealRequestOptions {
+  readonly prompt: string;
+  readonly model?: string;
+  readonly image?: string;
+  readonly duration?: number;
+  readonly seed?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface VideoGenerateResponse {
+  readonly [key: string]: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Observatory, Status, Incidents & Account Telemetry / Cooldowns APIs
+// ---------------------------------------------------------------------------
+
+export interface SimpleGetOptions {
+  readonly headers?: Record<string, string>;
+  readonly signal?: AbortSignal;
+}
+
+export interface StatusResponse {
+  readonly generated_at?: string;
+  readonly source?: string;
+  readonly models?: Record<string, Record<string, unknown>>;
+  readonly data?: readonly Record<string, unknown>[];
+  readonly [key: string]: unknown;
+}
+
+export interface ObservatoryResponse {
+  readonly object: 'observatory_snapshot' | string;
+  readonly generated_at: string;
+  readonly window: string;
+  readonly data_source: string;
+  readonly summary: Record<string, unknown>;
+  readonly providers: readonly Record<string, unknown>[];
+  readonly fastest_routes: readonly Record<string, unknown>[];
+  readonly [key: string]: unknown;
+}
+
+export interface IncidentsListParams extends SimpleGetOptions {
+  readonly limit?: number;
+  readonly include_retired?: boolean;
+}
+
+export interface IncidentEntry {
+  readonly id: string;
+  readonly type: string;
+  readonly modelId: string;
+  readonly provider: string;
+  readonly receiptId?: string;
+  readonly detail: string;
+  readonly createdAt: string;
+  readonly [key: string]: unknown;
+}
+
+export interface IncidentsListResponse {
+  readonly object: 'list' | string;
+  readonly generated_at?: string;
+  readonly count?: number;
+  readonly data: readonly IncidentEntry[];
+  readonly [key: string]: unknown;
+}
+
+export interface AccountTelemetryParams extends SimpleGetOptions {
+  readonly window?: '24h' | '7d' | '30d';
+  readonly days?: number;
+  readonly day?: string;
+}
+
+export interface AccountTelemetryResponse {
+  readonly userId: string;
+  readonly day: string;
+  readonly requestsToday: number;
+  readonly promptTokensToday: number;
+  readonly completionTokensToday: number;
+  readonly failoversDodgedToday: number;
+  readonly estimatedUsdSavedToday: number;
+  readonly byProvider: Record<string, number>;
+  readonly activeCooldowns: readonly Record<string, unknown>[];
+  readonly daysRequested?: number;
+  readonly dailySeries?: readonly Record<string, unknown>[];
+  readonly hourlySeries?: readonly Record<string, unknown>[];
+  readonly byApiKey?: readonly Record<string, unknown>[];
+  readonly byModel?: readonly Record<string, unknown>[];
+  readonly recentLogs?: readonly Record<string, unknown>[];
+  readonly totalsInWindow?: Record<string, unknown>;
+  readonly [key: string]: unknown;
+}
+
+export interface ClearCooldownsParams extends SimpleGetOptions {
+  readonly provider: string;
+  readonly keyLabel?: string;
+}
+
+export interface ClearCooldownsResponse {
+  readonly ok: boolean;
+  readonly userId: string;
+  readonly cleared: boolean;
+  readonly provider: string;
+  readonly keyLabel: string | null;
+  readonly clearedCount: number;
   readonly [key: string]: unknown;
 }
 
@@ -945,11 +1251,65 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       dataLines = [];
       if (!payload) return { done: false };
       if (payload === '[DONE]') return { done: true };
+      let parsed: unknown;
       try {
-        return { done: false, chunk: JSON.parse(payload) as TChunk };
+        parsed = JSON.parse(payload);
       } catch {
         return { done: false };
       }
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        'error' in parsed &&
+        (parsed as Record<string, unknown>).error !== undefined &&
+        (parsed as Record<string, unknown>).error !== null
+      ) {
+        const rawErr = (parsed as Record<string, unknown>).error;
+        const errObj =
+          rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr)
+            ? (rawErr as Record<string, unknown>)
+            : undefined;
+        const message =
+          typeof errObj?.message === 'string' && errObj.message.trim()
+            ? errObj.message.trim()
+            : typeof rawErr === 'string' && rawErr.trim()
+              ? rawErr.trim()
+              : 'Wireseal mid-stream error';
+        const code =
+          typeof errObj?.code === 'string' && errObj.code.trim()
+            ? errObj.code.trim()
+            : undefined;
+        const type =
+          typeof errObj?.type === 'string' && errObj.type.trim()
+            ? errObj.type.trim()
+            : undefined;
+        const status =
+          typeof errObj?.status === 'number'
+            ? errObj.status
+            : typeof errObj?.status_code === 'number'
+              ? errObj.status_code
+              : typeof errObj?.code === 'number'
+                ? errObj.code
+                : type === 'security_policy_error' || type === 'permission_error'
+                  ? 403
+                  : type === 'rate_limit_error'
+                    ? 429
+                    : type === 'authentication_error'
+                      ? 401
+                      : type === 'invalid_request_error'
+                        ? 400
+                        : 502;
+        throw new WiresealError({
+          message,
+          status,
+          ...(code ? { code } : {}),
+          ...(type ? { type } : {}),
+          meta: this._meta,
+          body: parsed,
+        });
+      }
+      return { done: false, chunk: parsed as TChunk };
     };
 
     const readNextChunk = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
@@ -1138,7 +1498,8 @@ function stripSdkOnlyKeys<T extends Record<string, unknown>>(obj: T): Record<str
       key === 'sessionId' ||
       key === 'headers' ||
       key === 'signal' ||
-      key === 'provider'
+      key === 'provider' ||
+      key === 'anthropicVersion'
     ) {
       continue;
     }
@@ -1147,6 +1508,21 @@ function stripSdkOnlyKeys<T extends Record<string, unknown>>(obj: T): Record<str
     }
   }
   return out;
+}
+
+function toBlobPartBytes(input: Uint8Array | ArrayBuffer): Uint8Array<ArrayBuffer> {
+  const source = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const copy = new Uint8Array(new ArrayBuffer(source.byteLength));
+  copy.set(source);
+  return copy;
+}
+
+function resolveOriginFromBaseUrl(baseUrl: string): string | null {
+  try {
+    return new URL(baseUrl).origin;
+  } catch {
+    return null;
+  }
 }
 
 export class Wireseal {
@@ -1178,12 +1554,51 @@ export class Wireseal {
     ): Promise<WiresealResult<ResponsesApiResponse> | WiresealStream<ResponsesStreamEvent>>;
   };
 
+  readonly messages: {
+    create(
+      params: AnthropicMessageCreateParamsStreaming,
+    ): Promise<WiresealStream<AnthropicStreamEvent>>;
+    create(
+      params: AnthropicMessageCreateParamsNonStreaming,
+    ): Promise<WiresealResult<AnthropicMessageResponse>>;
+    create(
+      params: AnthropicMessageCreateParams,
+    ): Promise<WiresealResult<AnthropicMessageResponse> | WiresealStream<AnthropicStreamEvent>>;
+  };
+
   readonly decisions: {
     create(params: DecisionCreateParams): Promise<WiresealResult<DecisionResponse>>;
   };
 
   readonly embeddings: {
     create(params: EmbeddingCreateParams): Promise<WiresealResult<EmbeddingResponse>>;
+  };
+
+  readonly images: {
+    generate(params: ImageGenerateParams): Promise<WiresealResult<ImageGenerationResponse>>;
+  };
+
+  readonly audio: {
+    speech(params: AudioSpeechParams): Promise<WiresealBinaryResult>;
+    transcriptions(
+      params: AudioTranscriptionParams,
+    ): Promise<WiresealResult<AudioTranscriptionResponse>>;
+  };
+
+  readonly rerank: {
+    create(params: RerankCreateParams): Promise<WiresealResult<RerankResponse>>;
+  };
+
+  readonly ocr: {
+    create(params: OcrCreateParams): Promise<WiresealResult<OcrResponse>>;
+  };
+
+  readonly threeD: {
+    generate(params: ThreeDGenerateParams): Promise<WiresealResult<ThreeDGenerateResponse>>;
+  };
+
+  readonly videos: {
+    generate(params: VideoGenerateParams): Promise<WiresealResult<VideoGenerateResponse>>;
   };
 
   readonly models: {
@@ -1193,8 +1608,29 @@ export class Wireseal {
   readonly receipts: {
     get(
       receiptId: string,
-      options?: { readonly headers?: Record<string, string>; readonly signal?: AbortSignal },
+      options?: SimpleGetOptions,
     ): Promise<WiresealResult<WiresealReceipt>>;
+    verify(
+      receiptOrId: string | VerifiableReceipt,
+      options?: ReceiptVerifyOptions,
+    ): Promise<ReceiptVerificationResult>;
+  };
+
+  readonly status: {
+    get(options?: SimpleGetOptions): Promise<WiresealResult<StatusResponse>>;
+  };
+
+  readonly observatory: {
+    get(options?: SimpleGetOptions): Promise<WiresealResult<ObservatoryResponse>>;
+  };
+
+  readonly incidents: {
+    list(params?: IncidentsListParams): Promise<WiresealResult<IncidentsListResponse>>;
+  };
+
+  readonly account: {
+    telemetry(params?: AccountTelemetryParams): Promise<WiresealResult<AccountTelemetryResponse>>;
+    clearCooldowns(params: ClearCooldownsParams): Promise<WiresealResult<ClearCooldownsResponse>>;
   };
 
   constructor(options: WiresealClientOptions = {}) {
@@ -1219,6 +1655,11 @@ export class Wireseal {
         this.createResponse(params)) as Wireseal['responses']['create'],
     };
 
+    this.messages = {
+      create: ((params: AnthropicMessageCreateParams) =>
+        this.createMessage(params)) as Wireseal['messages']['create'],
+    };
+
     this.decisions = {
       create: (params: DecisionCreateParams) => this.createDecision(params),
     };
@@ -1227,25 +1668,71 @@ export class Wireseal {
       create: (params: EmbeddingCreateParams) => this.createEmbedding(params),
     };
 
+    this.images = {
+      generate: (params: ImageGenerateParams) => this.generateImage(params),
+    };
+
+    this.audio = {
+      speech: (params: AudioSpeechParams) => this.createAudioSpeech(params),
+      transcriptions: (params: AudioTranscriptionParams) => this.createAudioTranscription(params),
+    };
+
+    this.rerank = {
+      create: (params: RerankCreateParams) => this.createRerank(params),
+    };
+
+    this.ocr = {
+      create: (params: OcrCreateParams) => this.createOcr(params),
+    };
+
+    this.threeD = {
+      generate: (params: ThreeDGenerateParams) => this.generateThreeD(params),
+    };
+
+    this.videos = {
+      generate: (params: VideoGenerateParams) => this.generateVideo(params),
+    };
+
     this.models = {
       list: (params?: ModelsListParams) => this.listModels(params),
     };
 
     this.receipts = {
       get: (receiptId, opts) => this.getReceipt(receiptId, opts),
+      verify: (receiptOrId, opts) => this.verifyReceipt(receiptOrId, opts),
+    };
+
+    this.status = {
+      get: (opts?: SimpleGetOptions) => this.getStatus(opts),
+    };
+
+    this.observatory = {
+      get: (opts?: SimpleGetOptions) => this.getObservatory(opts),
+    };
+
+    this.incidents = {
+      list: (params?: IncidentsListParams) => this.listIncidents(params),
+    };
+
+    this.account = {
+      telemetry: (params?: AccountTelemetryParams) => this.getAccountTelemetry(params),
+      clearCooldowns: (params: ClearCooldownsParams) => this.clearAccountCooldowns(params),
     };
   }
 
   private async requestRaw(options: {
     readonly method: 'GET' | 'POST';
     readonly path: string;
+    readonly absoluteUrl?: string;
     readonly body?: Record<string, unknown>;
+    readonly formData?: FormData;
     readonly modifiers?: WiresealModelModifiers;
     readonly providerRouting?: ProviderRoutingOptions;
     readonly sessionId?: string;
     readonly headers?: Record<string, string>;
     readonly signal?: AbortSignal;
     readonly acceptSse?: boolean;
+    readonly accept?: string;
   }): Promise<{
     readonly response: Response;
     readonly meta: WiresealResponseMeta;
@@ -1268,7 +1755,10 @@ export class Wireseal {
     if (options.body !== undefined) {
       headers.set('Content-Type', 'application/json');
     }
-    headers.set('Accept', options.acceptSse ? 'text/event-stream' : 'application/json');
+    headers.set(
+      'Accept',
+      options.accept ?? (options.acceptSse ? 'text/event-stream' : 'application/json'),
+    );
 
     for (const [k, v] of Object.entries(mergedHeaders)) {
       headers.set(k, v);
@@ -1306,12 +1796,18 @@ export class Wireseal {
       signal = timeoutController.signal;
     }
 
-    const url = `${this.baseUrl}${options.path}`;
+    const url = options.absoluteUrl ?? `${this.baseUrl}${options.path}`;
+    const requestBody =
+      options.formData !== undefined
+        ? options.formData
+        : options.body !== undefined
+          ? JSON.stringify(options.body)
+          : undefined;
     try {
       const response = await this.fetchImpl(url, {
         method: options.method,
         headers,
-        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        ...(requestBody !== undefined ? { body: requestBody } : {}),
         ...(signal ? { signal } : {}),
       });
       const meta = parseWiresealHeaders(response.headers);
@@ -1514,7 +2010,7 @@ export class Wireseal {
 
   private async getReceipt(
     receiptId: string,
-    options?: { readonly headers?: Record<string, string>; readonly signal?: AbortSignal },
+    options?: SimpleGetOptions,
   ): Promise<WiresealResult<WiresealReceipt>> {
     const trimmed = receiptId.trim();
     if (!trimmed) {
@@ -1530,6 +2026,457 @@ export class Wireseal {
 
     try {
       const data = (await response.json()) as WiresealReceipt;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async fetchJwks(options?: SimpleGetOptions): Promise<WiresealJwks> {
+    try {
+      const { response, clearTimeout: doneTimeout } = await this.requestRaw({
+        method: 'GET',
+        path: '/jwks',
+        headers: options?.headers,
+        signal: options?.signal,
+      });
+      try {
+        return (await response.json()) as WiresealJwks;
+      } finally {
+        doneTimeout();
+      }
+    } catch (err) {
+      if (err instanceof WiresealError && err.status === 404) {
+        const origin = resolveOriginFromBaseUrl(this.baseUrl);
+        if (origin) {
+          const { response, clearTimeout: doneTimeout } = await this.requestRaw({
+            method: 'GET',
+            path: '/.well-known/wireseal-jwks.json',
+            absoluteUrl: `${origin}/.well-known/wireseal-jwks.json`,
+            headers: options?.headers,
+            signal: options?.signal,
+          });
+          try {
+            return (await response.json()) as WiresealJwks;
+          } finally {
+            doneTimeout();
+          }
+        }
+      }
+      throw err;
+    }
+  }
+
+  private async verifyReceipt(
+    receiptOrId: string | VerifiableReceipt,
+    options?: ReceiptVerifyOptions,
+  ): Promise<ReceiptVerificationResult> {
+    const receipt: VerifiableReceipt =
+      typeof receiptOrId === 'string'
+        ? (await this.getReceipt(receiptOrId, options)).data
+        : receiptOrId;
+
+    const jwks = options?.jwks ?? (await this.fetchJwks(options));
+    return verifyReceiptSignature(receipt, jwks);
+  }
+
+  private async createMessage(
+    params: AnthropicMessageCreateParams,
+  ): Promise<WiresealResult<AnthropicMessageResponse> | WiresealStream<AnthropicStreamEvent>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model,
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const extraHeaders: Record<string, string> = {
+      'anthropic-version': params.anthropicVersion ?? '2023-06-01',
+      ...(params.headers ?? {}),
+    };
+
+    const isStream = params.stream === true;
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/messages',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: extraHeaders,
+      signal: params.signal,
+      acceptSse: isStream,
+    });
+
+    if (isStream) {
+      return new WiresealStream<AnthropicStreamEvent>(response, meta, this.timeoutMs);
+    }
+
+    try {
+      const data = (await response.json()) as AnthropicMessageResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async generateImage(
+    params: ImageGenerateParams,
+  ): Promise<WiresealResult<ImageGenerationResponse>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'wireseal/image',
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/images/generations',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const data = (await response.json()) as ImageGenerationResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async createAudioSpeech(params: AudioSpeechParams): Promise<WiresealBinaryResult> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'wireseal/tts',
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/audio/speech',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+      accept: 'audio/*, application/octet-stream, */*',
+    });
+
+    try {
+      const arrayBuffer = await response.arrayBuffer();
+      const data = new Uint8Array(arrayBuffer);
+      const contentType = response.headers.get('content-type') ?? 'audio/mpeg';
+      return {
+        data,
+        arrayBuffer,
+        contentType,
+        meta,
+        status: response.status,
+      };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async createAudioTranscription(
+    params: AudioTranscriptionParams,
+  ): Promise<WiresealResult<AudioTranscriptionResponse>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'wireseal/stt',
+      params,
+    );
+
+    const formData = new FormData();
+    const filename =
+      params.filename ??
+      (typeof File !== 'undefined' && params.file instanceof File && params.file.name
+        ? params.file.name
+        : 'audio.mp3');
+    const blob =
+      params.file instanceof Blob
+        ? params.file
+        : new Blob([toBlobPartBytes(params.file)], {
+            type: params.contentType ?? 'audio/mpeg',
+          });
+    formData.append('file', blob, filename);
+    formData.append('model', effectiveModel);
+    if (params.language !== undefined) formData.append('language', params.language);
+    if (params.prompt !== undefined) formData.append('prompt', params.prompt);
+    if (params.response_format !== undefined) {
+      formData.append('response_format', params.response_format);
+    }
+    if (params.temperature !== undefined) {
+      formData.append('temperature', String(params.temperature));
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/audio/transcriptions',
+      formData,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        const data = (await response.json()) as AudioTranscriptionResponse;
+        return { data, meta, status: response.status };
+      }
+      const text = await response.text();
+      return { data: { text }, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async createRerank(
+    params: RerankCreateParams,
+  ): Promise<WiresealResult<RerankResponse>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'wireseal/rerank',
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/rerank',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const data = (await response.json()) as RerankResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async createOcr(params: OcrCreateParams): Promise<WiresealResult<OcrResponse>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'wireseal/ocr',
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/ocr',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const data = (await response.json()) as OcrResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async generateThreeD(
+    params: ThreeDGenerateParams,
+  ): Promise<WiresealResult<ThreeDGenerateResponse>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'wireseal/3d',
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/3d/generations',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const data = (await response.json()) as ThreeDGenerateResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async generateVideo(
+    params: VideoGenerateParams,
+  ): Promise<WiresealResult<VideoGenerateResponse>> {
+    const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
+      params.model ?? 'nvidia/cosmos-3',
+      params,
+    );
+    const body = stripSdkOnlyKeys(params);
+    body.model = effectiveModel;
+    if (effectiveProvider) {
+      body.provider = effectiveProvider;
+    }
+
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/videos/generations',
+      body,
+      modifiers: effectiveModifiers,
+      providerRouting: effectiveProvider,
+      sessionId: params.sessionId,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const data = (await response.json()) as VideoGenerateResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async getStatus(options?: SimpleGetOptions): Promise<WiresealResult<StatusResponse>> {
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'GET',
+      path: '/status',
+      headers: options?.headers,
+      signal: options?.signal,
+    });
+
+    try {
+      const data = (await response.json()) as StatusResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async getObservatory(
+    options?: SimpleGetOptions,
+  ): Promise<WiresealResult<ObservatoryResponse>> {
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'GET',
+      path: '/observatory',
+      headers: options?.headers,
+      signal: options?.signal,
+    });
+
+    try {
+      const data = (await response.json()) as ObservatoryResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async listIncidents(
+    params?: IncidentsListParams,
+  ): Promise<WiresealResult<IncidentsListResponse>> {
+    const search = new URLSearchParams();
+    if (params?.limit !== undefined) search.set('limit', String(params.limit));
+    if (params?.include_retired !== undefined) {
+      search.set('include_retired', String(params.include_retired));
+    }
+    const qs = search.toString();
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'GET',
+      path: qs ? `/incidents?${qs}` : '/incidents',
+      headers: params?.headers,
+      signal: params?.signal,
+    });
+
+    try {
+      const data = (await response.json()) as IncidentsListResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async getAccountTelemetry(
+    params?: AccountTelemetryParams,
+  ): Promise<WiresealResult<AccountTelemetryResponse>> {
+    const search = new URLSearchParams();
+    if (params?.window) search.set('window', params.window);
+    if (params?.days !== undefined) search.set('days', String(params.days));
+    if (params?.day) search.set('day', params.day);
+    const qs = search.toString();
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'GET',
+      path: qs ? `/account/telemetry?${qs}` : '/account/telemetry',
+      headers: params?.headers,
+      signal: params?.signal,
+    });
+
+    try {
+      const data = (await response.json()) as AccountTelemetryResponse;
+      return { data, meta, status: response.status };
+    } finally {
+      doneTimeout();
+    }
+  }
+
+  private async clearAccountCooldowns(
+    params: ClearCooldownsParams,
+  ): Promise<WiresealResult<ClearCooldownsResponse>> {
+    const provider = params.provider.trim();
+    if (!provider) {
+      throw new Error('provider must be a non-empty string.');
+    }
+    const body: Record<string, unknown> = { provider };
+    if (params.keyLabel?.trim()) {
+      body.keyLabel = params.keyLabel.trim();
+    }
+    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+      method: 'POST',
+      path: '/account/cooldowns/clear',
+      body,
+      headers: params.headers,
+      signal: params.signal,
+    });
+
+    try {
+      const data = (await response.json()) as ClearCooldownsResponse;
       return { data, meta, status: response.status };
     } finally {
       doneTimeout();

@@ -6,9 +6,11 @@ import {
   canonicalReceiptPayload,
   COMBO_MODEL_PREFIX,
   generateReceiptId,
+  getModelById,
   hashLeaf,
   importPublicKeyFromJwk,
   isValidReceiptModelMatch,
+  parseModelSlugModifiers,
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
   sha256Hex,
@@ -32,6 +34,7 @@ import {
   hasAuthHeader,
   hasInferenceScope,
   incrementApiKeyUsageAsync,
+  isModelAllowedForPrincipal,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
 } from '../lib/auth.js';
@@ -39,6 +42,13 @@ import {
   compactNormalizedChatRequest,
   isCompactEnabled,
 } from '../lib/context-compactor.js';
+import {
+  buildPrincipalCacheScopeKey,
+  computeEdgeCacheUrl,
+  readEdgeResponseCache,
+  resolveEdgeCacheDecision,
+  writeEdgeResponseCache,
+} from '../lib/edge-cache.js';
 import {
   isRedactEnabled,
   parseRedactMode,
@@ -53,6 +63,7 @@ import {
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
 import {
+  acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
   getUserDailyTelemetry,
   releaseQuotaAndRecordCall,
@@ -60,13 +71,14 @@ import {
 } from '../lib/quota-do.js';
 import {
   createSignedWiresealReceipt,
+  emitGatewayTelemetryAndObservability,
   persistReceiptIfRequested,
-  writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
 import {
   executeRoutedInference,
   isNeverStopHeaderEnabled,
   loadUnifiedModelStatusMap,
+  parseProviderRoutingPreferences,
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
@@ -78,10 +90,17 @@ import {
   type NormalizedChatRequest,
   type NormalizedMessage,
 } from '../lib/upstreams/index.js';
+import {
+  applyLiveWebSearchGrounding,
+  isOnlineAllowedWithZdr,
+  isOnlineEnabled,
+  type WebSearchGroundingOutcome,
+} from '../lib/web-search.js';
+import { mediaRoute } from './media.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_SERVER_NAME = 'wireseal-gateway';
-export const MCP_SERVER_VERSION = '5.0.0';
+export const MCP_SERVER_VERSION = '5.1.0';
 
 const DEFAULT_WEB_ORIGIN = 'https://wireseal.dev';
 const DEFAULT_STAGING_WEB_ORIGIN = 'https://staging.wireseal.dev';
@@ -162,7 +181,53 @@ const DelegateSubtaskArgsSchema = z.object({
   model: z.string().min(1).max(200).optional().default('wireseal/auto-code'),
   zdr_only: z.boolean().optional().default(false),
   never_stop: z.boolean().optional().default(false),
+  online: z.boolean().optional().default(false),
+  cache: z.boolean().optional().default(false),
+  redact: z.boolean().optional().default(false),
+  compact: z.boolean().optional().default(false),
+  provider: z
+    .object({
+      order: z.array(z.string()).optional(),
+      ignore: z.array(z.string()).optional(),
+      only: z.array(z.string()).optional(),
+      sort: z.enum(['latency', 'throughput', 'zdr']).optional(),
+      allow_fallbacks: z.boolean().optional(),
+    })
+    .optional(),
   max_tokens: z.number().int().positive().max(32_768).optional(),
+});
+
+const DecideArgsSchema = z.object({
+  state: z.unknown(),
+  questions: z.record(z.string(), z.unknown()),
+  model: z.string().min(1).max(200).optional().default('wireseal/decision'),
+  zdr_only: z.boolean().optional().default(false),
+  redact: z.boolean().optional().default(false),
+  cache: z.boolean().optional().default(false),
+});
+
+const OcrArgsSchema = z.object({
+  image_url: z.string().min(1),
+  prompt: z.string().max(2000).optional(),
+  model: z.string().min(1).max(200).optional().default('wireseal/ocr'),
+  zdr_only: z.boolean().optional().default(false),
+  redact: z.boolean().optional().default(false),
+});
+
+const EmbedArgsSchema = z.object({
+  input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(128)]),
+  model: z.string().min(1).max(200).optional().default('wireseal/embed'),
+  dimensions: z.number().int().positive().max(4096).optional(),
+  zdr_only: z.boolean().optional().default(false),
+  redact: z.boolean().optional().default(false),
+  cache: z.boolean().optional().default(false),
+});
+
+const ImageArgsSchema = z.object({
+  prompt: z.string().min(1).max(4000),
+  model: z.string().min(1).max(200).optional().default('wireseal/image'),
+  size: z.string().max(32).optional(),
+  zdr_only: z.boolean().optional().default(false),
 });
 
 export const MCP_TOOL_DEFINITIONS = [
@@ -272,12 +337,142 @@ export const MCP_TOOL_DEFINITIONS = [
           type: 'boolean',
           description: 'Enable Never-Stop cross-provider peer failover for pinned models.',
         },
+        online: {
+          type: 'boolean',
+          description: 'Enable zero-key live web search grounding (:online). Conflicts with zdr_only.',
+        },
+        cache: {
+          type: 'boolean',
+          description: 'Enable $0 Cloudflare edge exact-match caching (:cache).',
+        },
+        redact: {
+          type: 'boolean',
+          description: 'Enable in-RAM reversible secret & PII scrubbing (:redact).',
+        },
+        compact: {
+          type: 'boolean',
+          description: 'Enable deterministic prompt context compaction (:compact).',
+        },
+        provider: {
+          type: 'object',
+          description: 'Granular provider routing preferences (order, ignore, only, sort, allow_fallbacks).',
+          properties: {
+            order: { type: 'array', items: { type: 'string' } },
+            ignore: { type: 'array', items: { type: 'string' } },
+            only: { type: 'array', items: { type: 'string' } },
+            sort: { type: 'string', enum: ['latency', 'throughput', 'zdr'] },
+            allow_fallbacks: { type: 'boolean' },
+          },
+          additionalProperties: false,
+        },
         max_tokens: {
           type: 'integer',
           minimum: 1,
           maximum: 32768,
           description: 'Optional max output tokens cap.',
         },
+      },
+      required: ['prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'wireseal_decide',
+    description:
+      'Run calibrated yes/no, multiple-choice, or rubric probability scoring via /v1/decisions across free decision models with Ed25519 receipts.',
+    annotations: {
+      title: 'Calibrated Decision Scoring',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        state: { description: 'Structured context or text state to evaluate.' },
+        questions: {
+          type: 'object',
+          description: 'Map of question IDs to decision question schemas.',
+        },
+        model: { type: 'string', description: 'Decision model or wireseal/decision.' },
+        zdr_only: { type: 'boolean', description: 'Require Zero-Data-Retention providers.' },
+        redact: { type: 'boolean', description: 'Scrub secrets/PII in RAM before egress.' },
+        cache: { type: 'boolean', description: 'Enable $0 edge cache.' },
+      },
+      required: ['state', 'questions'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'wireseal_ocr',
+    description:
+      'Extract text and tables from a public HTTPS image URL or base64 data URI via /v1/ocr with Ed25519 receipts.',
+    annotations: {
+      title: 'Document & Image OCR',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        image_url: { type: 'string', description: 'Public HTTPS image URL or data: URI.' },
+        prompt: { type: 'string', description: 'Optional extraction instruction.' },
+        model: { type: 'string', description: 'OCR model or wireseal/ocr.' },
+        zdr_only: { type: 'boolean', description: 'Require ZDR providers.' },
+        redact: { type: 'boolean', description: 'Scrub secrets/PII from prompt & output.' },
+      },
+      required: ['image_url'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'wireseal_embed',
+    description:
+      'Generate dense vector embeddings via /v1/embeddings across free embedding models with Ed25519 receipts.',
+    annotations: {
+      title: 'Generate Text Embeddings',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: {
+          description: 'String or array of strings to embed.',
+        },
+        model: { type: 'string', description: 'Embedding model or wireseal/embed.' },
+        dimensions: { type: 'integer', minimum: 1, maximum: 4096 },
+        zdr_only: { type: 'boolean', description: 'Require ZDR providers.' },
+        redact: { type: 'boolean', description: 'Scrub secrets/PII before embedding.' },
+        cache: { type: 'boolean', description: 'Enable $0 edge cache.' },
+      },
+      required: ['input'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'wireseal_image',
+    description:
+      'Generate an image via /v1/images/generations across zero-card free image models with Ed25519 receipts.',
+    annotations: {
+      title: 'Generate Free AI Image',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Image generation prompt.' },
+        model: { type: 'string', description: 'Image model or wireseal/image.' },
+        size: { type: 'string', description: 'Optional size (e.g. 1024x1024).' },
+        zdr_only: { type: 'boolean', description: 'Require ZDR providers.' },
       },
       required: ['prompt'],
       additionalProperties: false,
@@ -1026,6 +1221,27 @@ async function handleDelegateSubtaskTool(
   const args = parsed.data;
   const runtime = c.get('runtime');
   const startedAtMs = runtime.now();
+  const parsedSlug = parseModelSlugModifiers(args.model);
+  const effectiveModifiers = {
+    zdr: parsedSlug.modifiers.zdr || args.zdr_only,
+    redact: parsedSlug.modifiers.redact || args.redact,
+    compact: parsedSlug.modifiers.compact || args.compact,
+    online: parsedSlug.modifiers.online || args.online,
+    cache: parsedSlug.modifiers.cache || args.cache,
+  };
+  const effectiveZdrOnly = authCheck.principal.zdrOnly || effectiveModifiers.zdr;
+  const onlineActive = isOnlineEnabled({
+    headers: c.req.raw.headers,
+    modifiers: effectiveModifiers,
+  });
+  if (onlineActive && effectiveZdrOnly && !isOnlineAllowedWithZdr(c.req.raw.headers)) {
+    return mcpToolErrorResult(
+      id,
+      'Live web search (:online) conflicts with Zero-Data-Retention (:zdr). Disable zdr_only or online to proceed.',
+      { code: 'zdr_online_conflict', status: 422 },
+    );
+  }
+  const providerPrefs = parseProviderRoutingPreferences(args.provider, c.req.raw.headers);
 
   const messages: NormalizedMessage[] = [];
   if (args.system_prompt?.trim()) {
@@ -1043,6 +1259,7 @@ async function handleDelegateSubtaskTool(
   if (
     isCompactEnabled({
       headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
       principal: authCheck.principal,
     })
   ) {
@@ -1053,6 +1270,7 @@ async function handleDelegateSubtaskTool(
   if (
     isRedactEnabled({
       headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
       principal: authCheck.principal,
     })
   ) {
@@ -1062,10 +1280,195 @@ async function handleDelegateSubtaskTool(
     redactSession = redacted.session;
   }
 
+  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
+  if (onlineActive) {
+    const grounded = await applyLiveWebSearchGrounding({
+      request: normalizedRequest,
+      fetchImpl: runtime.fetchImpl,
+      nowMs: runtime.now(),
+    });
+    normalizedRequest = grounded.request;
+    webSearchOutcome = grounded.outcome;
+  }
+
   const effectivePrincipal: AuthenticatedPrincipal = {
     ...authCheck.principal,
-    zdrOnly: authCheck.principal.zdrOnly || args.zdr_only,
+    zdrOnly: effectiveZdrOnly,
   };
+
+  const cacheDecision = resolveEdgeCacheDecision({
+    headers: c.req.raw.headers,
+    modifiers: effectiveModifiers,
+    principal: effectivePrincipal,
+    zdrOnly: effectiveZdrOnly,
+    stream: false,
+    redactActive: redactSession?.active === true,
+    redactedCount: redactSession?.redactedCount ?? 0,
+    onlineActive,
+  });
+  let edgeCacheUrl: string | null = null;
+  if (cacheDecision.active) {
+    edgeCacheUrl = await computeEdgeCacheUrl({
+      userId: effectivePrincipal.userId,
+      endpoint: '/mcp/wireseal_delegate_subtask',
+      canonicalModel: parsedSlug.baseModelId,
+      providerPrefs,
+      scopeKey: buildPrincipalCacheScopeKey(effectivePrincipal),
+      normalizedBody: normalizedRequest,
+    });
+    const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    if (cachedHit) {
+      const cachedModelObj = getModelById(cachedHit.modelServed);
+      if (
+        cachedModelObj &&
+        !isModelAllowedForPrincipal(effectivePrincipal, cachedModelObj.id, {
+          category: cachedModelObj.category,
+        })
+      ) {
+        return mcpToolErrorResult(
+          id,
+          `API key scope does not permit model "${cachedHit.modelServed}".`,
+          { code: 'model_not_allowed_for_key', status: 403 },
+        );
+      }
+
+      const nowHitMs = runtime.now();
+      const cacheQuota = await acquireQuotaLease(c.env, {
+        userId: effectivePrincipal.userId,
+        ...(effectivePrincipal.apiKeyId ? { apiKeyId: effectivePrincipal.apiKeyId } : {}),
+        modelId: cachedHit.modelServed,
+        estimatedTokens: 0,
+        ttlMs: DEFAULT_LEASE_TTL_MS,
+        quotaSource: effectivePrincipal.statelessProviderAuth ?? 'byok',
+        nowMs: nowHitMs,
+        limits: {
+          ...(effectivePrincipal.rateLimitRpm !== undefined
+            ? { rpm: effectivePrincipal.rateLimitRpm }
+            : {}),
+          ...(effectivePrincipal.rateLimitRpd !== undefined
+            ? { rpd: effectivePrincipal.rateLimitRpd }
+            : {}),
+          ...(effectivePrincipal.rateLimitTpd !== undefined
+            ? { tpd: effectivePrincipal.rateLimitTpd }
+            : {}),
+        },
+      });
+      if (!cacheQuota.allowed) {
+        return mcpToolErrorResult(
+          id,
+          `Quota exceeded (${cacheQuota.reason}). Retry after ${cacheQuota.retryAfterSeconds}s.`,
+          { code: cacheQuota.reason, status: 429, retry_after: cacheQuota.retryAfterSeconds },
+        );
+      }
+
+      let cachedText = cachedHit.bodyText;
+      try {
+        const parsedHit = JSON.parse(cachedHit.bodyText) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        if (typeof parsedHit.choices?.[0]?.message?.content === 'string') {
+          cachedText = parsedHit.choices[0].message.content;
+        }
+      } catch {
+        // raw fallback
+      }
+
+      const cacheReceiptId = generateReceiptId();
+      const [reqHash, resHash] = await Promise.all([
+        sha256Hex(
+          JSON.stringify({
+            model: args.model,
+            messages,
+            ...(args.max_tokens !== undefined ? { max_tokens: args.max_tokens } : {}),
+          }),
+        ),
+        sha256Hex(cachedHit.bodyText),
+      ]);
+      const cacheLatencyMs = Math.max(1, nowHitMs - startedAtMs);
+      let persistedReceiptId: string | null = null;
+      try {
+        const cacheReceipt = await createSignedWiresealReceipt({
+          env: c.env,
+          receiptId: cacheReceiptId,
+          modelRequested: args.model,
+          modelServed: cachedHit.modelServed,
+          upstreamProvider: cachedHit.upstreamProvider,
+          upstreamRequestId: 'edge-cache-hit',
+          proofTier: cachedHit.proofTier,
+          quotaSource: cachedHit.quotaSource,
+          stream: false,
+          requestSha256: reqHash,
+          responseSha256: resHash,
+          promptTokens: cachedHit.promptTokens,
+          completionTokens: cachedHit.completionTokens,
+          ttftMs: cacheLatencyMs,
+          latencyMs: cacheLatencyMs,
+          issuedAtIso: new Date(nowHitMs).toISOString(),
+          upstreamOrigin: 'https://cache.wireseal.dev',
+          upstreamModelRequested: cachedHit.modelServed,
+          upstreamModelReturned: cachedHit.modelServed,
+          silentSwapDetected: false,
+          toolCallSafety: 'no-tools',
+          zdrEnforced: false,
+          privacyPolicy:
+            PROVIDER_METADATA[cachedHit.upstreamProvider as UpstreamProviderId]?.privacyPolicy ??
+            'upstream-logs-no-train',
+          failoverCount: 0,
+        });
+        await persistReceiptIfRequested({
+          shouldPersist: true,
+          receiptStore: resolveReceiptStore(c.env, runtime.receiptStore),
+          receipt: cacheReceipt,
+        });
+        persistedReceiptId = cacheReceiptId;
+      } catch {
+        // If signing key is absent in minimal test envs, keep receipt_id null
+      }
+
+      safeWaitUntil(
+        c,
+        Promise.allSettled([
+          releaseQuotaAndRecordCall(c.env, {
+            userId: effectivePrincipal.userId,
+            leaseId: cacheQuota.leaseId,
+            actualTokens: 0,
+            modelId: cachedHit.modelServed,
+            modelRequested: args.model,
+            provider: cachedHit.upstreamProvider,
+            promptTokens: 0,
+            completionTokens: 0,
+            cachedTokens: cachedHit.promptTokens ?? 0,
+            cacheHit: true,
+            status: 200,
+            latencyMs: cacheLatencyMs,
+            failoversDodged: 0,
+            apiKeyId: effectivePrincipal.apiKeyId,
+            receiptId: persistedReceiptId,
+            nowMs: nowHitMs,
+          }),
+          incrementApiKeyUsageAsync({
+            env: c.env,
+            apiKeyId: effectivePrincipal.apiKeyId,
+            userId: effectivePrincipal.userId,
+            nowMs: nowHitMs,
+            onApiKeyUsed: runtime.onApiKeyUsed,
+          }),
+        ]),
+      );
+
+      return jsonRpcResult(
+        id,
+        mcpToolPayload({
+          content: cachedText,
+          model_served: cachedHit.modelServed,
+          provider: cachedHit.upstreamProvider,
+          receipt_id: persistedReceiptId,
+          cache_status: 'HIT',
+          zdr_enforced: false,
+        }),
+      );
+    }
+  }
 
   const canonicalReqPayload = JSON.stringify({
     model: args.model,
@@ -1091,6 +1494,7 @@ async function handleDelegateSubtaskTool(
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
+      providerPrefs,
       complexityInput: {
         messages,
       },
@@ -1271,6 +1675,27 @@ async function handleDelegateSubtaskTool(
     console.warn('[wireseal-mcp] non-fatal receipt persistence error:', err);
   }
 
+  if (cacheDecision.active && edgeCacheUrl && !isBlockedToolCall && !routed.upstream.silentSwapDetected) {
+    safeWaitUntil(
+      c,
+      writeEdgeResponseCache(
+        edgeCacheUrl,
+        {
+          bodyText: responseBodyText,
+          contentType: 'application/json; charset=utf-8',
+          modelServed: routed.servedModelId,
+          upstreamProvider: routed.candidate.route.provider,
+          proofTier: routed.candidate.proofTier,
+          quotaSource: routed.candidate.quotaSource,
+          promptTokens,
+          completionTokens,
+        },
+        cacheDecision.ttlSeconds,
+        runtime.now(),
+      ).catch(() => {}),
+    );
+  }
+
   safeWaitUntil(
     c,
     Promise.allSettled([
@@ -1288,6 +1713,7 @@ async function handleDelegateSubtaskTool(
         failoversDodged: routed.failoverCount,
         apiKeyId: effectivePrincipal.apiKeyId,
         redactedCount: redactSession?.redactedCount ?? 0,
+        webSearchSources: webSearchOutcome?.sources.length ?? 0,
         receiptId: signedReceipt.receiptId,
         nowMs: runtime.now(),
       }),
@@ -1298,8 +1724,12 @@ async function handleDelegateSubtaskTool(
         nowMs: runtime.now(),
         onApiKeyUsed: runtime.onApiKeyUsed,
       }),
-    ]).then(() => {
-      writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+    ]).then(() =>
+      emitGatewayTelemetryAndObservability({
+        env: c.env,
+        fetchImpl: runtime.fetchImpl,
+        nowMs: runtime.now(),
+        receiptId: signedReceipt.receiptId,
         userId: effectivePrincipal.userId,
         protocol: 'openai',
         modelRequested: signedReceipt.modelRequested,
@@ -1312,8 +1742,13 @@ async function handleDelegateSubtaskTool(
         completionTokens: completionTokens ?? 0,
         ttftMs: latencyMs,
         latencyMs,
-      });
-    }),
+        failoverCount: routed.failoverCount,
+        zdrEnforced: plan.zdrOnly,
+        redactedCount: redactSession?.redactedCount ?? 0,
+        silentSwapDetected: signedReceipt.silentSwapDetected === true,
+        toolCallBlocked: isBlockedToolCall,
+      }),
+    ),
   );
 
   if (isBlockedToolCall) {
@@ -1358,6 +1793,131 @@ async function handleDelegateSubtaskTool(
     }),
     200,
     mcpFailoverHeaders,
+  );
+}
+
+async function dispatchMcpMediaTool(options: {
+  readonly c: Context<AppEnv>;
+  readonly id: JsonRpcId;
+  readonly path: '/v1/decisions' | '/v1/ocr' | '/v1/embeddings' | '/v1/images/generations';
+  readonly body: Record<string, unknown>;
+  readonly zdrOnly?: boolean;
+  readonly redact?: boolean;
+  readonly cache?: boolean;
+  readonly preAuthenticatedPrincipal?: AuthenticatedPrincipal | null;
+}): Promise<Response> {
+  const { c, id, path, body, zdrOnly, redact, cache, preAuthenticatedPrincipal } = options;
+  const authCheck = await requireAuthenticatedApiKey(c, id, preAuthenticatedPrincipal);
+  if (!authCheck.ok) {
+    return authCheck.response;
+  }
+  if (!hasInferenceScope(authCheck.principal)) {
+    return mcpToolErrorResult(
+      id,
+      'This OAuth token is restricted to read-only scope (mcp:read) and cannot invoke inference tools.',
+      { code: 'insufficient_scope', status: 403 },
+    );
+  }
+
+  const forwardedHeaders = new Headers();
+  forwardedHeaders.set('Content-Type', 'application/json');
+  const passthroughHeaderNames = [
+    'authorization',
+    'x-api-key',
+    WIRESEAL_HEADERS.PROVIDER_KEY,
+    'x-wireseal-provider-auth',
+    WIRESEAL_HEADERS.ZDR_ONLY,
+    'x-wireseal-privacy',
+    'x-wireseal-no-training',
+    'x-wireseal-provider',
+    WIRESEAL_HEADERS.PROVIDER_ORDER,
+    WIRESEAL_HEADERS.PROVIDER_ONLY,
+    WIRESEAL_HEADERS.PROVIDER_IGNORE,
+    WIRESEAL_HEADERS.SORT,
+    WIRESEAL_HEADERS.REDACT,
+    WIRESEAL_HEADERS.REDACT_MODE,
+    WIRESEAL_HEADERS.CACHE,
+    'x-wireseal-cache-ttl',
+    WIRESEAL_HEADERS.ALLOW_FALLBACK,
+    WIRESEAL_HEADERS.NEVER_STOP,
+  ];
+  for (const name of passthroughHeaderNames) {
+    const val = c.req.header(name);
+    if (val) forwardedHeaders.set(name, val);
+  }
+  if (zdrOnly || authCheck.principal.zdrOnly) {
+    forwardedHeaders.set(WIRESEAL_HEADERS.ZDR_ONLY, 'true');
+  }
+  if (redact) forwardedHeaders.set(WIRESEAL_HEADERS.REDACT, 'true');
+  if (cache) forwardedHeaders.set(WIRESEAL_HEADERS.CACHE, 'true');
+  forwardedHeaders.set(WIRESEAL_HEADERS.PERSIST_RECEIPT, 'true');
+  forwardedHeaders.set('x-wireseal-sync-receipt', 'true');
+
+  const runtime = c.get('runtime');
+  const subApp = new Hono<AppEnv>();
+  subApp.use('*', async (subC, next) => {
+    subC.set('runtime', runtime);
+    await next();
+  });
+  subApp.route('/', mediaRoute);
+
+  const origin = getRequestOrigin(c);
+  const internalReq = new Request(`${origin}${path}`, {
+    method: 'POST',
+    headers: forwardedHeaders,
+    body: JSON.stringify(body),
+  });
+  let execCtx: unknown;
+  try {
+    execCtx = c.executionCtx;
+  } catch {
+    execCtx = undefined;
+  }
+  const mediaRes = await subApp.fetch(
+    internalReq,
+    c.env,
+    execCtx as Parameters<typeof subApp.fetch>[2],
+  );
+  const contentType = mediaRes.headers.get('content-type') || '';
+  const receiptId = mediaRes.headers.get(WIRESEAL_HEADERS.RECEIPT_ID);
+  const modelServed = mediaRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED);
+  const provider = mediaRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER);
+
+  if (!mediaRes.ok) {
+    let errMessage = `Media tool ${path} failed (HTTP ${mediaRes.status}).`;
+    let errCode = 'media_tool_error';
+    try {
+      const errJson = (await mediaRes.json()) as { error?: { message?: string; code?: string } };
+      if (errJson.error?.message) errMessage = errJson.error.message;
+      if (errJson.error?.code) errCode = errJson.error.code;
+    } catch {
+      // keep fallback
+    }
+    return mcpToolErrorResult(id, errMessage, { code: errCode, status: mediaRes.status });
+  }
+
+  let data: unknown;
+  if (contentType.includes('json')) {
+    data = await mediaRes.json();
+  } else {
+    const bytes = new Uint8Array(await mediaRes.arrayBuffer());
+    data = {
+      content_type: contentType,
+      base64: bytesToBase64(bytes),
+    };
+  }
+
+  return jsonRpcResult(
+    id,
+    mcpToolPayload({
+      data,
+      model_served: modelServed,
+      provider,
+      receipt_id: receiptId,
+      zdr_enforced: mediaRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED) === 'true',
+      redacted_count: Number(mediaRes.headers.get(WIRESEAL_HEADERS.REDACTED_COUNT) ?? '0') || 0,
+      cache_status: mediaRes.headers.get(WIRESEAL_HEADERS.CACHE) ?? null,
+    }),
   );
 }
 
@@ -1428,6 +1988,79 @@ async function dispatchSingleJsonRpc(
           return handleCheckPoolHealthTool(c, id, preAuthenticatedPrincipal);
         case 'wireseal_delegate_subtask':
           return handleDelegateSubtaskTool(c, id, toolArgs, preAuthenticatedPrincipal);
+        case 'wireseal_decide': {
+          const p = DecideArgsSchema.safeParse(toolArgs);
+          if (!p.success) {
+            return jsonRpcError(id, -32602, p.error.issues.map((i) => i.message).join('; '), 200);
+          }
+          return dispatchMcpMediaTool({
+            c,
+            id,
+            path: '/v1/decisions',
+            body: { model: p.data.model, state: p.data.state, questions: p.data.questions },
+            zdrOnly: p.data.zdr_only,
+            redact: p.data.redact,
+            cache: p.data.cache,
+            preAuthenticatedPrincipal,
+          });
+        }
+        case 'wireseal_ocr': {
+          const p = OcrArgsSchema.safeParse(toolArgs);
+          if (!p.success) {
+            return jsonRpcError(id, -32602, p.error.issues.map((i) => i.message).join('; '), 200);
+          }
+          return dispatchMcpMediaTool({
+            c,
+            id,
+            path: '/v1/ocr',
+            body: {
+              model: p.data.model,
+              image_url: p.data.image_url,
+              ...(p.data.prompt ? { prompt: p.data.prompt } : {}),
+            },
+            zdrOnly: p.data.zdr_only,
+            redact: p.data.redact,
+            preAuthenticatedPrincipal,
+          });
+        }
+        case 'wireseal_embed': {
+          const p = EmbedArgsSchema.safeParse(toolArgs);
+          if (!p.success) {
+            return jsonRpcError(id, -32602, p.error.issues.map((i) => i.message).join('; '), 200);
+          }
+          return dispatchMcpMediaTool({
+            c,
+            id,
+            path: '/v1/embeddings',
+            body: {
+              model: p.data.model,
+              input: p.data.input,
+              ...(p.data.dimensions !== undefined ? { dimensions: p.data.dimensions } : {}),
+            },
+            zdrOnly: p.data.zdr_only,
+            redact: p.data.redact,
+            cache: p.data.cache,
+            preAuthenticatedPrincipal,
+          });
+        }
+        case 'wireseal_image': {
+          const p = ImageArgsSchema.safeParse(toolArgs);
+          if (!p.success) {
+            return jsonRpcError(id, -32602, p.error.issues.map((i) => i.message).join('; '), 200);
+          }
+          return dispatchMcpMediaTool({
+            c,
+            id,
+            path: '/v1/images/generations',
+            body: {
+              model: p.data.model,
+              prompt: p.data.prompt,
+              ...(p.data.size ? { size: p.data.size } : {}),
+            },
+            zdrOnly: p.data.zdr_only,
+            preAuthenticatedPrincipal,
+          });
+        }
         default:
           return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 200);
       }

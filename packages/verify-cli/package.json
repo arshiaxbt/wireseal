@@ -1,8 +1,8 @@
 {
   "name": "wireseal-verify",
   "mcpName": "dev.wireseal/gateway",
-  "version": "3.4.1",
-  "description": "Independent client-side cryptographic verifier for Wireseal AI API Gateway",
+  "version": "4.0.0",
+  "description": "Wireseal AI Gateway CLI — setup, login, chat, usage, models, combos, MCP bridge, and independent Ed25519/Merkle verifier",
   "license": "Apache-2.0",
   "homepage": "https://wireseal.dev",
   "bugs": "https://github.com/arshiaxbt/wireseal/issues",
@@ -10,6 +10,9 @@
     "type": "git",
     "url": "https://github.com/arshiaxbt/wireseal.git",
     "directory": "packages/verify-cli"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "wireseal",

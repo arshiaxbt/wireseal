@@ -29,6 +29,8 @@ export const es: Messages = {
     arena: 'Arena',
     verify: 'Verificar',
     connect: 'Conectar',
+    observatory: 'Observatorio',
+    docs: 'Docs',
     status: 'Estado',
     quickSetup: 'Inicio rápido',
     search: 'Buscar',

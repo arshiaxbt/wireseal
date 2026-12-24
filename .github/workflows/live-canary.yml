@@ -1,0 +1,119 @@
+name: Live Production Canary
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: live-canary
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  canary:
+    name: Verify Production API, Observatory, C2SP Merkle Log & SSR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run live synthetic canary checks
+        id: checks
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          LOG="/tmp/canary.log"
+          : > "${LOG}"
+          FAILED=0
+
+          log() {
+            echo "$1" | tee -a "${LOG}"
+          }
+
+          log "## Wireseal Live Canary Report ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          log ""
+
+          log "### 1. Gateway /health"
+          HEALTH_STATUS=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 15 "https://api.wireseal.dev/health" || echo "000")
+          if [ "${HEALTH_STATUS}" = "200" ]; then
+            log "- PASS: https://api.wireseal.dev/health -> HTTP 200"
+          else
+            log "- FAIL: https://api.wireseal.dev/health -> HTTP ${HEALTH_STATUS}"
+            FAILED=1
+          fi
+
+          log "### 2. Gateway /v1/observatory"
+          OBS_STATUS=$(curl -sS -o /tmp/obs.json -w "%{http_code}" --max-time 15 "https://api.wireseal.dev/v1/observatory" || echo "000")
+          if [ "${OBS_STATUS}" = "200" ] && node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/obs.json","utf8")); if(!d || typeof d !== "object") process.exit(1);' 2>/dev/null; then
+            log "- PASS: https://api.wireseal.dev/v1/observatory -> HTTP 200 (valid JSON)"
+          else
+            log "- FAIL: https://api.wireseal.dev/v1/observatory -> HTTP ${OBS_STATUS}"
+            FAILED=1
+          fi
+
+          log "### 3. C2SP Merkle Transparency Log Verification"
+          if npx --yes wireseal-verify log-verify --api https://api.wireseal.dev >> "${LOG}" 2>&1; then
+            log "- PASS: npx wireseal-verify log-verify succeeded"
+          else
+            log "- FAIL: npx wireseal-verify log-verify returned non-zero exit status"
+            FAILED=1
+          fi
+
+          log "### 4. Portal SSR HTML Check"
+          SSR_STATUS=$(curl -sS -o /tmp/home.html -w "%{http_code}" --max-time 15 -H "Accept: text/html" "https://wireseal.dev/" || echo "000")
+          if [ "${SSR_STATUS}" = "200" ] && grep -qi "<html" /tmp/home.html; then
+            log "- PASS: https://wireseal.dev/ -> HTTP 200 HTML"
+          else
+            log "- FAIL: https://wireseal.dev/ -> HTTP ${SSR_STATUS}"
+            FAILED=1
+          fi
+
+          log "### 5. Accept: text/markdown Content Negotiation"
+          MD_STATUS=$(curl -sS -D /tmp/md.headers -o /tmp/home.md -w "%{http_code}" --max-time 15 -H "Accept: text/markdown" "https://wireseal.dev/" || echo "000")
+          if [ "${MD_STATUS}" = "200" ] && grep -qi "^content-type:.*text/markdown" /tmp/md.headers; then
+            log "- PASS: https://wireseal.dev/ (Accept: text/markdown) -> HTTP 200 text/markdown"
+          else
+            log "- FAIL: https://wireseal.dev/ (Accept: text/markdown) -> HTTP ${MD_STATUS}"
+            FAILED=1
+          fi
+
+          echo "failed=${FAILED}" >> "${GITHUB_OUTPUT}"
+          if [ "${FAILED}" != "0" ]; then
+            exit 1
+          fi
+
+      - name: Open or update GitHub Issue on canary failure (or close on recovery)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANARY_FAILED: ${{ steps.checks.outputs.failed }}
+        run: |
+          set -euo pipefail
+          TITLE="[Live Canary] Production Health Alert"
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
+
+          if [ "${CANARY_FAILED}" = "0" ]; then
+            if [ -n "${EXISTING}" ]; then
+              gh issue comment "${EXISTING}" --repo "${{ github.repository }}" --body "Recovered: all live production canary checks passed at $(date -u +%Y-%m-%dT%H:%M:%SZ)."
+              gh issue close "${EXISTING}" --repo "${{ github.repository }}"
+            fi
+            exit 0
+          fi
+
+          if [ -n "${EXISTING}" ]; then
+            gh issue edit "${EXISTING}" --repo "${{ github.repository }}" --body-file /tmp/canary.log
+            echo "Updated alert issue #${EXISTING}"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "${TITLE}" --body-file /tmp/canary.log
+            echo "Opened alert issue"
+          fi
+          exit 1

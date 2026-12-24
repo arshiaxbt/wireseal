@@ -8,7 +8,7 @@ import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
 import { cn } from '@/lib/utils';
 
-type SnippetTab = 'curl' | 'typescript' | 'python';
+type SnippetTab = 'sdk-ts' | 'ai-sdk' | 'sdk-py' | 'curl';
 
 export interface ModelDetailSnippetsProps {
   readonly kind: 'llm' | 'media';
@@ -20,25 +20,101 @@ export interface ModelDetailSnippetsProps {
   readonly initialApiBaseUrl: string;
 }
 
-const OPENAI_SDK_ENDPOINTS = new Set<string>([
-  '/v1/chat/completions',
-  '/v1/images/generations',
-  '/v1/audio/speech',
-  '/v1/embeddings',
-]);
+const INSTALL_COMMANDS: Readonly<Partial<Record<SnippetTab, string>>> = {
+  'sdk-ts': 'npm i @wireseal/sdk',
+  'ai-sdk': 'npm i @wireseal/ai-sdk-provider ai',
+  'sdk-py': 'pip install wireseal',
+};
 
 function buildLlmSnippet(
   tab: SnippetTab,
   modelId: string,
+  baseModelId: string,
   baseUrl: string,
   apiKey: string,
+  neverStopEnabled: boolean,
+  zdrEnabled: boolean,
   peers: readonly string[],
 ): string {
   const peerLine = peers.length > 0 ? peers.join(' -> ') : '';
 
-  if (tab === 'curl') {
+  if (tab === 'sdk-ts') {
+    const comment = peerLine ? `// Never-Stop failover peers: ${peerLine}\n` : '';
+    const modEntries: string[] = [];
+    if (neverStopEnabled) modEntries.push('neverStop: true');
+    if (zdrEnabled) modEntries.push('zdr: true');
+    const modLine =
+      modEntries.length > 0 ? `\n  defaultModifiers: { ${modEntries.join(', ')} },` : '';
+
+    return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${modLine}
+});
+
+${comment}const { data, meta } = await client.chat.completions.create({
+  model: "${baseModelId}",
+  messages: [
+    { role: "user", content: "Explain Ed25519 receipts in two sentences." },
+  ],
+});
+
+console.log(data.choices[0]?.message.content);
+console.log(meta.receiptId, meta.servedProvider);`;
+  }
+
+  if (tab === 'ai-sdk') {
+    const comment = peerLine ? `// Never-Stop failover peers: ${peerLine}\n` : '';
+    const modEntries: string[] = [];
+    if (neverStopEnabled) modEntries.push('neverStop: true');
+    if (zdrEnabled) modEntries.push('zdr: true');
+    const modLine =
+      modEntries.length > 0 ? `\n  defaultModifiers: { ${modEntries.join(', ')} },` : '';
+
+    return `import { generateText } from "ai";
+import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
+
+const wireseal = createWiresealProvider({
+  apiKey: "${apiKey}",
+  baseURL: "${baseUrl}",${modLine}
+});
+
+${comment}const { text, providerMetadata } = await generateText({
+  model: wireseal("${baseModelId}"),
+  prompt: "Explain Ed25519 receipts in two sentences.",
+});
+
+console.log(text);
+console.log(providerMetadata?.wireseal);`;
+  }
+
+  if (tab === 'sdk-py') {
     const comment = peerLine ? `# Never-Stop failover peers: ${peerLine}\n` : '';
-    return `${comment}curl ${baseUrl}/chat/completions \\
+    const kwFlags = [
+      neverStopEnabled ? '    never_stop=True,' : '',
+      zdrEnabled ? '    zdr=True,' : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+
+${comment}res = client.chat_completions(
+    model="${baseModelId}",
+    messages=[
+        {"role": "user", "content": "Explain Ed25519 receipts in two sentences."},
+    ],${kwFlags ? `\n${kwFlags}` : ''}
+)
+
+print(res.data["choices"][0]["message"]["content"])
+print(res.meta.receipt_id, res.meta.served_provider)`;
+  }
+
+  const comment = peerLine ? `# Never-Stop failover peers: ${peerLine}\n` : '';
+  return `${comment}curl ${baseUrl}/chat/completions \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -47,59 +123,68 @@ function buildLlmSnippet(
       {"role": "user", "content": "Explain Ed25519 receipts in two sentences."}
     ]
   }'`;
-  }
-
-  if (tab === 'typescript') {
-    const comment = peerLine ? `// Never-Stop failover peers: ${peerLine}\n` : '';
-    return `import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "${baseUrl}",
-  apiKey: "${apiKey}",
-});
-
-${comment}const completion = await client.chat.completions.create({
-  model: "${modelId}",
-  messages: [
-    { role: "user", content: "Explain Ed25519 receipts in two sentences." },
-  ],
-});
-
-console.log(completion.choices[0]?.message.content);`;
-  }
-
-  const comment = peerLine ? `# Never-Stop failover peers: ${peerLine}\n` : '';
-  return `from openai import OpenAI
-
-client = OpenAI(
-    base_url="${baseUrl}",
-    api_key="${apiKey}",
-)
-
-${comment}completion = client.chat.completions.create(
-    model="${modelId}",
-    messages=[
-        {"role": "user", "content": "Explain Ed25519 receipts in two sentences."},
-    ],
-)
-
-print(completion.choices[0].message.content)`;
 }
 
 function buildMediaSnippet(
   tab: SnippetTab,
   modelId: string,
+  baseModelId: string,
   endpoint: string,
   apiOrigin: string,
   apiKey: string,
+  zdrEnabled: boolean,
   defaultVoice?: string,
 ): string {
   const baseUrl = `${apiOrigin}/v1`;
   const fullEndpoint = `${apiOrigin}${endpoint}`;
+  const tsModLine = zdrEnabled ? '\n  defaultModifiers: { zdr: true },' : '';
+  const pyZdrArg = zdrEnabled ? '\n    zdr=True,' : '';
 
   if (endpoint === '/v1/decisions') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.decisions.create({
+  model: "${baseModelId}",
+  input: "Customer requests a refund for an order delivered 4 days ago.",
+  questions: {
+    refund_eligible: {
+      type: "noul",
+      criteria: {
+        true: "Within 30-day return policy",
+        false: "Outside return window",
+      },
+    },
+  },
+});
+
+console.log(data, meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.decisions(
+    model="${baseModelId}",
+    input="Customer requests a refund for an order delivered 4 days ago.",
+    questions={
+        "refund_eligible": {
+            "type": "noul",
+            "criteria": {
+                "true": "Within 30-day return policy",
+                "false": "Outside return window",
+            },
+        }
+    },${pyZdrArg}
+)
+print(res.data, res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -115,58 +200,38 @@ function buildMediaSnippet(
       }
     }
   }'`;
-    }
-    if (tab === 'typescript') {
-      return `const response = await fetch("${fullEndpoint}", {
-  method: "POST",
-  headers: {
-    Authorization: "Bearer ${apiKey}",
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    model: "${modelId}",
-    input: "Customer requests a refund for an order delivered 4 days ago.",
-    questions: {
-      refund_eligible: {
-        type: "noul",
-        criteria: {
-          true: "Within 30-day return policy",
-          false: "Outside return window",
-        },
-      },
-    },
-  }),
-});
-
-const decision = await response.json();
-console.log(decision);`;
-    }
-    return `import requests
-
-response = requests.post(
-    "${fullEndpoint}",
-    headers={"Authorization": "Bearer ${apiKey}"},
-    json={
-        "model": "${modelId}",
-        "input": "Customer requests a refund for an order delivered 4 days ago.",
-        "questions": {
-            "refund_eligible": {
-                "type": "noul",
-                "criteria": {
-                    "true": "Within 30-day return policy",
-                    "false": "Outside return window",
-                },
-            }
-        },
-    },
-    timeout=30,
-)
-print(response.json())`;
   }
 
   if (endpoint === '/v1/images/generations') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.images.generate({
+  model: "${baseModelId}",
+  prompt: "Minimal emerald crystal prism on matte obsidian glass",
+  size: "1024x1024",
+});
+
+console.log(data.data[0]?.url ?? data.data[0]?.b64_json?.slice(0, 48), meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.images_generate(
+    "Minimal emerald crystal prism on matte obsidian glass",
+    model="${baseModelId}",
+    size="1024x1024",${pyZdrArg}
+)
+item = res.data["data"][0]
+print(item.get("url") or item.get("b64_json", "")[:48], res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -174,154 +239,151 @@ print(response.json())`;
     "prompt": "Minimal emerald crystal prism on matte obsidian glass",
     "size": "1024x1024"
   }'`;
-    }
-    if (tab === 'typescript') {
-      return `import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "${baseUrl}",
-  apiKey: "${apiKey}",
-});
-
-const image = await client.images.generate({
-  model: "${modelId}",
-  prompt: "Minimal emerald crystal prism on matte obsidian glass",
-  size: "1024x1024",
-});
-
-console.log(image.data?.[0]?.url ?? image.data?.[0]?.b64_json?.slice(0, 48));`;
-    }
-    return `from openai import OpenAI
-
-client = OpenAI(
-    base_url="${baseUrl}",
-    api_key="${apiKey}",
-)
-
-image = client.images.generate(
-    model="${modelId}",
-    prompt="Minimal emerald crystal prism on matte obsidian glass",
-    size="1024x1024",
-)
-print(image.data[0].url or image.data[0].b64_json[:48])`;
   }
 
   if (endpoint === '/v1/audio/speech') {
     const voice = defaultVoice ?? 'alloy';
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
-  -H "Authorization: Bearer ${apiKey}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"${modelId}","voice":"${voice}","input":"Hello from Wireseal verified free TTS."}' \\
-  --output speech.mp3`;
-    }
-    if (tab === 'typescript') {
-      return `import OpenAI from "openai";
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+import { writeFile } from "node:fs/promises";
 
-const client = new OpenAI({
-  baseURL: "${baseUrl}",
+const client = createWiresealClient({
   apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const audio = await client.audio.speech.create({
-  model: "${modelId}",
+const audio = await client.audio.speech({
+  model: "${baseModelId}",
   voice: "${voice}",
   input: "Hello from Wireseal verified free TTS.",
 });
 
-const buffer = Buffer.from(await audio.arrayBuffer());
-console.log("Generated bytes:", buffer.byteLength);`;
+await writeFile("speech.mp3", audio.data);
+console.log("Bytes:", audio.data.byteLength, audio.meta.receiptId);`;
     }
-    return `from openai import OpenAI
+    if (tab === 'sdk-py') {
+      return `from pathlib import Path
+from wireseal import Wireseal
 
-client = OpenAI(
-    base_url="${baseUrl}",
-    api_key="${apiKey}",
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+audio = client.audio_speech(
+    "Hello from Wireseal verified free TTS.",
+    model="${baseModelId}",
+    voice="${voice}",${pyZdrArg}
 )
-
-with client.audio.speech.with_streaming_response.create(
-    model="${modelId}",
-    voice="${voice}",
-    input="Hello from Wireseal verified free TTS.",
-) as response:
-    response.stream_to_file("speech.mp3")`;
+Path("speech.mp3").write_bytes(audio.content)
+print("Bytes:", len(audio.content), audio.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
+  -H "Authorization: Bearer ${apiKey}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","voice":"${voice}","input":"Hello from Wireseal verified free TTS."}' \\
+  --output speech.mp3`;
   }
 
   if (endpoint === '/v1/audio/transcriptions') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+import { readFile } from "node:fs/promises";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const bytes = await readFile("audio.mp3");
+const { data, meta } = await client.audio.transcriptions({
+  model: "${baseModelId}",
+  file: bytes,
+  filename: "audio.mp3",
+});
+
+console.log(data.text, meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from pathlib import Path
+from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.audio_transcriptions(
+    Path("audio.mp3"),
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data["text"], res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -F "model=${modelId}" \\
   -F "file=@audio.mp3"`;
-    }
-    if (tab === 'typescript') {
-      return `const form = new FormData();
-form.append("model", "${modelId}");
-form.append("file", audioBlob, "audio.mp3");
-
-const response = await fetch("${fullEndpoint}", {
-  method: "POST",
-  headers: { Authorization: "Bearer ${apiKey}" },
-  body: form,
-});
-
-const transcript = await response.json();
-console.log(transcript.text);`;
-    }
-    return `from openai import OpenAI
-
-client = OpenAI(
-    base_url="${baseUrl}",
-    api_key="${apiKey}",
-)
-
-with open("audio.mp3", "rb") as audio_file:
-    transcript = client.audio.transcriptions.create(
-        model="${modelId}",
-        file=audio_file,
-    )
-print(transcript.text)`;
   }
 
   if (endpoint === '/v1/embeddings') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
-  -H "Authorization: Bearer ${apiKey}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"${modelId}","input":"Ed25519 verified AI receipts"}'`;
-    }
-    if (tab === 'typescript') {
-      return `import OpenAI from "openai";
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
 
-const client = new OpenAI({
-  baseURL: "${baseUrl}",
+const client = createWiresealClient({
   apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const res = await client.embeddings.create({
-  model: "${modelId}",
+const { data, meta } = await client.embeddings.create({
+  model: "${baseModelId}",
   input: "Ed25519 verified AI receipts",
 });
 
-console.log("Dimensions:", res.data[0]?.embedding.length);`;
+console.log("Dimensions:", data.data[0]?.embedding.length, meta.receiptId);`;
     }
-    return `from openai import OpenAI
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
 
-client = OpenAI(
-    base_url="${baseUrl}",
-    api_key="${apiKey}",
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.embeddings(
+    model="${baseModelId}",
+    input="Ed25519 verified AI receipts",${pyZdrArg}
 )
-
-res = client.embeddings.create(
-    model="${modelId}",
-    input="Ed25519 verified AI receipts",
-)
-print("Dimensions:", len(res.data[0].embedding))`;
+print("Dimensions:", len(res.data["data"][0]["embedding"]), res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
+  -H "Authorization: Bearer ${apiKey}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","input":"Ed25519 verified AI receipts"}'`;
   }
 
   if (endpoint === '/v1/rerank') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.rerank.create({
+  model: "${baseModelId}",
+  query: "Ed25519 cryptographic receipts",
+  documents: [
+    "Unverified API proxy response",
+    "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
+  ],
+});
+
+console.log(data.results, meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.rerank(
+    "Ed25519 cryptographic receipts",
+    [
+        "Unverified API proxy response",
+        "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
+    ],
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data["results"], res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -332,120 +394,105 @@ print("Dimensions:", len(res.data[0].embedding))`;
       "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles"
     ]
   }'`;
-    }
-    if (tab === 'typescript') {
-      return `const response = await fetch("${fullEndpoint}", {
-  method: "POST",
-  headers: {
-    Authorization: "Bearer ${apiKey}",
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    model: "${modelId}",
-    query: "Ed25519 cryptographic receipts",
-    documents: [
-      "Unverified API proxy response",
-      "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
-    ],
-  }),
-});
-
-const ranked = await response.json();
-console.log(ranked.results);`;
-    }
-    return `import requests
-
-response = requests.post(
-    "${fullEndpoint}",
-    headers={"Authorization": "Bearer ${apiKey}"},
-    json={
-        "model": "${modelId}",
-        "query": "Ed25519 cryptographic receipts",
-        "documents": [
-            "Unverified API proxy response",
-            "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
-        ],
-    },
-    timeout=30,
-)
-print(response.json()["results"])`;
   }
 
   if (endpoint === '/v1/ocr') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.ocr.create({
+  model: "${baseModelId}",
+  image_url: "https://example.com/invoice.png",
+});
+
+console.log(data.markdown ?? data.text, meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.ocr(
+    "https://example.com/invoice.png",
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{"model":"${modelId}","image_url":"https://example.com/invoice.png"}'`;
-    }
-    if (tab === 'typescript') {
-      return `const response = await fetch("${fullEndpoint}", {
-  method: "POST",
-  headers: {
-    Authorization: "Bearer ${apiKey}",
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    model: "${modelId}",
-    image_url: "https://example.com/invoice.png",
-  }),
-});
-
-const parsed = await response.json();
-console.log(parsed);`;
-    }
-    return `import requests
-
-response = requests.post(
-    "${fullEndpoint}",
-    headers={"Authorization": "Bearer ${apiKey}"},
-    json={
-        "model": "${modelId}",
-        "image_url": "https://example.com/invoice.png",
-    },
-    timeout=30,
-)
-print(response.json())`;
   }
 
-  if (endpoint === '/v1/3d/generations' || endpoint === '/v1/videos/generations') {
-    if (tab === 'curl') {
-      return `curl ${fullEndpoint} \\
+  if (endpoint === '/v1/3d/generations') {
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.threeD.generate({
+  model: "${baseModelId}",
+  prompt: "Emerald geometric prism artifact with studio lighting",
+});
+
+console.log(data, meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.generate_3d(
+    "Emerald geometric prism artifact with studio lighting",
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data, res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{"model":"${modelId}","prompt":"Emerald geometric prism artifact with studio lighting"}'`;
-    }
-    if (tab === 'typescript') {
-      return `const response = await fetch("${fullEndpoint}", {
-  method: "POST",
-  headers: {
-    Authorization: "Bearer ${apiKey}",
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    model: "${modelId}",
-    prompt: "Emerald geometric prism artifact with studio lighting",
-  }),
-});
-
-const result = await response.json();
-console.log(result);`;
-    }
-    return `import requests
-
-response = requests.post(
-    "${fullEndpoint}",
-    headers={"Authorization": "Bearer ${apiKey}"},
-    json={
-        "model": "${modelId}",
-        "prompt": "Emerald geometric prism artifact with studio lighting",
-    },
-    timeout=60,
-)
-print(response.status_code, response.json())`;
   }
 
-  return buildLlmSnippet(tab, modelId, baseUrl, apiKey, []);
+  if (endpoint === '/v1/videos/generations') {
+    if (tab === 'sdk-ts') {
+      return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.videos.generate({
+  model: "${baseModelId}",
+  prompt: "Emerald geometric prism artifact rotating in soft studio light",
+});
+
+console.log(data, meta.receiptId);`;
+    }
+    if (tab === 'sdk-py') {
+      return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.generate_video(
+    "Emerald geometric prism artifact rotating in soft studio light",
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data, res.meta.receipt_id)`;
+    }
+    return `curl ${fullEndpoint} \\
+  -H "Authorization: Bearer ${apiKey}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","prompt":"Emerald geometric prism artifact rotating in soft studio light"}'`;
+  }
+
+  return buildLlmSnippet(tab, modelId, baseModelId, baseUrl, apiKey, false, zdrEnabled, []);
 }
 
 export function ModelDetailSnippets({
@@ -459,7 +506,7 @@ export function ModelDetailSnippets({
 }: ModelDetailSnippetsProps) {
   const { apiBaseUrl, lastMintedKey } = useWireseal();
 
-  const [activeTab, setActiveTab] = React.useState<SnippetTab>('curl');
+  const [activeTab, setActiveTab] = React.useState<SnippetTab>('sdk-ts');
   const [neverStopEnabled, setNeverStopEnabled] = React.useState(false);
   const [zdrEnabled, setZdrEnabled] = React.useState(false);
 
@@ -476,45 +523,62 @@ export function ModelDetailSnippets({
   }
   const effectiveModelId = modifiers.length > 0 ? `${modelId}:${modifiers.join(':')}` : modelId;
 
-  const tsLabel = OPENAI_SDK_ENDPOINTS.has(endpoint)
-    ? 'TypeScript (OpenAI SDK)'
-    : 'TypeScript (Fetch)';
+  const tabs: readonly { readonly id: SnippetTab; readonly label: string }[] =
+    kind === 'llm'
+      ? [
+          { id: 'sdk-ts', label: '@wireseal/sdk' },
+          { id: 'ai-sdk', label: '@wireseal/ai-sdk-provider' },
+          { id: 'sdk-py', label: 'Python (wireseal)' },
+          { id: 'curl', label: 'cURL' },
+        ]
+      : [
+          { id: 'sdk-ts', label: '@wireseal/sdk' },
+          { id: 'sdk-py', label: 'Python (wireseal)' },
+          { id: 'curl', label: 'cURL' },
+        ];
 
-  const tabs: readonly { readonly id: SnippetTab; readonly label: string }[] = [
-    { id: 'curl', label: 'cURL' },
-    { id: 'typescript', label: tsLabel },
-    { id: 'python', label: 'Python' },
-  ];
+  const resolvedTab: SnippetTab =
+    kind === 'media' && activeTab === 'ai-sdk' ? 'sdk-ts' : activeTab;
+
+  const installCmd = INSTALL_COMMANDS[resolvedTab];
 
   const snippet = React.useMemo(() => {
     if (kind === 'llm') {
       return buildLlmSnippet(
-        activeTab,
+        resolvedTab,
         effectiveModelId,
+        modelId,
         baseUrl,
         apiKey,
+        neverStopEnabled,
+        zdrEnabled && hasZdrRoute,
         neverStopEnabled ? neverStopPeers : [],
       );
     }
     return buildMediaSnippet(
-      activeTab,
+      resolvedTab,
       effectiveModelId,
+      modelId,
       endpoint,
       effectiveOrigin,
       apiKey,
+      zdrEnabled && hasZdrRoute,
       defaultVoice,
     );
   }, [
-    activeTab,
     apiKey,
     baseUrl,
     defaultVoice,
     effectiveModelId,
     effectiveOrigin,
     endpoint,
+    hasZdrRoute,
     kind,
+    modelId,
     neverStopEnabled,
     neverStopPeers,
+    resolvedTab,
+    zdrEnabled,
   ]);
 
   return (
@@ -578,7 +642,7 @@ export function ModelDetailSnippets({
             className="no-scrollbar flex items-center gap-5 overflow-x-auto"
           >
             {tabs.map((tab) => {
-              const active = activeTab === tab.id;
+              const active = resolvedTab === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -606,9 +670,27 @@ export function ModelDetailSnippets({
           <CopyButton value={snippet} label="Copy" copiedLabel="Copied" />
         </div>
 
+        {installCmd && (
+          <div
+            dir="ltr"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/60 px-4 py-1.5 font-mono text-[11px]"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-muted-foreground">Install:</span>
+              <code className="truncate text-foreground">{installCmd}</code>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="hidden rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified sm:inline-flex">
+                0 deps · Apache-2.0
+              </span>
+              <CopyButton value={installCmd} label="Copy" copiedLabel="Copied" />
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto p-4">
           <pre
-            key={`${activeTab}:${effectiveModelId}`}
+            key={`${resolvedTab}:${effectiveModelId}`}
             dir="ltr"
             className="panel-enter font-mono text-[12px] leading-relaxed text-secondary-foreground"
           >

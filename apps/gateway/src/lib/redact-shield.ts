@@ -344,6 +344,72 @@ function unmaskJsonValueRecursive(
   return value;
 }
 
+function scrubJsonValueRecursive(
+  value: unknown,
+  state: SecretScrubberState,
+  skipKeys: ReadonlySet<string>,
+): unknown {
+  if (typeof value === 'string') {
+    // Never mutate base64 data URIs (e.g., OCR / image payloads)
+    if (value.startsWith('data:')) {
+      return value;
+    }
+    return state.scrubString(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = skipKeys.has(k) ? v : scrubJsonValueRecursive(v, state, skipKeys);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Recursively redacts secrets & PII across arbitrary JSON payloads (used by
+ * `/v1/decisions`, `/v1/embeddings`, `/v1/rerank`, and `/v1/ocr`).
+ */
+export function redactUnknownJsonValue<T>(
+  value: T,
+  mode: RedactMode = 'reversible',
+  skipKeys: readonly string[] = ['model', 'image_url', 'url', 'data', 'b64_json', 'image', 'audio'],
+): {
+  readonly value: T;
+  readonly session: RedactionSession;
+} {
+  const state = new SecretScrubberState();
+  const scrubbed = scrubJsonValueRecursive(value, state, new Set(skipKeys)) as T;
+  return {
+    value: scrubbed,
+    session: {
+      active: true,
+      mode,
+      secretToPlaceholder: state.secretToPlaceholder,
+      placeholderToSecret: state.placeholderToSecret,
+      redactedCount: state.secretToPlaceholder.size,
+      replacementCount: state.replacementCount,
+    },
+  };
+}
+
+/**
+ * Restores `__WSL_SECRET_N__` placeholders recursively inside a JSON response value
+ * when the redaction session is reversible.
+ */
+export function unmaskUnknownJsonValue<T>(
+  value: T,
+  session: RedactionSession | null,
+): T {
+  if (!session || !session.active || session.mode !== 'reversible' || session.redactedCount === 0) {
+    return value;
+  }
+  return unmaskJsonValueRecursive(value, session.placeholderToSecret) as T;
+}
+
 function unmaskToolArgumentsString(
   rawArgs: string,
   placeholderToSecret: ReadonlyMap<string, string>,

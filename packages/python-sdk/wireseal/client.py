@@ -3,16 +3,21 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import math
+import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 DEFAULT_BASE_URL = "https://api.wireseal.dev/v1"
+SDK_VERSION = "2.0.0"
 
 WIRESEAL_HEADERS: dict[str, str] = {
     "RECEIPT_ID": "X-Wireseal-Receipt-Id",
@@ -121,6 +126,29 @@ class WiresealResponse:
     data: dict[str, Any]
     meta: WiresealMeta
     status_code: int = 200
+
+
+@dataclass
+class WiresealBinaryResponse:
+    """Envelope pairing raw binary response bytes (e.g. TTS audio) with Wireseal metadata."""
+
+    content: bytes
+    content_type: str
+    meta: WiresealMeta
+    status_code: int = 200
+
+
+@dataclass
+class ReceiptVerificationResult:
+    """Structured outcome of offline Ed25519 receipt verification."""
+
+    valid: bool
+    cryptography_installed: bool
+    receipt_id: str | None = None
+    key_id: str | None = None
+    matched_kid: str | None = None
+    receipt: dict[str, Any] | None = None
+    reason: str | None = None
 
 
 class WiresealError(Exception):
@@ -533,7 +561,13 @@ def _parse_retry_after(val: str | None) -> float | None:
 def _build_http_error(err: urllib.error.HTTPError) -> WiresealError:
     meta = parse_wireseal_headers(err.headers)
     retry_after = _parse_retry_after(err.headers.get("Retry-After") if err.headers else None)
-    raw_bytes = err.read() if hasattr(err, "read") else b""
+    raw_bytes = b""
+    try:
+        raw_bytes = err.read() if hasattr(err, "read") else b""
+    finally:
+        close_fn = getattr(err, "close", None)
+        if callable(close_fn):
+            close_fn()
     raw_text = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else ""
     body: Any = None
     message = f"Wireseal API request failed with status {err.code}"
@@ -566,6 +600,257 @@ def _build_http_error(err: urllib.error.HTTPError) -> WiresealError:
     )
 
 
+def _decode_base64url(raw: str) -> bytes:
+    normalized = raw.strip()
+    if not normalized:
+        raise ValueError("Empty base64url value")
+    padding = "=" * ((4 - len(normalized) % 4) % 4)
+    return base64.urlsafe_b64decode(normalized + padding)
+
+
+def _normalize_json_numbers(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, Mapping):
+        return {k: _normalize_json_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_json_numbers(v) for v in value]
+    if isinstance(value, tuple):
+        return [_normalize_json_numbers(v) for v in value]
+    return value
+
+
+def canonicalize_receipt_payload(receipt: Mapping[str, Any]) -> str:
+    """Return the deterministic canonical JSON string signed by the Wireseal gateway.
+
+    Excludes ``signature``, ``merkleIndex``, and ``merkleRoot`` and sorts all object keys
+    lexicographically with compact separators matching JavaScript ``JSON.stringify``.
+    """
+    core = {
+        k: _normalize_json_numbers(v)
+        for k, v in receipt.items()
+        if k not in ("signature", "merkleIndex", "merkleRoot")
+    }
+    return json.dumps(core, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def verify_receipt_signature(
+    receipt: Mapping[str, Any],
+    jwks: Mapping[str, Any],
+) -> ReceiptVerificationResult:
+    """Verify a Wireseal Ed25519 receipt offline against a JWKS dictionary.
+
+    Uses the optional ``cryptography`` library if installed. When ``cryptography`` is absent,
+    returns a structured :class:`ReceiptVerificationResult` with ``cryptography_installed=False``
+    rather than raising ``ImportError``.
+    """
+    receipt_dict = dict(receipt)
+    raw_receipt_id = receipt_dict.get("receiptId")
+    receipt_id = raw_receipt_id.strip() if isinstance(raw_receipt_id, str) and raw_receipt_id.strip() else None
+    raw_key_id = receipt_dict.get("keyId")
+    key_id = raw_key_id.strip() if isinstance(raw_key_id, str) and raw_key_id.strip() else None
+
+    try:
+        from cryptography.exceptions import InvalidSignature  # type: ignore[import-not-found]
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # type: ignore[import-not-found]
+            Ed25519PublicKey,
+        )
+    except ImportError:
+        return ReceiptVerificationResult(
+            valid=False,
+            cryptography_installed=False,
+            receipt_id=receipt_id,
+            key_id=key_id,
+            matched_kid=None,
+            receipt=receipt_dict,
+            reason=(
+                "Optional 'cryptography' package is not installed; install with: "
+                "pip install 'wireseal[crypto]'"
+            ),
+        )
+
+    raw_sig = receipt_dict.get("signature")
+    if not isinstance(raw_sig, str) or not raw_sig.strip():
+        return ReceiptVerificationResult(
+            valid=False,
+            cryptography_installed=True,
+            receipt_id=receipt_id,
+            key_id=key_id,
+            matched_kid=None,
+            receipt=receipt_dict,
+            reason="Receipt is missing an Ed25519 signature.",
+        )
+
+    try:
+        sig_bytes = _decode_base64url(raw_sig)
+    except Exception:
+        return ReceiptVerificationResult(
+            valid=False,
+            cryptography_installed=True,
+            receipt_id=receipt_id,
+            key_id=key_id,
+            matched_kid=None,
+            receipt=receipt_dict,
+            reason="Receipt signature is not valid base64url.",
+        )
+
+    if len(sig_bytes) != 64:
+        return ReceiptVerificationResult(
+            valid=False,
+            cryptography_installed=True,
+            receipt_id=receipt_id,
+            key_id=key_id,
+            matched_kid=None,
+            receipt=receipt_dict,
+            reason=f"Expected 64-byte Ed25519 signature, got {len(sig_bytes)} bytes.",
+        )
+
+    raw_keys = jwks.get("keys") if isinstance(jwks, Mapping) else None
+    ed_keys: list[Mapping[str, Any]] = []
+    if isinstance(raw_keys, list):
+        for k in raw_keys:
+            if (
+                isinstance(k, Mapping)
+                and k.get("kty") == "OKP"
+                and k.get("crv") == "Ed25519"
+                and isinstance(k.get("x"), str)
+                and k["x"].strip()
+            ):
+                ed_keys.append(k)
+
+    if not ed_keys:
+        return ReceiptVerificationResult(
+            valid=False,
+            cryptography_installed=True,
+            receipt_id=receipt_id,
+            key_id=key_id,
+            matched_kid=None,
+            receipt=receipt_dict,
+            reason="JWKS contains no valid Ed25519 public keys.",
+        )
+
+    ordered_keys = (
+        [k for k in ed_keys if k.get("kid") == key_id]
+        + [k for k in ed_keys if k.get("kid") != key_id]
+        if key_id
+        else ed_keys
+    )
+
+    canonical_bytes = canonicalize_receipt_payload(receipt_dict).encode("utf-8")
+
+    for jwk in ordered_keys:
+        try:
+            pub_bytes = _decode_base64url(str(jwk["x"]))
+            if len(pub_bytes) != 32:
+                continue
+            pub_key = Ed25519PublicKey.from_public_bytes(pub_bytes)
+            pub_key.verify(sig_bytes, canonical_bytes)
+            kid_val = jwk.get("kid")
+            return ReceiptVerificationResult(
+                valid=True,
+                cryptography_installed=True,
+                receipt_id=receipt_id,
+                key_id=key_id,
+                matched_kid=str(kid_val) if isinstance(kid_val, str) else None,
+                receipt=receipt_dict,
+            )
+        except InvalidSignature:
+            continue
+        except Exception:
+            continue
+
+    return ReceiptVerificationResult(
+        valid=False,
+        cryptography_installed=True,
+        receipt_id=receipt_id,
+        key_id=key_id,
+        matched_kid=None,
+        receipt=receipt_dict,
+        reason="Ed25519 signature did not match any public key in JWKS.",
+    )
+
+
+def _read_binary_file(
+    file_input: bytes | bytearray | memoryview | os.PathLike[str] | Any,
+    default_filename: str = "audio.mp3",
+) -> tuple[bytes, str]:
+    if isinstance(file_input, (bytes, bytearray)):
+        return (bytes(file_input), default_filename)
+    if isinstance(file_input, memoryview):
+        return (file_input.tobytes(), default_filename)
+    if isinstance(file_input, os.PathLike):
+        fs_path = os.fspath(file_input)
+        with open(fs_path, "rb") as fh:
+            return (fh.read(), os.path.basename(fs_path) or default_filename)
+    if hasattr(file_input, "read"):
+        data = file_input.read()
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        name = getattr(file_input, "name", None)
+        fname = os.path.basename(str(name)) if isinstance(name, (str, os.PathLike)) else default_filename
+        return (bytes(data), fname or default_filename)
+    raise TypeError("file must be bytes, bytearray, PathLike, or a binary file-like object")
+
+
+def _encode_multipart_form_data(
+    fields: Mapping[str, str],
+    *,
+    file_field: str,
+    filename: str,
+    file_bytes: bytes,
+    content_type: str = "audio/mpeg",
+) -> tuple[bytes, str]:
+    boundary = f"----WiresealBoundary{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    safe_file_field = file_field.replace("\r", "").replace("\n", "").replace('"', "_")
+    safe_filename = filename.replace("\r", "").replace("\n", "").replace('"', "_")
+    safe_content_type = (
+        content_type.replace("\r", "").replace("\n", "").strip() or "application/octet-stream"
+    )
+
+    chunks.append(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{safe_file_field}"; filename="{safe_filename}"\r\n'
+            f"Content-Type: {safe_content_type}\r\n\r\n"
+        ).encode("utf-8")
+    )
+    chunks.append(file_bytes)
+    chunks.append(b"\r\n")
+
+    for name, value in fields.items():
+        safe_name = name.replace("\r", "").replace("\n", "").replace('"', "_")
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{safe_name}"\r\n\r\n'
+                f"{value}\r\n"
+            ).encode("utf-8")
+        )
+
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return (b"".join(chunks), f"multipart/form-data; boundary={boundary}")
+
+
+def _normalize_base_url(raw: str | None) -> str:
+    value = (raw or DEFAULT_BASE_URL).strip().rstrip("/")
+    if not value:
+        return DEFAULT_BASE_URL
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme and parsed.netloc and parsed.path in ("", "/"):
+        return f"{parsed.scheme}://{parsed.netloc}/v1"
+    return value
+
+
+def _resolve_origin(base_url: str) -> str | None:
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return None
+
+
 class Wireseal:
     """Zero-dependency Python client for Wireseal AI Gateway."""
 
@@ -580,7 +865,7 @@ class Wireseal:
         default_headers: Mapping[str, str] | None = None,
     ) -> None:
         self.api_key = api_key.strip()
-        self.base_url = (base_url.strip().rstrip("/")) or DEFAULT_BASE_URL
+        self.base_url = _normalize_base_url(base_url)
         self.timeout = float(timeout)
         self.session_id = session_id.strip() if session_id and session_id.strip() else None
         self.default_provider_routing = _clean_provider_routing(default_provider_routing)
@@ -604,14 +889,18 @@ class Wireseal:
         method: str,
         path: str,
         *,
+        absolute_url: str | None = None,
         payload: dict[str, Any] | None = None,
+        raw_body: bytes | None = None,
+        content_type: str | None = None,
         headers: Mapping[str, str] | None = None,
         accept_sse: bool = False,
+        accept: str | None = None,
     ) -> Any:
-        url = f"{self.base_url}{path}"
+        url = absolute_url or f"{self.base_url}{path}"
         req_headers: dict[str, str] = {
-            "Accept": "text/event-stream" if accept_sse else "application/json",
-            "User-Agent": "wireseal-python/1.0.1",
+            "Accept": accept or ("text/event-stream" if accept_sse else "application/json"),
+            "User-Agent": f"wireseal-python/{SDK_VERSION}",
         }
         if self.api_key:
             req_headers["Authorization"] = f"Bearer {self.api_key}"
@@ -620,7 +909,11 @@ class Wireseal:
             req_headers.update(headers)
 
         data: bytes | None = None
-        if payload is not None:
+        if raw_body is not None:
+            data = raw_body
+            if content_type:
+                req_headers["Content-Type"] = content_type
+        elif payload is not None:
             req_headers["Content-Type"] = "application/json"
             data = json.dumps(payload).encode("utf-8")
 
@@ -853,23 +1146,46 @@ class Wireseal:
         input_data: str | list[Any],
         *,
         dimensions: int | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        redact: bool = False,
+        cache: bool = False,
+        session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /embeddings``."""
+        effective_model = build_model_id(
+            model or "wireseal/embed",
+            zdr=zdr,
+            redact=redact,
+            cache=cache,
+        )
+        effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
-            "model": model or "wireseal/embed",
+            "model": effective_model,
             "input": input_data,
             **kwargs,
         }
         if dimensions is not None:
             payload["dimensions"] = dimensions
+        if effective_routing:
+            payload["provider"] = effective_routing
+
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            redact=redact,
+            cache=cache,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
 
         response = self._open_request(
             "POST",
             "/embeddings",
             payload=payload,
-            headers=extra_headers,
+            headers=req_headers,
         )
         meta = parse_wireseal_headers(response.headers)
         try:
@@ -927,6 +1243,554 @@ class Wireseal:
         finally:
             response.close()
 
+    def _fetch_jwks(
+        self,
+        *,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            response = self._open_request("GET", "/jwks", headers=extra_headers)
+            try:
+                return dict(json.loads(response.read().decode("utf-8")))
+            finally:
+                response.close()
+        except WiresealError as err:
+            if err.status_code == 404:
+                origin = _resolve_origin(self.base_url)
+                if origin:
+                    response = self._open_request(
+                        "GET",
+                        "/.well-known/wireseal-jwks.json",
+                        absolute_url=f"{origin}/.well-known/wireseal-jwks.json",
+                        headers=extra_headers,
+                    )
+                    try:
+                        return dict(json.loads(response.read().decode("utf-8")))
+                    finally:
+                        response.close()
+            raise
+
+    def verify_receipt(
+        self,
+        receipt_or_id: str | Mapping[str, Any],
+        *,
+        jwks: Mapping[str, Any] | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> ReceiptVerificationResult:
+        """Verify a Wireseal receipt offline (fetches receipt/JWKS when omitted)."""
+        receipt_obj: Mapping[str, Any] = (
+            self.receipt(receipt_or_id, extra_headers=extra_headers).data
+            if isinstance(receipt_or_id, str)
+            else receipt_or_id
+        )
+        jwks_obj = jwks if jwks is not None else self._fetch_jwks(extra_headers=extra_headers)
+        return verify_receipt_signature(receipt_obj, jwks_obj)
+
+    def messages(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int = 1024,
+        system: str | list[dict[str, Any]] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        fast: bool = False,
+        fallback: bool = False,
+        never_stop: bool = False,
+        redact: bool = False,
+        compact: bool = False,
+        online: bool = False,
+        cache: bool = False,
+        stream: bool = False,
+        session_id: str | None = None,
+        anthropic_version: str = "2023-06-01",
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealResponse | WiresealStream:
+        """Call ``POST /messages`` (Anthropic Messages API, sync or SSE stream)."""
+        effective_model = build_model_id(
+            model,
+            zdr=zdr,
+            fast=fast,
+            fallback=fallback,
+            never_stop=never_stop,
+            redact=redact,
+            compact=compact,
+            online=online,
+            cache=cache,
+        )
+        effective_routing = self._merge_provider_routing(provider_routing)
+
+        payload: dict[str, Any] = {
+            "model": effective_model,
+            "max_tokens": max_tokens,
+            "messages": messages,
+            "stream": bool(stream),
+            **kwargs,
+        }
+        if system is not None:
+            payload["system"] = system
+        if tools is not None:
+            payload["tools"] = tools
+        if effective_routing:
+            payload["provider"] = effective_routing
+
+        merged_extra = {"anthropic-version": anthropic_version}
+        if extra_headers:
+            merged_extra.update(extra_headers)
+
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            fast=fast,
+            fallback=fallback,
+            never_stop=never_stop,
+            redact=redact,
+            compact=compact,
+            online=online,
+            cache=cache,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=merged_extra,
+        )
+
+        response = self._open_request(
+            "POST",
+            "/messages",
+            payload=payload,
+            headers=req_headers,
+            accept_sse=bool(stream),
+        )
+        meta = parse_wireseal_headers(response.headers)
+        if stream:
+            return WiresealStream(response, meta)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def images_generate(
+        self,
+        prompt: str,
+        *,
+        model: str = "wireseal/image",
+        size: str | None = None,
+        n: int | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealResponse:
+        """Call ``POST /images/generations``."""
+        effective_model = build_model_id(model or "wireseal/image", zdr=zdr)
+        effective_routing = self._merge_provider_routing(provider_routing)
+        payload: dict[str, Any] = {"model": effective_model, "prompt": prompt, **kwargs}
+        if size is not None:
+            payload["size"] = size
+        if n is not None:
+            payload["n"] = n
+        if effective_routing:
+            payload["provider"] = effective_routing
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request("POST", "/images/generations", payload=payload, headers=req_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def audio_speech(
+        self,
+        input_text: str,
+        *,
+        model: str = "wireseal/tts",
+        voice: str | None = None,
+        response_format: str | None = None,
+        speed: float | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealBinaryResponse:
+        """Call ``POST /audio/speech`` returning raw audio bytes + Wireseal metadata."""
+        effective_model = build_model_id(model or "wireseal/tts", zdr=zdr)
+        effective_routing = self._merge_provider_routing(provider_routing)
+        payload: dict[str, Any] = {"model": effective_model, "input": input_text, **kwargs}
+        if voice is not None:
+            payload["voice"] = voice
+        if response_format is not None:
+            payload["response_format"] = response_format
+        if speed is not None:
+            payload["speed"] = speed
+        if effective_routing:
+            payload["provider"] = effective_routing
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request(
+            "POST",
+            "/audio/speech",
+            payload=payload,
+            headers=req_headers,
+            accept="audio/*, application/octet-stream, */*",
+        )
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            content = response.read()
+            status_code = getattr(response, "status", 200)
+            ct = response.headers.get("Content-Type") if response.headers else None
+            return WiresealBinaryResponse(
+                content=content,
+                content_type=ct or "audio/mpeg",
+                meta=meta,
+                status_code=status_code,
+            )
+        finally:
+            response.close()
+
+    def audio_transcriptions(
+        self,
+        file: bytes | bytearray | memoryview | os.PathLike[str] | Any,
+        *,
+        model: str = "wireseal/stt",
+        filename: str | None = None,
+        content_type: str = "audio/mpeg",
+        language: str | None = None,
+        prompt: str | None = None,
+        response_format: str | None = None,
+        temperature: float | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> WiresealResponse:
+        """Call ``POST /audio/transcriptions`` using zero-dependency multipart upload."""
+        file_bytes, inferred_name = _read_binary_file(file, filename or "audio.mp3")
+        effective_model = build_model_id(model or "wireseal/stt", zdr=zdr)
+        effective_routing = self._merge_provider_routing(provider_routing)
+
+        fields: dict[str, str] = {"model": effective_model}
+        if language is not None:
+            fields["language"] = language
+        if prompt is not None:
+            fields["prompt"] = prompt
+        if response_format is not None:
+            fields["response_format"] = response_format
+        if temperature is not None:
+            fields["temperature"] = str(temperature)
+
+        body_bytes, multipart_ct = _encode_multipart_form_data(
+            fields,
+            file_field="file",
+            filename=filename or inferred_name,
+            file_bytes=file_bytes,
+            content_type=content_type,
+        )
+
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request(
+            "POST",
+            "/audio/transcriptions",
+            raw_body=body_bytes,
+            content_type=multipart_ct,
+            headers=req_headers,
+        )
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            ct = (response.headers.get("Content-Type") or "") if response.headers else ""
+            data = json.loads(raw) if "application/json" in ct or raw.lstrip().startswith("{") else {"text": raw}
+            return WiresealResponse(data=data, meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def rerank(
+        self,
+        query: str,
+        documents: list[Any],
+        *,
+        model: str = "wireseal/rerank",
+        top_n: int | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        redact: bool = False,
+        cache: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealResponse:
+        """Call ``POST /rerank``."""
+        effective_model = build_model_id(model or "wireseal/rerank", zdr=zdr, redact=redact, cache=cache)
+        effective_routing = self._merge_provider_routing(provider_routing)
+        payload: dict[str, Any] = {
+            "model": effective_model,
+            "query": query,
+            "documents": documents,
+            **kwargs,
+        }
+        if top_n is not None:
+            payload["top_n"] = top_n
+        if effective_routing:
+            payload["provider"] = effective_routing
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            redact=redact,
+            cache=cache,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request("POST", "/rerank", payload=payload, headers=req_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def ocr(
+        self,
+        image_url: str,
+        *,
+        model: str = "wireseal/ocr",
+        prompt: str | None = None,
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        redact: bool = False,
+        cache: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealResponse:
+        """Call ``POST /ocr``."""
+        effective_model = build_model_id(model or "wireseal/ocr", zdr=zdr, redact=redact, cache=cache)
+        effective_routing = self._merge_provider_routing(provider_routing)
+        payload: dict[str, Any] = {
+            "model": effective_model,
+            "image_url": image_url,
+            **kwargs,
+        }
+        if prompt is not None:
+            payload["prompt"] = prompt
+        if effective_routing:
+            payload["provider"] = effective_routing
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            redact=redact,
+            cache=cache,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request("POST", "/ocr", payload=payload, headers=req_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def generate_3d(
+        self,
+        prompt: str | None = None,
+        *,
+        image: str | None = None,
+        model: str = "wireseal/3d",
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealResponse:
+        """Call ``POST /3d/generations``."""
+        effective_model = build_model_id(model or "wireseal/3d", zdr=zdr)
+        effective_routing = self._merge_provider_routing(provider_routing)
+        payload: dict[str, Any] = {"model": effective_model, **kwargs}
+        if prompt is not None:
+            payload["prompt"] = prompt
+        if image is not None:
+            payload["image"] = image
+        if effective_routing:
+            payload["provider"] = effective_routing
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request("POST", "/3d/generations", payload=payload, headers=req_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def generate_video(
+        self,
+        prompt: str,
+        *,
+        model: str = "nvidia/cosmos-3",
+        provider_routing: Mapping[str, Any] | None = None,
+        zdr: bool = False,
+        session_id: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> WiresealResponse:
+        """Call ``POST /videos/generations``."""
+        effective_model = build_model_id(model or "nvidia/cosmos-3", zdr=zdr)
+        effective_routing = self._merge_provider_routing(provider_routing)
+        payload: dict[str, Any] = {"model": effective_model, "prompt": prompt, **kwargs}
+        if effective_routing:
+            payload["provider"] = effective_routing
+        req_headers = build_wireseal_headers(
+            zdr=zdr,
+            provider_routing=effective_routing,
+            session_id=session_id or self.session_id,
+            extra_headers=extra_headers,
+        )
+        response = self._open_request("POST", "/videos/generations", payload=payload, headers=req_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def status(
+        self,
+        *,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> WiresealResponse:
+        """Call ``GET /status``."""
+        response = self._open_request("GET", "/status", headers=extra_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def observatory(
+        self,
+        *,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> WiresealResponse:
+        """Call ``GET /observatory``."""
+        response = self._open_request("GET", "/observatory", headers=extra_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def incidents(
+        self,
+        *,
+        limit: int | None = None,
+        include_retired: bool | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> WiresealResponse:
+        """Call ``GET /incidents``."""
+        params: dict[str, str] = {}
+        if limit is not None:
+            params["limit"] = str(limit)
+        if include_retired is not None:
+            params["include_retired"] = "true" if include_retired else "false"
+        qs = urllib.parse.urlencode(params)
+        path = f"/incidents?{qs}" if qs else "/incidents"
+        response = self._open_request("GET", path, headers=extra_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def account_telemetry(
+        self,
+        *,
+        window: str | None = None,
+        days: int | None = None,
+        day: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> WiresealResponse:
+        """Call ``GET /account/telemetry``."""
+        params: dict[str, str] = {}
+        if window:
+            params["window"] = window
+        if days is not None:
+            params["days"] = str(days)
+        if day:
+            params["day"] = day
+        qs = urllib.parse.urlencode(params)
+        path = f"/account/telemetry?{qs}" if qs else "/account/telemetry"
+        response = self._open_request("GET", path, headers=extra_headers)
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
+    def clear_cooldowns(
+        self,
+        provider: str,
+        *,
+        key_label: str | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> WiresealResponse:
+        """Call ``POST /account/cooldowns/clear``."""
+        trimmed_provider = provider.strip()
+        if not trimmed_provider:
+            raise ValueError("provider must be a non-empty string")
+        payload: dict[str, Any] = {"provider": trimmed_provider}
+        if key_label and key_label.strip():
+            payload["keyLabel"] = key_label.strip()
+        response = self._open_request(
+            "POST",
+            "/account/cooldowns/clear",
+            payload=payload,
+            headers=extra_headers,
+        )
+        meta = parse_wireseal_headers(response.headers)
+        try:
+            raw = response.read().decode("utf-8")
+            status_code = getattr(response, "status", 200)
+            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+        finally:
+            response.close()
+
 
 def create_openai_client(
     api_key: str,
@@ -974,7 +1838,7 @@ def create_openai_client(
 
     return openai.OpenAI(
         api_key=api_key,
-        base_url=(base_url.strip().rstrip("/")) or DEFAULT_BASE_URL,
+        base_url=_normalize_base_url(base_url),
         timeout=timeout,
         default_headers=headers or None,
         **kwargs,

@@ -53,7 +53,13 @@ type ConnectTarget =
   | 'cli'
   | 'cursor'
   | 'claude'
+  | 'codex'
+  | 'windsurf'
+  | 'zed'
+  | 'continue'
+  | 'aider'
   | 'cline'
+  | 'roocode'
   | 'kilo'
   | 'openwebui'
   | 'n8n';
@@ -101,8 +107,8 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
     id: 'ai-sdk',
     label: 'Vercel AI SDK',
     icon: 'javascript',
-    hint: '@wireseal/sdk/ai-sdk',
-    installCmd: 'npm i @wireseal/sdk @ai-sdk/openai-compatible ai',
+    hint: '@wireseal/ai-sdk-provider · 0 deps',
+    installCmd: 'npm i @wireseal/ai-sdk-provider ai',
   },
   {
     id: 'py-sdk',
@@ -120,7 +126,13 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
 const IDE_APP_TARGETS: readonly TargetDef[] = [
   { id: 'cursor', label: 'Cursor', icon: 'cursor', hint: 'Settings → Models' },
   { id: 'claude', label: 'Claude Code', icon: 'claudecode', hint: 'Anthropic /v1/messages' },
+  { id: 'codex', label: 'Codex CLI', icon: 'chatgpt', hint: '~/.codex/config.toml · /v1/responses' },
+  { id: 'windsurf', label: 'Windsurf', icon: 'windsurf', hint: 'BYOK /v1 + MCP' },
+  { id: 'zed', label: 'Zed', icon: 'cli', hint: '~/.config/zed/settings.json' },
+  { id: 'continue', label: 'Continue', icon: 'vscode', hint: '~/.continue/config.yaml' },
+  { id: 'aider', label: 'Aider', icon: 'cli', hint: 'OPENAI_API_BASE · terminal' },
   { id: 'cline', label: 'Cline', icon: 'cline', hint: 'OpenAI Compatible' },
+  { id: 'roocode', label: 'Roo Code', icon: 'cline', hint: 'OpenAI Compatible' },
   { id: 'kilo', label: 'Kilo Code', icon: 'kilo', hint: 'OpenAI Compatible' },
   { id: 'openwebui', label: 'OpenWebUI', icon: 'openwebui', hint: 'Connections → OpenAI API' },
   { id: 'n8n', label: 'n8n', icon: 'n8n', hint: 'OpenAI Chat Model node' },
@@ -383,19 +395,19 @@ const { data, meta } = await client.chat.completions.create({
 console.log(data.choices[0]?.message.content, meta.receiptId);`;
 
       case 'ai-sdk':
-        return `import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText } from "ai";
-import { createWireseal } from "@wireseal/sdk/ai-sdk";
+        return `import { generateText } from "ai";
+import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
 
-const wireseal = createOpenAICompatible({
-  name: "wireseal",
-  ...createWireseal({ apiKey: "${apiKey}", baseURL: "${apiBase}/v1"${zdrHeader ? ', defaultModifiers: { zdr: true }' : ''} }),
+const wireseal = createWiresealProvider({
+  apiKey: "${apiKey}",
+  baseURL: "${apiBase}/v1",${zdrHeader ? '\n  defaultModifiers: { zdr: true },' : ''}
 });
 
-const { text } = await generateText({
+const { text, providerMetadata } = await generateText({
   model: wireseal("${baseModelId}"),
   prompt: "Hello!",
-});`;
+});
+console.log(text, providerMetadata?.wireseal);`;
 
       case 'py-sdk':
         return `from wireseal import Wireseal
@@ -431,11 +443,10 @@ console.log(data.choices[0]?.message.content);
 console.log(meta.receiptId, meta.redactedCount, meta.cacheStatus, meta.signature);`;
 
     case 'ai-sdk':
-      return `import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText } from "ai";
-import { createWireseal } from "@wireseal/sdk/ai-sdk";
+      return `import { generateText } from "ai";
+import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
 
-const wiresealConfig = createWireseal({
+const wireseal = createWiresealProvider({
   apiKey: "${apiKey}",
   baseURL: "${apiBase}/v1",
   defaultModifiers: {${zdrHeader ? ' zdr: true,' : ''} neverStop: true, redact: true, compact: true, online: true, cache: true },
@@ -443,15 +454,13 @@ const wiresealConfig = createWireseal({
   sessionId: "nextjs_agent_01",
 });
 
-const wireseal = createOpenAICompatible({ name: "wireseal", ...wiresealConfig });
-
-const { text } = await generateText({
+const { text, providerMetadata } = await generateText({
   model: wireseal("${baseModelId}"),
   prompt: "Audit this diff safely with reversible secret redaction.",
 });
 
 console.log(text);
-console.log(wiresealConfig.lastMeta?.receiptId, wiresealConfig.lastMeta?.servedProvider);`;
+console.log(providerMetadata?.wireseal);`;
 
     case 'py-sdk':
       return `from wireseal import Wireseal, create_openai_client
@@ -637,6 +646,60 @@ export ANTHROPIC_AUTH_TOKEN="${apiKey}"${
       }
 claude --model "${modelId}"`;
 
+    case 'codex':
+      return `# ~/.codex/config.toml (OpenAI Responses API)
+model_provider = "wireseal"
+model = "${modelId}"
+
+[model_providers.wireseal]
+name = "Wireseal"
+base_url = "${apiBase}/v1"
+env_key = "WIRESEAL_API_KEY"
+wire_api = "responses"
+
+# Terminal:
+export WIRESEAL_API_KEY="${apiKey}"
+codex`;
+
+    case 'windsurf':
+      return `# Windsurf → Settings → Models (OpenAI Compatible)
+Base URL:  ${apiBase}/v1
+API Key:   ${apiKey}
+Model ID:  ${modelId}
+
+# Optional Cascade MCP (~/.codeium/windsurf/mcp_config.json):
+# { "mcpServers": { "wireseal": { "serverUrl": "${apiBase}/mcp", "headers": { "Authorization": "Bearer ${apiKey}" } } } }`;
+
+    case 'zed':
+      return `// ~/.config/zed/settings.json
+{
+  "language_models": {
+    "openai": {
+      "api_url": "${apiBase}/v1",
+      "available_models": [
+        { "name": "${modelId}", "display_name": "Wireseal", "max_tokens": 128000 }
+      ]
+    }
+  }
+}
+// Export in shell: OPENAI_API_KEY="${apiKey}"`;
+
+    case 'continue':
+      return `# ~/.continue/config.yaml (VS Code & JetBrains)
+models:
+  - name: Wireseal
+    provider: openai
+    model: ${modelId}
+    apiBase: ${apiBase}/v1
+    apiKey: ${apiKey}
+    roles: [chat, edit, apply]`;
+
+    case 'aider':
+      return `# Aider (Terminal)
+export OPENAI_API_BASE="${apiBase}/v1"
+export OPENAI_API_KEY="${apiKey}"
+aider --model "openai/${modelId}"`;
+
     case 'cline': {
       const clineHeaders =
         extraHeadersList.length > 0
@@ -649,6 +712,20 @@ API Provider:   OpenAI Compatible
 Base URL:       ${apiBase}/v1
 API Key:        ${apiKey}
 Model ID:       ${modelId}${clineHeaders ? `\n${clineHeaders}` : ''}`;
+    }
+
+    case 'roocode': {
+      const rooHeaders =
+        extraHeadersList.length > 0
+          ? `\n# Custom Headers: { ${extraHeadersList
+              .map(([k, v]) => `"${k}": "${k === 'X-Provider-Key' ? '$UPSTREAM_FREE_KEY' : v}"`)
+              .join(', ')} }`
+          : '';
+      return `# Roo Code (VS Code) → Settings → Providers
+API Provider:   OpenAI Compatible
+Base URL:       ${apiBase}/v1
+API Key:        ${apiKey}
+Model ID:       ${modelId}${rooHeaders ? `\n${rooHeaders}` : ''}`;
     }
 
     case 'kilo':

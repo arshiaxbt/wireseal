@@ -45,11 +45,17 @@ import {
   buildWiresealHeaders,
   createReceiptHashingStream,
   createSignedWiresealReceipt,
+  emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
   shouldPersistReceiptForRequest,
   writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
+import {
+  enforceStructuredOutput,
+  extractJsonSchemaSpec,
+  type StructuredOutputHeaderStatus,
+} from '../lib/structured-output.js';
 import {
   createUnmaskingOpenAiSseStream,
   isRedactEnabled,
@@ -385,6 +391,7 @@ export const messagesRoute = new Hono<AppEnv>()
       redactSession = redacted.session;
     }
 
+    const preferNativeJsonSchema = extractJsonSchemaSpec(openAiReq.response_format) !== null;
     const requestSha256Promise = sha256Hex(rawBodyText);
 
     const cacheDecision = resolveEdgeCacheDecision({
@@ -627,6 +634,7 @@ export const messagesRoute = new Hono<AppEnv>()
         nowMs: runtime.now(),
         providerPrefs,
         sessionKey,
+        preferNativeJsonSchema,
         complexityInput: {
           messages: openAiReq.messages,
           ...(openAiReq.tools ? { tools: openAiReq.tools } : {}),
@@ -727,7 +735,25 @@ export const messagesRoute = new Hono<AppEnv>()
 
     // === Non-Streaming Response ===
     if (!routed.upstream.stream) {
-      const unmaskedCompletion = unmaskOpenAiCompletion(routed.upstream.completion, redactSession);
+      let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
+      let processedCompletion = routed.upstream.completion;
+      if (preferNativeJsonSchema) {
+        const enforced = await enforceStructuredOutput({
+          completion: processedCompletion,
+          responseFormat: openAiReq.response_format,
+          provider: routed.candidate.route.provider,
+          request: openAiReq,
+          candidate: routed.candidate,
+          env: c.env,
+          fetchImpl: runtime.fetchImpl,
+          nowMs: runtime.now(),
+          userId: auth.principal.userId,
+        });
+        processedCompletion = enforced.completion;
+        structuredOutputStatus = enforced.status;
+      }
+
+      const unmaskedCompletion = unmaskOpenAiCompletion(processedCompletion, redactSession);
       const toolInspection = inspectOpenAiCompletionToolCalls(
         unmaskedCompletion,
         declaredTools,
@@ -833,6 +859,7 @@ export const messagesRoute = new Hono<AppEnv>()
         ...(routed.neverStop ? { neverStopActive: true } : {}),
         ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
         ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+        ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
         ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         ...(compactionStats
           ? {
@@ -904,8 +931,12 @@ export const messagesRoute = new Hono<AppEnv>()
             nowMs: runtime.now(),
             onApiKeyUsed: runtime.onApiKeyUsed,
           }),
-        ]).then(() => {
-          writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+        ]).then(() =>
+          emitGatewayTelemetryAndObservability({
+            env: c.env,
+            fetchImpl: runtime.fetchImpl,
+            nowMs: runtime.now(),
+            receiptId: signedReceipt.receiptId,
             userId: auth.principal.userId,
             protocol: 'anthropic',
             modelRequested: signedReceipt.modelRequested,
@@ -918,8 +949,14 @@ export const messagesRoute = new Hono<AppEnv>()
             completionTokens,
             ttftMs: latencyMs,
             latencyMs,
-          });
-        }),
+            failoverCount: routed.failoverCount,
+            zdrEnforced: plan.zdrOnly,
+            redactedCount: redactSession?.redactedCount ?? 0,
+            cacheStatus: cacheHeaderStatus,
+            silentSwapDetected: signedReceipt.silentSwapDetected === true,
+            toolCallBlocked: isBlockedToolCall,
+          }),
+        ),
       );
 
       if (isBlockedToolCall) {
@@ -1178,7 +1215,11 @@ export const messagesRoute = new Hono<AppEnv>()
           }),
         ]);
 
-        writeUsageAnalyticsPoint(c.env.USAGE_AE, {
+        await emitGatewayTelemetryAndObservability({
+          env: c.env,
+          fetchImpl: runtime.fetchImpl,
+          nowMs: runtime.now(),
+          receiptId: signedReceipt.receiptId,
           userId: auth.principal.userId,
           protocol: 'anthropic',
           modelRequested: signedReceipt.modelRequested,
@@ -1191,6 +1232,11 @@ export const messagesRoute = new Hono<AppEnv>()
           completionTokens: telemetry.completionTokens ?? 0,
           ttftMs: telemetry.ttftMs ?? 0,
           latencyMs: telemetry.latencyMs,
+          failoverCount: routed.failoverCount,
+          zdrEnforced: plan.zdrOnly,
+          redactedCount: redactSession?.redactedCount ?? 0,
+          silentSwapDetected: egress.silentSwapDetected,
+          toolCallBlocked: egress.toolCallSafety === 'blocked-undeclared',
         });
       })
       .catch(async () => {

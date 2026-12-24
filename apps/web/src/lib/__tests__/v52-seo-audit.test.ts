@@ -37,6 +37,7 @@ const EXPECTED_SITE_LAST_UPDATED_ISO = '2026-12-24T00:00:00.000Z';
 const EXPECTED_CORE_PATHS = [
   '/',
   '/free-ai-api',
+  '/observatory',
   '/models',
   '/developers',
   '/providers',
@@ -50,6 +51,16 @@ const EXPECTED_CORE_PATHS = [
   '/security',
   '/privacy',
   '/terms',
+  '/free-tts-api',
+  '/free-stt-whisper-api',
+  '/free-ocr-api',
+  '/free-image-api',
+  '/free-embeddings-rerank-api',
+  '/free/gpt-6-api',
+  '/free/deepseek-api',
+  '/free/qwen-api',
+  '/free/gemini-api',
+  '/free/glm-api',
 ] as const;
 
 const EXPECTED_COMPARISON_PATHS = [
@@ -57,6 +68,12 @@ const EXPECTED_COMPARISON_PATHS = [
   '/compare/litellm-vs-wireseal',
   '/compare/requesty-vs-wireseal',
   '/compare/portkey-vs-wireseal',
+  '/compare/cloudflare-ai-gateway-vs-wireseal',
+  '/compare/vercel-ai-gateway-vs-wireseal',
+  '/compare/helicone-vs-wireseal',
+  '/compare/kilo-gateway-vs-wireseal',
+  '/compare/one-api-vs-wireseal',
+  '/compare/bifrost-vs-wireseal',
 ] as const;
 
 const EXPECTED_GUIDE_PATHS = [
@@ -64,6 +81,16 @@ const EXPECTED_GUIDE_PATHS = [
   '/guides/free-cursor-api',
   '/guides/free-cline-opencode-api',
   '/guides/zero-data-retention-free-llm-api',
+  '/guides/free-aider-api',
+  '/guides/free-codex-cli-api',
+  '/guides/free-windsurf-api',
+  '/guides/free-continue-dev-api',
+  '/guides/free-open-webui-api',
+  '/guides/free-librechat-api',
+  '/guides/free-vercel-ai-sdk-api',
+  '/guides/free-langchain-api',
+  '/guides/fix-openai-429-insufficient-quota-free',
+  '/guides/openrouter-50-requests-per-day-limit',
 ] as const;
 
 const EXCLUDED_SITEMAP_PATHS = [
@@ -260,7 +287,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       }
     });
 
-    it('keeps repo root server.json synced with apps/web/public/server.json at v5.0.2', () => {
+    it('keeps repo root server.json synced with apps/web/public/server.json at v5.1.0', () => {
       const rootServerJson = readFileSync(
         resolve(import.meta.dirname, '../../../../../server.json'),
         'utf8',
@@ -272,7 +299,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
 
       expect(rootServerJson.trim()).toBe(webPublicServerJson.trim());
       const parsed = JSON.parse(rootServerJson) as { version: string; description: string };
-      expect(parsed.version).toBe('5.0.2');
+      expect(parsed.version).toBe('5.1.0');
       expect(parsed.description).toContain('Ed25519');
       expect(parsed.description).toContain('zero-card');
     });

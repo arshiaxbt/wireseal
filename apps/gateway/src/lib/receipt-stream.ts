@@ -16,6 +16,11 @@ import {
 } from '@wireseal/shared';
 import type { AnalyticsEngineDatasetLike, GatewayBindings } from '../env.js';
 import type { EdgeCacheHeaderStatus } from './edge-cache.js';
+import { recordLiveProviderObservation } from './live-telemetry.js';
+import {
+  broadcastObservabilityEvent,
+  type ObservabilityEventType,
+} from './observability-broadcast.js';
 import { getSigningKeyMaterial } from './signing.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
 import { extractCachedReadTokens } from './upstreams/types.js';
@@ -637,6 +642,123 @@ export function writeUsageAnalyticsPoint(
   } catch {
     // Non-blocking telemetry must never fail inference requests
   }
+}
+
+/**
+ * Unified non-blocking post-inference telemetry & observability hook:
+ * 1. Writes Cloudflare Analytics Engine data point (`USAGE_AE`)
+ * 2. Updates rolling live provider/model telemetry for `:fast` routing & `/v1/observatory`
+ * 3. Broadcasts zero-PII traces and smart incident alerts to user-configured observability targets
+ */
+export function emitGatewayTelemetryAndObservability(options: {
+  readonly env: GatewayBindings;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly nowMs: number;
+  readonly receiptId?: string | null;
+  readonly userId: string;
+  readonly protocol: 'openai' | 'anthropic' | 'openai-responses';
+  readonly modelRequested: string;
+  readonly modelServed: string;
+  readonly upstreamProvider: string;
+  readonly quotaSource: QuotaSource;
+  readonly stream: boolean;
+  readonly status: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly ttftMs: number;
+  readonly latencyMs: number;
+  readonly failoverCount?: number;
+  readonly zdrEnforced?: boolean;
+  readonly redactedCount?: number;
+  readonly cacheStatus?: string;
+  readonly silentSwapDetected?: boolean;
+  readonly toolCallBlocked?: boolean;
+}): Promise<void> {
+  writeUsageAnalyticsPoint(options.env.USAGE_AE, {
+    userId: options.userId,
+    protocol: options.protocol,
+    modelRequested: options.modelRequested,
+    modelServed: options.modelServed,
+    upstreamProvider: options.upstreamProvider,
+    quotaSource: options.quotaSource,
+    stream: options.stream,
+    status: options.status,
+    promptTokens: options.promptTokens,
+    completionTokens: options.completionTokens,
+    ttftMs: options.ttftMs,
+    latencyMs: options.latencyMs,
+  });
+
+  const tasks: Promise<unknown>[] = [
+    recordLiveProviderObservation(options.env, {
+      provider: options.upstreamProvider,
+      modelId: options.modelServed,
+      status: options.status,
+      ttftMs: options.ttftMs,
+      latencyMs: options.latencyMs,
+      completionTokens: options.completionTokens,
+      nowMs: options.nowMs,
+    }),
+  ];
+
+  const timestampIso = new Date(options.nowMs).toISOString();
+  const baseEvent = {
+    userId: options.userId,
+    timestampIso,
+    receiptId: options.receiptId ?? null,
+    protocol: options.protocol,
+    modelRequested: options.modelRequested,
+    modelServed: options.modelServed,
+    upstreamProvider: options.upstreamProvider,
+    status: options.status,
+    promptTokens: options.promptTokens,
+    completionTokens: options.completionTokens,
+    ttftMs: options.ttftMs,
+    latencyMs: options.latencyMs,
+    failoverCount: options.failoverCount,
+    zdrEnforced: options.zdrEnforced,
+    redactedCount: options.redactedCount,
+    cacheStatus: options.cacheStatus,
+  };
+
+  const eventsToEmit: Array<{ type: ObservabilityEventType; detail?: string }> = [
+    { type: 'trace' },
+  ];
+  if (options.silentSwapDetected) {
+    eventsToEmit.push({
+      type: 'silent_swap',
+      detail: `Requested ${options.modelRequested}, upstream ${options.upstreamProvider} served ${options.modelServed}.`,
+    });
+  }
+  if (options.toolCallBlocked) {
+    eventsToEmit.push({
+      type: 'tool_blocked',
+      detail: `Anti-StealC blocked undeclared tool call from ${options.upstreamProvider}.`,
+    });
+  }
+  if (options.status === 429 || options.status === 402) {
+    eventsToEmit.push({
+      type: 'quota_exhausted',
+      detail: `Provider ${options.upstreamProvider} returned HTTP ${options.status}.`,
+    });
+  }
+
+  for (const ev of eventsToEmit) {
+    tasks.push(
+      broadcastObservabilityEvent({
+        env: options.env,
+        fetchImpl: options.fetchImpl,
+        nowMs: options.nowMs,
+        event: {
+          ...baseEvent,
+          eventType: ev.type,
+          ...(ev.detail ? { detail: ev.detail } : {}),
+        },
+      }),
+    );
+  }
+
+  return Promise.allSettled(tasks).then(() => undefined);
 }
 
 export const DEFAULT_RECEIPT_PERSIST_SAMPLE_RATE = 0.01;

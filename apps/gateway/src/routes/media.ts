@@ -48,11 +48,19 @@ import { SecurityPolicyError } from '../lib/upstreams/types.js';
 import {
   buildWiresealHeaders,
   createSignedWiresealReceipt,
+  emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
   shouldPersistReceiptForRequest,
   writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
+import {
+  isRedactEnabled,
+  parseRedactMode,
+  redactUnknownJsonValue,
+  unmaskUnknownJsonValue,
+  type RedactionSession,
+} from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
 import { parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 
@@ -703,6 +711,7 @@ async function runMediaPipeline(options: {
   readonly requestBytes: Uint8Array;
   readonly cacheEligible?: boolean;
   readonly cacheNormalizedBody?: unknown;
+  readonly redactSession?: RedactionSession | null;
   readonly invoker: (candidate: MediaCandidate) => Promise<MediaUpstreamOutput>;
 }): Promise<Response> {
   const {
@@ -714,6 +723,7 @@ async function runMediaPipeline(options: {
     requestBytes,
     cacheEligible,
     cacheNormalizedBody,
+    redactSession,
     invoker,
   } = options;
   const runtime = c.get('runtime');
@@ -802,8 +812,9 @@ async function runMediaPipeline(options: {
         isDeterministicEndpoint: true,
         zdrOnly,
         stream: false,
-        redactActive: false,
-        redactedCount: 0,
+        redactActive: redactSession?.active === true,
+        redactedCount: redactSession?.redactedCount ?? 0,
+        opaquePayload: expectedModalities.includes('ocr'),
         onlineActive: false,
       })
     : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
@@ -1000,7 +1011,24 @@ async function runMediaPipeline(options: {
     attemptedProviders.push(candidate.route.provider);
 
     try {
-      const output = await invoker(candidate);
+      const rawOutput = await invoker(candidate);
+      let finalBodyBytes = rawOutput.body;
+      if (
+        redactSession &&
+        redactSession.active &&
+        redactSession.mode === 'reversible' &&
+        redactSession.redactedCount > 0 &&
+        rawOutput.contentType.toLowerCase().includes('json')
+      ) {
+        try {
+          const decoded = JSON.parse(new TextDecoder().decode(rawOutput.body)) as unknown;
+          const unmasked = unmaskUnknownJsonValue(decoded, redactSession);
+          finalBodyBytes = new TextEncoder().encode(JSON.stringify(unmasked));
+        } catch {
+          // Leave raw bytes intact if response is non-JSON
+        }
+      }
+      const output: MediaUpstreamOutput = { ...rawOutput, body: finalBodyBytes };
       const endMs = runtime.now();
       const latencyMs = Math.max(1, endMs - startMs);
       const receiptId = generateReceiptId();
@@ -1065,14 +1093,16 @@ async function runMediaPipeline(options: {
         sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
       });
       if (shouldPersist) {
-        safeWaitUntil(
-          c,
-          persistReceiptIfRequested({
-            shouldPersist: true,
-            receiptStore: store,
-            receipt: signedReceipt,
-          }),
-        );
+        const persistTask = persistReceiptIfRequested({
+          shouldPersist: true,
+          receiptStore: store,
+          receipt: signedReceipt,
+        });
+        if (c.req.header('x-wireseal-sync-receipt') === 'true') {
+          await persistTask;
+        } else {
+          safeWaitUntil(c, persistTask);
+        }
       }
       if (cacheDecision.active && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
         safeWaitUntil(
@@ -1122,22 +1152,29 @@ async function runMediaPipeline(options: {
             nowMs: endMs,
             onApiKeyUsed: runtime.onApiKeyUsed,
           }),
+          emitGatewayTelemetryAndObservability({
+            env: c.env,
+            fetchImpl: runtime.fetchImpl,
+            nowMs: endMs,
+            receiptId,
+            userId: principal.userId,
+            protocol: 'openai',
+            modelRequested: requestedModel,
+            modelServed: candidate.model.id,
+            upstreamProvider: candidate.route.provider,
+            quotaSource: candidate.quotaSource,
+            status: 200,
+            stream: false,
+            promptTokens: 0,
+            completionTokens: 0,
+            ttftMs: latencyMs,
+            latencyMs,
+            failoverCount,
+            zdrEnforced: zdrOnly || candidate.route.privacyPolicy === 'zdr',
+            redactedCount: redactSession?.redactedCount ?? 0,
+          }),
         ]),
       );
-      writeUsageAnalyticsPoint(c.env.USAGE_AE, {
-        userId: principal.userId,
-        protocol: 'openai',
-        modelRequested: requestedModel,
-        modelServed: candidate.model.id,
-        upstreamProvider: candidate.route.provider,
-        quotaSource: candidate.quotaSource,
-        status: 200,
-        stream: false,
-        promptTokens: 0,
-        completionTokens: 0,
-        ttftMs: latencyMs,
-        latencyMs,
-      });
 
       const cacheHeaderStatus = cacheDecision.active
         ? ('MISS' as const)
@@ -1161,6 +1198,7 @@ async function runMediaPipeline(options: {
         silentSwapDetected: false,
         receiptPersisted: Boolean(shouldPersist && store),
         ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
+        ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         signature: signedReceipt.signature,
       });
 
@@ -2205,6 +2243,21 @@ mediaRoute.post('/v1/embeddings', async (c) => {
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/embed';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let effectiveParsed = parsed;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactUnknownJsonValue(parsed, parseRedactMode(c.req.raw.headers));
+    effectiveParsed = redacted.value;
+    redactSession = redacted.session;
+  }
+  const effectiveInput = effectiveParsed.input;
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -2215,12 +2268,13 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     expectedModalities: ['embeddings'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
-    cacheNormalizedBody: parsed,
+    cacheNormalizedBody: effectiveParsed,
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'google-ai-studio') {
-        const contents = normalizeGeminiEmbeddingContents(parsed.input, provider);
+        const contents = normalizeGeminiEmbeddingContents(effectiveInput, provider);
         const outputDim =
           typeof parsed.dimensions === 'number' && parsed.dimensions > 0
             ? Math.floor(parsed.dimensions)
@@ -2317,10 +2371,10 @@ mediaRoute.post('/v1/embeddings', async (c) => {
             ? { output_dimension: Math.floor(parsed.dimensions) }
             : {}),
         };
-        if (Array.isArray(parsed.inputs) && parsed.inputs.length > 0) {
-          cohereBody.inputs = parsed.inputs;
+        if (Array.isArray(effectiveParsed.inputs) && effectiveParsed.inputs.length > 0) {
+          cohereBody.inputs = effectiveParsed.inputs;
         } else {
-          cohereBody.texts = normalizeTextEmbeddingInputs(parsed.input, provider, 'Cohere');
+          cohereBody.texts = normalizeTextEmbeddingInputs(effectiveInput, provider, 'Cohere');
         }
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
@@ -2383,7 +2437,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           headers['HTTP-Referer'] = 'https://wireseal.dev';
           headers['X-Title'] = 'Wireseal Gateway';
         }
-        const embedBody: Record<string, unknown> = { ...parsed, model: upstreamModelId };
+        const embedBody: Record<string, unknown> = { ...effectiveParsed, model: upstreamModelId };
         if (
           provider === 'nvidia-nim' &&
           (typeof embedBody.input_type !== 'string' || !embedBody.input_type.trim())
@@ -2416,7 +2470,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
         const textInputs = normalizeTextEmbeddingInputs(
-          parsed.input,
+          effectiveInput,
           provider,
           'Cloudflare Workers AI',
         );
@@ -2479,7 +2533,28 @@ mediaRoute.post('/v1/rerank', async (c) => {
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/rerank';
-  const topN = typeof parsed.top_n === 'number' && parsed.top_n > 0 ? parsed.top_n : documents.length;
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let effectiveQuery = query;
+  let effectiveDocuments: unknown[] = documents;
+  let effectiveParsed = parsed;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactUnknownJsonValue(
+      { query, documents },
+      parseRedactMode(c.req.raw.headers),
+    );
+    effectiveQuery = redacted.value.query;
+    effectiveDocuments = redacted.value.documents;
+    effectiveParsed = { ...parsed, query: effectiveQuery, documents: effectiveDocuments };
+    redactSession = redacted.session;
+  }
+  const topN = typeof parsed.top_n === 'number' && parsed.top_n > 0 ? parsed.top_n : effectiveDocuments.length;
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -2490,13 +2565,14 @@ mediaRoute.post('/v1/rerank', async (c) => {
     expectedModalities: ['rerank'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
-    cacheNormalizedBody: parsed,
+    cacheNormalizedBody: effectiveParsed,
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'cohere') {
         const endpoint = 'https://api.cohere.com/v2/rerank';
-        const stringDocs = documents.map((doc) =>
+        const stringDocs = effectiveDocuments.map((doc) =>
           typeof doc === 'string' ? doc : JSON.stringify(doc),
         );
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
@@ -2507,7 +2583,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           },
           body: JSON.stringify({
             model: upstreamModelId,
-            query,
+            query: effectiveQuery,
             documents: stringDocs,
             top_n: topN,
           }),
@@ -2520,7 +2596,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         const results = (json.results ?? []).slice(0, topN).map((r) => ({
           index: r.index,
           relevance_score: r.relevance_score,
-          ...(parsed.return_documents !== false ? { document: documents[r.index] } : {}),
+          ...(parsed.return_documents !== false ? { document: effectiveDocuments[r.index] } : {}),
         }));
         const normalized = JSON.stringify({ model: candidate.model.id, results });
         return {
@@ -2533,7 +2609,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
 
       if (provider === 'nvidia-nim') {
         const endpoint = `https://ai.api.nvidia.com/v1/retrieval/${upstreamModelId}/reranking`;
-        const passages = documents.map((doc) => ({
+        const passages = effectiveDocuments.map((doc) => ({
           text: typeof doc === 'string' ? doc : JSON.stringify(doc),
         }));
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
@@ -2545,7 +2621,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           },
           body: JSON.stringify({
             model: upstreamModelId,
-            query: { text: query },
+            query: { text: effectiveQuery },
             passages,
             truncate: 'END',
           }),
@@ -2555,7 +2631,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         const results = (json.rankings ?? []).slice(0, topN).map((r) => ({
           index: r.index,
           relevance_score: r.logit,
-          ...(parsed.return_documents !== false ? { document: documents[r.index] } : {}),
+          ...(parsed.return_documents !== false ? { document: effectiveDocuments[r.index] } : {}),
         }));
         const normalized = JSON.stringify({ model: candidate.model.id, results });
         return {
@@ -2577,7 +2653,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           });
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
-        const contexts = documents.map((doc) => ({
+        const contexts = effectiveDocuments.map((doc) => ({
           text: typeof doc === 'string' ? doc : JSON.stringify(doc),
         }));
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
@@ -2587,7 +2663,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            query,
+            query: effectiveQuery,
             contexts,
             top_k: topN,
           }),
@@ -2604,7 +2680,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           .map((r) => ({
             index: r.id,
             relevance_score: r.score,
-            ...(parsed.return_documents !== false ? { document: documents[r.id] } : {}),
+            ...(parsed.return_documents !== false ? { document: effectiveDocuments[r.id] } : {}),
           }));
         const normalized = JSON.stringify({ model: candidate.model.id, results });
         return {
@@ -2662,6 +2738,20 @@ mediaRoute.post('/v1/ocr', async (c) => {
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/ocr';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let effectiveParsed = parsed;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactUnknownJsonValue(parsed, parseRedactMode(c.req.raw.headers));
+    effectiveParsed = redacted.value;
+    redactSession = redacted.session;
+  }
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -2672,7 +2762,8 @@ mediaRoute.post('/v1/ocr', async (c) => {
     expectedModalities: ['ocr'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
-    cacheNormalizedBody: parsed,
+    cacheNormalizedBody: effectiveParsed,
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -2710,8 +2801,8 @@ mediaRoute.post('/v1/ocr', async (c) => {
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
         const ocrPrompt =
-          typeof parsed.prompt === 'string' && parsed.prompt.trim()
-            ? parsed.prompt.trim()
+          typeof effectiveParsed.prompt === 'string' && effectiveParsed.prompt.trim()
+            ? effectiveParsed.prompt.trim()
             : 'Extract all text and tables into clean Markdown.';
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
@@ -2759,8 +2850,8 @@ mediaRoute.post('/v1/ocr', async (c) => {
             ? 'https://api.moondream.ai/v1/chat/completions'
             : 'https://api.opentyphoon.ai/v1/chat/completions';
         const ocrPrompt =
-          typeof parsed.prompt === 'string' && parsed.prompt.trim()
-            ? parsed.prompt.trim()
+          typeof effectiveParsed.prompt === 'string' && effectiveParsed.prompt.trim()
+            ? effectiveParsed.prompt.trim()
             : 'Extract all text and tables from this image verbatim into clean Markdown.';
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
@@ -3095,14 +3186,36 @@ mediaRoute.post('/v1/decisions', async (c) => {
     typeof parsed.model === 'string' && parsed.model.trim()
       ? parsed.model.trim()
       : 'wireseal/decision';
-  const runtime = c.get('runtime');
-
-  const passthroughExtras: Record<string, unknown> = {};
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let sanitizedState: unknown = effectiveState;
+  let sanitizedQuestions: Record<string, unknown> = questions;
+  let redactSession: RedactionSession | null = null;
+  const rawExtras: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(parsed)) {
     if (k !== 'model' && k !== 'state' && k !== 'input' && k !== 'questions') {
-      passthroughExtras[k] = v;
+      rawExtras[k] = v;
     }
   }
+  let sanitizedExtras: Record<string, unknown> = rawExtras;
+
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactUnknownJsonValue(
+      { state: effectiveState, questions, extras: rawExtras },
+      parseRedactMode(c.req.raw.headers),
+    );
+    sanitizedState = redacted.value.state;
+    sanitizedQuestions = redacted.value.questions;
+    sanitizedExtras = redacted.value.extras;
+    redactSession = redacted.session;
+  }
+  const runtime = c.get('runtime');
+  const passthroughExtras = sanitizedExtras;
 
   return runMediaPipeline({
     c,
@@ -3112,7 +3225,8 @@ mediaRoute.post('/v1/decisions', async (c) => {
     expectedModalities: ['decision'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
-    cacheNormalizedBody: parsed,
+    cacheNormalizedBody: { ...parsed, state: sanitizedState, questions: sanitizedQuestions },
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -3128,8 +3242,8 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: JSON.stringify({
             ...googleExtras,
             model: upstreamModelId,
-            input: effectiveState,
-            questions: normalizeDecisionQuestionsForProvider(questions, 'google'),
+            input: sanitizedState,
+            questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'google'),
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -3165,8 +3279,8 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: JSON.stringify({
             ...openRouterExtras,
             model: upstreamModelId,
-            state: effectiveState,
-            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+            state: sanitizedState,
+            questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -3191,8 +3305,8 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: JSON.stringify({
             ...nimExtras,
             model: upstreamModelId,
-            state: effectiveState,
-            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+            state: sanitizedState,
+            questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -3229,8 +3343,8 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: JSON.stringify({
             ...cfExtras,
             model: shortSlug,
-            state: effectiveState,
-            questions: normalizeDecisionQuestionsForProvider(questions, 'standard'),
+            state: sanitizedState,
+            questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
           }),
         });
         await assertUpstreamOk(res, provider, cf.apiToken);

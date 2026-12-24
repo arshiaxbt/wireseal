@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '0 6 * * *'
   workflow_dispatch:
+    inputs:
+      synthetic_paid_flip:
+        description: 'Run optional 1-token synthetic 402/paid-flip checks when BYOK keys are configured'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: read
@@ -15,7 +24,7 @@ concurrency:
 
 jobs:
   scan:
-    name: Scan Free Provider Catalogs
+    name: Scan All Zero-Card Provider Catalogs (Internal)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -36,30 +45,35 @@ jobs:
       - name: Build @wireseal/shared catalog
         run: pnpm --filter @wireseal/shared build
 
-      - name: Run free-model catalog diff
+      - name: Run internal free-model catalog diff across all providers
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GOOGLE_AI_STUDIO_API_KEY: ${{ secrets.GOOGLE_AI_STUDIO_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          BYOK_GROQ_API_KEY: ${{ secrets.BYOK_GROQ_API_KEY }}
+          BYOK_OPENROUTER_API_KEY: ${{ secrets.BYOK_OPENROUTER_API_KEY }}
+          BYOK_GOOGLE_AI_STUDIO_API_KEY: ${{ secrets.BYOK_GOOGLE_AI_STUDIO_API_KEY }}
+          WIRESEAL_SCAN_SYNTHETIC_PROBE: ${{ inputs.synthetic_paid_flip == 'true' && '1' || '0' }}
         run: |
-          node scripts/scan-free-models.mjs --json --out /tmp/scan.json > /dev/null
-          node scripts/scan-free-models.mjs --markdown --out /tmp/scan.md
+          node scripts/scan-free-models.mjs --json-out /tmp/scan.json --md-out /tmp/scan.md
 
-      - name: Create or update tracking issue when changes are detected
+      - name: Create or update internal tracking issue when diffs or alerts exist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          HAS_DIFF=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); console.log((d.totals.paidFlips + d.totals.retired + d.totals.newModels) > 0 ? "true" : "false");')
-          if [ "$HAS_DIFF" != "true" ]; then
-            echo "Catalog is 100% up to date — no issue update needed."
+          HAS_DIFF=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); const total=(d.totals.paidFlips||0)+(d.totals.retired||0)+(d.totals.newModels||0)+(d.totals.unreachable||0)+(Array.isArray(d.zdrMismatches)?d.zdrMismatches.length:0); console.log(total > 0 ? "true" : "false");')
+          if [ "${HAS_DIFF}" != "true" ]; then
+            echo "Catalog is 100% up to date — no internal issue update needed."
             exit 0
           fi
 
           TITLE="[Model Scanner] Free Catalog Diff"
-          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
-          if [ -n "$EXISTING" ]; then
-            gh issue edit "$EXISTING" --repo "${{ github.repository }}" --body-file /tmp/scan.md
-            echo "Updated tracking issue #$EXISTING"
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "${EXISTING}" ]; then
+            gh issue edit "${EXISTING}" --repo "${{ github.repository }}" --body-file /tmp/scan.md
+            echo "Updated internal tracking issue #${EXISTING}"
           else
-            gh issue create --repo "${{ github.repository }}" --title "$TITLE" --body-file /tmp/scan.md
-            echo "Created new tracking issue"
+            gh issue create --repo "${{ github.repository }}" --title "${TITLE}" --body-file /tmp/scan.md
+            echo "Created new internal tracking issue"
           fi

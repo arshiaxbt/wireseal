@@ -50,7 +50,9 @@ jobs:
         run: pnpm test
 
       - name: Run Python SDK unit tests
-        run: python3 -m unittest discover -s packages/python-sdk/tests -v
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 -m unittest discover -s packages/python-sdk/tests -v
 
       - name: Build all packages and apps
         run: pnpm build

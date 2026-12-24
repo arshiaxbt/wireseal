@@ -45,6 +45,7 @@ jobs:
 
       - name: Run OSS boundary check, typecheck, tests & build
         run: |
+          python3 -m pip install --quiet cryptography
           pnpm run check:oss
           pnpm typecheck
           pnpm test

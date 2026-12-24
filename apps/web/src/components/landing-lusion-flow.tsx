@@ -77,10 +77,13 @@ const HOME_HUB_LINKS = [
   { href: '/developers', label: 'API & Developer Portal' },
   { href: '/free-ai-api', label: 'Free AI API' },
   { href: '/providers', label: '41 Zero-Card Providers' },
+  { href: '/compare', label: 'All Gateway Comparisons' },
   { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
   { href: '/compare/litellm-vs-wireseal', label: 'LiteLLM vs Wireseal' },
   { href: '/guides/free-claude-code-api', label: 'Free Claude Code API' },
   { href: '/guides/free-cursor-api', label: 'Free Cursor API' },
+  { href: '/about', label: 'About & Licensing' },
+  { href: '/contact', label: 'Support & Contact' },
 ] as const;
 
 const HOME_FLAGSHIP_MODELS = [
@@ -1798,21 +1801,72 @@ export function LandingLusionFlow() {
                 Open-Source Free AI API Gateway with Cryptographic Proof
               </h2>
               <p className="max-w-3xl text-xs leading-relaxed text-secondary-foreground sm:text-[13px]">
-                Wireseal is an open-source, $0.00 recurring AI API gateway (AGPL-3.0 server,
-                Apache-2.0 SDKs &amp; CLI) unifying 94 verified 2026 models across 41
-                zero-credit-card providers behind OpenAI, Anthropic (/v1/messages), Responses, and
-                MCP endpoints with 0% BYOK markup, per-response Ed25519 receipts, and an RFC 6962
-                C2SP Merkle transparency log.
+                Wireseal is an{' '}
+                <Link href="/about" className="text-foreground underline underline-offset-4">
+                  open-source, $0.00 recurring AI API gateway
+                </Link>{' '}
+                (
+                <a
+                  href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-foreground underline underline-offset-4"
+                >
+                  AGPL-3.0 server, Apache-2.0 SDKs &amp; CLI
+                </a>
+                ) unifying{' '}
+                <Link href="/models" className="text-foreground underline underline-offset-4">
+                  94 verified 2026 models
+                </Link>{' '}
+                across{' '}
+                <Link href="/free-ai-api" className="text-foreground underline underline-offset-4">
+                  41 zero-credit-card providers
+                </Link>{' '}
+                behind{' '}
+                <Link href="/developers" className="text-foreground underline underline-offset-4">
+                  OpenAI, Anthropic (/v1/messages), Responses, and MCP endpoints
+                </Link>{' '}
+                with{' '}
+                <a href="/pricing.md" className="text-foreground underline underline-offset-4">
+                  0% BYOK markup
+                </a>
+                , per-response Ed25519 receipts, and an{' '}
+                <a
+                  href="https://datatracker.ietf.org/doc/html/rfc6962"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-foreground underline underline-offset-4"
+                >
+                  RFC 6962
+                </a>{' '}
+                <a
+                  href="https://c2sp.org/tlog-checkpoint"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-foreground underline underline-offset-4"
+                >
+                  C2SP Merkle transparency log
+                </a>
+                .
               </p>
               <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
                 Connect via 1-Click OAuth (OpenRouter, Kilo Gateway, BazaarLink, OrcaRouter,
-                Cloudflare Workers AI, Kado) or AES-256-GCM BYOK vault rotation, and compose{' '}
+                Cloudflare Workers AI, Kado) or AES-256-GCM BYOK vault rotation, compose{' '}
                 <code className="font-mono text-foreground">:zdr</code>,{' '}
                 <code className="font-mono text-foreground">:never-stop</code>,{' '}
                 <code className="font-mono text-foreground">:redact</code>,{' '}
                 <code className="font-mono text-foreground">:compact</code>,{' '}
                 <code className="font-mono text-foreground">:cache</code>, and{' '}
-                <code className="font-mono text-foreground">:online</code> on any model ID.
+                <code className="font-mono text-foreground">:online</code> on any model ID, review
+                our{' '}
+                <Link href="/compare" className="text-foreground underline underline-offset-4">
+                  side-by-side gateway comparisons
+                </Link>
+                , or reach maintainers via{' '}
+                <Link href="/contact" className="text-foreground underline underline-offset-4">
+                  direct open-source support
+                </Link>
+                .
               </p>
             </div>
 
@@ -1840,6 +1894,44 @@ export function LandingLusionFlow() {
                 </tbody>
               </table>
             </div>
+            <p className="mt-2.5 text-[11px] leading-relaxed text-muted-foreground">
+              Sources:{' '}
+              <a
+                href="https://openrouter.ai/docs/faq#credits-and-fees"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                OpenRouter BYOK &amp; Pricing Docs
+              </a>
+              {' · '}
+              <a
+                href="https://docs.litellm.ai/docs/proxy/enterprise"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                LiteLLM Proxy Docs
+              </a>
+              {' · '}
+              <a
+                href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                Wireseal License (0% Markup)
+              </a>
+              {' · '}
+              <a
+                href="https://datatracker.ietf.org/doc/html/rfc6962"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                IETF RFC 6962
+              </a>
+            </p>
 
             <div className="mt-6 grid gap-5 border-t border-border/70 pt-5 md:grid-cols-2">
               <div className="space-y-2.5">

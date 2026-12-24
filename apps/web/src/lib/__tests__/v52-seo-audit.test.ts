@@ -261,7 +261,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
 
       expect(rootServerJson.trim()).toBe(webPublicServerJson.trim());
       const parsed = JSON.parse(rootServerJson) as { version: string; description: string };
-      expect(parsed.version).toBe('5.0.0');
+      expect(parsed.version).toBe('5.0.1');
       expect(parsed.description).toContain('94');
       expect(parsed.description).toContain('41');
     });

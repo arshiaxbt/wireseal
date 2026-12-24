@@ -152,9 +152,21 @@ export default function CompareIndexPage() {
             <code dir="ltr" className="font-mono text-foreground">
               :online
             </code>
-            , and a zero-ops Cloudflare Workers edge runtime. OpenRouter &amp; Requesty excel at
-            prepaid paid-model billing; LiteLLM excels at enterprise Python self-hosting with RBAC
-            &amp; budgets; Portkey excels at commercial SOC 2/HIPAA SaaS compliance.
+            , and a zero-ops Cloudflare Workers edge runtime (see{' '}
+            <Link href="/about" className="text-foreground underline underline-offset-4">
+              Wireseal architecture &amp; licensing
+            </Link>
+            ,{' '}
+            <Link href="/developers" className="text-foreground underline underline-offset-4">
+              API &amp; MCP docs
+            </Link>
+            , or{' '}
+            <Link href="/contact" className="text-foreground underline underline-offset-4">
+              open-source support
+            </Link>
+            ). OpenRouter &amp; Requesty excel at prepaid paid-model billing; LiteLLM excels at
+            enterprise Python self-hosting with RBAC &amp; budgets; Portkey excels at commercial
+            SOC 2/HIPAA SaaS compliance.
           </p>
         </section>
       </header>
@@ -232,6 +244,72 @@ export default function CompareIndexPage() {
             </tbody>
           </table>
         </div>
+
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          Verified Pricing &amp; Specification Sources:{' '}
+          <a
+            href="https://openrouter.ai/docs/faq#credits-and-fees"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            OpenRouter Fees &amp; BYOK FAQ
+          </a>
+          {' · '}
+          <a
+            href="https://docs.litellm.ai/docs/proxy/enterprise"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            LiteLLM Enterprise Docs
+          </a>
+          {' · '}
+          <a
+            href="https://docs.requesty.ai/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            Requesty Documentation
+          </a>
+          {' · '}
+          <a
+            href="https://portkey.ai/pricing"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            Portkey Pricing
+          </a>
+          {' · '}
+          <a
+            href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            Wireseal License (0% Markup)
+          </a>
+          {' · '}
+          <a
+            href="https://datatracker.ietf.org/doc/html/rfc6962"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            IETF RFC 6962
+          </a>
+          {' · '}
+          <a
+            href="https://c2sp.org/tlog-checkpoint"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            C2SP tlog-checkpoint
+          </a>
+        </p>
       </section>
 
       {/* Individual Deep-Dive Comparison Cards */}

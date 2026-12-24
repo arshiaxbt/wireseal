@@ -138,6 +138,22 @@ export default function ContactPage() {
             <Link href="/status" className="text-foreground underline underline-offset-4">
               /status
             </Link>
+            . For architecture, API docs, and benchmarks see{' '}
+            <Link href="/about" className="text-foreground underline underline-offset-4">
+              /about
+            </Link>
+            ,{' '}
+            <Link href="/developers" className="text-foreground underline underline-offset-4">
+              /developers
+            </Link>
+            ,{' '}
+            <Link href="/free-ai-api" className="text-foreground underline underline-offset-4">
+              /free-ai-api
+            </Link>
+            , and{' '}
+            <Link href="/compare" className="text-foreground underline underline-offset-4">
+              /compare
+            </Link>
             .
           </p>
         </section>

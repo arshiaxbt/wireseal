@@ -180,9 +180,20 @@ export default function FreeAiApiPillarPage() {
             <span>Answer-First Summary (2026 Verified Catalog)</span>
           </div>
           <p className="text-sm leading-relaxed text-secondary-foreground">
-            <strong className="font-semibold text-foreground">Wireseal</strong> is an open-source,{' '}
-            <strong className="font-semibold text-foreground">$0.00</strong> recurring AI API
-            gateway (AGPL-3.0 server, Apache-2.0 SDKs &amp; CLI) unifying{' '}
+            <strong className="font-semibold text-foreground">Wireseal</strong> is an{' '}
+            <Link href="/about" className="text-foreground underline underline-offset-4">
+              open-source, $0.00 recurring AI API gateway
+            </Link>{' '}
+            (
+            <a
+              href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              AGPL-3.0 server, Apache-2.0 SDKs &amp; CLI
+            </a>
+            ) unifying{' '}
             <strong className="font-semibold text-foreground">
               {STATS.providerCount} truly zero-credit-card providers
             </strong>{' '}
@@ -191,20 +202,50 @@ export default function FreeAiApiPillarPage() {
               {STATS.totalModels} live-verified 2026 models
             </strong>{' '}
             ({STATS.llmCount} frontier LLMs + {STATS.mediaCount} multimodal &amp; calibrated
-            decision models) behind OpenAI, Anthropic (
-            <code dir="ltr" className="font-mono text-foreground">
-              /v1/messages
-            </code>
-            ), Responses, and MCP endpoints with{' '}
-            <strong className="font-semibold text-foreground">0% BYOK markup forever</strong>.
-            Every response is sealed with an Ed25519 receipt compacted every{' '}
-            <strong className="font-semibold text-foreground">15 min</strong> into an RFC 6962 C2SP
-            Merkle log, while fail-closed{' '}
+            decision models) behind{' '}
+            <Link href="/developers" className="text-foreground underline underline-offset-4">
+              OpenAI, Anthropic (
+              <code dir="ltr" className="font-mono text-foreground">
+                /v1/messages
+              </code>
+              ), Responses, and MCP endpoints
+            </Link>{' '}
+            with{' '}
+            <a href="/pricing.md" className="font-semibold text-foreground underline underline-offset-4">
+              0% BYOK markup forever
+            </a>
+            . Every response is sealed with an Ed25519 receipt compacted every{' '}
+            <strong className="font-semibold text-foreground">15 min</strong> into an{' '}
+            <a
+              href="https://datatracker.ietf.org/doc/html/rfc6962"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              RFC 6962
+            </a>{' '}
+            <a
+              href="https://c2sp.org/tlog-checkpoint"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              C2SP Merkle log
+            </a>
+            , while fail-closed{' '}
             <code dir="ltr" className="font-mono text-foreground">
               :zdr
             </code>{' '}
             returns <strong className="font-semibold text-foreground">HTTP 422</strong> instead of
-            leaking prompts to training tiers.
+            leaking prompts to training tiers. See{' '}
+            <Link href="/compare" className="text-foreground underline underline-offset-4">
+              gateway comparisons
+            </Link>{' '}
+            or propose a new zero-card provider via{' '}
+            <Link href="/contact" className="text-foreground underline underline-offset-4">
+              direct support
+            </Link>
+            .
           </p>
 
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3 lg:grid-cols-6">
@@ -638,6 +679,36 @@ export default function FreeAiApiPillarPage() {
             </div>
           ))}
         </div>
+
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          Methodology &amp; Verification Sources:{' '}
+          <a
+            href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            Wireseal Open-Core License
+          </a>
+          {' · '}
+          <a
+            href="https://openrouter.ai/docs/faq#credits-and-fees"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            OpenRouter Fee Schedule
+          </a>
+          {' · '}
+          <a
+            href="https://datatracker.ietf.org/doc/html/rfc6962"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            IETF RFC 6962
+          </a>
+        </p>
       </section>
     </div>
   );

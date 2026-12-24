@@ -631,8 +631,9 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       const serverJson = JSON.parse(
         readFileSync(resolve(import.meta.dirname, '../../../public/server.json'), 'utf8'),
       ) as { version: string; description: string };
-      expect(serverJson.version).toBe('5.0.0');
-      expect(serverJson.description).toContain(':redact');
+      expect(serverJson.version).toBe('5.0.1');
+      expect(serverJson.description.length).toBeLessThanOrEqual(100);
+      expect(serverJson.description).toContain('Ed25519');
     });
   });
 });

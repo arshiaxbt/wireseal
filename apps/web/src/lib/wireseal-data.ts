@@ -42,8 +42,8 @@ export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
 const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 600;
 const QUARANTINE_PG_TIMEOUT_MS = 400;
 
-const DIRECTORY_FRESH_TTL_MS = 20_000;
-const DIRECTORY_STALE_TTL_MS = 120_000;
+const DIRECTORY_FRESH_TTL_MS = 60_000;
+const DIRECTORY_STALE_TTL_MS = 600_000;
 const JWKS_CACHE_TTL_MS = 5 * 60_000;
 const JWKS_EMPTY_CACHE_TTL_MS = 15_000;
 
@@ -869,6 +869,47 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   };
 }
 
+function buildStaticDirectoryFallback(): WiresealDirectoryPayload {
+  const nowIso = new Date().toISOString();
+  const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
+    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
+    return {
+      id: model.id,
+      modelId: model.id,
+      model,
+      aliasIds: aliasesForModel(model.id),
+      activeProvider,
+      quotaBadge,
+      quotaSource,
+      liveAvailable: true,
+      verificationState: 'catalog-live',
+      trustScore: null,
+      passive: createEmptyPassiveModelMetrics(),
+      hourly24h: [],
+      quantization: null,
+      latestReceiptId: null,
+      latestReceiptAt: null,
+      latestReceipt: null,
+    };
+  }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+  const eliteIds = new Set(ELITE_MODELS.map((m) => m.id));
+  const optionalByokIds = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
+  return {
+    source: 'static-catalog',
+    generatedAt: nowIso,
+    keyId: null,
+    jwks: { keys: [] },
+    checkpoint: null,
+    models,
+    eliteModels: models.filter((e) => eliteIds.has(e.model.id)),
+    optionalByokModels: models.filter((e) => optionalByokIds.has(e.model.id)),
+    providers: PROVIDER_LIST,
+    aliases: SEMANTIC_ALIASES,
+    incidents: [],
+    recentReceipts: [],
+  };
+}
+
 function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
   if (globalThis.__wiresealDirectoryInFlight) {
     return globalThis.__wiresealDirectoryInFlight;
@@ -881,6 +922,14 @@ function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
         fetchedAt: Date.now(),
       };
       return data;
+    })
+    .catch(() => {
+      const fallback = globalThis.__wiresealDirectoryCache?.data ?? buildStaticDirectoryFallback();
+      globalThis.__wiresealDirectoryCache = {
+        data: fallback,
+        fetchedAt: Date.now(),
+      };
+      return fallback;
     })
     .finally(() => {
       if (globalThis.__wiresealDirectoryInFlight === refreshPromise) {

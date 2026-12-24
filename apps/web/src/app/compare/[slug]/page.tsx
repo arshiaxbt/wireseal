@@ -49,6 +49,25 @@ export async function generateMetadata({ params }: CompareDetailPageProps): Prom
   });
 }
 
+const COMPETITOR_SOURCE_URLS: Readonly<Record<string, { readonly label: string; readonly url: string }>> = {
+  'openrouter-vs-wireseal': {
+    label: 'OpenRouter Official Fees & BYOK Documentation',
+    url: 'https://openrouter.ai/docs/faq#credits-and-fees',
+  },
+  'litellm-vs-wireseal': {
+    label: 'LiteLLM Official Proxy & Enterprise Documentation',
+    url: 'https://docs.litellm.ai/docs/proxy/enterprise',
+  },
+  'requesty-vs-wireseal': {
+    label: 'Requesty Official Platform Documentation',
+    url: 'https://docs.requesty.ai/',
+  },
+  'portkey-vs-wireseal': {
+    label: 'Portkey Official Pricing & Enterprise Plans',
+    url: 'https://portkey.ai/pricing',
+  },
+};
+
 export default async function CompareDetailPage({ params }: CompareDetailPageProps) {
   const { slug } = await params;
   const page = getComparePageBySlug(slug);
@@ -223,6 +242,49 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
             </tbody>
           </table>
         </div>
+
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          Primary Sources:{' '}
+          {COMPETITOR_SOURCE_URLS[page.slug] && (
+            <>
+              <a
+                href={COMPETITOR_SOURCE_URLS[page.slug]!.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                {COMPETITOR_SOURCE_URLS[page.slug]!.label}
+              </a>
+              {' · '}
+            </>
+          )}
+          <a
+            href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            Wireseal License &amp; 0% Markup Guarantee
+          </a>
+          {' · '}
+          <a
+            href="https://datatracker.ietf.org/doc/html/rfc6962"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            IETF RFC 6962
+          </a>
+          {' · '}
+          <a
+            href="https://c2sp.org/tlog-checkpoint"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            C2SP Checkpoint Spec
+          </a>
+        </p>
       </section>
 
       {/* Fair Trade-Offs: When to Choose Wireseal vs Competitor */}
@@ -233,7 +295,19 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             No single gateway fits every workload — pick based on whether you prioritize $0.00
-            recurring zero-card pools and cryptographic receipts or commercial paid-model billing.
+            recurring zero-card pools and cryptographic receipts (see{' '}
+            <Link href="/about" className="text-foreground underline underline-offset-4">
+              About Wireseal
+            </Link>
+            ,{' '}
+            <Link href="/developers" className="text-foreground underline underline-offset-4">
+              Developer Portal
+            </Link>
+            , and{' '}
+            <Link href="/contact" className="text-foreground underline underline-offset-4">
+              Support
+            </Link>
+            ) or commercial paid-model billing.
           </p>
         </div>
 

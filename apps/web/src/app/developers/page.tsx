@@ -223,6 +223,12 @@ export default function DevelopersPage() {
             <a href="/.well-known/ai-catalog.json" className="rounded-lg border border-border bg-surface-solid px-3 py-1.5 font-mono text-foreground hover:border-verified/50">
               /.well-known/ai-catalog.json
             </a>
+            <a href="/.well-known/search?q=claude+code" className="rounded-lg border border-border bg-surface-solid px-3 py-1.5 font-mono text-foreground hover:border-verified/50">
+              /.well-known/search
+            </a>
+            <a href="/.well-known/agent-card.json" className="rounded-lg border border-border bg-surface-solid px-3 py-1.5 font-mono text-foreground hover:border-verified/50">
+              /.well-known/agent-card.json
+            </a>
             <a
               href="https://glama.ai/mcp/connectors/dev.wireseal/gateway"
               target="_blank"

@@ -334,6 +334,13 @@ export default async function RootLayout({
   return (
     <html lang={locale} dir={dir} data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
       <head>
+        <meta
+          name="agent:instructions"
+          content="Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."
+        />
+        <meta name="agent:endpoint" content="https://wireseal.dev/.well-known/search?q={query}" />
+        <meta name="agent:method" content="GET" />
+        <meta name="agent:documentation" content="https://wireseal.dev/developers" />
         <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
         <link
           rel="alternate"
@@ -342,7 +349,6 @@ export default async function RootLayout({
           title="Wireseal AI Index (llms.txt)"
         />
         <link rel="describedby" type="application/openapi+json" href="/openapi.json" />
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: structuredDataJson }}
@@ -351,6 +357,7 @@ export default async function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${vazirmatn.variable} font-sans antialiased`}
       >
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <AppProviders
           slimDirectory={slimDirectory}
           initialLocale={locale}

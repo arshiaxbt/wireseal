@@ -25,8 +25,19 @@ import {
 const APP_URL = 'https://wireseal.dev';
 const API_URL = 'https://api.wireseal.dev';
 
+const AGENT_FRONTMATTER = `---
+agent:
+  instructions: "Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."
+  endpoint: "https://wireseal.dev/.well-known/search?q={query}"
+  method: "GET"
+  documentation: "https://wireseal.dev/developers"
+---
+
+`;
+
 function markdownResponse(body: string, status: 200 | 404 = 200): Response {
-  return new Response(body.trimEnd() + '\n', {
+  const content = `${AGENT_FRONTMATTER}${body.trimEnd()}\n`;
+  return new Response(content, {
     status,
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',

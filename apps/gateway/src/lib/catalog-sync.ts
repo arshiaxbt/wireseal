@@ -490,6 +490,7 @@ async function clearRecoveredProviderOutages(
   if (recoveredProviders.length === 0) return;
   const recoveredSet = new Set(recoveredProviders);
 
+  let hasFreshEmptyOrDisjointMemCache = false;
   if (memoryProviderOutagesEntry) {
     let memChanged = false;
     const nextMem = new Map<string, ProviderOutageEntry>();
@@ -502,10 +503,12 @@ async function clearRecoveredProviderOutages(
     }
     if (memChanged) {
       memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: nextMem };
+    } else if (nowMs - memoryProviderOutagesEntry.fetchedAtMs < PROVIDER_OUTAGE_MEMORY_TTL_MS) {
+      hasFreshEmptyOrDisjointMemCache = true;
     }
   }
 
-  if (!env.GATEWAY_KV) return;
+  if (!env.GATEWAY_KV || hasFreshEmptyOrDisjointMemCache) return;
 
   try {
     const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(KV_PROVIDER_OUTAGES_KEY, 'json');

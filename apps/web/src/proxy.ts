@@ -4,12 +4,19 @@ import { NextResponse, type NextRequest } from 'next/server';
 const SKIP_EXACT_PATHS = new Set([
   '/robots.txt',
   '/sitemap.xml',
+  '/schemamap.xml',
   '/llms.txt',
   '/llms-full.txt',
+  '/models/llms.txt',
+  '/guides/llms.txt',
+  '/developers/llms.txt',
   '/openapi.json',
   '/server.json',
   '/pricing.md',
   '/SKILL.md',
+  '/auth.md',
+  '/index.md',
+  '/ask',
   '/manifest.webmanifest',
   '/favicon.ico',
   '/icon.svg',
@@ -19,6 +26,68 @@ const SKIP_EXACT_PATHS = new Set([
 ]);
 
 const SKIP_PREFIXES = ['/_next/', '/api/', '/.well-known/', '/oauth/'];
+
+const PUBLIC_CONTENT_EXACT_PATHS = new Set([
+  '/',
+  '/models',
+  '/guides',
+  '/compare',
+  '/about',
+  '/connect',
+  '/developers',
+  '/security',
+  '/verify',
+  '/status',
+  '/providers',
+  '/free-ai-api',
+  '/observatory',
+  '/contact',
+  '/privacy',
+  '/terms',
+  '/free-tts-api',
+  '/free-stt-whisper-api',
+  '/free-ocr-api',
+  '/free-image-api',
+  '/free-embeddings-rerank-api',
+]);
+
+const PUBLIC_CONTENT_PREFIXES = ['/models/', '/guides/', '/compare/', '/providers/', '/free/'];
+
+const AGENT_BOT_UA_RE = /(?:Claude-User|Perplexity-User|ChatGPT-User)/i;
+
+export function isAgentBotUserAgent(userAgent: string | null): boolean {
+  if (!userAgent) return false;
+  return AGENT_BOT_UA_RE.test(userAgent);
+}
+
+export function isPublicContentPath(pathname: string): boolean {
+  const clean = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  return (
+    PUBLIC_CONTENT_EXACT_PATHS.has(clean) ||
+    PUBLIC_CONTENT_PREFIXES.some((prefix) => clean.startsWith(prefix))
+  );
+}
+
+export function acceptExplicitlyIncludesHtml(acceptHeader: string | null): boolean {
+  if (!acceptHeader) return false;
+  const parts = acceptHeader.toLowerCase().split(',');
+  for (const rawPart of parts) {
+    const trimmed = rawPart.trim();
+    if (!trimmed) continue;
+    const [mediaTypeRaw, ...params] = trimmed.split(';').map((s) => s.trim());
+    const mediaType = mediaTypeRaw ?? '';
+    if (mediaType !== 'text/html' && mediaType !== 'application/xhtml+xml') continue;
+    let q = 1;
+    for (const p of params) {
+      if (p.startsWith('q=')) {
+        const parsed = Number.parseFloat(p.slice(2));
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (q > 0) return true;
+  }
+  return false;
+}
 
 export function prefersMarkdownResponse(acceptHeader: string | null): boolean {
   if (!acceptHeader) return false;
@@ -48,7 +117,10 @@ export function prefersMarkdownResponse(acceptHeader: string | null): boolean {
     if (mediaType === 'text/markdown' && q > mdQuality) {
       mdQuality = q;
       mdIndex = i;
-    } else if ((mediaType === 'text/html' || mediaType === 'application/xhtml+xml') && q > htmlQuality) {
+    } else if (
+      (mediaType === 'text/html' || mediaType === 'application/xhtml+xml') &&
+      q > htmlQuality
+    ) {
       htmlQuality = q;
       htmlIndex = i;
     }
@@ -61,20 +133,36 @@ export function prefersMarkdownResponse(acceptHeader: string | null): boolean {
   return false;
 }
 
-function appendVaryAccept(headers: Headers): void {
+function appendVaryTokens(headers: Headers, requiredTokens: readonly string[]): void {
   const existing = headers.get('vary');
-  if (!existing) {
-    headers.set('Vary', 'Accept');
-    return;
-  }
   const tokens = existing
-    .split(',')
-    .map((t) => t.trim())
-    .filter(Boolean);
-  if (!tokens.some((t) => t.toLowerCase() === 'accept')) {
-    tokens.push('Accept');
+    ? existing
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of requiredTokens) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  if (tokens.length > 0) {
     headers.set('Vary', tokens.join(', '));
   }
+}
+
+export function buildAgentDiscoveryLinkHeader(pathname: string): string {
+  const clean = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  const mdTwin = clean === '/' || clean === '' ? '/index.md' : `${clean}.md`;
+  return [
+    '</.well-known/api-catalog>; rel="api-catalog"',
+    '</.well-known/ard.json>; rel="ard"',
+    '</llms.txt>; rel="describedby"; type="text/markdown"',
+    `<${mdTwin}>; rel="alternate"; type="text/markdown"`,
+    '</sitemap.xml>; rel="sitemap"; type="application/xml"',
+    '</openapi.json>; rel="service-desc"; type="application/openapi+json"',
+    '</.well-known/mcp/server-card.json>; rel="mcp-server-card"',
+  ].join(', ');
 }
 
 export function proxy(request: NextRequest) {
@@ -87,21 +175,41 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (
-    (request.method === 'GET' || request.method === 'HEAD') &&
-    prefersMarkdownResponse(request.headers.get('accept'))
-  ) {
+  const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
+
+  // 1. Markdown URL Twins (e.g. /models.md -> /api/markdown/models, /guides/foo.md -> /api/markdown/guides/foo)
+  if (isGetOrHead && pathname.endsWith('.md') && pathname.length > 3) {
+    const targetSlug = pathname.slice(0, -3);
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname =
+      targetSlug === '' || targetSlug === '/index' ? '/api/markdown' : `/api/markdown${targetSlug}`;
+    rewriteUrl.search = '';
+    const response = NextResponse.rewrite(rewriteUrl);
+    response.headers.set('X-Robots-Tag', 'noindex, follow');
+    response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
+    return response;
+  }
+
+  const acceptHeader = request.headers.get('accept');
+  const userAgent = request.headers.get('user-agent');
+  const shouldServeBotMarkdown =
+    request.method === 'GET' &&
+    isAgentBotUserAgent(userAgent) &&
+    isPublicContentPath(pathname) &&
+    !acceptExplicitlyIncludesHtml(acceptHeader);
+
+  // 2. Accept: text/markdown negotiation OR Bot-UA Markdown serving
+  if (isGetOrHead && (prefersMarkdownResponse(acceptHeader) || shouldServeBotMarkdown)) {
     const rewriteUrl = request.nextUrl.clone();
     rewriteUrl.pathname = pathname === '/' ? '/api/markdown' : `/api/markdown${pathname}`;
     rewriteUrl.search = '';
     const response = NextResponse.rewrite(rewriteUrl);
-    appendVaryAccept(response.headers);
+    appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
     return response;
   }
 
-  const response = NextResponse.next();
-  appendVaryAccept(response.headers);
-  return response;
+  return NextResponse.next();
 }
 
 export const config = {

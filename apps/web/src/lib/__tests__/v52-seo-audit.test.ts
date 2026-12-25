@@ -27,7 +27,7 @@ vi.mock('../runtime-env', async (importOriginal) => {
 });
 
 import sitemap from '@/app/sitemap';
-import robots from '@/app/robots';
+import { GET as getRobotsTxt } from '@/app/robots.txt/route';
 import { GET as getOpenApi } from '@/app/openapi.json/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
 import { GET as getLlmsFullTxt } from '@/app/llms-full.txt/route';
@@ -250,20 +250,21 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
   });
 
   describe('2. robots.txt production & staging rules', () => {
-    it('allows search and AI search bots on production and points to /sitemap.xml', async () => {
-      const result = await robots();
-      expect(result.sitemap).toBe('https://wireseal.dev/sitemap.xml');
-      expect(result.host).toBe('wireseal.dev');
-      expect(Array.isArray(result.rules)).toBe(true);
+    it('allows search and AI search bots on production and points to /sitemap.xml and /schemamap.xml with Content-Signal', async () => {
+      const res = await getRobotsTxt();
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/plain');
+      const text = await res.text();
+      expect(text).toContain('Content-Signal: ai-train=yes, search=yes, ai-input=yes');
+      expect(text).toContain('Sitemap: https://wireseal.dev/sitemap.xml');
+      expect(text).toContain('Schemamap: https://wireseal.dev/schemamap.xml');
+      expect(text).toContain('Host: wireseal.dev');
 
-      const rules = Array.isArray(result.rules) ? result.rules : [result.rules];
-      const agents = new Set(rules.map((r) => r.userAgent));
       for (const bot of ['*', 'Googlebot', 'Bingbot', 'OAI-SearchBot', 'PerplexityBot', 'Claude-SearchBot']) {
-        expect(agents.has(bot), `missing bot rule ${bot}`).toBe(true);
+        expect(text, `missing bot rule ${bot}`).toContain(`User-Agent: ${bot}`);
       }
-      for (const rule of rules) {
-        expect(rule.disallow).toEqual(['/api/', '/oauth/']);
-      }
+      expect(text).toContain('Disallow: /api/');
+      expect(text).toContain('Disallow: /oauth/');
     });
 
     it('ignores forged X-Forwarded-Host: *.workers.dev so cache poisoning cannot de-index production', async () => {
@@ -271,17 +272,20 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         host: 'wireseal.dev',
         'x-forwarded-host': 'evil.workers.dev',
       });
-      const robotsRes = await robots();
-      expect(robotsRes.sitemap).toBe('https://wireseal.dev/sitemap.xml');
+      const robotsRes = await getRobotsTxt();
+      const robotsBody = await robotsRes.text();
+      expect(robotsBody).toContain('Sitemap: https://wireseal.dev/sitemap.xml');
+      expect(robotsBody).toContain('Schemamap: https://wireseal.dev/schemamap.xml');
       const sitemapRes = await sitemap();
       expect(sitemapRes.length).toBeGreaterThan(100);
     });
 
     it('disallows all crawling on staging hosts', async () => {
       process.env.ENVIRONMENT = 'staging';
-      const result = await robots();
-      expect(result.sitemap).toBeUndefined();
-      expect(result.rules).toEqual([{ userAgent: '*', disallow: '/' }]);
+      const res = await getRobotsTxt();
+      const text = await res.text();
+      expect(text).not.toContain('Sitemap:');
+      expect(text).toContain('User-Agent: *\nDisallow: /');
     });
   });
 

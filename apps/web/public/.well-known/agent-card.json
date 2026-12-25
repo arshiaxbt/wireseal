@@ -1,13 +1,27 @@
 {
+  "protocolVersion": "1.0",
   "name": "Wireseal Verified Free AI Gateway",
-  "description": "Open-source OpenAI, Anthropic (/v1/messages), Responses, Calibrated Decision (/v1/decisions), and Streamable HTTP MCP gateway unifying 94 verified 2026 models across 41 truly $0.00 recurring zero-credit-card providers with 0% BYOK markup, Never-Stop failover, fail-closed :zdr, RAM-only :redact secret shield, and Ed25519 + RFC 6962 C2SP Merkle receipts.",
+  "description": "Open-source OpenAI, Anthropic (/v1/messages), Responses, Calibrated Decision (/v1/decisions), and Streamable HTTP MCP gateway unifying verified recurring $0.00 zero-credit-card AI providers with 0% BYOK markup, Never-Stop failover, fail-closed :zdr, RAM-only :redact secret shield, and Ed25519 + RFC 6962 C2SP Merkle receipts.",
   "url": "https://wireseal.dev",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "documentationUrl": "https://wireseal.dev/developers",
+  "iconUrl": "https://wireseal.dev/icon.svg",
   "provider": {
     "organization": "Wireseal",
     "url": "https://wireseal.dev"
   },
+  "supportedInterfaces": [
+    {
+      "url": "https://api.wireseal.dev/mcp",
+      "protocolBinding": "HTTP+JSON",
+      "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://api.wireseal.dev/v1",
+      "protocolBinding": "HTTP+JSON",
+      "protocolVersion": "1.0"
+    }
+  ],
   "capabilities": {
     "streaming": true,
     "pushNotifications": false,
@@ -23,7 +37,7 @@
     {
       "id": "wireseal_list_models",
       "name": "List Verified Free AI Models",
-      "description": "Query the live catalog of 94 verified 2026 models across 41 truly $0.00 recurring zero-card providers.",
+      "description": "Query the live catalog of verified recurring $0.00 zero-credit-card LLM, decision, and multimodal models.",
       "tags": ["models", "catalog", "free-ai", "zdr"],
       "examples": ["List ZDR-capable flagship coding models on Wireseal"]
     },
@@ -44,14 +58,17 @@
     {
       "id": "wireseal_site_search",
       "name": "Search Wireseal Documentation & Catalog",
-      "description": "Search models, providers, setup guides, comparisons, and API documentation via https://wireseal.dev/.well-known/search?q={query}.",
-      "tags": ["search", "docs", "markdown"],
+      "description": "Search models, providers, setup guides, comparisons, and API documentation via https://wireseal.dev/.well-known/search?q={query} or https://wireseal.dev/ask.",
+      "tags": ["search", "docs", "markdown", "nlweb"],
       "examples": ["Search how to connect Claude Code to Wireseal"]
     }
   ],
   "interfaces": {
     "mcp": "https://api.wireseal.dev/mcp",
     "openapi": "https://wireseal.dev/openapi.json",
+    "apiCatalog": "https://wireseal.dev/.well-known/api-catalog",
+    "ard": "https://wireseal.dev/.well-known/ard.json",
+    "ask": "https://wireseal.dev/ask",
     "search": "https://wireseal.dev/.well-known/search?q={query}",
     "llmsTxt": "https://wireseal.dev/llms.txt"
   }

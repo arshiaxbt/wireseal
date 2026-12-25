@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { MetadataRoute } from 'next';
 import { headers } from 'next/headers';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 
@@ -26,9 +25,9 @@ const EXPLICIT_AI_AND_SEARCH_CRAWLERS = [
   'DuckAssistBot',
 ] as const;
 
-const DISALLOWED_PATHS = ['/api/', '/oauth/'];
+const DISALLOWED_PATHS = ['/api/', '/oauth/'] as const;
 
-export default async function robots(): Promise<MetadataRoute.Robots> {
+export async function GET(): Promise<Response> {
   const [envName, runtimeAppUrl, reqHeaders] = await Promise.all([
     readRuntimeEnvVar('ENVIRONMENT'),
     readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
@@ -49,14 +48,14 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
     reqHost.includes('.workers.dev');
 
   if (isStaging) {
-    return {
-      rules: [
-        {
-          userAgent: '*',
-          disallow: '/',
-        },
-      ],
-    };
+    return new Response('User-Agent: *\nDisallow: /\n', {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+      },
+    });
   }
 
   let bareHost = 'wireseal.dev';
@@ -66,20 +65,41 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
     bareHost = 'wireseal.dev';
   }
 
-  return {
-    rules: [
-      {
-        userAgent: '*',
-        allow: '/',
-        disallow: DISALLOWED_PATHS,
-      },
-      ...EXPLICIT_AI_AND_SEARCH_CRAWLERS.map((userAgent) => ({
-        userAgent,
-        allow: '/',
-        disallow: DISALLOWED_PATHS,
-      })),
-    ],
-    sitemap: `${rawAppUrl}/sitemap.xml`,
-    host: bareHost,
-  };
+  const sections: string[] = [
+    [
+      'User-Agent: *',
+      'Content-Signal: ai-train=yes, search=yes, ai-input=yes',
+      'Allow: /',
+      ...DISALLOWED_PATHS.map((p) => `Disallow: ${p}`),
+    ].join('\n'),
+  ];
+
+  for (const userAgent of EXPLICIT_AI_AND_SEARCH_CRAWLERS) {
+    sections.push(
+      [
+        `User-Agent: ${userAgent}`,
+        'Content-Signal: ai-train=yes, search=yes, ai-input=yes',
+        'Allow: /',
+        ...DISALLOWED_PATHS.map((p) => `Disallow: ${p}`),
+      ].join('\n'),
+    );
+  }
+
+  sections.push(
+    [
+      `Host: ${bareHost}`,
+      `Sitemap: ${rawAppUrl}/sitemap.xml`,
+      `Schemamap: ${rawAppUrl}/schemamap.xml`,
+    ].join('\n'),
+  );
+
+  return new Response(`${sections.join('\n\n')}\n`, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, s-maxage=3600',
+      'Access-Control-Allow-Origin': '*',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    },
+  });
 }

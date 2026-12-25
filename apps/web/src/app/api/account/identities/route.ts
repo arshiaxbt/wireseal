@@ -17,6 +17,19 @@ export interface AccountIdentitiesPayload {
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' } as const;
 
+export function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: {
+      Allow: 'GET, OPTIONS',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();

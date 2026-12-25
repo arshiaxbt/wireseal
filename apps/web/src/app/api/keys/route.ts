@@ -1136,3 +1136,13 @@ export async function DELETE(request: Request) {
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 }
+
+export function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: {
+      Allow: 'GET, POST, PATCH, DELETE, OPTIONS',
+      'Cache-Control': 'no-store',
+    },
+  });
+}

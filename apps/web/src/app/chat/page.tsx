@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
-import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { ChatWorkspace } from '@/components/chat-workspace';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
 export const dynamic = 'force-dynamic';
 
-const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const CHAT_TITLE = 'AI Chat — Direct Ed25519-Verified Streaming';
-const CHAT_DESCRIPTION = `Chat directly from your browser with ${TOTAL_MODELS} free AI models across ${UPSTREAM_PROVIDER_IDS.length} zero-card providers. 100% local IndexedDB history, Vision, OCR, /imagine, live :online citations, and Ed25519 signed receipts.`;
+const CHAT_DESCRIPTION =
+  'Stream free verified AI models in your browser across zero-card providers with local IndexedDB history, Vision, OCR, /imagine, and Ed25519 receipts.';
 
 export const metadata: Metadata = {
   title: CHAT_TITLE,

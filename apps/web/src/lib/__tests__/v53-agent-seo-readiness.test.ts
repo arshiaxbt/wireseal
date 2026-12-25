@@ -22,19 +22,21 @@ describe('V5.3 Agent Readiness, GEO & Technical SEO Upgrades', () => {
     expect(prefersMarkdownResponse(null)).toBe(false);
   });
 
-  it('proxy rewrites Accept: text/markdown requests and appends Vary: Accept on HTML', () => {
+  it('proxy rewrites Accept: text/markdown requests with Vary and leaves passthrough HTML Link/Vary untouched for SSR', () => {
     const mdReq = new NextRequest('https://wireseal.dev/developers', {
       headers: { Accept: 'text/markdown' },
     });
     const mdRes = proxy(mdReq);
     expect(mdRes.headers.get('vary')?.toLowerCase()).toContain('accept');
+    expect(mdRes.headers.get('vary')?.toLowerCase()).toContain('user-agent');
     expect(mdRes.headers.get('x-middleware-rewrite')).toContain('/api/markdown/developers');
 
     const htmlReq = new NextRequest('https://wireseal.dev/', {
       headers: { Accept: 'text/html' },
     });
     const htmlRes = proxy(htmlReq);
-    expect(htmlRes.headers.get('vary')?.toLowerCase()).toContain('accept');
+    expect(htmlRes.headers.get('vary')).toBeNull();
+    expect(htmlRes.headers.get('link')).toBeNull();
     expect(htmlRes.headers.get('x-middleware-rewrite')).toBeNull();
   });
 
@@ -85,10 +87,12 @@ describe('V5.3 Agent Readiness, GEO & Technical SEO Upgrades', () => {
     expect(spec.components.schemas.ErrorResponse).toBeDefined();
     expect(spec['x-api-versioning']?.minimumNoticeDays).toBe(90);
 
+    const httpMethods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
     const seenOpIds = new Set<string>();
     let totalOps = 0;
     for (const methods of Object.values(spec.paths)) {
-      for (const op of Object.values(methods)) {
+      for (const [method, op] of Object.entries(methods)) {
+        if (!httpMethods.has(method.toLowerCase())) continue;
         totalOps++;
         expect(op.operationId).toBeTruthy();
         expect(seenOpIds.has(op.operationId!)).toBe(false);

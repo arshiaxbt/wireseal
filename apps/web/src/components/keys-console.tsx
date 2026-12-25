@@ -2083,7 +2083,8 @@ export function KeysConsole({
               <button
                 type="button"
                 onClick={handleCopyBaseUrl}
-                aria-label={ui.copyBaseUrl}
+                aria-label={`${baseEndpoint} — ${ui.copyBaseUrl}`}
+                title={ui.copyBaseUrl}
                 className={cn(
                   'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-background/45 px-2.5 py-0.5 font-mono text-[11px] backdrop-blur-md transition-colors instrument-press',
                   baseUrlCopied
@@ -2095,9 +2096,9 @@ export function KeysConsole({
                   {baseEndpoint}
                 </span>
                 {baseUrlCopied ? (
-                  <Check className="size-3 shrink-0 text-verified" />
+                  <Check className="size-3 shrink-0 text-verified" aria-hidden="true" />
                 ) : (
-                  <Copy className="size-3 shrink-0 opacity-70" />
+                  <Copy className="size-3 shrink-0 opacity-70" aria-hidden="true" />
                 )}
               </button>
             </div>

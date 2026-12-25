@@ -158,9 +158,14 @@ export default function DevelopersPage() {
 
       {/* Machine-Readable Specs */}
       <section className="space-y-2.5">
-        <h2 className="text-sm font-semibold text-foreground">Machine-Readable Specs</h2>
+        <h2 className="text-sm font-semibold text-foreground">Machine-Readable Specs &amp; Open Source</h2>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs text-secondary-foreground">
           <a href="/openapi.json" className="hover:text-verified">/openapi.json</a>
+          <a href="/.well-known/ard.json" className="hover:text-verified">/.well-known/ard.json</a>
+          <a href="/.well-known/api-catalog" className="hover:text-verified">/.well-known/api-catalog</a>
+          <a href="/.well-known/mcp/server-card.json" className="hover:text-verified">/.well-known/mcp/server-card.json</a>
+          <a href="/auth.md" className="hover:text-verified">/auth.md</a>
+          <a href="/ask" className="hover:text-verified">/ask</a>
           <a href="/server.json" className="hover:text-verified">/server.json</a>
           <a href="/llms.txt" className="hover:text-verified">/llms.txt</a>
           <a href="/llms-full.txt" className="hover:text-verified">/llms-full.txt</a>
@@ -168,6 +173,9 @@ export default function DevelopersPage() {
           <a href="/SKILL.md" className="hover:text-verified">/SKILL.md</a>
           <a href="/.well-known/ai-catalog.json" className="hover:text-verified">/.well-known/ai-catalog.json</a>
           <a href="/.well-known/agent-card.json" className="hover:text-verified">/.well-known/agent-card.json</a>
+          <a href="https://github.com/arshiaxbt/wireseal" target="_blank" rel="noopener noreferrer" className="hover:text-verified">
+            GitHub ↗
+          </a>
           <a href="https://glama.ai/mcp/connectors/dev.wireseal/gateway" target="_blank" rel="noopener noreferrer" className="hover:text-verified">
             Glama MCP ↗
           </a>

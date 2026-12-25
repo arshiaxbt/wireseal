@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "wireseal",
+  "version": "5.1.0",
+  "description": "Open-source OpenAI, Anthropic, Responses, Calibrated Decisions, and Streamable HTTP MCP gateway across recurring zero-card free AI providers with 0% BYOK markup and Ed25519 cryptographic receipts.",
+  "homepage": "https://wireseal.dev",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arshiaxbt/wireseal"
+  },
+  "keywords": [
+    "wireseal",
+    "ai-gateway",
+    "free-ai",
+    "mcp",
+    "openai",
+    "anthropic",
+    "ed25519",
+    "merkle-transparency",
+    "zdr",
+    "byok"
+  ],
+  "mcpServers": {
+    "wireseal": {
+      "type": "streamable-http",
+      "url": "https://api.wireseal.dev/mcp"
+    },
+    "wireseal-docs": {
+      "type": "streamable-http",
+      "url": "https://api.wireseal.dev/docs/mcp"
+    }
+  },
+  "skills": [
+    ".agents/skills/wireseal-gateway/SKILL.md"
+  ]
+}

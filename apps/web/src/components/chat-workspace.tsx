@@ -1757,7 +1757,7 @@ export function ChatWorkspace() {
                 type="button"
                 aria-expanded={modelPickerOpen}
                 aria-haspopup="dialog"
-                aria-label={t.chat.modelPicker}
+                aria-label={`${activeModelDisplayName} — ${t.chat.modelPicker}`}
                 onClick={() => {
                   setQuotaPopoverOpen(false);
                   setKeyPopoverOpen(false);

@@ -172,12 +172,19 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         '@id': `${appUrl}/#organization`,
         name: 'Wireseal',
         url: appUrl,
+        description:
+          'Open-source verified free AI API gateway unifying recurring zero-card AI providers behind OpenAI, Anthropic, Responses, and Streamable HTTP MCP endpoints with Ed25519 cryptographic receipts and 0% BYOK markup.',
+        foundingDate: '2025',
         email: 'support@wireseal.dev',
         logo: {
           '@type': 'ImageObject',
           url: `${appUrl}/apple-touch-icon.png`,
           width: 180,
           height: 180,
+        },
+        address: {
+          '@type': 'PostalAddress',
+          addressCountry: 'US',
         },
         contactPoint: [
           {
@@ -197,7 +204,13 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
           'RFC 6962 C2SP Merkle transparency logs',
           'Zero Data Retention AI routing',
         ],
-        sameAs: ['https://x.com/Wireseal', 'https://github.com/arshiaxbt/wireseal'],
+        sameAs: [
+          'https://github.com/arshiaxbt/wireseal',
+          'https://www.npmjs.com/org/wireseal',
+          'https://pypi.org/project/wireseal/',
+          'https://glama.ai/mcp/connectors/dev.wireseal/gateway',
+          'https://x.com/Wireseal',
+        ],
       },
       {
         '@type': 'SoftwareSourceCode',
@@ -344,7 +357,23 @@ export default async function RootLayout({
         <meta name="agent:endpoint" content="https://wireseal.dev/.well-known/search?q={query}" />
         <meta name="agent:method" content="GET" />
         <meta name="agent:documentation" content="https://wireseal.dev/developers" />
-        <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
+        <link rel="ard" href="https://wireseal.dev/.well-known/ard.json" />
+        <link rel="ai-catalog" href="https://wireseal.dev/.well-known/ai-catalog.json" />
+        <link
+          rel="describedby"
+          href="https://wireseal.dev/llms.txt"
+          type="text/markdown"
+        />
+        <link
+          rel="api-catalog"
+          href="https://wireseal.dev/.well-known/api-catalog"
+          type="application/linkset+json"
+        />
+        <link
+          rel="mcp-server-card"
+          href="https://wireseal.dev/.well-known/mcp/server-card.json"
+          type="application/mcp-server-card+json"
+        />
         <link
           rel="alternate"
           type="text/markdown"

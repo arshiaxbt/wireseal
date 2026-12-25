@@ -25,18 +25,22 @@ declare global {
 }
 
 /**
- * Registers read-only WebMCP browser agent tools (Chrome 149+ `navigator.modelContext` /
- * `document.modelContext`) cleanly behind feature detection with zero runtime overhead
- * or static catalog bundle bloat in browsers without WebMCP support.
+ * Registers read-only WebMCP browser agent tools (`document.modelContext` primary /
+ * Chrome 149+ `navigator.modelContext` fallback) cleanly behind feature detection with zero
+ * runtime overhead or static catalog bundle bloat in browsers without WebMCP support.
  */
-export function WebMcpBridge({ apiBaseUrl }: { readonly apiBaseUrl: string }) {
-  React.useEffect(() => {
-    const mc: ModelContextApi | undefined =
-      (typeof navigator !== 'undefined' ? navigator.modelContext : undefined) ??
-      (typeof document !== 'undefined' ? document.modelContext : undefined);
-    if (!mc || typeof mc.registerTool !== 'function') {
-      return;
-    }
+export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
+  const docMc = typeof document !== 'undefined' ? document.modelContext : undefined;
+  const navMc = typeof navigator !== 'undefined' ? navigator.modelContext : undefined;
+  const mc: ModelContextApi | undefined =
+    typeof docMc?.registerTool === 'function'
+      ? docMc
+      : typeof navMc?.registerTool === 'function'
+        ? navMc
+        : undefined;
+  if (!mc) {
+    return undefined;
+  }
 
     const baseApi = apiBaseUrl.replace(/\/+$/, '');
     const tools: ModelContextTool[] = [
@@ -213,26 +217,37 @@ export function WebMcpBridge({ apiBaseUrl }: { readonly apiBaseUrl: string }) {
       },
     ];
 
-    for (const tool of tools) {
-      try {
-        mc.registerTool(tool);
-      } catch {
-        // Ignore duplicate registration across hot navigations
+  for (const tool of tools) {
+    try {
+      if (
+        mc === docMc &&
+        typeof document !== 'undefined' &&
+        typeof document.modelContext?.registerTool === 'function'
+      ) {
+        document.modelContext.registerTool(tool);
+      } else {
+        mc.registerTool?.(tool);
       }
+    } catch {
+      // Ignore duplicate registration across hot navigations
     }
+  }
 
-    return () => {
-      if (typeof mc.unregisterTool === 'function') {
-        for (const tool of tools) {
-          try {
-            mc.unregisterTool(tool.name);
-          } catch {
-            // Non-fatal cleanup
-          }
+  return () => {
+    if (typeof mc.unregisterTool === 'function') {
+      for (const tool of tools) {
+        try {
+          mc.unregisterTool(tool.name);
+        } catch {
+          // Non-fatal cleanup
         }
       }
-    };
-  }, [apiBaseUrl]);
+    }
+  };
+}
+
+export function WebMcpBridge({ apiBaseUrl }: { readonly apiBaseUrl: string }) {
+  React.useEffect(() => mountWebMcpTools(apiBaseUrl), [apiBaseUrl]);
 
   return null;
 }

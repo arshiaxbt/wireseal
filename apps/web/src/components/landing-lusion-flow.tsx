@@ -2079,12 +2079,12 @@ export function LandingLusionFlow() {
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
                   {overviewCopy.colPlatform}
                 </h3>
-                <ul className="space-y-1.5 text-secondary-foreground">
-                  <li><Link href="/models" className="hover:text-foreground">{t.nav.models}</Link></li>
-                  <li><Link href="/keys" className="hover:text-foreground">{t.nav.keys}</Link></li>
-                  <li><Link href="/connect" className="hover:text-foreground">{t.nav.connect}</Link></li>
-                  <li><Link href="/verify" className="hover:text-foreground">{t.nav.verify}</Link></li>
-                  <li><Link href="/status" className="hover:text-foreground">{t.nav.status}</Link></li>
+                <ul className="space-y-1 text-secondary-foreground">
+                  <li><Link href="/models" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
+                  <li><Link href="/keys" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
+                  <li><Link href="/connect" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
+                  <li><Link href="/verify" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
+                  <li><Link href="/status" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
                 </ul>
               </div>
 
@@ -2092,10 +2092,10 @@ export function LandingLusionFlow() {
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
                   {overviewCopy.colFlagship}
                 </h3>
-                <ul className="space-y-1.5 text-secondary-foreground">
+                <ul className="space-y-1 text-secondary-foreground">
                   {HOME_FLAGSHIP_MODELS.map((model) => (
                     <li key={model.href}>
-                      <Link href={model.href} prefetch={false} className="hover:text-foreground">
+                      <Link href={model.href} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
                         {model.label}
                       </Link>
                     </li>
@@ -2107,10 +2107,10 @@ export function LandingLusionFlow() {
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
                   {overviewCopy.colGuides}
                 </h3>
-                <ul className="space-y-1.5 text-secondary-foreground">
+                <ul className="space-y-1 text-secondary-foreground">
                   {HOME_HUB_LINKS.map((item) => (
                     <li key={item.href}>
-                      <Link href={item.href} prefetch={false} className="hover:text-foreground">
+                      <Link href={item.href} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
                         {item.label}
                       </Link>
                     </li>
@@ -2122,20 +2122,20 @@ export function LandingLusionFlow() {
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
                   {overviewCopy.colResources}
                 </h3>
-                <ul className="space-y-1.5 text-secondary-foreground">
-                  <li><a href="/openapi.json" className="hover:text-foreground">OpenAPI 3.1</a></li>
-                  <li><a href="/llms.txt" className="hover:text-foreground">llms.txt</a></li>
-                  <li><a href="/pricing.md" className="hover:text-foreground">{overviewCopy.pricingLabel}</a></li>
-                  <li><Link href="/security" className="hover:text-foreground">{t.common.security}</Link></li>
-                  <li><Link href="/privacy" className="hover:text-foreground">{t.common.privacy}</Link></li>
-                  <li><Link href="/terms" className="hover:text-foreground">{t.common.terms}</Link></li>
+                <ul className="space-y-1 text-secondary-foreground">
+                  <li><a href="/openapi.json" className="inline-flex min-h-6 items-center hover:text-foreground">OpenAPI 3.1</a></li>
+                  <li><a href="/llms.txt" className="inline-flex min-h-6 items-center hover:text-foreground">llms.txt</a></li>
+                  <li><a href="/pricing.md" className="inline-flex min-h-6 items-center hover:text-foreground">{overviewCopy.pricingLabel}</a></li>
+                  <li><Link href="/security" className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
+                  <li><Link href="/privacy" className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.privacy}</Link></li>
+                  <li><Link href="/terms" className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.terms}</Link></li>
                   <li>
-                    <a href={githubRepoUrl} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
+                    <a href={githubRepoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center hover:text-foreground">
                       GitHub
                     </a>
                   </li>
                   <li>
-                    <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
+                    <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center hover:text-foreground">
                       X (@Wireseal)
                     </a>
                   </li>

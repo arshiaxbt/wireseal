@@ -10,9 +10,9 @@ import {
 } from '@/lib/seo-guides-data';
 import { ALL_GUIDE_PAGES } from './guides-catalog';
 
-const GUIDES_INDEX_TITLE = 'Free AI API Setup & Error-Rescue Guides — IDEs, SDKs & ZDR';
+const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides — IDEs, SDKs & ZDR';
 const GUIDES_INDEX_DESCRIPTION =
-  'Step-by-step setup and error-rescue guides for Claude Code, Cursor, Codex CLI, Windsurf, Continue, Aider, Cline, Open WebUI, LibreChat, Vercel AI SDK, LangChain & ZDR.';
+  'Copy-paste free AI API setup and 429 rescue guides for Claude Code, Cursor, Codex CLI, Windsurf, Cline, Aider, Open WebUI, Vercel AI SDK, and ZDR.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: GUIDES_INDEX_TITLE,

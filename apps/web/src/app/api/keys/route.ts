@@ -26,6 +26,7 @@ import {
 import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
+import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
 import {
   API_KEY_SCOPE_PRESETS,
@@ -80,6 +81,22 @@ async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
     return true;
   }
   return false;
+}
+
+async function buildKeysUnauthorizedHeaders(): Promise<Record<string, string>> {
+  let resourceOrigin = 'https://wireseal.dev';
+  try {
+    const { appUrl } = await resolvePublicPortalUrls();
+    if (appUrl) {
+      resourceOrigin = appUrl.startsWith('https://') ? appUrl : 'https://wireseal.dev';
+    }
+  } catch {
+    resourceOrigin = 'https://wireseal.dev';
+  }
+  return {
+    'Cache-Control': 'private, no-store',
+    'WWW-Authenticate': `Bearer realm="wireseal", resource_metadata="${resourceOrigin}/.well-known/oauth-protected-resource"`,
+  };
 }
 
 const MAX_ACTIVE_KEYS_PER_USER = 25;
@@ -244,7 +261,10 @@ export async function GET(request: Request) {
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401, headers: await buildKeysUnauthorizedHeaders() },
+    );
   }
 
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
@@ -356,7 +376,10 @@ export async function POST(request: Request) {
 
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401, headers: await buildKeysUnauthorizedHeaders() },
+    );
   }
 
   // Real Gateway Verification Ping (ZERO hardcoded latency or fake receipts!)
@@ -846,7 +869,10 @@ export async function PATCH(request: Request) {
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401, headers: await buildKeysUnauthorizedHeaders() },
+    );
   }
 
   let body: unknown;
@@ -1082,7 +1108,10 @@ export async function DELETE(request: Request) {
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
   if (!actor) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401, headers: await buildKeysUnauthorizedHeaders() },
+    );
   }
 
   let body: unknown;

@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import type { ProviderRateLimitSnapshot } from '@wireseal/shared/provider-quotas';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
+import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
 export interface DailyUsagePoint {
@@ -186,9 +187,24 @@ export async function GET(request: Request) {
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
 
   if (!actor) {
+    let resourceOrigin = 'https://wireseal.dev';
+    try {
+      const { appUrl } = await resolvePublicPortalUrls();
+      if (appUrl) {
+        resourceOrigin = appUrl.startsWith('https://') ? appUrl : 'https://wireseal.dev';
+      }
+    } catch {
+      resourceOrigin = 'https://wireseal.dev';
+    }
     return NextResponse.json(
       { error: 'Authentication required.' },
-      { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
+      {
+        status: 401,
+        headers: {
+          'Cache-Control': 'private, no-store',
+          'WWW-Authenticate': `Bearer realm="wireseal", resource_metadata="${resourceOrigin}/.well-known/oauth-protected-resource"`,
+        },
+      },
     );
   }
 

@@ -28,24 +28,27 @@ export async function resolvePublicPortalUrls(): Promise<PublicPortalUrls> {
   };
 }
 
-export interface ArdTrustManifest {
-  readonly identity: string;
-  readonly identityType: 'did';
-  readonly jwksUrl: string;
-  readonly transparencyLog: string;
-}
-
 export interface ArdTrustManifestRecord {
   readonly contributor: string;
-  readonly identity: string;
-  readonly provenance: {
+  readonly trustSchema: {
+    readonly identifier: string;
+    readonly version: string;
+    readonly governanceUri: string;
+    readonly verificationMethods: readonly string[];
+  };
+  readonly provenance: ReadonlyArray<{
+    readonly relation: string;
+    readonly sourceId: string;
+  }>;
+  readonly attestations: ReadonlyArray<{
+    readonly type: string;
+    readonly uri: string;
+    readonly description: string;
+  }>;
+  readonly extensions: {
     readonly repository: string;
     readonly license: string;
   };
-  readonly attestations: ReadonlyArray<{
-    readonly type: string;
-    readonly url: string;
-  }>;
 }
 
 export interface ArdCatalogEntry {
@@ -64,7 +67,6 @@ export interface ArdCatalogEntry {
     readonly protectedResource?: string;
     readonly instructionsUrl?: string;
   };
-  readonly trustManifest: ArdTrustManifest;
   readonly trustManifests: readonly ArdTrustManifestRecord[];
 }
 
@@ -81,31 +83,37 @@ export interface ArdManifest {
 export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntry[] {
   const { appUrl, apiBase } = urls;
 
-  const trustManifest: ArdTrustManifest = {
-    identity: 'did:web:wireseal.dev',
-    identityType: 'did',
-    jwksUrl: `${appUrl}/.well-known/wireseal-jwks.json`,
-    transparencyLog: `${apiBase}/v1/transparency/checkpoint`,
-  };
-
   const trustManifests: readonly ArdTrustManifestRecord[] = [
     {
-      contributor: 'Wireseal',
-      identity: 'did:web:wireseal.dev',
-      provenance: {
-        repository: 'https://github.com/arshiaxbt/wireseal',
-        license: 'AGPL-3.0-only / Apache-2.0',
+      contributor: 'did:web:wireseal.dev',
+      trustSchema: {
+        identifier: `${appUrl}/.well-known/wireseal-jwks.json`,
+        version: '1.0',
+        governanceUri: `${appUrl}/security`,
+        verificationMethods: ['Ed25519', 'RFC6962-C2SP'],
       },
+      provenance: [
+        {
+          relation: 'source-repository',
+          sourceId: 'https://github.com/arshiaxbt/wireseal',
+        },
+      ],
       attestations: [
         {
           type: 'ed25519-jwks',
-          url: `${appUrl}/.well-known/wireseal-jwks.json`,
+          uri: `${appUrl}/.well-known/wireseal-jwks.json`,
+          description: 'Public Ed25519 receipt verification keys (RFC 8037 OKP JWK Set).',
         },
         {
           type: 'c2sp-merkle-log',
-          url: `${apiBase}/v1/transparency/checkpoint`,
+          uri: `${apiBase}/v1/transparency/checkpoint`,
+          description: 'RFC 6962 C2SP tlog-tiles Merkle transparency checkpoint.',
         },
       ],
+      extensions: {
+        repository: 'https://github.com/arshiaxbt/wireseal',
+        license: 'AGPL-3.0-only / Apache-2.0',
+      },
     },
   ];
 
@@ -138,7 +146,6 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         protectedResource: `${apiBase}/.well-known/oauth-protected-resource`,
         instructionsUrl: `${appUrl}/auth.md`,
       },
-      trustManifest,
       trustManifests,
     },
     {
@@ -159,7 +166,6 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         required: false,
         instructionsUrl: `${appUrl}/auth.md`,
       },
-      trustManifest,
       trustManifests,
     },
     {
@@ -186,7 +192,6 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         required: false,
         instructionsUrl: `${appUrl}/auth.md`,
       },
-      trustManifest,
       trustManifests,
     },
     {
@@ -213,7 +218,6 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         authorizationServer: `${appUrl}/.well-known/oauth-authorization-server`,
         instructionsUrl: `${appUrl}/auth.md`,
       },
-      trustManifest,
       trustManifests,
     },
     {
@@ -233,7 +237,6 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         type: 'none',
         required: false,
       },
-      trustManifest,
       trustManifests,
     },
     {
@@ -253,7 +256,6 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         type: 'none',
         required: false,
       },
-      trustManifest,
       trustManifests,
     },
   ];

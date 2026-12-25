@@ -40,9 +40,19 @@ import {
   OPTIONS as optionsWellKnownSearch,
 } from '@/app/.well-known/search/route';
 import { GET as getOAuthAuthServer } from '@/app/.well-known/oauth-authorization-server/route';
+import { GET as getOAuthProtectedResource } from '@/app/.well-known/oauth-protected-resource/route';
 import { OPTIONS as optionsIdentities } from '@/app/api/account/identities/route';
-import { OPTIONS as optionsKeys } from '@/app/api/keys/route';
-import { OPTIONS as optionsTelemetry } from '@/app/api/keys/telemetry/route';
+import {
+  DELETE as deleteKeys,
+  GET as getKeys,
+  OPTIONS as optionsKeys,
+  PATCH as patchKeys,
+  POST as postKeys,
+} from '@/app/api/keys/route';
+import {
+  GET as getKeysTelemetry,
+  OPTIONS as optionsTelemetry,
+} from '@/app/api/keys/telemetry/route';
 import { GET as getAuthMd } from '@/app/auth.md/route';
 import { GET as getAsk, POST as postAsk } from '@/app/ask/route';
 import { GET as getIndexMd } from '@/app/index.md/route';
@@ -139,19 +149,84 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     ];
     expect(ard.entries.map((e) => e.identifier)).toEqual(expectedUrns);
 
+    const allowedTrustManifestKeys = new Set([
+      'contributor',
+      'subject',
+      'signature',
+      'additionalSignatures',
+      'trustSchema',
+      'attestations',
+      'provenance',
+      'extensions',
+    ]);
+    const allowedAttestationKeys = new Set(['type', 'uri', 'digest', 'size', 'description']);
+    const allowedProvenanceKeys = new Set([
+      'relation',
+      'sourceId',
+      'sourceDigest',
+      'registryUri',
+      'statementUri',
+      'signatureRef',
+    ]);
+    const allowedTrustSchemaKeys = new Set([
+      'identifier',
+      'version',
+      'governanceUri',
+      'verificationMethods',
+    ]);
+
     for (const entry of ard.entries) {
       expect(String(entry.identifier)).toMatch(/^urn:air:wireseal\.dev:[a-z0-9-]+:[a-z0-9-]+$/);
       expect(typeof entry.displayName).toBe('string');
       expect(typeof entry.type).toBe('string');
       expect(typeof entry.url).toBe('string');
       expect('data' in entry).toBe(false);
-      expect(entry.trustManifest).toMatchObject({
-        identity: 'did:web:wireseal.dev',
-        identityType: 'did',
-        jwksUrl: 'https://wireseal.dev/.well-known/wireseal-jwks.json',
-        transparencyLog: 'https://api.wireseal.dev/v1/transparency/checkpoint',
-      });
+      // Lighthouse ARD §4.5: no deprecated singular trustManifest; strict closed trustManifests[]
+      expect('trustManifest' in entry).toBe(false);
       expect(Array.isArray(entry.trustManifests)).toBe(true);
+      const manifests = entry.trustManifests as Array<Record<string, unknown>>;
+      expect(manifests).toHaveLength(1);
+      const tm = manifests[0]!;
+      expect('identity' in tm).toBe(false);
+      for (const key of Object.keys(tm)) {
+        expect(allowedTrustManifestKeys.has(key), `Disallowed TrustManifest key: ${key}`).toBe(
+          true,
+        );
+      }
+      expect(tm.contributor).toBe('did:web:wireseal.dev');
+
+      const trustSchema = tm.trustSchema as Record<string, unknown>;
+      for (const key of Object.keys(trustSchema)) {
+        expect(allowedTrustSchemaKeys.has(key), `Disallowed trustSchema key: ${key}`).toBe(true);
+      }
+      expect(trustSchema).toMatchObject({
+        identifier: 'https://wireseal.dev/.well-known/wireseal-jwks.json',
+        version: '1.0',
+      });
+
+      const provenance = tm.provenance as Array<Record<string, unknown>>;
+      expect(Array.isArray(provenance)).toBe(true);
+      expect(provenance[0]).toEqual({
+        relation: 'source-repository',
+        sourceId: 'https://github.com/arshiaxbt/wireseal',
+      });
+      for (const p of provenance) {
+        for (const key of Object.keys(p)) {
+          expect(allowedProvenanceKeys.has(key), `Disallowed provenance key: ${key}`).toBe(true);
+        }
+      }
+
+      const attestations = tm.attestations as Array<Record<string, unknown>>;
+      expect(Array.isArray(attestations)).toBe(true);
+      expect(attestations).toHaveLength(2);
+      for (const att of attestations) {
+        expect('url' in att).toBe(false);
+        expect(typeof att.type).toBe('string');
+        expect(String(att.uri).startsWith('https://')).toBe(true);
+        for (const key of Object.keys(att)) {
+          expect(allowedAttestationKeys.has(key), `Disallowed attestation key: ${key}`).toBe(true);
+        }
+      }
     }
 
     const aiCatalog = (await aiCatalogRes.json()) as {
@@ -179,17 +254,32 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(apiCatRes.headers.get('access-control-allow-origin')).toBe('*');
     expect(apiCatRes.headers.get('x-robots-tag')).toBe('noindex, follow');
     const apiCat = (await apiCatRes.json()) as {
-      linkset: Array<{ anchor: string; 'service-desc': Array<{ href: string; type: string }> }>;
+      linkset: Array<{
+        anchor: string;
+        item?: Array<{ href: string; type: string }>;
+        'service-desc': Array<{ href: string; type: string }>;
+      }>;
     };
     expect(apiCat.linkset.map((l) => l.anchor)).toEqual([
+      'https://wireseal.dev/.well-known/api-catalog',
       'https://api.wireseal.dev/v1',
       'https://api.wireseal.dev/mcp',
     ]);
-    expect(apiCat.linkset[0]?.['service-desc'][0]).toMatchObject({
+    expect(apiCat.linkset[0]?.item).toEqual([
+      expect.objectContaining({
+        href: 'https://api.wireseal.dev/v1',
+        type: 'application/json',
+      }),
+      expect.objectContaining({
+        href: 'https://api.wireseal.dev/mcp',
+        type: 'application/mcp-server-card+json',
+      }),
+    ]);
+    expect(apiCat.linkset[1]?.['service-desc'][0]).toMatchObject({
       href: 'https://wireseal.dev/openapi.json',
       type: 'application/openapi+json',
     });
-    expect(apiCat.linkset[1]?.['service-desc'][0]).toMatchObject({
+    expect(apiCat.linkset[2]?.['service-desc'][0]).toMatchObject({
       href: 'https://wireseal.dev/.well-known/mcp/server-card.json',
       type: 'application/mcp-server-card+json',
     });
@@ -249,7 +339,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(authMdRes.status).toBe(200);
     expect(authMdRes.headers.get('content-type')).toContain('text/markdown');
     const authMd = await authMdRes.text();
-    expect(authMd.startsWith('# Wireseal Agent Authentication')).toBe(true);
+    expect(authMd.split('\n')[0]).toBe('# auth.md — Wireseal Agent Authentication');
     for (const section of [
       '## Discover',
       '## Pick a method',
@@ -265,12 +355,26 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(authMd).toContain('GET https://api.wireseal.dev/v1/models');
     expect(authMd).toContain('wsl_live_');
 
+    const prmRes = await getOAuthProtectedResource(
+      new Request('https://wireseal.dev/.well-known/oauth-protected-resource'),
+    );
+    expect(prmRes.status).toBe(200);
+    const prmJson = (await prmRes.json()) as {
+      resource: string;
+      authorization_servers: string[];
+    };
+    expect(prmJson.resource).toBe('https://wireseal.dev');
+    expect(prmJson.authorization_servers).toEqual(['https://wireseal.dev']);
+
     const asRes = await getOAuthAuthServer(
       new Request('https://wireseal.dev/.well-known/oauth-authorization-server'),
     );
     expect(asRes.status).toBe(200);
     const asJson = (await asRes.json()) as {
+      protected_resources: string[];
       agent_auth: {
+        identity_types_supported: string[];
+        identity_assertion: { assertion_types_supported: string[] };
         skill: string;
         identity_endpoint: string;
         claim_endpoint: string;
@@ -278,13 +382,24 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
         revocation_uri: string;
       };
     };
+    expect(asJson.protected_resources).toEqual([
+      'https://wireseal.dev',
+      'https://api.wireseal.dev/mcp',
+    ]);
     expect(asJson.agent_auth).toMatchObject({
+      identity_types_supported: ['anonymous', 'identity_assertion', 'service_auth'],
+      identity_assertion: {
+        assertion_types_supported: ['urn:ietf:params:oauth:token-type:id-jag'],
+      },
       skill: 'https://wireseal.dev/auth.md',
       identity_endpoint: 'https://wireseal.dev/api/account/identities',
       claim_endpoint: 'https://wireseal.dev/oauth/authorize',
       events_endpoint: 'https://wireseal.dev/api/keys/telemetry',
       revocation_uri: 'https://wireseal.dev/api/keys',
     });
+    expect(
+      asJson.agent_auth.identity_types_supported.every((v) => !v.startsWith('urn:')),
+    ).toBe(true);
     expect(asJson.agent_auth.revocation_uri.endsWith('/api/keys')).toBe(true);
     expect(optionsIdentities().status).toBe(204);
     expect(optionsTelemetry().status).toBe(204);
@@ -294,6 +409,46 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(keysOptRes.headers.get('Allow')).toContain('GET');
     expect(keysOptRes.headers.get('Allow')).toContain('POST');
     expect(keysOptRes.headers.get('Allow')).toContain('OPTIONS');
+
+    // Unauthenticated 401 WWW-Authenticate headers on /api/keys and /api/keys/telemetry
+    const expectedWwwAuth =
+      'Bearer realm="wireseal", resource_metadata="https://wireseal.dev/.well-known/oauth-protected-resource"';
+    const [unauthKeysGet, unauthKeysPost, unauthKeysPatch, unauthKeysDelete, unauthTelemetryGet] =
+      await Promise.all([
+        getKeys(new Request('https://wireseal.dev/api/keys')),
+        postKeys(
+          new Request('https://wireseal.dev/api/keys', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Test Key' }),
+          }),
+        ),
+        patchKeys(
+          new Request('https://wireseal.dev/api/keys', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: 'key_123', enabled: false }),
+          }),
+        ),
+        deleteKeys(
+          new Request('https://wireseal.dev/api/keys', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: 'key_123' }),
+          }),
+        ),
+        getKeysTelemetry(new Request('https://wireseal.dev/api/keys/telemetry')),
+      ]);
+    for (const unauthRes of [
+      unauthKeysGet,
+      unauthKeysPost,
+      unauthKeysPatch,
+      unauthKeysDelete,
+      unauthTelemetryGet,
+    ]) {
+      expect(unauthRes.status).toBe(401);
+      expect(unauthRes.headers.get('WWW-Authenticate')).toBe(expectedWwwAuth);
+    }
 
     const secRes = getSecurityTxt();
     expect(secRes.status).toBe(200);
@@ -309,10 +464,41 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(poppyRes.status).toBe(200);
     const poppy = (await poppyRes.json()) as {
       protocol_version: string;
-      organization: { name: string; domain: string };
+      organization: { name: string; domain: string; url: string; contact: string; logo_uri: string };
+      auth: {
+        issuer: string;
+        authorization_server: string;
+        instructions_uri: string;
+        scopes: Record<string, string>;
+      };
     };
     expect(poppy.protocol_version).toBe('1.0');
-    expect(poppy.organization).toMatchObject({ name: 'Wireseal', domain: 'wireseal.dev' });
+    expect(poppy.organization).toMatchObject({
+      name: 'Wireseal',
+      domain: 'wireseal.dev',
+      url: 'https://wireseal.dev',
+      contact: 'support@wireseal.dev',
+    });
+    expect(poppy.auth.issuer).toBe('https://wireseal.dev');
+    expect(!Array.isArray(poppy.auth.scopes) && typeof poppy.auth.scopes === 'object').toBe(true);
+    expect(poppy.auth.scopes).toEqual({
+      'mcp:read': 'Discover live free AI models, quotas, and signed transparency receipts.',
+      'mcp:inference':
+        'Run verified OpenAI, Anthropic, and MCP inference on connected free pools.',
+    });
+    const collectUrlStrings = (node: unknown, out: string[] = []): string[] => {
+      if (typeof node === 'string' && /^https?:\/\//i.test(node)) {
+        out.push(node);
+      } else if (Array.isArray(node)) {
+        for (const item of node) collectUrlStrings(item, out);
+      } else if (node && typeof node === 'object') {
+        for (const val of Object.values(node)) collectUrlStrings(val, out);
+      }
+      return out;
+    };
+    const poppyUrls = collectUrlStrings(poppy);
+    expect(poppyUrls.length).toBeGreaterThanOrEqual(8);
+    expect(poppyUrls.every((u) => u.startsWith('https://'))).toBe(true);
 
     const sigDirRes = await getHttpMessageSigDir();
     expect(sigDirRes.status).toBe(200);
@@ -505,6 +691,11 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(schemaXml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
     expect(schemaXml).toContain('xmlns:sf="http://schema.org/schemas/schemafeed/0.1"');
     expect(schemaXml).toContain('<sf:type>WebAPI</sf:type>');
+    const urlBlocks = schemaXml.match(/<url>[\s\S]*?<\/url>/g) ?? [];
+    expect(urlBlocks).toHaveLength(10);
+    for (const block of urlBlocks) {
+      expect(block).toContain('<sf:contentType>structuredData/schema.org</sf:contentType>');
+    }
   });
 
   it('enforces COOP/CORP headers, WebMCP document.modelContext priority, A11y fixes, SEO lengths, AGENTS.md, plugin.json, and zero redirect: error', async () => {
@@ -758,7 +949,14 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(wellKnownBlock).toContain('Cross-Origin-Resource-Policy: cross-origin');
 
     // WebMcpBridge capability check: truthy document.modelContext without registerTool cleanly falls back to navigator.modelContext
-    const registeredNames: string[] = [];
+    interface RegisteredToolShape {
+      name: string;
+      description: string;
+      annotations?: { readOnlyHint?: boolean; idempotentHint?: boolean };
+      inputSchema: { properties?: Record<string, { description?: string }> };
+      execute: (input: Record<string, unknown>) => Promise<unknown>;
+    }
+    const registeredTools: RegisteredToolShape[] = [];
     const unregisteredNames: string[] = [];
     const prevDoc = globalThis.document;
     const prevNav = globalThis.navigator;
@@ -771,8 +969,8 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
       Object.defineProperty(globalThis, 'navigator', {
         value: {
           modelContext: {
-            registerTool: (tool: { name: string }) => {
-              registeredNames.push(tool.name);
+            registerTool: (tool: RegisteredToolShape) => {
+              registeredTools.push(tool);
             },
             unregisterTool: (name: string) => {
               unregisteredNames.push(name);
@@ -785,14 +983,48 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
 
       const cleanup = mountWebMcpTools('https://api.wireseal.dev');
       expect(typeof cleanup).toBe('function');
-      expect(registeredNames).toEqual([
+      expect(registeredTools.map((t) => t.name)).toEqual([
         'search_free_models',
+        'get_model_details',
         'compare_providers',
         'verify_receipt',
         'calculate_free_quota',
+        'generate_integration_snippet',
       ]);
+
+      for (const tool of registeredTools) {
+        expect(tool.annotations?.readOnlyHint, `${tool.name} missing readOnlyHint`).toBe(true);
+        const props = tool.inputSchema.properties ?? {};
+        expect(Object.keys(props).length).toBeGreaterThan(0);
+        for (const [propName, propDef] of Object.entries(props)) {
+          expect(
+            typeof propDef.description === 'string' && propDef.description.trim().length > 8,
+            `${tool.name}.${propName} missing crisp description`,
+          ).toBe(true);
+        }
+      }
+
+      const detailsTool = registeredTools.find((t) => t.name === 'get_model_details')!;
+      const metaRouterDetails = (await detailsTool.execute({
+        model_id: 'wireseal/never-stop',
+      })) as { ok: boolean; model: { id: string; zdrSupported: boolean } };
+      expect(metaRouterDetails.ok).toBe(true);
+      expect(metaRouterDetails.model.id).toBe('wireseal/never-stop');
+      expect(metaRouterDetails.model.zdrSupported).toBe(true);
+
+      const snippetTool = registeredTools.find((t) => t.name === 'generate_integration_snippet')!;
+      expect(snippetTool.annotations).toEqual({ readOnlyHint: true, idempotentHint: true });
+      const opencodeSnippet = (await snippetTool.execute({
+        client: 'opencode',
+        model_id: 'wireseal/never-stop',
+        zdr: true,
+        redact: true,
+      })) as { model: string; snippet: string };
+      expect(opencodeSnippet.model).toBe('wireseal/never-stop:zdr:redact');
+      expect(opencodeSnippet.snippet).toContain('https://api.wireseal.dev/v1');
+
       cleanup?.();
-      expect(unregisteredNames).toEqual(registeredNames);
+      expect(unregisteredNames).toEqual(registeredTools.map((t) => t.name));
     } finally {
       Object.defineProperty(globalThis, 'document', {
         value: prevDoc,

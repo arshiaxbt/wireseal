@@ -17,14 +17,16 @@ export async function OPTIONS() {
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
-  const { webOrigin, mcpResource } = await resolveMcpOAuthOrigins(requestUrl);
-  const metadata = buildProtectedResourceMetadata(webOrigin, mcpResource);
+  const { webOrigin } = await resolveMcpOAuthOrigins(requestUrl);
+  const portalOrigin = webOrigin.includes('.workers.dev') ? 'https://wireseal.dev' : webOrigin;
+  const metadata = buildProtectedResourceMetadata(portalOrigin, portalOrigin);
 
   return NextResponse.json(metadata, {
     status: 200,
     headers: {
       ...CORS_HEADERS,
       'Cache-Control': 'public, max-age=300',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
       'X-Robots-Tag': 'noindex, follow',
     },
   });

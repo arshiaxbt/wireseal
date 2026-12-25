@@ -664,7 +664,7 @@ describe('MCP OAuth 2.1 Core Engine', () => {
       expect(body.client_id_metadata_document_supported).toBe(true);
     });
 
-    it('serves /.well-known/oauth-protected-resource with CORS * and canonical resource', async () => {
+    it('serves /.well-known/oauth-protected-resource with CORS * and domain-matching portal resource', async () => {
       const preflight = await optionsProtectedResourceMetadata();
       expect(preflight.status).toBe(204);
       expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
@@ -675,7 +675,7 @@ describe('MCP OAuth 2.1 Core Engine', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('access-control-allow-origin')).toBe('*');
       const body = (await res.json()) as Record<string, unknown>;
-      expect(body.resource).toBe('https://api.wireseal.dev/mcp');
+      expect(body.resource).toBe('https://wireseal.dev');
       expect(body.authorization_servers).toEqual(['https://wireseal.dev']);
     });
 

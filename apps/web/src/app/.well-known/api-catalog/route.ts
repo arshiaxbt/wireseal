@@ -27,6 +27,42 @@ export async function GET() {
   const linksetPayload = {
     linkset: [
       {
+        anchor: `${appUrl}/.well-known/api-catalog`,
+        item: [
+          {
+            href: `${apiBase}/v1`,
+            type: 'application/json',
+            title: 'Wireseal OpenAI, Anthropic, Responses & Calibrated Decisions Gateway API',
+          },
+          {
+            href: `${apiBase}/mcp`,
+            type: 'application/mcp-server-card+json',
+            title: 'Wireseal Streamable HTTP MCP Server',
+          },
+        ],
+        'service-desc': [
+          {
+            href: `${appUrl}/openapi.json`,
+            type: 'application/openapi+json',
+            title: 'Wireseal OpenAPI 3.1 Specification',
+          },
+        ],
+        'service-doc': [
+          {
+            href: `${appUrl}/developers`,
+            type: 'text/html',
+            title: 'Wireseal API & Developer Portal',
+          },
+        ],
+        status: [
+          {
+            href: `${appUrl}/status`,
+            type: 'text/html',
+            title: 'Wireseal Live Model Registry & Uptime Telemetry',
+          },
+        ],
+      },
+      {
         anchor: `${apiBase}/v1`,
         'service-desc': [
           {

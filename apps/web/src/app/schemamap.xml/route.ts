@@ -35,6 +35,7 @@ export async function GET() {
       (feed) => `  <url>
     <loc>${escapeXml(feed.loc)}</loc>
     <lastmod>${SCHEMA_LAST_MODIFIED}</lastmod>
+    <sf:contentType>structuredData/schema.org</sf:contentType>
     <sf:type>${escapeXml(feed.type)}</sf:type>
   </url>`,
     )

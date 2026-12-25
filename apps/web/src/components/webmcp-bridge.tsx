@@ -3,10 +3,18 @@
 
 import * as React from 'react';
 
+interface ModelContextToolAnnotations {
+  readonly readOnlyHint?: boolean;
+  readonly destructiveHint?: boolean;
+  readonly idempotentHint?: boolean;
+  readonly openWorldHint?: boolean;
+}
+
 interface ModelContextTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
+  readonly annotations?: ModelContextToolAnnotations;
   readonly execute: (input: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -42,180 +50,450 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
     return undefined;
   }
 
-    const baseApi = apiBaseUrl.replace(/\/+$/, '');
-    const tools: ModelContextTool[] = [
-      {
-        name: 'search_free_models',
-        description:
-          'Search Wireseal zero-card recurring $0.00 free LLM and multimodal models by query, modality, or ZDR privacy requirement.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string', description: 'Model name, family, or provider keyword.' },
-            modality: {
+  const baseApi = apiBaseUrl.replace(/\/+$/, '');
+  const tools: ModelContextTool[] = [
+    {
+      name: 'search_free_models',
+      description:
+        'Search Wireseal zero-card recurring $0.00 free LLM and multimodal models by query, modality, or ZDR privacy requirement.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Model name, family, capability, or provider keyword to filter by.',
+          },
+          modality: {
+            type: 'string',
+            enum: [
+              'all',
+              'llm',
+              'decision',
+              'image',
+              'audio-tts',
+              'audio-stt',
+              'embeddings',
+              'rerank',
+              'ocr',
+              '3d',
+              'video',
+            ],
+            description:
+              'Target model modality filter (for example llm, image, embeddings, or all).',
+          },
+          zdr_only: {
+            type: 'boolean',
+            description:
+              'When true, return only models with at least one Zero Data Retention (ZDR) route.',
+          },
+        },
+      },
+      execute: async (input) => {
+        const [{ ALL_MODELS }, { MEDIA_MODELS }, { getModelPageHref }] = await Promise.all([
+          import('@wireseal/shared/models'),
+          import('@wireseal/shared/media-models'),
+          import('@/lib/model-slugs'),
+        ]);
+
+        const q = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
+        const modality = typeof input.modality === 'string' ? input.modality : 'all';
+        const zdrOnly = input.zdr_only === true;
+
+        const llmRows =
+          modality === 'all' || modality === 'llm'
+            ? ALL_MODELS.filter((m) => {
+                if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
+                if (!q) return true;
+                return (
+                  m.id.toLowerCase().includes(q) ||
+                  m.name.toLowerCase().includes(q) ||
+                  m.bestFor.toLowerCase().includes(q) ||
+                  m.routes.some((r) => r.provider.toLowerCase().includes(q))
+                );
+              }).map((m) => ({
+                id: m.id,
+                name: m.name,
+                modality: 'llm',
+                contextLength: m.contextLength,
+                zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
+                providers: m.routes.map((r) => r.provider),
+                url: `https://wireseal.dev${getModelPageHref(m.id)}`,
+              }))
+            : [];
+
+        const mediaRows =
+          modality === 'all' || modality !== 'llm'
+            ? MEDIA_MODELS.filter((m) => {
+                if (modality !== 'all' && m.modality !== modality) return false;
+                if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
+                if (!q) return true;
+                return (
+                  m.id.toLowerCase().includes(q) ||
+                  m.name.toLowerCase().includes(q) ||
+                  m.modality.toLowerCase().includes(q) ||
+                  m.routes.some((r) => r.provider.toLowerCase().includes(q))
+                );
+              }).map((m) => ({
+                id: m.id,
+                name: m.name,
+                modality: m.modality,
+                zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
+                providers: m.routes.map((r) => r.provider),
+                url: `https://wireseal.dev${getModelPageHref(m.id)}`,
+              }))
+            : [];
+
+        return {
+          matches: [...llmRows, ...mediaRows].slice(0, 30),
+          totalMatched: llmRows.length + mediaRows.length,
+        };
+      },
+    },
+    {
+      name: 'get_model_details',
+      description:
+        'Fetch full specifications, upstream free provider routes, Zero Data Retention (:zdr) policy, context length, and setup URL for one specific Wireseal model ID.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          model_id: {
+            type: 'string',
+            description:
+              'Canonical Wireseal model ID (for example deepseek/deepseek-r1 or wireseal/never-stop).',
+          },
+        },
+        required: ['model_id'],
+      },
+      execute: async (input) => {
+        const [{ ALL_MODELS }, { MEDIA_MODELS }, { getModelPageHref }] = await Promise.all([
+          import('@wireseal/shared/models'),
+          import('@wireseal/shared/media-models'),
+          import('@/lib/model-slugs'),
+        ]);
+
+        const rawId = typeof input.model_id === 'string' ? input.model_id.trim() : '';
+        const baseModelId = rawId.split(':')[0]?.trim().toLowerCase() ?? '';
+        if (!baseModelId) {
+          return { ok: false, error: 'model_id is required.' };
+        }
+
+        if (baseModelId === 'wireseal/never-stop' || baseModelId === 'wireseal/auto') {
+          return {
+            ok: true,
+            model: {
+              id: baseModelId,
+              name:
+                baseModelId === 'wireseal/never-stop'
+                  ? 'Wireseal Never-Stop Meta-Router'
+                  : 'Wireseal Auto Meta-Router',
+              modality: 'llm',
+              category: 'flagship',
+              bestFor:
+                'Automatic multi-provider $0.00 failover across connected zero-card pools with Ed25519 receipts.',
+              contextLength: 131072,
+              zdrSupported: true,
+              supportedModifiers: [':zdr', ':redact', ':compact', ':online', ':cache'],
+              setupUrl: 'https://wireseal.dev/connect',
+              apiEndpoint: `${baseApi}/v1/chat/completions`,
+            },
+          };
+        }
+
+        const llm = ALL_MODELS.find((m) => m.id.toLowerCase() === baseModelId);
+        if (llm) {
+          return {
+            ok: true,
+            model: {
+              id: llm.id,
+              name: llm.name,
+              modality: 'llm',
+              category: llm.category,
+              bestFor: llm.bestFor,
+              contextLength: llm.contextLength,
+              zdrSupported: llm.routes.some((r) => r.privacyPolicy === 'zdr'),
+              routes: llm.routes.map((r) => ({
+                provider: r.provider,
+                privacyPolicy: r.privacyPolicy,
+                zdr: r.privacyPolicy === 'zdr',
+              })),
+              setupUrl: `https://wireseal.dev${getModelPageHref(llm.id)}`,
+              apiEndpoint: `${baseApi}/v1/chat/completions`,
+            },
+          };
+        }
+
+        const media = MEDIA_MODELS.find((m) => m.id.toLowerCase() === baseModelId);
+        if (media) {
+          return {
+            ok: true,
+            model: {
+              id: media.id,
+              name: media.name,
+              modality: media.modality,
+              zdrSupported: media.routes.some((r) => r.privacyPolicy === 'zdr'),
+              routes: media.routes.map((r) => ({
+                provider: r.provider,
+                privacyPolicy: r.privacyPolicy,
+                zdr: r.privacyPolicy === 'zdr',
+              })),
+              setupUrl: `https://wireseal.dev${getModelPageHref(media.id)}`,
+              apiEndpoint: `${baseApi}/v1`,
+            },
+          };
+        }
+
+        return {
+          ok: false,
+          error: `Model "${rawId}" was not found in the Wireseal catalog.`,
+          catalogUrl: 'https://wireseal.dev/models',
+        };
+      },
+    },
+    {
+      name: 'compare_providers',
+      description:
+        'Compare zero-card free AI providers routed by Wireseal (1-Click OAuth, ZDR policy, estimated daily request/token capacity, and reset schedules).',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          zdr_only: {
+            type: 'boolean',
+            description:
+              'When true, include only providers that enforce Zero Data Retention (ZDR).',
+          },
+          oauth_only: {
+            type: 'boolean',
+            description: 'When true, include only providers supporting 1-Click OAuth connection.',
+          },
+        },
+      },
+      execute: async (input) => {
+        const { PROVIDER_LIST } = await import('@wireseal/shared/models');
+        const zdrOnly = input.zdr_only === true;
+        const oauthOnly = input.oauth_only === true;
+        const rows = PROVIDER_LIST.filter((p) => {
+          if (zdrOnly && p.privacyPolicy !== 'zdr') return false;
+          if (oauthOnly && !p.oauthSupported) return false;
+          return true;
+        }).map((p) => ({
+          id: p.id,
+          name: p.name,
+          oauth: p.oauthSupported,
+          zdr: p.privacyPolicy === 'zdr',
+          freeLimits: p.freeLimits,
+          estimatedDailyRequests: p.estimatedDailyRequests,
+          estimatedDailyTokens: p.estimatedDailyTokens,
+          url: `https://wireseal.dev/providers/${p.id}`,
+        }));
+        return { count: rows.length, providers: rows };
+      },
+    },
+    {
+      name: 'verify_receipt',
+      description:
+        'Fetch a Wireseal Ed25519 cryptographic receipt by receipt ID (rcpt_...) and return its model, provider, ZDR, and transparency metadata.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          receipt_id: {
+            type: 'string',
+            description: 'Receipt ID starting with rcpt_ returned in X-Wireseal-Receipt-Id.',
+          },
+        },
+        required: ['receipt_id'],
+      },
+      execute: async (input) => {
+        const id = typeof input.receipt_id === 'string' ? input.receipt_id.trim() : '';
+        if (!/^rcpt_[A-Za-z0-9_-]{12,64}$/.test(id)) {
+          return { ok: false, error: 'Invalid receipt_id format (expected rcpt_...).' };
+        }
+        const res = await fetch(`${baseApi}/v1/receipts/${encodeURIComponent(id)}`);
+        if (!res.ok) {
+          return { ok: false, status: res.status, error: 'Receipt not found or expired.' };
+        }
+        const receipt = await res.json();
+        return {
+          ok: true,
+          receipt,
+          verifyUrl: `https://wireseal.dev/verify?receipt=${encodeURIComponent(id)}`,
+        };
+      },
+    },
+    {
+      name: 'calculate_free_quota',
+      description:
+        'Estimate total recurring $0.00 daily request and token capacity when stacking multiple Wireseal zero-card providers.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          providers: {
+            type: 'array',
+            items: {
               type: 'string',
-              enum: ['all', 'llm', 'decision', 'image', 'audio-tts', 'audio-stt', 'embeddings', 'rerank', 'ocr', '3d', 'video'],
+              description: 'Canonical Wireseal zero-card provider ID.',
             },
-            zdr_only: { type: 'boolean' },
+            description:
+              'List of provider IDs to stack (defaults to all 1-Click OAuth providers).',
+          },
+          keys_per_provider: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10,
+            description: 'Number of connected accounts or keys per provider (1 to 10).',
           },
         },
-        execute: async (input) => {
-          const [{ ALL_MODELS }, { MEDIA_MODELS }, { getModelPageHref }] = await Promise.all([
-            import('@wireseal/shared/models'),
-            import('@wireseal/shared/media-models'),
-            import('@/lib/model-slugs'),
-          ]);
-
-          const q = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
-          const modality = typeof input.modality === 'string' ? input.modality : 'all';
-          const zdrOnly = input.zdr_only === true;
-
-          const llmRows =
-            modality === 'all' || modality === 'llm'
-              ? ALL_MODELS.filter((m) => {
-                  if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
-                  if (!q) return true;
-                  return (
-                    m.id.toLowerCase().includes(q) ||
-                    m.name.toLowerCase().includes(q) ||
-                    m.bestFor.toLowerCase().includes(q) ||
-                    m.routes.some((r) => r.provider.toLowerCase().includes(q))
-                  );
-                }).map((m) => ({
-                  id: m.id,
-                  name: m.name,
-                  modality: 'llm',
-                  contextLength: m.contextLength,
-                  zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
-                  providers: m.routes.map((r) => r.provider),
-                  url: `https://wireseal.dev${getModelPageHref(m.id)}`,
-                }))
-              : [];
-
-          const mediaRows =
-            modality === 'all' || modality !== 'llm'
-              ? MEDIA_MODELS.filter((m) => {
-                  if (modality !== 'all' && m.modality !== modality) return false;
-                  if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
-                  if (!q) return true;
-                  return (
-                    m.id.toLowerCase().includes(q) ||
-                    m.name.toLowerCase().includes(q) ||
-                    m.modality.toLowerCase().includes(q) ||
-                    m.routes.some((r) => r.provider.toLowerCase().includes(q))
-                  );
-                }).map((m) => ({
-                  id: m.id,
-                  name: m.name,
-                  modality: m.modality,
-                  zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
-                  providers: m.routes.map((r) => r.provider),
-                  url: `https://wireseal.dev${getModelPageHref(m.id)}`,
-                }))
-              : [];
-
-          return {
-            matches: [...llmRows, ...mediaRows].slice(0, 30),
-            totalMatched: llmRows.length + mediaRows.length,
-          };
-        },
       },
-      {
-        name: 'compare_providers',
-        description:
-          'Compare zero-card free AI providers routed by Wireseal (1-Click OAuth, ZDR policy, estimated daily request/token capacity, and reset schedules).',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            zdr_only: { type: 'boolean' },
-            oauth_only: { type: 'boolean' },
+      execute: async (input) => {
+        const { PROVIDER_LIST } = await import('@wireseal/shared/models');
+        const requested =
+          Array.isArray(input.providers) && input.providers.length > 0
+            ? input.providers.filter((x): x is string => typeof x === 'string')
+            : PROVIDER_LIST.filter((p) => p.oauthSupported).map((p) => p.id);
+        const mult =
+          typeof input.keys_per_provider === 'number' && input.keys_per_provider > 0
+            ? Math.min(10, Math.floor(input.keys_per_provider))
+            : 1;
+        const matched = PROVIDER_LIST.filter((p) => requested.includes(p.id));
+        const dailyRequests = matched.reduce((sum, p) => sum + p.estimatedDailyRequests * mult, 0);
+        const dailyTokens = matched.reduce((sum, p) => sum + p.estimatedDailyTokens * mult, 0);
+        const zdrCount = matched.filter((p) => p.privacyPolicy === 'zdr').length;
+        return {
+          providers: matched.map((p) => p.id),
+          keysPerProvider: mult,
+          estimatedDailyRequests: dailyRequests,
+          estimatedDailyTokens: dailyTokens,
+          zdrSharePct: matched.length > 0 ? Math.round((zdrCount / matched.length) * 100) : 0,
+          costUsd: 0,
+        };
+      },
+    },
+    {
+      name: 'generate_integration_snippet',
+      description:
+        'Generate a ready-to-paste OpenCode, Cline, Claude Code, curl, or Python configuration snippet for a Wireseal model ID and optional routing modifiers (:zdr, :redact, :never-stop).',
+      annotations: { readOnlyHint: true, idempotentHint: true },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          client: {
+            type: 'string',
+            enum: ['curl', 'python', 'claude-code', 'opencode', 'cline'],
+            description:
+              'Target coding agent, CLI, or SDK format for the generated integration snippet.',
+          },
+          model_id: {
+            type: 'string',
+            description: 'Wireseal model ID to configure (defaults to wireseal/never-stop).',
+          },
+          zdr: {
+            type: 'boolean',
+            description:
+              'When true, append the fail-closed :zdr Zero Data Retention modifier to the model ID.',
+          },
+          redact: {
+            type: 'boolean',
+            description:
+              'When true, append the pre-egress :redact secret-scrubbing modifier to the model ID.',
+          },
+          never_stop: {
+            type: 'boolean',
+            description:
+              'When true, append the :never-stop multi-provider automatic failover modifier.',
           },
         },
-        execute: async (input) => {
-          const { PROVIDER_LIST } = await import('@wireseal/shared/models');
-          const zdrOnly = input.zdr_only === true;
-          const oauthOnly = input.oauth_only === true;
-          const rows = PROVIDER_LIST.filter((p) => {
-            if (zdrOnly && p.privacyPolicy !== 'zdr') return false;
-            if (oauthOnly && !p.oauthSupported) return false;
-            return true;
-          }).map((p) => ({
-            id: p.id,
-            name: p.name,
-            oauth: p.oauthSupported,
-            zdr: p.privacyPolicy === 'zdr',
-            freeLimits: p.freeLimits,
-            estimatedDailyRequests: p.estimatedDailyRequests,
-            estimatedDailyTokens: p.estimatedDailyTokens,
-            url: `https://wireseal.dev/providers/${p.id}`,
-          }));
-          return { count: rows.length, providers: rows };
-        },
+        required: ['client'],
       },
-      {
-        name: 'verify_receipt',
-        description:
-          'Fetch a Wireseal Ed25519 cryptographic receipt by receipt ID (rcpt_...) and return its model, provider, ZDR, and transparency metadata.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            receipt_id: { type: 'string', description: 'Receipt ID starting with rcpt_.' },
-          },
-          required: ['receipt_id'],
-        },
-        execute: async (input) => {
-          const id = typeof input.receipt_id === 'string' ? input.receipt_id.trim() : '';
-          if (!/^rcpt_[A-Za-z0-9_-]{12,64}$/.test(id)) {
-            return { ok: false, error: 'Invalid receipt_id format (expected rcpt_...).' };
-          }
-          const res = await fetch(`${baseApi}/v1/receipts/${encodeURIComponent(id)}`);
-          if (!res.ok) {
-            return { ok: false, status: res.status, error: 'Receipt not found or expired.' };
-          }
-          const receipt = await res.json();
-          return { ok: true, receipt, verifyUrl: `https://wireseal.dev/verify?receipt=${encodeURIComponent(id)}` };
-        },
-      },
-      {
-        name: 'calculate_free_quota',
-        description:
-          'Estimate total recurring $0.00 daily request and token capacity when stacking multiple Wireseal zero-card providers.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            providers: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'List of provider IDs (defaults to all 6 1-Click OAuth providers).',
+      execute: async (input) => {
+        const client = typeof input.client === 'string' ? input.client : 'curl';
+        const rawModel =
+          typeof input.model_id === 'string' && input.model_id.trim()
+            ? input.model_id.trim()
+            : 'wireseal/never-stop';
+        const segments = rawModel.split(':').filter(Boolean);
+        const baseModel = segments[0] ?? 'wireseal/never-stop';
+        const modifiers = new Set(segments.slice(1));
+        if (input.never_stop === true && baseModel !== 'wireseal/never-stop') {
+          modifiers.add('never-stop');
+        }
+        if (input.zdr === true) {
+          modifiers.add('zdr');
+        }
+        if (input.redact === true) {
+          modifiers.add('redact');
+        }
+        const composedModel = [baseModel, ...modifiers].join(':');
+
+        let snippet = '';
+        if (client === 'claude-code') {
+          snippet = [
+            `export ANTHROPIC_BASE_URL="${baseApi}"`,
+            'export ANTHROPIC_AUTH_TOKEN="wsl_live_YOUR_TOKEN"',
+            `export ANTHROPIC_MODEL="${composedModel}"`,
+            'claude',
+          ].join('\n');
+        } else if (client === 'opencode') {
+          snippet = JSON.stringify(
+            {
+              $schema: 'https://opencode.ai/config.json',
+              provider: {
+                wireseal: {
+                  npm: '@ai-sdk/openai-compatible',
+                  name: 'Wireseal ($0 Free AI)',
+                  options: {
+                    baseURL: `${baseApi}/v1`,
+                    apiKey: '{env:WIRESEAL_API_KEY}',
+                  },
+                  models: {
+                    [composedModel]: { name: composedModel },
+                  },
+                },
+              },
             },
-            keys_per_provider: { type: 'integer', minimum: 1, maximum: 10 },
-          },
-        },
-        execute: async (input) => {
-          const { PROVIDER_LIST } = await import('@wireseal/shared/models');
-          const requested =
-            Array.isArray(input.providers) && input.providers.length > 0
-              ? input.providers.filter((x): x is string => typeof x === 'string')
-              : PROVIDER_LIST.filter((p) => p.oauthSupported).map((p) => p.id);
-          const mult =
-            typeof input.keys_per_provider === 'number' && input.keys_per_provider > 0
-              ? Math.min(10, Math.floor(input.keys_per_provider))
-              : 1;
-          const matched = PROVIDER_LIST.filter((p) => requested.includes(p.id));
-          const dailyRequests = matched.reduce((sum, p) => sum + p.estimatedDailyRequests * mult, 0);
-          const dailyTokens = matched.reduce((sum, p) => sum + p.estimatedDailyTokens * mult, 0);
-          const zdrCount = matched.filter((p) => p.privacyPolicy === 'zdr').length;
-          return {
-            providers: matched.map((p) => p.id),
-            keysPerProvider: mult,
-            estimatedDailyRequests: dailyRequests,
-            estimatedDailyTokens: dailyTokens,
-            zdrSharePct: matched.length > 0 ? Math.round((zdrCount / matched.length) * 100) : 0,
-            costUsd: 0,
-          };
-        },
+            null,
+            2,
+          );
+        } else if (client === 'cline') {
+          snippet = [
+            'API Provider: OpenAI Compatible',
+            `Base URL: ${baseApi}/v1`,
+            'API Key: wsl_live_YOUR_TOKEN',
+            `Model ID: ${composedModel}`,
+          ].join('\n');
+        } else if (client === 'python') {
+          snippet = [
+            'from openai import OpenAI',
+            '',
+            `client = OpenAI(base_url="${baseApi}/v1", api_key="wsl_live_YOUR_TOKEN")`,
+            'resp = client.chat.completions.create(',
+            `    model="${composedModel}",`,
+            '    messages=[{"role": "user", "content": "Hello from Wireseal!"}],',
+            ')',
+            'print(resp.choices[0].message.content)',
+          ].join('\n');
+        } else {
+          snippet = [
+            `curl ${baseApi}/v1/chat/completions \\`,
+            '  -H "Authorization: Bearer wsl_live_YOUR_TOKEN" \\',
+            '  -H "Content-Type: application/json" \\',
+            `  -d '{"model":"${composedModel}","messages":[{"role":"user","content":"Hello"}]}'`,
+          ].join('\n');
+        }
+
+        return {
+          client,
+          model: composedModel,
+          baseUrl: client === 'claude-code' ? baseApi : `${baseApi}/v1`,
+          snippet,
+          keysUrl: 'https://wireseal.dev/keys',
+        };
       },
-    ];
+    },
+  ];
 
   for (const tool of tools) {
     try {

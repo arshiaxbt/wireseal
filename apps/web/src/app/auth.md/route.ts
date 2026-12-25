@@ -22,7 +22,7 @@ export function OPTIONS() {
 }
 
 function buildAuthMarkdown(appUrl: string, apiBase: string): string {
-  return `# Wireseal Agent Authentication
+  return `# auth.md — Wireseal Agent Authentication
 
 Wireseal is a Zero-Operator-AI-Spend open-source AI gateway (\`${apiBase}\`) unifying recurring \`$0.00\` zero-card free providers with 0% BYOK markup and Ed25519 cryptographic receipts. Public catalog, verification, and documentation endpoints require zero authentication, while inference endpoints use either OAuth 2.1 + S256 PKCE or scoped \`wsl_live_\` virtual keys.
 

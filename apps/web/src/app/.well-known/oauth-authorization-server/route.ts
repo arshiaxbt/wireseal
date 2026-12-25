@@ -20,14 +20,21 @@ export async function OPTIONS() {
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
-  const { webOrigin } = await resolveMcpOAuthOrigins(requestUrl);
-  const metadata = buildAuthorizationServerMetadata(webOrigin);
+  const { webOrigin, apiBase } = await resolveMcpOAuthOrigins(requestUrl);
+  const portalOrigin = webOrigin.includes('.workers.dev') ? 'https://wireseal.dev' : webOrigin;
+  const canonicalApiBase = apiBase.includes('.workers.dev') ? 'https://api.wireseal.dev' : apiBase;
+  const metadata = buildAuthorizationServerMetadata(portalOrigin);
   const origin = metadata.issuer;
 
   return NextResponse.json(
     {
       ...metadata,
+      protected_resources: [origin, `${canonicalApiBase}/mcp`],
       agent_auth: {
+        identity_types_supported: ['anonymous', 'identity_assertion', 'service_auth'],
+        identity_assertion: {
+          assertion_types_supported: ['urn:ietf:params:oauth:token-type:id-jag'],
+        },
         skill: `${origin}/auth.md`,
         identity_endpoint: `${origin}/api/account/identities`,
         claim_endpoint: `${origin}/oauth/authorize`,

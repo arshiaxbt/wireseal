@@ -190,15 +190,12 @@ export async function POST(request: Request) {
     updatedAt: now,
   });
 
-  const [baseUrl, resendApiKey, resendFromEmail, runtimeEnv, vercelEnv] = await Promise.all([
-    resolveBaseUrl(requestUrl),
+  const [resendApiKey, resendFromEmail, runtimeEnv, vercelEnv] = await Promise.all([
     readRuntimeEnvVar('RESEND_API_KEY'),
     readRuntimeEnvVar('RESEND_FROM_EMAIL'),
     readRuntimeEnvVar('ENVIRONMENT'),
     readRuntimeEnvVar('VERCEL_ENV'),
   ]);
-
-  const previewUrl = `${baseUrl}/api/account/link-email/verify?token=${encodeURIComponent(rawToken)}`;
 
   const normalizedRuntimeEnv = runtimeEnv?.toLowerCase();
   const normalizedVercelEnv = vercelEnv?.toLowerCase();
@@ -209,6 +206,10 @@ export async function POST(request: Request) {
     normalizedVercelEnv === 'preview' ||
     process.env.NODE_ENV === 'production';
   const isNonProd = !isProdOrStaging;
+
+  // Always resolve canonical app origin (only allow loopback requestUrl in non-prod dev/tests).
+  const baseUrl = await resolveBaseUrl(isProdOrStaging ? undefined : requestUrl);
+  const previewUrl = `${baseUrl}/api/account/link-email/verify?token=${encodeURIComponent(rawToken)}`;
 
   if (!resendApiKey) {
     console.info(`[Wireseal Link Email — Dev Preview] ${normalizedEmail} -> ${previewUrl}`);

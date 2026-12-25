@@ -12,6 +12,7 @@ interface RuntimeAuthConfig {
   readonly databaseUrl: string | undefined;
   readonly secret: string;
   readonly baseURL: string;
+  readonly trustedOrigins: readonly string[];
   readonly resendApiKey: string | undefined;
   readonly resendFromEmail: string;
   readonly githubClientId: string | undefined;
@@ -32,24 +33,47 @@ function getAuthInstanceCache(): Map<string, WiresealAuth> {
   return globalThis.__wiresealAuthInstanceCache;
 }
 
-async function resolveAuthSecret(databaseUrl: string | undefined): Promise<string> {
-  const configured = await readRuntimeEnvVar('BETTER_AUTH_SECRET');
-  if (configured && configured.length >= 32) {
-    return configured;
-  }
-
+async function isProdOrStagingRuntime(): Promise<boolean> {
   const [runtimeEnv, vercelEnv] = await Promise.all([
     readRuntimeEnvVar('ENVIRONMENT'),
     readRuntimeEnvVar('VERCEL_ENV'),
   ]);
   const normalizedRuntimeEnv = runtimeEnv?.toLowerCase();
   const normalizedVercelEnv = vercelEnv?.toLowerCase();
-  const isProdOrStaging =
+  return (
     normalizedRuntimeEnv === 'production' ||
     normalizedRuntimeEnv === 'staging' ||
     normalizedVercelEnv === 'production' ||
     normalizedVercelEnv === 'preview' ||
-    process.env.NODE_ENV === 'production';
+    process.env.NODE_ENV === 'production'
+  );
+}
+
+function isLocalLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1';
+}
+
+function parseOriginSafe(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAuthSecret(databaseUrl: string | undefined): Promise<string> {
+  const configured = await readRuntimeEnvVar('BETTER_AUTH_SECRET');
+  if (configured && configured.length >= 32) {
+    return configured;
+  }
+
+  const isProdOrStaging = await isProdOrStagingRuntime();
 
   if (databaseUrl && isProdOrStaging) {
     throw new Error(
@@ -66,35 +90,40 @@ async function resolveAuthSecret(databaseUrl: string | undefined): Promise<strin
 }
 
 /**
- * Resolves the Better Auth `baseURL` at runtime:
+ * Resolves the Better Auth `baseURL` at runtime with strict anti-spoofing priority:
  * 1. Explicit `BETTER_AUTH_URL` env/Worker binding
- * 2. Request origin (`requestUrl.origin`) so `http://localhost:3196` uses HTTP cookies cleanly
- * 3. `NEXT_PUBLIC_APP_URL` env/Worker binding
- * 4. Local dev fallback (`http://localhost:3000`) or canonical `getPublicAppUrl()`
+ * 2. Explicit `NEXT_PUBLIC_APP_URL` env/Worker binding
+ * 3. Non-production local loopback (`localhost` / `127.0.0.1`) `requestUrl.origin`
+ * 4. Canonical `getPublicAppUrl()` (`https://wireseal.dev`)
+ *
+ * Never trusts arbitrary client-controlled `requestUrl.origin` or `Host` headers.
  */
 export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
-  const explicitAuthUrl = await readRuntimeEnvVar('BETTER_AUTH_URL');
+  const [explicitAuthUrl, explicitAppUrl, isProdOrStaging] = await Promise.all([
+    readRuntimeEnvVar('BETTER_AUTH_URL'),
+    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
+    isProdOrStagingRuntime(),
+  ]);
+
   if (explicitAuthUrl && explicitAuthUrl.length > 0) {
     return explicitAuthUrl.replace(/\/+$/, '');
   }
 
-  if (
-    requestUrl &&
-    (requestUrl.protocol === 'http:' || requestUrl.protocol === 'https:') &&
-    requestUrl.origin &&
-    requestUrl.origin !== 'null'
-  ) {
-    return requestUrl.origin.replace(/\/+$/, '');
-  }
-
-  const explicitAppUrl = await readRuntimeEnvVar('NEXT_PUBLIC_APP_URL');
   if (explicitAppUrl && explicitAppUrl.length > 0) {
     return explicitAppUrl.replace(/\/+$/, '');
   }
 
-  if (process.env.NODE_ENV !== 'production') {
-    return 'http://localhost:3000';
+  if (
+    !isProdOrStaging &&
+    requestUrl &&
+    (requestUrl.protocol === 'http:' || requestUrl.protocol === 'https:') &&
+    requestUrl.origin &&
+    requestUrl.origin !== 'null' &&
+    isLocalLoopbackHostname(requestUrl.hostname)
+  ) {
+    return requestUrl.origin.replace(/\/+$/, '');
   }
+
   return getPublicAppUrl();
 }
 
@@ -114,17 +143,11 @@ export function isSyntheticOAuthEmail(email: string | null | undefined): boolean
 
 function buildAuthInstance(config: RuntimeAuthConfig) {
   const db = config.databaseUrl ? createNeonHttpDb(config.databaseUrl) : null;
-  const trustedOrigins = new Set<string>(['https://wireseal.dev']);
-  try {
-    trustedOrigins.add(new URL(config.baseURL).origin);
-  } catch {
-    // Ignore malformed baseURL fallback
-  }
 
   return betterAuth({
     appName: 'Wireseal',
     baseURL: config.baseURL,
-    trustedOrigins: Array.from(trustedOrigins),
+    trustedOrigins: [...config.trustedOrigins],
     secret: config.secret,
     ...(db
       ? {
@@ -204,23 +227,57 @@ export type WiresealAuth = ReturnType<typeof buildAuthInstance>;
  * Cached per `(databaseUrl, secret, baseURL, oauth/email config)` key with bounded eviction.
  */
 export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
-  const [databaseUrl, resendApiKey, resendFromEmail, githubClientId, githubClientSecret, baseURL] =
-    await Promise.all([
-      readRuntimeEnvVar('DATABASE_URL'),
-      readRuntimeEnvVar('RESEND_API_KEY'),
-      readRuntimeEnvVar('RESEND_FROM_EMAIL'),
-      readRuntimeEnvVar('GITHUB_CLIENT_ID'),
-      readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
-      resolveBaseUrl(requestUrl),
-    ]);
+  const [
+    databaseUrl,
+    resendApiKey,
+    resendFromEmail,
+    githubClientId,
+    githubClientSecret,
+    explicitAuthUrl,
+    explicitAppUrl,
+    isProdOrStaging,
+    baseURL,
+  ] = await Promise.all([
+    readRuntimeEnvVar('DATABASE_URL'),
+    readRuntimeEnvVar('RESEND_API_KEY'),
+    readRuntimeEnvVar('RESEND_FROM_EMAIL'),
+    readRuntimeEnvVar('GITHUB_CLIENT_ID'),
+    readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+    readRuntimeEnvVar('BETTER_AUTH_URL'),
+    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
+    isProdOrStagingRuntime(),
+    resolveBaseUrl(requestUrl),
+  ]);
 
   const secret = await resolveAuthSecret(databaseUrl);
   const resolvedFromEmail = resendFromEmail || 'Wireseal Auth <auth@wireseal.dev>';
+
+  // Strictly build trustedOrigins from canonical configured origins only (never arbitrary requestUrl.origin)
+  const trustedOriginSet = new Set<string>(['https://wireseal.dev']);
+  for (const candidate of [explicitAuthUrl, explicitAppUrl, getPublicAppUrl()]) {
+    const origin = parseOriginSafe(candidate);
+    if (origin) trustedOriginSet.add(origin);
+  }
+  if (!isProdOrStaging) {
+    try {
+      const parsedBase = new URL(baseURL);
+      if (
+        (parsedBase.protocol === 'http:' || parsedBase.protocol === 'https:') &&
+        isLocalLoopbackHostname(parsedBase.hostname)
+      ) {
+        trustedOriginSet.add(parsedBase.origin);
+      }
+    } catch {
+      // Ignore malformed baseURL
+    }
+  }
+  const trustedOrigins = Array.from(trustedOriginSet).sort();
 
   const cacheKey = [
     databaseUrl ?? '',
     secret,
     baseURL,
+    trustedOrigins.join(','),
     githubClientId ?? '',
     githubClientSecret ?? '',
     resendApiKey ?? '',
@@ -237,6 +294,7 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     databaseUrl,
     secret,
     baseURL,
+    trustedOrigins,
     resendApiKey,
     resendFromEmail: resolvedFromEmail,
     githubClientId,

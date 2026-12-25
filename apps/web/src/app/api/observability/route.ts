@@ -12,6 +12,7 @@ import {
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import { getCloudflareEnv } from '@/lib/runtime-env';
+import { assertSafeHttpsWebhookUrl as assertSafeHttpsWebhookUrlGuard } from '@/lib/ssrf-guard';
 
 const OBSERVABILITY_TARGETS = [
   'otlp',
@@ -62,87 +63,10 @@ function checkAndRecordTestPingRateLimit(userId: string, nowMs: number): boolean
   return true;
 }
 
-function isBlockedIpv4(host: string): boolean {
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const octets = [Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]), Number(ipv4[4])];
-  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
-    return true;
-  }
-  const [a, b] = octets as [number, number, number, number];
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    a >= 224
-  );
-}
-
-function isBlockedIpv6(host: string): boolean {
-  if (!host.includes(':')) return false;
-  if (
-    host === '::' ||
-    host === '::1' ||
-    /^f[cd][0-9a-f]{0,2}:/.test(host) ||
-    /^fe[89ab][0-9a-f]:/.test(host) ||
-    /^ff[0-9a-f]{0,2}:/.test(host) ||
-    /^64:ff9b:/i.test(host) ||
-    /^2002:/i.test(host) ||
-    /^100::/i.test(host) ||
-    /^::ffff:/i.test(host) ||
-    /^::\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
-    /^::[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(host) ||
-    /^::[0-9a-f]{1,4}$/.test(host) ||
-    /^0*:0*:0*:0*:0*:(?:0*|ffff):/i.test(host)
-  ) {
-    return true;
-  }
-  return false;
-}
-
 function assertSafeHttpsWebhookUrl(rawUrl: string, targetType?: ObservabilityTarget): URL {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    throw new Error('Endpoint must be a valid HTTPS URL.');
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Endpoint must use https://.');
-  }
-  if (parsed.password) {
-    throw new Error('Endpoint URL must not embed credentials.');
-  }
-  if (parsed.username && targetType !== 'sentry') {
-    throw new Error('Endpoint URL must not embed credentials.');
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  if (
-    !host ||
-    host === 'localhost' ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host === '::' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.localhost') ||
-    host === 'metadata.google.internal' ||
-    host === '169.254.169.254'
-  ) {
-    throw new Error('Endpoint host is blocked by SSRF policy.');
-  }
-  if (isBlockedIpv4(host)) {
-    throw new Error('Private, reserved, or loopback IPv4 addresses are blocked by SSRF policy.');
-  }
-  if (isBlockedIpv6(host)) {
-    throw new Error('Private, reserved, or link-local IPv6 addresses are blocked by SSRF policy.');
-  }
-  return parsed;
+  return assertSafeHttpsWebhookUrlGuard(rawUrl, {
+    allowUsername: targetType === 'sentry',
+  });
 }
 
 async function decryptObsFieldWithFallback(

@@ -178,6 +178,12 @@ html[lang="fa"] :not([dir="ltr"]) {
   letter-spacing: 0 !important;
 }
 
+/* Keep Persian badges, buttons, and table headers cursive-joined even when .font-mono is applied,
+   while explicit [dir="ltr"] code snippets, model slugs, and numeric metrics stay monospace. */
+html[lang="fa"] .font-mono:not([dir="ltr"]):not([dir="ltr"] *) {
+  font-family: var(--font-vazirmatn), var(--font-sans);
+}
+
 html[lang="fa"] :is(h1, h2, h3, h4, p, label, li, button, a, span, summary, input, textarea, th, td) {
   unicode-bidi: plaintext;
 }

@@ -16,6 +16,7 @@
     }
   },
   "vars": {
+    "BETTER_AUTH_URL": "https://wireseal.dev",
     "NEXT_PUBLIC_SITE_NAME": "Wireseal",
     "NEXT_PUBLIC_GITHUB_URL": "https://github.com/arshiaxbt/wireseal",
     "RECEIPT_STORE_DRIVER": "d1"
@@ -25,6 +26,7 @@
       "name": "wireseal-web-staging",
       "vars": {
         "ENVIRONMENT": "staging",
+        "BETTER_AUTH_URL": "https://wireseal-web-staging.example.workers.dev",
         "NEXT_PUBLIC_SITE_NAME": "Wireseal",
         "NEXT_PUBLIC_APP_URL": "https://wireseal-web-staging.example.workers.dev",
         "NEXT_PUBLIC_API_BASE_URL": "https://wireseal-gateway-staging.example.workers.dev",
@@ -66,6 +68,7 @@
       "name": "wireseal-web",
       "vars": {
         "ENVIRONMENT": "production",
+        "BETTER_AUTH_URL": "https://wireseal.dev",
         "NEXT_PUBLIC_SITE_NAME": "Wireseal",
         "NEXT_PUBLIC_APP_URL": "https://wireseal.dev",
         "NEXT_PUBLIC_API_BASE_URL": "https://api.wireseal.dev",

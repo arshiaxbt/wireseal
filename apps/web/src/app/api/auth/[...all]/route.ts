@@ -14,6 +14,22 @@ function extractClientIp(request: Request): string | null {
 async function handleAuthRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
 
+  // Fast-path anonymous get-session: avoid instantiating Better Auth / Drizzle / Neon Postgres
+  // when the browser has no session cookie and no Authorization header.
+  if (
+    request.method === 'GET' &&
+    url.pathname.endsWith('/get-session') &&
+    !request.headers.has('authorization')
+  ) {
+    const cookieHeader = request.headers.get('cookie') ?? '';
+    if (!cookieHeader.includes('session_token') && !cookieHeader.includes('better-auth')) {
+      return NextResponse.json(null, {
+        status: 200,
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+  }
+
   // Enforce Cloudflare Turnstile on Magic Link POST requests when TURNSTILE_SECRET_KEY is configured
   if (request.method === 'POST' && url.pathname.includes('magic-link')) {
     let token = request.headers.get('x-turnstile-token')?.trim() || undefined;

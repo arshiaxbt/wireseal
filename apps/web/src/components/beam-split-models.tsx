@@ -1612,6 +1612,9 @@ export function BeamSplitModels() {
                                   }
                             }
                             dir="ltr"
+                            tabIndex={0}
+                            role="region"
+                            aria-label={`${model.name} integration code snippet`}
                             data-code-snippet={model.id}
                             className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
                           >
@@ -2045,6 +2048,9 @@ export function BeamSplitModels() {
                                   }
                             }
                             dir="ltr"
+                            tabIndex={0}
+                            role="region"
+                            aria-label={`${media.name} integration code snippet`}
                             className="overflow-x-auto border-l-2 border-border-strong pl-4 font-mono text-xs leading-relaxed text-foreground/90"
                           >
                             <HighlightedCode code={snippet} />
@@ -2800,12 +2806,12 @@ export function BeamSplitModels() {
                   aria-pressed={sortKey === 'context'}
                   onClick={() => handleSortClick('context')}
                   className={cn(
-                    'group inline-flex w-11 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1',
+                    'group inline-flex min-w-11 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1',
                     sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
                   )}
                 >
                   <span className="sm:hidden" aria-hidden="true">
-                    Ctx
+                    {locale === 'en' ? 'Ctx' : t.home.sortContext}
                   </span>
                   <span className="sr-only sm:not-sr-only">{t.home.sortContext}</span>
                   {renderSortIcon('context')}

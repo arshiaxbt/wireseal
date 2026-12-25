@@ -824,6 +824,9 @@ export function McpConnectShowcase({
                       </div>
                       <pre
                         dir="ltr"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Cursor MCP configuration snippet"
                         className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
                         <HighlightedCode code={cursorSnippet} />
@@ -864,6 +867,9 @@ export function McpConnectShowcase({
                       </div>
                       <pre
                         dir="ltr"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="VS Code MCP configuration snippet"
                         className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
                         <HighlightedCode code={vscodeSnippet} />
@@ -889,6 +895,9 @@ export function McpConnectShowcase({
 
                     <pre
                       dir="ltr"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Claude Code MCP command snippet"
                       className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                     >
                       <HighlightedCode code={claudeCodeCommand} />
@@ -990,6 +999,9 @@ export function McpConnectShowcase({
 
                       <pre
                         dir="ltr"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Claude Desktop MCP configuration snippet"
                         className="flex-1 overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
                         <HighlightedCode code={claudeDesktopSnippet} />
@@ -1017,6 +1029,9 @@ export function McpConnectShowcase({
 
                     <pre
                       dir="ltr"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Windsurf MCP configuration snippet"
                       className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                     >
                       <HighlightedCode code={windsurfSnippet} />

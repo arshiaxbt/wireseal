@@ -186,6 +186,7 @@ export interface KeysConsoleProps {
   readonly isMagicLinkEmailConfigured: boolean;
   readonly localDemoAllowed?: boolean;
   readonly initialDemoSignedIn?: boolean;
+  readonly hasInitialSessionCookie?: boolean;
 }
 
 type ConsoleTab = 'keys' | 'sources' | 'combos' | 'usage';
@@ -619,6 +620,7 @@ export function KeysConsole({
   isMagicLinkEmailConfigured,
   localDemoAllowed = false,
   initialDemoSignedIn = false,
+  hasInitialSessionCookie = false,
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
   const {
@@ -800,11 +802,12 @@ export function KeysConsole({
     };
   }, []);
 
-  // Refresh clock once a minute for reset/expiry countdowns
+  // Refresh clock once a minute for reset/expiry countdowns (authenticated console only)
   React.useEffect(() => {
+    if (!isAuthenticated) return;
     const id = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(id);
-  }, []);
+  }, [isAuthenticated]);
 
   const visibleOAuthCards = React.useMemo<readonly OAuthCardDef[]>(() => {
     const extras = ENV_GATED_OAUTH_CARDS.filter((card) => oauthAvailability[card.availabilityKey]);
@@ -2168,7 +2171,7 @@ export function KeysConsole({
       </AnimatePresence>
 
       {/* Signed-Out Gate — Clean, Breathable 2-Column Split (All 4 Zero-Reg 1-Click OAuth Providers!) */}
-      {!sessionPending && !isAuthenticated && (
+      {(!sessionPending || !hasInitialSessionCookie) && !isAuthenticated && (
         <section className="grid gap-10 pt-2 lg:grid-cols-12">
           {/* Left: Primary 1-Click Instant Free Key */}
           <div className="min-w-0 space-y-5 lg:col-span-7">

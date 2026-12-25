@@ -9,7 +9,7 @@ import {
   readRuntimeEnvVar,
 } from '@/lib/credentials-store';
 import { KeysConsole } from '@/components/keys-console';
-import { ServerDirectoryProvider } from '@/components/server-directory-provider';
+import { DirectoryProvider } from '@/components/directory-provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,6 +78,10 @@ export default async function KeysPage() {
   const localDemoAllowed = await isLocalDemoAllowed(reqHeaders);
   const initialDemoSignedIn =
     localDemoAllowed && cookieStore.get(DEMO_SESSION_COOKIE_NAME)?.value === '1';
+  const hasInitialSessionCookie = Boolean(
+    cookieStore.get('better-auth.session_token')?.value ||
+      cookieStore.get('__Secure-better-auth.session_token')?.value,
+  );
 
   return (
     <>
@@ -99,15 +103,16 @@ export default async function KeysPage() {
             </div>
           }
         >
-          <ServerDirectoryProvider>
+          <DirectoryProvider>
             <KeysConsole
               isDatabaseConfigured={isDatabaseConfigured}
               isGithubOAuthConfigured={isGithubOAuthConfigured}
               isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
               localDemoAllowed={localDemoAllowed}
               initialDemoSignedIn={initialDemoSignedIn}
+              hasInitialSessionCookie={hasInitialSessionCookie}
             />
-          </ServerDirectoryProvider>
+          </DirectoryProvider>
         </Suspense>
       </div>
     </>

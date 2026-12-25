@@ -613,22 +613,12 @@ function extractHostnamesFromHeader(rawHost: string | null | undefined): string[
 
 function inferRequestUrlFromHeaders(reqHeaders?: Headers | null): URL | undefined {
   if (!reqHeaders) return undefined;
-  const rawHost =
-    reqHeaders.get('x-forwarded-host')?.split(',')[0]?.trim() ||
-    reqHeaders.get('host')?.trim();
+  // Never trust spoofable X-Forwarded-Host headers when inferring request URLs.
+  const rawHost = reqHeaders.get('host')?.trim();
   if (!rawHost) return undefined;
-  const forwardedProto = reqHeaders
-    .get('x-forwarded-proto')
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase();
   const hostNoPort = extractHostnamesFromHeader(rawHost)[0] ?? null;
   const proto =
-    forwardedProto === 'http' || forwardedProto === 'https'
-      ? forwardedProto
-      : hostNoPort === 'localhost' || hostNoPort === '127.0.0.1'
-        ? 'http'
-        : 'https';
+    hostNoPort === 'localhost' || hostNoPort === '127.0.0.1' ? 'http' : 'https';
   try {
     return new URL(`${proto}://${rawHost}`);
   } catch {

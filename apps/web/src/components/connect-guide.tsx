@@ -810,8 +810,15 @@ interface DirectTestResult {
 
 export function ConnectGuide() {
   const searchParams = useSearchParams();
-  const { directory, apiBaseUrl, openKeyModal, openProofForModel, lastMintedKey, zdrOnly } =
-    useWireseal();
+  const {
+    directory,
+    modelCount,
+    apiBaseUrl,
+    openKeyModal,
+    openProofForModel,
+    lastMintedKey,
+    zdrOnly,
+  } = useWireseal();
   const { locale, t } = useI18n();
   const copy = CONNECT_COPY[locale] ?? CONNECT_COPY.en;
   const reduceMotion = useReducedMotion();
@@ -1019,7 +1026,8 @@ export function ConnectGuide() {
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
   const selectedCombo = userCombos.find((c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId);
   const activeTargetDef = ALL_TARGETS.find((item) => item.id === target) ?? CODE_CLI_TARGETS[0]!;
-  const totalCatalogCount = directory.models.length + MEDIA_MODELS.length;
+  const totalCatalogCount =
+    directory.models.length > 0 ? directory.models.length + MEDIA_MODELS.length : modelCount;
   const apiBase = apiBaseUrl;
   // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
   const requiresByokHeader = Boolean(selectedEntry && !isModelOAuthAccessible(selectedEntry.model));

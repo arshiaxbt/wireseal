@@ -220,7 +220,7 @@ function isValidReceiptCorePayload(raw: unknown): raw is WiresealReceiptPayload 
   if (
     typeof obj.modelRequested !== 'string' ||
     obj.modelRequested.length < 1 ||
-    obj.modelRequested.length > 200
+    obj.modelRequested.length > 512
   ) {
     return false;
   }
@@ -715,7 +715,11 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     let verifiedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
     for (const jwk of candidates) {
       try {
-        const res = await verifyCheckpoint(checkpointNote, jwk);
+        const res = await verifyCheckpoint(
+          checkpointNote,
+          jwk,
+          'wireseal.dev/transparency/v1',
+        );
         if (res.valid) {
           verifiedCp = res;
           break;

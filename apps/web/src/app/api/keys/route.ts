@@ -854,10 +854,6 @@ export async function PATCH(request: Request) {
     }
 
     const prevMeta = parseApiKeyMetadata(existing.metadata);
-    const nextAllowedModels =
-      parsed.data.allowedModels !== undefined
-        ? Array.from(new Set(parsed.data.allowedModels.map((s) => s.trim()).filter(Boolean)))
-        : [...getApiKeyAllowedModels(prevMeta)];
     const prevScopePreset = getApiKeyScopePreset(prevMeta);
     const nextScopePreset: ApiKeyScopePreset =
       parsed.data.scopePreset !== undefined
@@ -865,6 +861,12 @@ export async function PATCH(request: Request) {
         : parsed.data.zdrOnly === false && prevScopePreset === 'zdr'
           ? 'all'
           : prevScopePreset;
+    const nextAllowedModels =
+      parsed.data.allowedModels !== undefined
+        ? Array.from(new Set(parsed.data.allowedModels.map((s) => s.trim()).filter(Boolean)))
+        : parsed.data.scopePreset !== undefined && parsed.data.scopePreset !== 'custom'
+          ? []
+          : [...getApiKeyAllowedModels(prevMeta)];
     const nextZdrOnly =
       parsed.data.zdrOnly !== undefined
         ? parsed.data.zdrOnly || nextScopePreset === 'zdr'
@@ -982,6 +984,12 @@ export async function PATCH(request: Request) {
     parsed.data.zdrOnly !== undefined
       ? parsed.data.zdrOnly || nextDemoScopePreset === 'zdr'
       : Boolean(current.zdrOnly) || nextDemoScopePreset === 'zdr';
+  const nextDemoAllowedModels =
+    parsed.data.allowedModels !== undefined
+      ? Array.from(new Set(parsed.data.allowedModels.map((s) => s.trim()).filter(Boolean)))
+      : parsed.data.scopePreset !== undefined && parsed.data.scopePreset !== 'custom'
+        ? []
+        : current.allowedModels;
   const updated: MaskedApiKeyRecord = {
     ...current,
     name: parsed.data.name ?? current.name,
@@ -993,7 +1001,7 @@ export async function PATCH(request: Request) {
       parsed.data.rateLimitTpd !== undefined ? parsed.data.rateLimitTpd : (current.rateLimitTpd ?? null),
     zdrOnly: nextDemoZdrOnly,
     scopePreset: nextDemoScopePreset,
-    allowedModels: parsed.data.allowedModels ?? current.allowedModels,
+    allowedModels: nextDemoAllowedModels,
     redactSecrets: parsed.data.redactSecrets ?? current.redactSecrets,
     compactContext: parsed.data.compactContext ?? current.compactContext,
     cacheEnabled: parsed.data.cacheEnabled ?? current.cacheEnabled,

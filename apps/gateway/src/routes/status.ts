@@ -3,6 +3,7 @@ import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal
 import {
   ALL_MODELS,
   createEmptyPassiveModelMetrics,
+  PROVIDER_RATE_WINDOW_DEFAULTS,
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   type HourlyMetricBucket,
@@ -32,6 +33,7 @@ import {
   isModelLiveAvailable,
   isRouteLiveAvailable,
   readActiveProviderOutages,
+  readCachedCatalogSyncV2,
   readModelHealthSnapshot,
 } from '../lib/catalog-sync.js';
 import {
@@ -39,7 +41,11 @@ import {
   type ObservatorySnapshot,
 } from '../lib/live-telemetry.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
-import { clearProviderCooldown, getUserDailyTelemetry } from '../lib/quota-do.js';
+import {
+  clearProviderCooldown,
+  getUserDailyTelemetry,
+  parseStrictUtcDayBucket,
+} from '../lib/quota-do.js';
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -558,7 +564,24 @@ export const statusRoute = new Hono<AppEnv>()
       targetUserId = auth.principal.userId;
     }
 
-    const day = c.req.query('day')?.trim() || undefined;
+    const rawDay = c.req.query('day')?.trim();
+    let day: string | undefined;
+    if (rawDay) {
+      const parsedDay = parseStrictUtcDayBucket(rawDay);
+      if (!parsedDay) {
+        return c.json(
+          {
+            error: {
+              message: 'Query parameter "day" must be a valid UTC calendar date (YYYY-MM-DD).',
+              type: 'invalid_request_error',
+              code: 'invalid_day',
+            },
+          },
+          400,
+        );
+      }
+      day = parsedDay;
+    }
     const rawWindow = c.req.query('window')?.trim().toLowerCase();
     const rawDays = c.req.query('days')?.trim();
     const windowDays =
@@ -590,6 +613,156 @@ export const statusRoute = new Hono<AppEnv>()
         'Cache-Control': 'private, no-store',
       },
     });
+  })
+  .get('/v1/account/quotas', async (c) => {
+    const runtime = c.get('runtime');
+    const nowMs = runtime.now();
+    const internalAuth = await verifyInternalSecretHeader(c.req.raw.headers, c.env);
+
+    let targetUserId: string;
+    if (internalAuth.present) {
+      if (!internalAuth.configured) {
+        return c.json(
+          {
+            error: {
+              message: 'Internal telemetry auth secret is not configured on gateway.',
+              type: 'server_error',
+              code: 'internal_secret_unconfigured',
+            },
+          },
+          503,
+        );
+      }
+      if (!internalAuth.valid) {
+        return c.json(
+          {
+            error: {
+              message: 'Invalid X-Wireseal-Internal-Secret header.',
+              type: 'authentication_error',
+              code: 'invalid_internal_secret',
+            },
+          },
+          401,
+        );
+      }
+      const queryOrHeaderUserId =
+        c.req.query('userId')?.trim() || c.req.header('x-wireseal-user-id')?.trim() || '';
+      if (!queryOrHeaderUserId) {
+        return c.json(
+          {
+            error: {
+              message:
+                'Query parameter "userId" or header "X-Wireseal-User-Id" is required when authenticating with X-Wireseal-Internal-Secret.',
+              type: 'invalid_request_error',
+              code: 'missing_user_id',
+            },
+          },
+          400,
+        );
+      }
+      targetUserId = queryOrHeaderUserId;
+    } else {
+      const auth = await authenticateRequest(c);
+      if (!auth.ok) {
+        return c.json(
+          {
+            error: {
+              message: auth.message,
+              type: 'authentication_error',
+              code: auth.code,
+            },
+          },
+          auth.status,
+        );
+      }
+      if (auth.principal.isPlayground) {
+        return c.json(
+          {
+            error: {
+              message: 'Personal Wireseal API key (wsl_live_...) is required to read account quotas.',
+              type: 'authentication_error',
+              code: 'api_key_required',
+            },
+          },
+          401,
+        );
+      }
+      targetUserId = auth.principal.userId;
+    }
+
+    const currentUtcDay = new Date(nowMs).toISOString().slice(0, 10);
+    const rawDay = c.req.query('day')?.trim();
+    if (rawDay) {
+      const parsedDay = parseStrictUtcDayBucket(rawDay);
+      if (!parsedDay || parsedDay !== currentUtcDay) {
+        return c.json(
+          {
+            error: {
+              message:
+                'Query parameter "day" on /v1/account/quotas must be today\'s valid UTC date (YYYY-MM-DD) or omitted.',
+              type: 'invalid_request_error',
+              code: 'invalid_day',
+            },
+          },
+          400,
+        );
+      }
+    }
+
+    const [telemetry, poolPrefs, activeOutages, cachedCatalog] = await Promise.all([
+      getUserDailyTelemetry(c.env, {
+        userId: targetUserId,
+        day: currentUtcDay,
+        days: 1,
+        nowMs,
+      }),
+      loadUserPoolPreferences({
+        userId: targetUserId,
+        env: c.env,
+        nowMs,
+      }),
+      readActiveProviderOutages(c.env, nowMs),
+      readCachedCatalogSyncV2(c.env, nowMs),
+    ]);
+
+    const offlineProviderSet = new Set<string>();
+    for (const [providerId, outage] of activeOutages.entries()) {
+      if (outage.expiresAtMs > nowMs) {
+        offlineProviderSet.add(providerId);
+      }
+    }
+    if (cachedCatalog) {
+      for (const [providerId, entry] of Object.entries(cachedCatalog.providers)) {
+        if (
+          entry.source === 'provider-offline' ||
+          (entry.source !== 'fallback-catalog' && entry.ids.size === 0)
+        ) {
+          offlineProviderSet.add(providerId);
+        }
+      }
+    }
+    const offlineProviders = Array.from(offlineProviderSet).sort();
+
+    return new Response(
+      JSON.stringify({
+        available: true,
+        userId: targetUserId,
+        day: telemetry.day,
+        byProvider: telemetry.byProvider,
+        activeCooldowns: telemetry.activeCooldowns,
+        upstreamRateLimits: telemetry.upstreamRateLimits,
+        disabledZeroSignupProviders: poolPrefs.disabledZeroSignupPools,
+        offlineProviders,
+        providerDefaults: PROVIDER_RATE_WINDOW_DEFAULTS,
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    );
   })
   .post('/v1/account/cooldowns/clear', async (c) => {
     let rawBody: unknown;

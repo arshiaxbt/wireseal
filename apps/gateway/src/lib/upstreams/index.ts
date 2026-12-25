@@ -28,6 +28,7 @@ export interface DispatchUpstreamOptions {
   readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+  readonly now?: () => number;
 }
 
 const OPENAI_COMPAT_BASE_URL_ENV_KEYS: Readonly<
@@ -92,6 +93,7 @@ export async function dispatchToUpstream(
     signal,
     fetchImpl,
     nowMs,
+    now,
   } = options;
 
   const userKey = apiKey?.trim();
@@ -121,6 +123,7 @@ export async function dispatchToUpstream(
       ...(signal ? { signal } : {}),
       fetchImpl,
       nowMs,
+      ...(now ? { now } : {}),
     });
   }
 
@@ -142,6 +145,7 @@ export async function dispatchToUpstream(
       ...(signal ? { signal } : {}),
       fetchImpl,
       nowMs,
+      ...(now ? { now } : {}),
     });
   }
 

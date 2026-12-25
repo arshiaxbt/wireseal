@@ -2,63 +2,17 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   estimateListPriceSavingsUsd,
-  type LlmUpstreamProviderId,
+  PROVIDER_RATE_WINDOW_DEFAULTS,
+  type ProviderRateLimitSnapshot,
+  type ProviderRateWindowDefault,
   type QuotaSource,
 } from '@wireseal/shared';
 import { parsePositiveInt, type GatewayBindings } from '../env.js';
 
-export interface ProviderRateWindowDefault {
-  readonly rpm: number;
-  readonly rpd: number;
-  readonly defaultCooldownSeconds: number;
-}
-
-/**
- * Per-provider conservative rate/window defaults across all 39 recurring `$0.00` LLM/Multi providers
- * (derived from live-verified V4.1+ zero-card free tiers).
- */
-export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
-  Record<LlmUpstreamProviderId, ProviderRateWindowDefault>
-> = {
-  openrouter: { rpm: 20, rpd: 50, defaultCooldownSeconds: 45 },
-  'google-ai-studio': { rpm: 15, rpd: 1000, defaultCooldownSeconds: 45 },
-  'nvidia-nim': { rpm: 40, rpd: 400, defaultCooldownSeconds: 45 },
-  groq: { rpm: 10, rpd: 400, defaultCooldownSeconds: 30 },
-  'cloudflare-workers-ai': { rpm: 30, rpd: 500, defaultCooldownSeconds: 30 },
-  'kilo-gateway': { rpm: 20, rpd: 150, defaultCooldownSeconds: 45 },
-  requesty: { rpm: 20, rpd: 200, defaultCooldownSeconds: 45 },
-  cohere: { rpm: 20, rpd: 33, defaultCooldownSeconds: 60 },
-  vaaya: { rpm: 30, rpd: 200, defaultCooldownSeconds: 45 },
-  clod: { rpm: 10, rpd: 50, defaultCooldownSeconds: 45 },
-  freeinference: { rpm: 15, rpd: 100, defaultCooldownSeconds: 45 },
-  orcarouter: { rpm: 10, rpd: 50, defaultCooldownSeconds: 45 },
-  bazaarlink: { rpm: 10, rpd: 60, defaultCooldownSeconds: 45 },
-  'nous-portal': { rpm: 50, rpd: 200, defaultCooldownSeconds: 30 },
-  'amd-token-factory': { rpm: 25, rpd: 300, defaultCooldownSeconds: 45 },
-  modelscope: { rpm: 30, rpd: 2000, defaultCooldownSeconds: 45 },
-  coarena: { rpm: 30, rpd: 150, defaultCooldownSeconds: 45 },
-  kado: { rpm: 60, rpd: 1000, defaultCooldownSeconds: 30 },
-  aihorde: { rpm: 90, rpd: 400, defaultCooldownSeconds: 30 },
-  blockrun: { rpm: 10, rpd: 240, defaultCooldownSeconds: 45 },
-  munito: { rpm: 3, rpd: 200, defaultCooldownSeconds: 60 },
-  tokenrouter: { rpm: 20, rpd: 150, defaultCooldownSeconds: 45 },
-  'dl-new': { rpm: 20, rpd: 250, defaultCooldownSeconds: 45 },
-  kitani: { rpm: 20, rpd: 200, defaultCooldownSeconds: 45 },
-  tokenharbor: { rpm: 60, rpd: 300, defaultCooldownSeconds: 30 },
-  zro: { rpm: 15, rpd: 100, defaultCooldownSeconds: 45 },
-  waterfall: { rpm: 15, rpd: 150, defaultCooldownSeconds: 45 },
-  llmtr: { rpm: 15, rpd: 150, defaultCooldownSeconds: 45 },
-  gonka: { rpm: 10, rpd: 60, defaultCooldownSeconds: 45 },
-  runcrate: { rpm: 20, rpd: 120, defaultCooldownSeconds: 45 },
-  routeway: { rpm: 10, rpd: 200, defaultCooldownSeconds: 45 },
-  merkium: { rpm: 30, rpd: 250, defaultCooldownSeconds: 30 },
-  opentyphoon: { rpm: 200, rpd: 500, defaultCooldownSeconds: 30 },
-  plugsky: { rpm: 30, rpd: 200, defaultCooldownSeconds: 45 },
-  malibu: { rpm: 20, rpd: 250, defaultCooldownSeconds: 45 },
-  synap402: { rpm: 10, rpd: 30, defaultCooldownSeconds: 45 },
-  moondream: { rpm: 60, rpd: 150, defaultCooldownSeconds: 30 },
-  inpherio: { rpm: 10, rpd: 25, defaultCooldownSeconds: 60 },
-  siliconflow: { rpm: 20, rpd: 200, defaultCooldownSeconds: 60 },
+export {
+  PROVIDER_RATE_WINDOW_DEFAULTS,
+  type ProviderRateLimitSnapshot,
+  type ProviderRateWindowDefault,
 };
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
@@ -66,6 +20,7 @@ export const DO_FLUSH_ALARM_INTERVAL_MS = 30_000;
 export const TELEMETRY_RETENTION_DAYS = 35;
 export const TELEMETRY_HOURLY_RETENTION_HOURS = 48;
 export const RECENT_REQUEST_LOGS_LIMIT = 50;
+export const TELEMETRY_CACHE_MAX_ENTRIES = 64;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_SANDBOX_USER_RPM = 20;
@@ -159,6 +114,7 @@ export interface ReleaseQuotaInput {
   readonly apiKeyId?: string | null;
   readonly leaseId: string;
   readonly actualTokens: number;
+  readonly upstreamRateLimit?: ProviderRateLimitSnapshot | null;
   readonly nowMs?: number;
 }
 
@@ -195,6 +151,7 @@ export interface ReleaseAndRecordCallInput {
   readonly redactedCount?: number;
   readonly webSearchSources?: number;
   readonly receiptId?: string | null;
+  readonly upstreamRateLimit?: ProviderRateLimitSnapshot | null;
 }
 
 export interface ReleaseAndRecordCallResult {
@@ -208,6 +165,7 @@ export interface SetCooldownInput {
   readonly keyLabel?: string;
   readonly durationSeconds?: number;
   readonly reason?: string;
+  readonly upstreamRateLimit?: ProviderRateLimitSnapshot | null;
   readonly nowMs?: number;
 }
 
@@ -257,6 +215,7 @@ export interface RecordCompletedCallInput {
   readonly redactedCount?: number;
   readonly webSearchSources?: number;
   readonly receiptId?: string | null;
+  readonly upstreamRateLimit?: ProviderRateLimitSnapshot | null;
 }
 
 export interface RecordFailoverInput {
@@ -363,6 +322,7 @@ export interface UserDailyTelemetry {
   readonly estimatedUsdSavedToday: number;
   readonly byProvider: Record<string, number>;
   readonly activeCooldowns: readonly CooldownRecord[];
+  readonly upstreamRateLimits: readonly ProviderRateLimitSnapshot[];
   /** V5.0 multi-day (7d / 30d) and V5.1 24h hourly usage, per-key/per-model breakdowns, and non-PII recent logs */
   readonly daysRequested: number;
   readonly dailySeries: readonly DailyUsageSeriesPoint[];
@@ -494,11 +454,38 @@ function buildHourWindowAscending(anchorHour: string, hours: number): string[] {
   return out;
 }
 
-function normalizeDayBucket(day: string | undefined, nowMs: number): string {
-  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day.trim())) {
-    return day.trim();
+/**
+ * Validates a `YYYY-MM-DD` string as a genuine Gregorian UTC calendar date
+ * (rejecting invalid dates such as `9999-99-99`, `2026-02-31`, and `0000-00-00`).
+ */
+export function parseStrictUtcDayBucket(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number.parseInt(match[1]!, 10);
+  const month = Number.parseInt(match[2]!, 10);
+  const date = Number.parseInt(match[3]!, 10);
+  if (year < 1970 || month < 1 || month > 12 || date < 1 || date > 31) {
+    return null;
   }
-  return utcDayBucket(nowMs);
+  const utcMs = Date.UTC(year, month - 1, date);
+  if (!Number.isFinite(utcMs)) return null;
+  const roundTripped = new Date(utcMs).toISOString().slice(0, 10);
+  return roundTripped === trimmed ? trimmed : null;
+}
+
+export function normalizeDayBucket(day: string | undefined, nowMs: number): string {
+  const today = utcDayBucket(nowMs);
+  const parsed = parseStrictUtcDayBucket(day);
+  if (!parsed) {
+    return today;
+  }
+  const oldestAllowed = subtractDaysFromDayBucket(today, TELEMETRY_RETENTION_DAYS);
+  if (parsed < oldestAllowed || parsed > today) {
+    return today;
+  }
+  return parsed;
 }
 
 export function clampTelemetryDays(days?: number): number {
@@ -677,6 +664,74 @@ interface MinuteCounterEntry {
   count: number;
 }
 
+interface DirtyRateLimitEntry {
+  readonly userId: string;
+  readonly snapshot: ProviderRateLimitSnapshot;
+}
+
+function normalizeRateLimitSnapshot(
+  snapshot: ProviderRateLimitSnapshot | null | undefined,
+  fallbackProvider: string,
+  nowMs: number,
+): ProviderRateLimitSnapshot | null {
+  if (!snapshot) return null;
+  const limitRequests =
+    snapshot.limitRequests !== null && Number.isFinite(snapshot.limitRequests)
+      ? Math.max(0, Math.round(snapshot.limitRequests))
+      : null;
+  const remainingRequests =
+    snapshot.remainingRequests !== null && Number.isFinite(snapshot.remainingRequests)
+      ? Math.max(0, Math.round(snapshot.remainingRequests))
+      : null;
+  const limitTokens =
+    snapshot.limitTokens !== null && Number.isFinite(snapshot.limitTokens)
+      ? Math.max(0, Math.round(snapshot.limitTokens))
+      : null;
+  const remainingTokens =
+    snapshot.remainingTokens !== null && Number.isFinite(snapshot.remainingTokens)
+      ? Math.max(0, Math.round(snapshot.remainingTokens))
+      : null;
+  if (
+    limitRequests === null &&
+    remainingRequests === null &&
+    limitTokens === null &&
+    remainingTokens === null
+  ) {
+    return null;
+  }
+  const provider = snapshot.provider?.trim() || fallbackProvider.trim();
+  if (!provider) return null;
+  const resetAtMs =
+    snapshot.resetAtMs !== null && Number.isFinite(snapshot.resetAtMs)
+      ? Math.round(snapshot.resetAtMs)
+      : null;
+  const observedAtMs = Math.round(
+    Number.isFinite(snapshot.observedAtMs) ? snapshot.observedAtMs : nowMs,
+  );
+  return {
+    provider,
+    limitRequests,
+    remainingRequests,
+    limitTokens,
+    remainingTokens,
+    resetAtMs,
+    observedAtMs,
+  };
+}
+
+function isActiveRateLimitSnapshot(
+  snapshot: ProviderRateLimitSnapshot,
+  nowMs: number,
+): boolean {
+  if (nowMs - snapshot.observedAtMs > DAY_MS) {
+    return false;
+  }
+  if (snapshot.resetAtMs !== null && snapshot.resetAtMs <= nowMs) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Per-User Sharded SQLite-backed Durable Object implementing:
  * - Zero-write hot-path RAM TTL-lease & RPM limiter (60s leases + 1m RPM strictly in DO heap)
@@ -689,6 +744,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private lastPrunedMinute = -1;
   private lastPrunedRetentionDay: string | null = null;
   private lastPrunedHourlyRetentionHour: string | null = null;
+  private latestEventTimestampMs = 0;
 
   private readonly inMemLeases = new Map<string, InMemoryLease>();
   private readonly inMemMinuteReq = new Map<string, MinuteCounterEntry>();
@@ -711,6 +767,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private readonly dirtyModelUsage = new Map<string, DirtyModelUsageDelta>();
   private readonly pendingRecentLogs = new Map<string, BufferedRecentRequestLog[]>();
 
+  private readonly providerRateLimits = new Map<string, ProviderRateLimitSnapshot>();
+  private readonly hydratedRateLimitUsers = new Set<string>();
+  private readonly dirtyRateLimits = new Map<string, DirtyRateLimitEntry>();
+
   private readonly cooldownCache = new Map<string, Map<string, CachedCooldownEntry>>();
 
   constructor(ctx: DurableObjectState, env: GatewayBindings) {
@@ -732,7 +792,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       this.dirtyHourlyUsage.size > 0 ||
       this.dirtyKeyUsage.size > 0 ||
       this.dirtyModelUsage.size > 0 ||
-      this.pendingRecentLogs.size > 0
+      this.pendingRecentLogs.size > 0 ||
+      this.dirtyRateLimits.size > 0
     );
   }
 
@@ -861,7 +922,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private getOrHydrateTelemetry(userId: string, day: string): InMemoryDailyTelemetry {
     const key = `${userId}:${day}`;
     const cached = this.telemetryCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      // Refresh LRU ordering on hit
+      this.telemetryCache.delete(key);
+      this.telemetryCache.set(key, cached);
+      return cached;
+    }
 
     const rows = this.sql
       .exec<{
@@ -896,14 +962,42 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
 
     const row = rows[0];
+    const dirtyTel = this.dirtyTelemetryDays.get(key);
+    for (const dirtyProv of this.dirtyProviderKeys.values()) {
+      if (dirtyProv.userId === userId && dirtyProv.day === day && dirtyProv.requestsDelta !== 0) {
+        byProvider[dirtyProv.provider] =
+          (byProvider[dirtyProv.provider] ?? 0) + dirtyProv.requestsDelta;
+      }
+    }
+
     const state: InMemoryDailyTelemetry = {
-      requestsToday: Number(row?.requests_today ?? 0),
-      promptTokensToday: Number(row?.prompt_tokens_today ?? 0),
-      completionTokensToday: Number(row?.completion_tokens_today ?? 0),
-      failoversDodgedToday: Number(row?.failovers_dodged_today ?? 0),
-      estimatedUsdSavedToday: Number(row?.estimated_usd_saved_today ?? 0),
+      requestsToday: Number(row?.requests_today ?? 0) + (dirtyTel?.requestsDelta ?? 0),
+      promptTokensToday:
+        Number(row?.prompt_tokens_today ?? 0) + (dirtyTel?.promptTokensDelta ?? 0),
+      completionTokensToday:
+        Number(row?.completion_tokens_today ?? 0) + (dirtyTel?.completionTokensDelta ?? 0),
+      failoversDodgedToday:
+        Number(row?.failovers_dodged_today ?? 0) + (dirtyTel?.failoversDodgedDelta ?? 0),
+      estimatedUsdSavedToday:
+        Number(row?.estimated_usd_saved_today ?? 0) + (dirtyTel?.usdSavedDelta ?? 0),
       byProvider,
     };
+
+    while (this.telemetryCache.size >= TELEMETRY_CACHE_MAX_ENTRIES) {
+      let evictedKey: string | undefined;
+      for (const candidateKey of this.telemetryCache.keys()) {
+        if (!this.dirtyTelemetryDays.has(candidateKey)) {
+          evictedKey = candidateKey;
+          break;
+        }
+      }
+      if (evictedKey === undefined) {
+        evictedKey = this.telemetryCache.keys().next().value;
+      }
+      if (evictedKey === undefined) break;
+      this.telemetryCache.delete(evictedKey);
+    }
+
     this.telemetryCache.set(key, state);
     return state;
   }
@@ -940,6 +1034,88 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
     this.cooldownCache.set(userId, map);
     return map;
+  }
+
+  private hydrateUserRateLimitsIfNeeded(userId: string): void {
+    if (this.hydratedRateLimitUsers.has(userId)) return;
+
+    const rows = this.sql
+      .exec<{
+        provider: string;
+        limit_requests: number | null;
+        remaining_requests: number | null;
+        limit_tokens: number | null;
+        remaining_tokens: number | null;
+        reset_at_ms: number | null;
+        observed_at_ms: number;
+      }>(
+        `SELECT provider, limit_requests, remaining_requests,
+                limit_tokens, remaining_tokens, reset_at_ms, observed_at_ms
+         FROM provider_rate_limits
+         WHERE user_id = ?`,
+        userId,
+      )
+      .toArray();
+
+    for (const row of rows) {
+      const cacheKey = `${userId}::${row.provider}`;
+      const hydrated: ProviderRateLimitSnapshot = {
+        provider: row.provider,
+        limitRequests:
+          row.limit_requests === null || row.limit_requests === undefined
+            ? null
+            : Number(row.limit_requests),
+        remainingRequests:
+          row.remaining_requests === null || row.remaining_requests === undefined
+            ? null
+            : Number(row.remaining_requests),
+        limitTokens:
+          row.limit_tokens === null || row.limit_tokens === undefined
+            ? null
+            : Number(row.limit_tokens),
+        remainingTokens:
+          row.remaining_tokens === null || row.remaining_tokens === undefined
+            ? null
+            : Number(row.remaining_tokens),
+        resetAtMs:
+          row.reset_at_ms === null || row.reset_at_ms === undefined
+            ? null
+            : Number(row.reset_at_ms),
+        observedAtMs: Number(row.observed_at_ms),
+      };
+      const existing = this.providerRateLimits.get(cacheKey);
+      if (!existing || hydrated.observedAtMs > existing.observedAtMs) {
+        this.providerRateLimits.set(cacheKey, hydrated);
+      }
+    }
+    this.hydratedRateLimitUsers.add(userId);
+  }
+
+  private recordUpstreamRateLimitInRam(
+    userId: string,
+    snapshot: ProviderRateLimitSnapshot,
+  ): void {
+    const cacheKey = `${userId}::${snapshot.provider}`;
+    const existing = this.providerRateLimits.get(cacheKey);
+    if (existing && snapshot.observedAtMs < existing.observedAtMs) {
+      return;
+    }
+    this.providerRateLimits.set(cacheKey, snapshot);
+    this.dirtyRateLimits.set(cacheKey, { userId, snapshot });
+  }
+
+  private getActiveUserRateLimits(userId: string, nowMs: number): ProviderRateLimitSnapshot[] {
+    this.hydrateUserRateLimitsIfNeeded(userId);
+    const prefix = `${userId}::`;
+    const active: ProviderRateLimitSnapshot[] = [];
+    for (const [key, snapshot] of this.providerRateLimits.entries()) {
+      if (!key.startsWith(prefix)) continue;
+      if (key !== `${prefix}${snapshot.provider}`) continue;
+      if (!isActiveRateLimitSnapshot(snapshot, nowMs)) continue;
+      active.push(snapshot);
+    }
+    active.sort((a, b) => a.provider.localeCompare(b.provider));
+    return active;
   }
 
   private addDirtyUserDay(userId: string, day: string, requestsDelta: number, tokensDelta: number): void {
@@ -1230,12 +1406,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
 
     this.ensureSchema();
-    let writeCount = 0;
 
     try {
-      writeCount = this.runAtomicSqlBatch(() => {
-        let count = 0;
-        let latestDayFlushed: string | null = null;
+      const { writeCount, prunedRateLimitCutoffMs, prunedRetentionCutoffDay } =
+        this.runAtomicSqlBatch(() => {
+          let count = 0;
+          let batchRateLimitCutoffMs: number | null = null;
+          let batchRetentionCutoffDay: string | null = null;
+          let latestDayFlushed: string | null = null;
         const trackDay = (day: string): void => {
           if (latestDayFlushed === null || day > latestDayFlushed) {
             latestDayFlushed = day;
@@ -1521,10 +1699,47 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           count++;
         }
 
+        for (const { userId, snapshot } of this.dirtyRateLimits.values()) {
+          trackDay(utcDayBucket(snapshot.observedAtMs));
+          if (snapshot.observedAtMs > this.latestEventTimestampMs) {
+            this.latestEventTimestampMs = snapshot.observedAtMs;
+          }
+          this.sql.exec(
+            `INSERT INTO provider_rate_limits (
+               user_id, provider, limit_requests, remaining_requests,
+               limit_tokens, remaining_tokens, reset_at_ms, observed_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id, provider) DO UPDATE SET
+               limit_requests = excluded.limit_requests,
+               remaining_requests = excluded.remaining_requests,
+               limit_tokens = excluded.limit_tokens,
+               remaining_tokens = excluded.remaining_tokens,
+               reset_at_ms = excluded.reset_at_ms,
+               observed_at_ms = excluded.observed_at_ms
+             WHERE excluded.observed_at_ms >= provider_rate_limits.observed_at_ms`,
+            userId,
+            snapshot.provider,
+            snapshot.limitRequests,
+            snapshot.remainingRequests,
+            snapshot.limitTokens,
+            snapshot.remainingTokens,
+            snapshot.resetAtMs,
+            snapshot.observedAtMs,
+          );
+          count++;
+        }
+
         // Prune multi-day telemetry & daily quota rows older than 35 days (runs at most once per UTC day)
         if (latestDayFlushed && this.lastPrunedRetentionDay !== latestDayFlushed) {
           const cutoffDay = subtractDaysFromDayBucket(latestDayFlushed, TELEMETRY_RETENTION_DAYS);
           const cutoffMs = Date.parse(`${cutoffDay}T00:00:00.000Z`);
+          const rateLimitAnchorMs =
+            this.latestEventTimestampMs > 0
+              ? this.latestEventTimestampMs
+              : Date.parse(`${latestDayFlushed}T23:59:59.999Z`);
+          const rateLimitCutoffMs = Number.isFinite(rateLimitAnchorMs)
+            ? rateLimitAnchorMs - DAY_MS
+            : Date.now() - DAY_MS;
           this.sql.exec('DELETE FROM daily_usage_metrics WHERE day < ?', cutoffDay);
           this.sql.exec('DELETE FROM key_usage_metrics WHERE day < ?', cutoffDay);
           this.sql.exec('DELETE FROM model_usage_metrics WHERE day < ?', cutoffDay);
@@ -1534,7 +1749,13 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           if (Number.isFinite(cutoffMs)) {
             this.sql.exec('DELETE FROM recent_request_logs WHERE timestamp_ms < ?', cutoffMs);
           }
-          count += 7;
+          this.sql.exec(
+            'DELETE FROM provider_rate_limits WHERE observed_at_ms < ?',
+            rateLimitCutoffMs,
+          );
+          batchRateLimitCutoffMs = rateLimitCutoffMs;
+          batchRetentionCutoffDay = cutoffDay;
+          count += 8;
           this.lastPrunedRetentionDay = latestDayFlushed;
         }
 
@@ -1549,7 +1770,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           this.lastPrunedHourlyRetentionHour = latestHourFlushed;
         }
 
-        return count;
+        return {
+          writeCount: count,
+          prunedRateLimitCutoffMs: batchRateLimitCutoffMs,
+          prunedRetentionCutoffDay: batchRetentionCutoffDay,
+        };
       });
 
       // Clear dirty trackers ONLY after the atomic SQLite batch commits cleanly
@@ -1563,6 +1788,40 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       this.dirtyKeyUsage.clear();
       this.dirtyModelUsage.clear();
       this.pendingRecentLogs.clear();
+      this.dirtyRateLimits.clear();
+      if (prunedRateLimitCutoffMs !== null) {
+        for (const [key, snap] of this.providerRateLimits.entries()) {
+          if (snap.observedAtMs < prunedRateLimitCutoffMs) {
+            this.providerRateLimits.delete(key);
+          }
+        }
+      }
+      if (prunedRetentionCutoffDay !== null) {
+        for (const cacheKey of this.telemetryCache.keys()) {
+          const sepIdx = cacheKey.lastIndexOf(':');
+          const entryDay = sepIdx >= 0 ? cacheKey.slice(sepIdx + 1) : '';
+          if (entryDay && entryDay < prunedRetentionCutoffDay) {
+            this.telemetryCache.delete(cacheKey);
+          }
+        }
+        for (const cacheKey of this.userDayCache.keys()) {
+          const sepIdx = cacheKey.lastIndexOf(':');
+          const entryDay = sepIdx >= 0 ? cacheKey.slice(sepIdx + 1) : '';
+          if (entryDay && entryDay < prunedRetentionCutoffDay) {
+            this.userDayCache.delete(cacheKey);
+          }
+        }
+        for (const entryDay of this.globalDayCache.keys()) {
+          if (entryDay < prunedRetentionCutoffDay) {
+            this.globalDayCache.delete(entryDay);
+          }
+        }
+      }
+      while (this.telemetryCache.size > TELEMETRY_CACHE_MAX_ENTRIES) {
+        const oldestKey = this.telemetryCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.telemetryCache.delete(oldestKey);
+      }
       return writeCount;
     } finally {
       this.alarmScheduled = false;
@@ -1752,6 +2011,19 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       CREATE INDEX IF NOT EXISTS idx_recent_request_logs_user_ts
       ON recent_request_logs (user_id, timestamp_ms DESC)
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS provider_rate_limits (
+        user_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        limit_requests INTEGER,
+        remaining_requests INTEGER,
+        limit_tokens INTEGER,
+        remaining_tokens INTEGER,
+        reset_at_ms INTEGER,
+        observed_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, provider)
+      )
+    `);
     this.schemaReady = true;
   }
 
@@ -1759,6 +2031,9 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.ensureSchema();
 
     const nowMs = input.nowMs ?? Date.now();
+    if (nowMs > this.latestEventTimestampMs) {
+      this.latestEventTimestampMs = nowMs;
+    }
     const ttlMs = Math.max(1_000, Math.min(300_000, Math.round(input.ttlMs ?? DEFAULT_LEASE_TTL_MS)));
     const estimatedTokens = Math.max(0, Math.round(input.estimatedTokens));
     const quotaSource: QuotaSource = input.quotaSource ?? 'sandbox';
@@ -2042,22 +2317,50 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   async release(input: ReleaseQuotaInput): Promise<ReleaseQuotaResult> {
     this.ensureSchema();
 
+    const nowMs = input.nowMs ?? Date.now();
     const actualTokens = Math.max(0, Math.round(input.actualTokens));
     const lease = this.inMemLeases.get(input.leaseId);
+    const effectiveUserId = lease?.userId ?? input.userId;
+    const normalizedRateLimit = effectiveUserId
+      ? normalizeRateLimitSnapshot(
+          input.upstreamRateLimit,
+          input.upstreamRateLimit?.provider ?? '',
+          nowMs,
+        )
+      : null;
+
     if (!lease) {
-      // Reconcile tokens even when long-running (>60s) streams outlive their in-memory lease TTL
-      if (input.userId && actualTokens > 0) {
-        const dayBucket = utcDayBucket(input.nowMs ?? Date.now());
-        const userDayState = this.getOrHydrateUserDay(input.userId, dayBucket);
+      // Reconcile tokens and/or upstream rate-limit snapshots even when long-running (>60s)
+      // streams outlive their in-memory lease TTL or abort mid-stream
+      if (effectiveUserId && (actualTokens > 0 || normalizedRateLimit !== null)) {
+        const dayBucket = utcDayBucket(nowMs);
+        let userDayTokens = 0;
         const wasClean = !this.hasDirtyState();
         try {
-          userDayState.tokens += actualTokens;
-          this.addDirtyUserDay(input.userId, dayBucket, 0, actualTokens);
-          if (input.apiKeyId) {
-            const keyDayState = this.getOrHydrateKeyDay(input.userId, input.apiKeyId, dayBucket);
-            keyDayState.tokens += actualTokens;
-            this.addDirtyKeyDay(input.userId, input.apiKeyId, dayBucket, 0, actualTokens);
-            this.flushDirtyKeyDays();
+          if (actualTokens > 0) {
+            const userDayState = this.getOrHydrateUserDay(effectiveUserId, dayBucket);
+            userDayState.tokens += actualTokens;
+            userDayTokens = userDayState.tokens;
+            this.addDirtyUserDay(effectiveUserId, dayBucket, 0, actualTokens);
+            if (input.apiKeyId) {
+              const keyDayState = this.getOrHydrateKeyDay(
+                effectiveUserId,
+                input.apiKeyId,
+                dayBucket,
+              );
+              keyDayState.tokens += actualTokens;
+              this.addDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket, 0, actualTokens);
+              this.flushDirtyKeyDays();
+            }
+          }
+          if (normalizedRateLimit) {
+            if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
+              this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
+            }
+            if (nowMs > this.latestEventTimestampMs) {
+              this.latestEventTimestampMs = nowMs;
+            }
+            this.recordUpstreamRateLimitInRam(effectiveUserId, normalizedRateLimit);
           }
         } finally {
           if (this.hasDirtyState()) {
@@ -2067,7 +2370,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         return {
           released: false,
           reconciledTokens: actualTokens,
-          userDayTokens: userDayState.tokens,
+          userDayTokens,
           globalDayTokens: 0,
         };
       }
@@ -2106,11 +2409,21 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         globalDayTokens = globalDayState.tokens;
       }
 
+      if (normalizedRateLimit) {
+        if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
+          this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
+        }
+        if (nowMs > this.latestEventTimestampMs) {
+          this.latestEventTimestampMs = nowMs;
+        }
+        this.recordUpstreamRateLimitInRam(lease.userId, normalizedRateLimit);
+      }
+
       if (actualTokens > 0 && keyIdForRelease && lease.enforcePerKeyDailyBudget) {
         this.flushDirtyKeyDays();
       }
     } finally {
-      if (actualTokens > 0 && this.hasDirtyState()) {
+      if ((actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
         this.scheduleFlushAlarmIfNeeded(wasClean);
       }
     }
@@ -2171,6 +2484,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       redactedCount: input.redactedCount,
       webSearchSources: input.webSearchSources,
       receiptId: input.receiptId,
+      upstreamRateLimit: input.upstreamRateLimit,
     });
     return { release, telemetry };
   }
@@ -2241,6 +2555,23 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       cooldownUntilMs: effectiveUntilMs,
       updatedAtMs: effectiveUpdatedAtMs,
     });
+
+    const normalizedRateLimit = normalizeRateLimitSnapshot(
+      input.upstreamRateLimit,
+      input.provider,
+      nowMs,
+    );
+    if (normalizedRateLimit) {
+      const wasClean = !this.hasDirtyState();
+      if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
+        this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
+      }
+      if (nowMs > this.latestEventTimestampMs) {
+        this.latestEventTimestampMs = nowMs;
+      }
+      this.recordUpstreamRateLimitInRam(input.userId, normalizedRateLimit);
+      this.scheduleFlushAlarmIfNeeded(wasClean);
+    }
 
     return {
       provider: input.provider,
@@ -2352,6 +2683,9 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   async recordCompletedCall(input: RecordCompletedCallInput): Promise<UserDailyTelemetry> {
     this.ensureSchema();
     const nowMs = input.nowMs ?? Date.now();
+    if (nowMs > this.latestEventTimestampMs) {
+      this.latestEventTimestampMs = nowMs;
+    }
     const day = utcDayBucket(nowMs);
     const promptTokens = Math.max(0, Math.round(input.promptTokens));
     const completionTokens = Math.max(0, Math.round(input.completionTokens));
@@ -2423,6 +2757,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         receiptId: input.receiptId?.trim() || null,
       },
     });
+    const normalizedRateLimit = normalizeRateLimitSnapshot(
+      input.upstreamRateLimit,
+      input.provider,
+      nowMs,
+    );
+    if (normalizedRateLimit) {
+      this.recordUpstreamRateLimitInRam(input.userId, normalizedRateLimit);
+    }
     this.scheduleFlushAlarmIfNeeded(wasClean);
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
@@ -2477,6 +2819,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
     const activeCooldowns = await this.getActiveCooldowns({ userId: input.userId, nowMs });
+    const upstreamRateLimits = this.getActiveUserRateLimits(input.userId, nowMs);
 
     // 1. Multi-day daily series (merging persisted SQLite + unflushed RAM deltas)
     const dailyMap = new Map<
@@ -2777,10 +3120,15 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     // 4. Recent non-PII request logs (newest first, capped at 50; filtered to 24h window when days === 1)
     const currentUtcDay = utcDayBucket(nowMs);
     const isRolling24h = daysRequested === 1;
+    const parsedDayStartMs = Date.parse(`${day}T00:00:00.000Z`);
     const window24hStartMs =
-      day === currentUtcDay ? nowMs - DAY_MS : Date.parse(`${day}T00:00:00.000Z`);
+      day === currentUtcDay
+        ? Math.round(nowMs - DAY_MS)
+        : Number.isFinite(parsedDayStartMs)
+          ? Math.round(parsedDayStartMs)
+          : Math.round(nowMs - DAY_MS);
     const window24hEndMs =
-      day === currentUtcDay ? null : window24hStartMs + DAY_MS - 1;
+      day === currentUtcDay ? null : Math.round(window24hStartMs + DAY_MS - 1);
 
     const dbLogRows = isRolling24h
       ? window24hEndMs !== null
@@ -3190,6 +3538,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       estimatedUsdSavedToday: Number(state.estimatedUsdSavedToday.toFixed(6)),
       byProvider: { ...state.byProvider },
       activeCooldowns,
+      upstreamRateLimits,
       daysRequested,
       dailySeries,
       ...(hourlySeries !== undefined ? { hourlySeries } : {}),
@@ -3300,6 +3649,7 @@ export class FallbackInMemoryQuotaLimiter {
   private readonly modelUsage = new Map<string, DirtyModelUsageDelta>();
   private readonly recentLogsByUser = new Map<string, RecentRequestLogEntry[]>();
   private readonly cooldowns = new Map<string, InMemoryCooldown>();
+  private readonly fallbackRateLimits = new Map<string, ProviderRateLimitSnapshot>();
 
   acquire(env: GatewayBindings, input: AcquireQuotaInput): AcquireQuotaResult {
     const nowMs = input.nowMs ?? Date.now();
@@ -3524,7 +3874,23 @@ export class FallbackInMemoryQuotaLimiter {
   }
 
   release(input: ReleaseQuotaInput): ReleaseQuotaResult {
+    const nowMs = input.nowMs ?? Date.now();
     const lease = this.leases.get(input.leaseId);
+    const effectiveUserId = lease?.userId ?? input.userId;
+    const normalizedRateLimit = effectiveUserId
+      ? normalizeRateLimitSnapshot(
+          input.upstreamRateLimit,
+          input.upstreamRateLimit?.provider ?? '',
+          nowMs,
+        )
+      : null;
+    if (normalizedRateLimit && effectiveUserId) {
+      const rlKey = `${effectiveUserId}::${normalizedRateLimit.provider}`;
+      const existingRl = this.fallbackRateLimits.get(rlKey);
+      if (!existingRl || normalizedRateLimit.observedAtMs >= existingRl.observedAtMs) {
+        this.fallbackRateLimits.set(rlKey, normalizedRateLimit);
+      }
+    }
     if (!lease) {
       return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
     }
@@ -3589,6 +3955,7 @@ export class FallbackInMemoryQuotaLimiter {
       redactedCount: input.redactedCount,
       webSearchSources: input.webSearchSources,
       receiptId: input.receiptId,
+      upstreamRateLimit: input.upstreamRateLimit,
     });
     return { release, telemetry };
   }
@@ -3614,6 +3981,18 @@ export class FallbackInMemoryQuotaLimiter {
       reason: effectiveReason,
       cooldownUntilMs: effectiveUntilMs,
     });
+    const normalizedRateLimit = normalizeRateLimitSnapshot(
+      input.upstreamRateLimit,
+      input.provider,
+      nowMs,
+    );
+    if (normalizedRateLimit) {
+      const rlKey = `${input.userId}::${normalizedRateLimit.provider}`;
+      const existingRl = this.fallbackRateLimits.get(rlKey);
+      if (!existingRl || normalizedRateLimit.observedAtMs >= existingRl.observedAtMs) {
+        this.fallbackRateLimits.set(rlKey, normalizedRateLimit);
+      }
+    }
     return {
       provider: input.provider,
       keyLabel,
@@ -3858,6 +4237,24 @@ export class FallbackInMemoryQuotaLimiter {
       if (v.day < cutoffDay) this.modelUsage.delete(k);
     }
 
+    const normalizedRateLimit = normalizeRateLimitSnapshot(
+      input.upstreamRateLimit,
+      input.provider,
+      nowMs,
+    );
+    if (normalizedRateLimit) {
+      const rlKey = `${input.userId}::${normalizedRateLimit.provider}`;
+      const existingRl = this.fallbackRateLimits.get(rlKey);
+      if (!existingRl || normalizedRateLimit.observedAtMs >= existingRl.observedAtMs) {
+        this.fallbackRateLimits.set(rlKey, normalizedRateLimit);
+      }
+    }
+    for (const [k, snap] of this.fallbackRateLimits.entries()) {
+      if (nowMs - snap.observedAtMs > DAY_MS) {
+        this.fallbackRateLimits.delete(k);
+      }
+    }
+
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
 
@@ -4057,10 +4454,15 @@ export class FallbackInMemoryQuotaLimiter {
 
     const currentUtcDay = utcDayBucket(nowMs);
     const isRolling24h = daysRequested === 1;
+    const parsedDayStartMs = Date.parse(`${day}T00:00:00.000Z`);
     const window24hStartMs =
-      day === currentUtcDay ? nowMs - DAY_MS : Date.parse(`${day}T00:00:00.000Z`);
+      day === currentUtcDay
+        ? Math.round(nowMs - DAY_MS)
+        : Number.isFinite(parsedDayStartMs)
+          ? Math.round(parsedDayStartMs)
+          : Math.round(nowMs - DAY_MS);
     const window24hEndMs =
-      day === currentUtcDay ? null : window24hStartMs + DAY_MS - 1;
+      day === currentUtcDay ? null : Math.round(window24hStartMs + DAY_MS - 1);
 
     const recentLogs = [...(this.recentLogsByUser.get(input.userId) ?? [])]
       .filter((entry) => {
@@ -4290,6 +4692,16 @@ export class FallbackInMemoryQuotaLimiter {
       }
     }
 
+    const rlPrefix = `${input.userId}::`;
+    const upstreamRateLimits: ProviderRateLimitSnapshot[] = [];
+    for (const [key, snapshot] of this.fallbackRateLimits.entries()) {
+      if (!key.startsWith(rlPrefix)) continue;
+      if (key !== `${rlPrefix}${snapshot.provider}`) continue;
+      if (!isActiveRateLimitSnapshot(snapshot, nowMs)) continue;
+      upstreamRateLimits.push(snapshot);
+    }
+    upstreamRateLimits.sort((a, b) => a.provider.localeCompare(b.provider));
+
     return {
       userId: input.userId,
       day,
@@ -4300,6 +4712,7 @@ export class FallbackInMemoryQuotaLimiter {
       estimatedUsdSavedToday: Number((existing?.estimatedUsdSavedToday ?? 0).toFixed(6)),
       byProvider: existing ? { ...existing.byProvider } : {},
       activeCooldowns: this.getActiveCooldowns({ userId: input.userId, nowMs }),
+      upstreamRateLimits,
       daysRequested,
       dailySeries,
       ...(hourlySeries !== undefined ? { hourlySeries } : {}),
@@ -4326,6 +4739,7 @@ export class FallbackInMemoryQuotaLimiter {
     this.modelUsage.clear();
     this.recentLogsByUser.clear();
     this.cooldowns.clear();
+    this.fallbackRateLimits.clear();
   }
 }
 
@@ -4418,6 +4832,7 @@ export async function releaseQuotaAndRecordCall(
         promptTokens: input.promptTokens,
         completionTokens: input.completionTokens,
         failoversDodged: input.failoversDodged,
+        upstreamRateLimit: input.upstreamRateLimit,
         nowMs: input.nowMs,
       }),
     ]);

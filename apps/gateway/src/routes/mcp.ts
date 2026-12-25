@@ -73,6 +73,7 @@ import {
   releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
+import { toProviderRateLimitSnapshot } from '../lib/rate-limit-headers.js';
 import {
   createSignedWiresealReceipt,
   emitGatewayTelemetryAndObservability,
@@ -1586,6 +1587,7 @@ async function handleDelegateSubtaskTool(
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
+      now: runtime.now,
       userId: effectivePrincipal.userId,
       sleepImpl: runtime.sleepImpl,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
@@ -1651,6 +1653,14 @@ async function handleDelegateSubtaskTool(
       ? (promptTokens ?? 0) + (completionTokens ?? 0)
       : Math.max(1, Math.ceil((canonicalReqPayload.length + responseBodyText.length) / 4));
 
+  const mcpUpstreamRateLimit = toProviderRateLimitSnapshot(
+    routed.candidate.route.provider,
+    routed.upstream.rateLimitHints,
+    routed.upstream.rateLimitObservedAtMs ??
+      routed.upstream.rateLimitHints?.observedAtMs ??
+      runtime.now(),
+  );
+
   let signedReceipt;
   try {
     signedReceipt = await createSignedWiresealReceipt({
@@ -1694,6 +1704,8 @@ async function handleDelegateSubtaskTool(
         userId: effectivePrincipal.userId,
         leaseId: lease.leaseId,
         actualTokens,
+        ...(mcpUpstreamRateLimit ? { upstreamRateLimit: mcpUpstreamRateLimit } : {}),
+        nowMs: runtime.now(),
       }),
     );
     if (err instanceof SigningKeyUnavailableError) {
@@ -1755,6 +1767,7 @@ async function handleDelegateSubtaskTool(
         redactedCount: redactSession?.redactedCount ?? 0,
         webSearchSources: webSearchOutcome?.sources.length ?? 0,
         receiptId: signedReceipt.receiptId,
+        ...(mcpUpstreamRateLimit ? { upstreamRateLimit: mcpUpstreamRateLimit } : {}),
         nowMs: runtime.now(),
       }),
       incrementApiKeyUsageAsync({

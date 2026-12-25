@@ -162,6 +162,7 @@ export type UpstreamInvocationResult =
       readonly upstreamModelReturned: string | null;
       readonly silentSwapDetected: boolean;
       readonly rateLimitHints?: RateLimitHints;
+      readonly rateLimitObservedAtMs?: number;
     }
   | {
       readonly stream: true;
@@ -172,6 +173,7 @@ export type UpstreamInvocationResult =
       /** Populated by adapters that normalize SSE chunks (e.g. Gemini) so raw upstream modelVersion is preserved. */
       readonly rawModelPromise?: Promise<string | null>;
       readonly rateLimitHints?: RateLimitHints;
+      readonly rateLimitObservedAtMs?: number;
     };
 
 export class UpstreamHttpError extends Error {
@@ -180,6 +182,8 @@ export class UpstreamHttpError extends Error {
   readonly retryAfterSeconds: number | null;
   readonly code: string;
   readonly wireseal?: WiresealErrorContext;
+  readonly rateLimitHints?: RateLimitHints;
+  readonly observedAtMs?: number;
 
   constructor(options: {
     status: number;
@@ -188,6 +192,8 @@ export class UpstreamHttpError extends Error {
     retryAfterSeconds?: number | null;
     code?: string;
     wireseal?: WiresealErrorContext;
+    rateLimitHints?: RateLimitHints;
+    observedAtMs?: number;
   }) {
     super(options.message);
     this.name = 'UpstreamHttpError';
@@ -197,6 +203,12 @@ export class UpstreamHttpError extends Error {
     this.code = options.code ?? `upstream_${options.status}`;
     if (options.wireseal) {
       this.wireseal = options.wireseal;
+    }
+    if (options.rateLimitHints) {
+      this.rateLimitHints = options.rateLimitHints;
+    }
+    if (options.observedAtMs !== undefined) {
+      this.observedAtMs = options.observedAtMs;
     }
   }
 }

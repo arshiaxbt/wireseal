@@ -38,6 +38,7 @@ import {
   releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
+import { toProviderRateLimitSnapshot } from '../lib/rate-limit-headers.js';
 import {
   buildWiresealHeaders,
   createReceiptHashingStream,
@@ -1724,6 +1725,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
+      now: runtime.now,
       userId: auth.principal.userId,
       sessionKey,
       signal: c.req.raw.signal,
@@ -1797,6 +1799,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
     let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
     let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
+    let finalRateLimitHints = routed.upstream.rateLimitHints;
+    let finalRateLimitObservedAtMs = routed.upstream.rateLimitObservedAtMs;
     if (preferNativeJsonSchema) {
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
@@ -1807,20 +1811,34 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         env: c.env,
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
+        now: runtime.now,
         userId: auth.principal.userId,
         signal: c.req.raw.signal,
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         upstreamModelReturned: finalUpstreamModelReturned,
         upstreamRequestId: finalUpstreamRequestId,
         silentSwapDetected: finalSilentSwapDetected,
+        ...(finalRateLimitHints ? { rateLimitHints: finalRateLimitHints } : {}),
+        ...(finalRateLimitObservedAtMs !== undefined
+          ? { rateLimitObservedAtMs: finalRateLimitObservedAtMs }
+          : {}),
       });
       processedCompletion = enforced.completion;
       structuredOutputStatus = enforced.status;
       finalUpstreamModelReturned = enforced.upstreamModelReturned;
       finalUpstreamRequestId = enforced.upstreamRequestId;
       finalSilentSwapDetected = enforced.silentSwapDetected;
+      finalRateLimitHints = enforced.rateLimitHints;
+      finalRateLimitObservedAtMs = enforced.rateLimitObservedAtMs;
     }
 
     processedCompletion = unmaskOpenAiCompletion(processedCompletion, redactSession);
+
+    const upstreamRateLimit = toProviderRateLimitSnapshot(
+      routed.candidate.route.provider,
+      finalRateLimitHints,
+      finalRateLimitObservedAtMs ?? finalRateLimitHints?.observedAtMs ?? runtime.now(),
+    );
 
     const toolInspection = inspectOpenAiCompletionToolCalls(
       processedCompletion,
@@ -1886,6 +1904,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
           actualTokens,
+          ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
+          nowMs: runtime.now(),
         }),
       );
       if (err instanceof SigningKeyUnavailableError) {
@@ -1991,6 +2011,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           redactedCount: redactSession?.redactedCount ?? 0,
           webSearchSources: webSearchOutcome?.sources.length ?? 0,
           receiptId: signedReceipt.receiptId,
+          ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
         persistReceiptIfRequested({
@@ -2059,6 +2080,14 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   }
 
   // === Streaming SSE Response ===
+  const upstreamStream = routed.upstream;
+  const streamUpstreamRateLimit = toProviderRateLimitSnapshot(
+    routed.candidate.route.provider,
+    upstreamStream.rateLimitHints,
+    upstreamStream.rateLimitObservedAtMs ??
+      upstreamStream.rateLimitHints?.observedAtMs ??
+      runtime.now(),
+  );
   try {
     await getSigningKeyMaterial(c.env);
   } catch (err) {
@@ -2068,6 +2097,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         userId: auth.principal.userId,
         leaseId: lease.leaseId,
         actualTokens: 0,
+        ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
+        nowMs: runtime.now(),
       }),
     );
     if (err instanceof SigningKeyUnavailableError) {
@@ -2076,7 +2107,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     throw err;
   }
 
-  const upstreamStream = routed.upstream;
   const safeEgress = createSafeEgressOpenAiSseStream({
     source: upstreamStream.body,
     declaredTools,
@@ -2231,6 +2261,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
           leaseId: lease.leaseId,
           actualTokens,
+          ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
+          nowMs: runtime.now(),
         }).catch(() => {});
         writeUsageAnalyticsPoint(c.env.USAGE_AE, {
           userId: auth.principal.userId,
@@ -2342,6 +2374,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           redactedCount: redactSession?.redactedCount ?? 0,
           webSearchSources: webSearchOutcome?.sources.length ?? 0,
           receiptId: signedReceipt.receiptId,
+          ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
         persistReceiptIfRequested({
@@ -2388,6 +2421,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
         leaseId: lease.leaseId,
         actualTokens: 0,
+        ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
+        nowMs: runtime.now(),
       });
     });
 

@@ -4,9 +4,16 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import type { GatewayBindings } from '../env.js';
+import { setProviderCooldown } from './quota-do.js';
+import {
+  buildUpstream429RateLimitHints,
+  toProviderRateLimitSnapshot,
+  type RateLimitHints,
+} from './rate-limit-headers.js';
 import type { RouteCandidate } from './router.js';
 import {
   dispatchToUpstream,
+  UpstreamHttpError,
   type NormalizedChatRequest,
   type OpenAiChatCompletion,
 } from './upstreams/index.js';
@@ -370,42 +377,53 @@ export async function enforceStructuredOutput(options: {
   readonly env: GatewayBindings;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+  readonly now?: () => number;
   readonly userId?: string;
   readonly signal?: AbortSignal;
+  readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly upstreamModelReturned?: string | null;
   readonly upstreamRequestId?: string | null;
   readonly silentSwapDetected?: boolean;
+  readonly rateLimitHints?: RateLimitHints;
+  readonly rateLimitObservedAtMs?: number;
 }): Promise<{
   readonly completion: OpenAiChatCompletion;
   readonly status: StructuredOutputHeaderStatus | null;
   readonly upstreamModelReturned: string | null;
   readonly upstreamRequestId: string | null;
   readonly silentSwapDetected: boolean;
+  readonly rateLimitHints?: RateLimitHints;
+  readonly rateLimitObservedAtMs?: number;
 }> {
   let latestUpstreamModelReturned = options.upstreamModelReturned ?? null;
   let latestUpstreamRequestId = options.upstreamRequestId ?? null;
   let combinedSilentSwap = options.silentSwapDetected === true;
+  let latestRateLimitHints = options.rateLimitHints;
+  let latestRateLimitObservedAtMs = options.rateLimitObservedAtMs;
+
+  const buildResult = (
+    completion: OpenAiChatCompletion,
+    status: StructuredOutputHeaderStatus | null,
+  ) => ({
+    completion,
+    status,
+    upstreamModelReturned: latestUpstreamModelReturned,
+    upstreamRequestId: latestUpstreamRequestId,
+    silentSwapDetected: combinedSilentSwap,
+    ...(latestRateLimitHints ? { rateLimitHints: latestRateLimitHints } : {}),
+    ...(latestRateLimitObservedAtMs !== undefined
+      ? { rateLimitObservedAtMs: latestRateLimitObservedAtMs }
+      : {}),
+  });
 
   const spec = extractJsonSchemaSpec(options.responseFormat);
   if (!spec) {
-    return {
-      completion: options.completion,
-      status: null,
-      upstreamModelReturned: latestUpstreamModelReturned,
-      upstreamRequestId: latestUpstreamRequestId,
-      silentSwapDetected: combinedSilentSwap,
-    };
+    return buildResult(options.completion, null);
   }
 
   const firstChoice = options.completion.choices?.find((c, i) => (c.index ?? i) === 0);
   if (!firstChoice) {
-    return {
-      completion: options.completion,
-      status: null,
-      upstreamModelReturned: latestUpstreamModelReturned,
-      upstreamRequestId: latestUpstreamRequestId,
-      silentSwapDetected: combinedSilentSwap,
-    };
+    return buildResult(options.completion, null);
   }
 
   // Skip enforcement when the model chose to emit tool_calls instead of final JSON content
@@ -415,13 +433,7 @@ export async function enforceStructuredOutput(options: {
       Boolean(firstChoice.message.function_call)) &&
     (!firstChoice.message.content || firstChoice.message.content.trim().length === 0)
   ) {
-    return {
-      completion: options.completion,
-      status: null,
-      upstreamModelReturned: latestUpstreamModelReturned,
-      upstreamRequestId: latestUpstreamRequestId,
-      silentSwapDetected: combinedSilentSwap,
-    };
+    return buildResult(options.completion, null);
   }
 
   const rawText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : '';
@@ -434,21 +446,12 @@ export async function enforceStructuredOutput(options: {
     const check = validateAgainstJsonSchema(parsedInitial.value, spec.schema);
     if (check.valid) {
       if (isNativeProvider && !parsedInitial.modified) {
-        return {
-          completion: options.completion,
-          status: 'native',
-          upstreamModelReturned: latestUpstreamModelReturned,
-          upstreamRequestId: latestUpstreamRequestId,
-          silentSwapDetected: combinedSilentSwap,
-        };
+        return buildResult(options.completion, 'native');
       }
-      return {
-        completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
-        status: 'validated',
-        upstreamModelReturned: latestUpstreamModelReturned,
-        upstreamRequestId: latestUpstreamRequestId,
-        silentSwapDetected: combinedSilentSwap,
-      };
+      return buildResult(
+        replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
+        'validated',
+      );
     }
     validationErrors = check.errors;
   } else {
@@ -490,7 +493,8 @@ export async function enforceStructuredOutput(options: {
       ...(options.userId ? { userId: options.userId } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       fetchImpl: options.fetchImpl,
-      nowMs: options.nowMs,
+      nowMs: options.now ? options.now() : options.nowMs,
+      ...(options.now ? { now: options.now } : {}),
     });
 
     if (!repairedUpstream.stream) {
@@ -498,6 +502,41 @@ export async function enforceStructuredOutput(options: {
         repairedUpstream.upstreamModelReturned ?? latestUpstreamModelReturned;
       latestUpstreamRequestId = repairedUpstream.upstreamRequestId ?? latestUpstreamRequestId;
       combinedSilentSwap = combinedSilentSwap || repairedUpstream.silentSwapDetected;
+
+      const repairHints = repairedUpstream.rateLimitHints;
+      const repairObservedAtMs =
+        repairedUpstream.rateLimitObservedAtMs ??
+        repairHints?.observedAtMs ??
+        (options.now ? options.now() : options.nowMs);
+
+      if (
+        repairHints &&
+        (repairHints.limitRequests !== null ||
+          repairHints.remainingRequests !== null ||
+          repairHints.limitTokens !== null ||
+          repairHints.remainingTokens !== null)
+      ) {
+        latestRateLimitHints = repairHints;
+        latestRateLimitObservedAtMs = repairObservedAtMs;
+      }
+
+      if (options.userId && repairHints?.shouldProactivelyCooldown) {
+        const proactivePromise = setProviderCooldown(options.env, {
+          userId: options.userId,
+          provider: options.candidate.route.provider,
+          keyLabel: options.candidate.keyLabel,
+          durationSeconds: repairHints.proactiveCooldownSeconds ?? 30,
+          reason: 'proactive_ratelimit_exhausted',
+          nowMs: repairObservedAtMs,
+        }).catch(() => {
+          // Non-fatal proactive DO cooldown write error
+        });
+        if (options.onBackgroundWrite) {
+          options.onBackgroundWrite(proactivePromise);
+        } else {
+          void proactivePromise;
+        }
+      }
 
       const repairedFirstChoice = repairedUpstream.completion.choices?.find(
         (c, i) => (c.index ?? i) === 0,
@@ -507,39 +546,67 @@ export async function enforceStructuredOutput(options: {
       if (repairedParsed.ok) {
         const repairedCheck = validateAgainstJsonSchema(repairedParsed.value, spec.schema);
         if (repairedCheck.valid) {
-          return {
-            completion: replaceCompletionContent(
+          return buildResult(
+            replaceCompletionContent(
               options.completion,
               JSON.stringify(repairedParsed.value),
               repairedUpstream.completion.usage,
             ),
-            status: 'repaired',
-            upstreamModelReturned: latestUpstreamModelReturned,
-            upstreamRequestId: latestUpstreamRequestId,
-            silentSwapDetected: combinedSilentSwap,
-          };
+            'repaired',
+          );
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof UpstreamHttpError && err.status === 429) {
+      const errObservedAtMs =
+        err.observedAtMs ??
+        err.rateLimitHints?.observedAtMs ??
+        (options.now ? options.now() : options.nowMs);
+      const effective429Hints = buildUpstream429RateLimitHints(
+        err.rateLimitHints,
+        err.retryAfterSeconds,
+        errObservedAtMs,
+      );
+      if (effective429Hints) {
+        latestRateLimitHints = effective429Hints;
+        latestRateLimitObservedAtMs = effective429Hints.observedAtMs ?? errObservedAtMs;
+      }
+      if (options.userId) {
+        const upstreamRateLimit = effective429Hints
+          ? toProviderRateLimitSnapshot(
+              options.candidate.route.provider,
+              effective429Hints,
+              effective429Hints.observedAtMs ?? errObservedAtMs,
+            )
+          : null;
+        const cooldownPromise = setProviderCooldown(options.env, {
+          userId: options.userId,
+          provider: options.candidate.route.provider,
+          keyLabel: options.candidate.keyLabel,
+          durationSeconds: err.retryAfterSeconds ?? undefined,
+          reason: 'upstream_429',
+          ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
+          nowMs: errObservedAtMs,
+        }).catch(() => {
+          // Non-fatal DO cooldown write error
+        });
+        if (options.onBackgroundWrite) {
+          options.onBackgroundWrite(cooldownPromise);
+        } else {
+          void cooldownPromise;
+        }
+      }
+    }
     // Non-fatal: return best available response below
   }
 
   if (parsedInitial.ok) {
-    return {
-      completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
-      status: 'failed',
-      upstreamModelReturned: latestUpstreamModelReturned,
-      upstreamRequestId: latestUpstreamRequestId,
-      silentSwapDetected: combinedSilentSwap,
-    };
+    return buildResult(
+      replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
+      'failed',
+    );
   }
 
-  return {
-    completion: options.completion,
-    status: 'failed',
-    upstreamModelReturned: latestUpstreamModelReturned,
-    upstreamRequestId: latestUpstreamRequestId,
-    silentSwapDetected: combinedSilentSwap,
-  };
+  return buildResult(options.completion, 'failed');
 }

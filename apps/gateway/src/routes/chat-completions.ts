@@ -40,6 +40,7 @@ import {
   releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
+import { toProviderRateLimitSnapshot } from '../lib/rate-limit-headers.js';
 import {
   buildWiresealHeaders,
   createReceiptHashingStream,
@@ -1143,6 +1144,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs: runtime.now(),
+      now: runtime.now,
       userId: auth.principal.userId,
       sessionKey,
       signal: c.req.raw.signal,
@@ -1217,6 +1219,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
     let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
     let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
+    let finalRateLimitHints = routed.upstream.rateLimitHints;
+    let finalRateLimitObservedAtMs = routed.upstream.rateLimitObservedAtMs;
     if (preferNativeJsonSchema) {
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
@@ -1227,21 +1231,35 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         env: c.env,
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
+        now: runtime.now,
         userId: auth.principal.userId,
         signal: c.req.raw.signal,
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         upstreamModelReturned: finalUpstreamModelReturned,
         upstreamRequestId: finalUpstreamRequestId,
         silentSwapDetected: finalSilentSwapDetected,
+        ...(finalRateLimitHints ? { rateLimitHints: finalRateLimitHints } : {}),
+        ...(finalRateLimitObservedAtMs !== undefined
+          ? { rateLimitObservedAtMs: finalRateLimitObservedAtMs }
+          : {}),
       });
       processedCompletion = enforced.completion;
       structuredOutputStatus = enforced.status;
       finalUpstreamModelReturned = enforced.upstreamModelReturned;
       finalUpstreamRequestId = enforced.upstreamRequestId;
       finalSilentSwapDetected = enforced.silentSwapDetected;
+      finalRateLimitHints = enforced.rateLimitHints;
+      finalRateLimitObservedAtMs = enforced.rateLimitObservedAtMs;
     }
 
     // Feature 1: Reversible Secret Unmasking (skipped if mode === 'one-way')
     processedCompletion = unmaskOpenAiCompletion(processedCompletion, redactSession);
+
+    const upstreamRateLimit = toProviderRateLimitSnapshot(
+      routed.candidate.route.provider,
+      finalRateLimitHints,
+      finalRateLimitObservedAtMs ?? finalRateLimitHints?.observedAtMs ?? runtime.now(),
+    );
 
     const toolInspection = inspectOpenAiCompletionToolCalls(
       processedCompletion,
@@ -1302,6 +1320,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           userId: auth.principal.userId,
           leaseId: lease.leaseId,
           actualTokens,
+          ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
+          nowMs: runtime.now(),
         }),
       );
       if (err instanceof SigningKeyUnavailableError) {
@@ -1407,6 +1427,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           redactedCount: redactSession?.redactedCount ?? 0,
           webSearchSources: webSearchOutcome?.sources.length ?? 0,
           receiptId: signedReceipt.receiptId,
+          ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
         persistReceiptIfRequested({
@@ -1476,6 +1497,14 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   }
 
   // === Streaming SSE Response ===
+  const upstreamStream = routed.upstream;
+  const streamUpstreamRateLimit = toProviderRateLimitSnapshot(
+    routed.candidate.route.provider,
+    upstreamStream.rateLimitHints,
+    upstreamStream.rateLimitObservedAtMs ??
+      upstreamStream.rateLimitHints?.observedAtMs ??
+      runtime.now(),
+  );
   // Verify signing key material upfront so missing keys fail fast before headers are sent.
   try {
     await getSigningKeyMaterial(c.env);
@@ -1486,6 +1515,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         userId: auth.principal.userId,
         leaseId: lease.leaseId,
         actualTokens: 0,
+        ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
+        nowMs: runtime.now(),
       }),
     );
     if (err instanceof SigningKeyUnavailableError) {
@@ -1494,7 +1525,6 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     throw err;
   }
 
-  const upstreamStream = routed.upstream;
   const safeEgress = createSafeEgressOpenAiSseStream({
     source: upstreamStream.body,
     declaredTools,
@@ -1654,6 +1684,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
           leaseId: lease.leaseId,
           actualTokens,
+          ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
+          nowMs: runtime.now(),
         }).catch(() => {});
         writeUsageAnalyticsPoint(c.env.USAGE_AE, {
           userId: auth.principal.userId,
@@ -1792,6 +1824,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           redactedCount: redactSession?.redactedCount ?? 0,
           webSearchSources: webSearchOutcome?.sources.length ?? 0,
           receiptId: signedReceipt.receiptId,
+          ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
         persistReceiptIfRequested({
@@ -1838,6 +1871,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
         leaseId: lease.leaseId,
         actualTokens: 0,
+        ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
+        nowMs: runtime.now(),
       });
     });
 

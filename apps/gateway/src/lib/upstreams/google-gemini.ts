@@ -1759,6 +1759,7 @@ export interface InvokeGoogleGeminiOptions {
   readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+  readonly now?: () => number;
 }
 
 export async function invokeGoogleGemini(
@@ -1862,8 +1863,9 @@ export async function invokeGoogleGemini(
     clearTimeout(timeoutHandle);
   }
 
+  const rateLimitObservedAtMs = options.now ? options.now() : options.nowMs;
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
-  const rateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
+  const rateLimitHints = parseRateLimitHeaders(response.headers, rateLimitObservedAtMs);
 
   if (!response.ok) {
     const headerRetryAfter =
@@ -1912,6 +1914,8 @@ export async function invokeGoogleGemini(
       retryAfterSeconds:
         headerRetryAfter ?? bodyRetryAfter ?? (mappedStatus === 429 ? 30 : 15),
       ...(isInvalidApiKey ? { code: 'invalid_google_api_key' } : {}),
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
     });
   }
 
@@ -1923,6 +1927,8 @@ export async function invokeGoogleGemini(
         status: 502,
         message: 'Google Gemini returned empty stream body',
         provider: 'google-ai-studio',
+        rateLimitHints,
+        observedAtMs: rateLimitObservedAtMs,
       });
     }
     const { readable, rawModelPromise } = geminiSseToOpenAiSseStream(
@@ -1950,6 +1956,7 @@ export async function invokeGoogleGemini(
       upstreamModelRequested: options.upstreamModelId,
       rawModelPromise,
       rateLimitHints,
+      rateLimitObservedAtMs,
     };
   }
 
@@ -1978,6 +1985,8 @@ export async function invokeGoogleGemini(
       provider: 'google-ai-studio',
       retryAfterSeconds: 15,
       code: 'invalid_upstream_json',
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
     });
   }
 
@@ -2007,6 +2016,8 @@ export async function invokeGoogleGemini(
       provider: 'google-ai-studio',
       retryAfterSeconds: bodyRetryAfter ?? (mappedStatus === 429 ? 30 : 15),
       ...(isInvalidApiKey ? { code: 'invalid_google_api_key' } : {}),
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
     });
   }
 
@@ -2029,5 +2040,6 @@ export async function invokeGoogleGemini(
     upstreamModelReturned,
     silentSwapDetected,
     rateLimitHints,
+    rateLimitObservedAtMs,
   };
 }

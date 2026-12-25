@@ -5,7 +5,7 @@ import {
   type LlmUpstreamProviderId,
   type UpstreamProviderId,
 } from '@wireseal/shared';
-import { parseRateLimitHeaders } from '../rate-limit-headers.js';
+import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import { assertSafeMediaInputUrl } from './google-gemini.js';
 import {
@@ -385,6 +385,7 @@ export function extractHttp200ErrorEnvelope(
   parsed: unknown,
   provider: UpstreamProviderId,
   scrubSecrets: (text: string) => string,
+  rateLimitMeta?: { readonly rateLimitHints?: RateLimitHints; readonly observedAtMs?: number },
 ): UpstreamHttpError | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return null;
@@ -420,6 +421,11 @@ export function extractHttp200ErrorEnvelope(
     }
   }
 
+  const rlExtra = {
+    ...(rateLimitMeta?.rateLimitHints ? { rateLimitHints: rateLimitMeta.rateLimitHints } : {}),
+    ...(rateLimitMeta?.observedAtMs !== undefined ? { observedAtMs: rateLimitMeta.observedAtMs } : {}),
+  };
+
   if (rawCode === 402 || isBalanceExhaustedErrorText(detail)) {
     return new UpstreamHttpError({
       status: 402,
@@ -427,6 +433,7 @@ export function extractHttp200ErrorEnvelope(
       provider,
       retryAfterSeconds: 900,
       code: 'upstream_402_balance_exhausted',
+      ...rlExtra,
     });
   }
   if (rawCode === 429) {
@@ -434,8 +441,12 @@ export function extractHttp200ErrorEnvelope(
       status: 429,
       message: detail,
       provider,
-      retryAfterSeconds: 30,
+      retryAfterSeconds:
+        rateLimitMeta?.rateLimitHints?.retryAfterSeconds ??
+        rateLimitMeta?.rateLimitHints?.resetRequestsSeconds ??
+        30,
       code: 'upstream_200_rate_limited',
+      ...rlExtra,
     });
   }
   if (rawCode !== null) {
@@ -446,6 +457,7 @@ export function extractHttp200ErrorEnvelope(
       provider,
       retryAfterSeconds: 15,
       code: `upstream_200_error_${rawCode}`,
+      ...rlExtra,
     });
   }
 
@@ -455,6 +467,7 @@ export function extractHttp200ErrorEnvelope(
     provider,
     retryAfterSeconds: 15,
     code: 'upstream_200_error_envelope',
+    ...rlExtra,
   });
 }
 
@@ -838,6 +851,7 @@ export interface InvokeOpenAiCompatOptions {
   readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+  readonly now?: () => number;
 }
 
 export function resolveOpenAiCompatEndpoint(
@@ -1380,6 +1394,8 @@ export async function invokeOpenAiCompat(
 
   const requestStartedAtMs = Date.now();
   const response = await executeUpstreamPost(payload);
+  const rateLimitObservedAtMs = options.now ? options.now() : options.nowMs;
+  const rateLimitHints = parseRateLimitHeaders(response.headers, rateLimitObservedAtMs);
 
   const readErrorPayload = async (
     failedResponse: Response,
@@ -1408,11 +1424,10 @@ export async function invokeOpenAiCompat(
 
   if (!response.ok) {
     const { errorDetail } = await readErrorPayload(response);
-    const failedRateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
     const retryAfter =
-      failedRateLimitHints.retryAfterSeconds ??
-      failedRateLimitHints.resetRequestsSeconds ??
-      failedRateLimitHints.resetTokensSeconds ??
+      rateLimitHints.retryAfterSeconds ??
+      rateLimitHints.resetRequestsSeconds ??
+      rateLimitHints.resetTokensSeconds ??
       parseRetryAfterSeconds(response.headers.get('retry-after'));
 
     const mappedTo402 =
@@ -1437,11 +1452,12 @@ export async function invokeOpenAiCompat(
         ? (retryAfter ?? 900)
         : (retryAfter ?? (normalizedStatus === 429 ? 30 : 15)),
       ...(mappedTo402 ? { code: 'upstream_402_balance_exhausted' } : {}),
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
     });
   }
 
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
-  const rateLimitHints = parseRateLimitHeaders(response.headers, options.nowMs);
 
   if (options.request.stream) {
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -1458,7 +1474,10 @@ export async function invokeOpenAiCompat(
       } catch {
         // non-JSON body
       }
-      const http200Err = extractHttp200ErrorEnvelope(parsed, options.provider, scrubSecrets);
+      const http200Err = extractHttp200ErrorEnvelope(parsed, options.provider, scrubSecrets, {
+        rateLimitHints,
+        observedAtMs: rateLimitObservedAtMs,
+      });
       if (http200Err) {
         throw http200Err;
       }
@@ -1466,6 +1485,8 @@ export async function invokeOpenAiCompat(
         status: 502,
         message: `Upstream ${options.provider} returned unexpected JSON body for stream request: ${scrubbed.slice(0, 240)}`,
         provider: options.provider,
+        rateLimitHints,
+        observedAtMs: rateLimitObservedAtMs,
       });
     }
     if (!response.body) {
@@ -1473,6 +1494,8 @@ export async function invokeOpenAiCompat(
         status: 502,
         message: `Upstream ${options.provider} returned empty stream body`,
         provider: options.provider,
+        rateLimitHints,
+        observedAtMs: rateLimitObservedAtMs,
       });
     }
     const elapsedHeaderMs = Date.now() - requestStartedAtMs;
@@ -1492,6 +1515,7 @@ export async function invokeOpenAiCompat(
       upstreamOrigin,
       upstreamModelRequested: options.upstreamModelId,
       rateLimitHints,
+      rateLimitObservedAtMs,
     };
   }
 
@@ -1513,10 +1537,15 @@ export async function invokeOpenAiCompat(
       provider: options.provider,
       retryAfterSeconds: 15,
       code: 'invalid_upstream_json',
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
     });
   }
 
-  const http200Err = extractHttp200ErrorEnvelope(rawJson, options.provider, scrubSecrets);
+  const http200Err = extractHttp200ErrorEnvelope(rawJson, options.provider, scrubSecrets, {
+    rateLimitHints,
+    observedAtMs: rateLimitObservedAtMs,
+  });
   if (http200Err) {
     throw http200Err;
   }
@@ -1549,5 +1578,6 @@ export async function invokeOpenAiCompat(
     upstreamModelReturned,
     silentSwapDetected,
     rateLimitHints,
+    rateLimitObservedAtMs,
   };
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 export * from './models.js';
 export * from './media-models.js';
+export * from './provider-quotas.js';
 export * from './catalog-filters.js';
 export * from './header-constants.js';
 export * from './headers.js';

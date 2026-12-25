@@ -87,6 +87,7 @@ import {
   type CooldownRecord,
   type QuotaRateLimitInfo,
 } from './quota-do.js';
+import { toUpstream429RateLimitSnapshot } from './rate-limit-headers.js';
 import {
   ClientAbortedError,
   DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS,
@@ -2781,6 +2782,7 @@ export async function executeRoutedInference(options: {
   readonly env: GatewayBindings;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
+  readonly now?: () => number;
   readonly userId?: string;
   readonly sessionKey?: string;
   readonly ttfbTimeoutMs?: number;
@@ -2794,6 +2796,7 @@ export async function executeRoutedInference(options: {
     env,
     fetchImpl,
     nowMs,
+    now,
     userId,
     sessionKey,
     ttfbTimeoutMs,
@@ -2806,6 +2809,8 @@ export async function executeRoutedInference(options: {
   let queuedMs = 0;
   let hasQueued = false;
   let failoverCount = 0;
+  const getCurrentNowMs = (): number =>
+    now ? Math.max(now(), nowMs + queuedMs) : nowMs + queuedMs;
   const attemptedProviders: string[] = [];
   const attemptedErrors: Array<{
     readonly provider: UpstreamProviderId;
@@ -2886,8 +2891,14 @@ export async function executeRoutedInference(options: {
         ...(signal ? { signal } : {}),
         ttfbTimeoutMs: candidateTtfbTimeoutMs,
         fetchImpl,
-        nowMs: nowMs + queuedMs,
+        nowMs: getCurrentNowMs(),
+        now: getCurrentNowMs,
       });
+
+      const responseObservedAtMs =
+        upstream.rateLimitObservedAtMs ??
+        upstream.rateLimitHints?.observedAtMs ??
+        getCurrentNowMs();
 
       // V3.2 Proactive Rate-Limit Header Steering: cool down exhausted key BEFORE next request hits 429!
       if (userId && upstream.rateLimitHints?.shouldProactivelyCooldown) {
@@ -2897,7 +2908,7 @@ export async function executeRoutedInference(options: {
           keyLabel: candidate.keyLabel,
           durationSeconds: upstream.rateLimitHints.proactiveCooldownSeconds ?? 30,
           reason: 'proactive_ratelimit_exhausted',
-          nowMs: nowMs + queuedMs,
+          nowMs: responseObservedAtMs,
         }).catch(() => {
           // Non-fatal proactive DO cooldown write error
         });
@@ -2910,7 +2921,7 @@ export async function executeRoutedInference(options: {
 
       // V5.0 Session-Sticky Provider Affinity: remember healthy provider for 10 minutes per session
       if (sessionKey) {
-        recordSessionStickyProvider(sessionKey, candidate.route.provider, nowMs + queuedMs);
+        recordSessionStickyProvider(sessionKey, candidate.route.provider, responseObservedAtMs);
       }
 
       if (!upstream.stream && upstream.silentSwapDetected) {
@@ -2921,7 +2932,7 @@ export async function executeRoutedInference(options: {
           silentSwap: true,
           errorCode: 'silent_swap',
           errorMessage: `Requested ${upstream.upstreamModelRequested}, returned ${upstream.upstreamModelReturned ?? 'unknown'}`,
-          nowMs: nowMs + queuedMs,
+          nowMs: responseObservedAtMs,
         });
         if (swapTelemetry) {
           const safeSwap = swapTelemetry.catch(() => {});
@@ -3077,13 +3088,25 @@ export async function executeRoutedInference(options: {
             : err.code === 'upstream_ttfb_timeout'
               ? 'upstream_timeout'
               : `upstream_${err.status}`;
+        const errorObservedAtMs =
+          err.observedAtMs ?? err.rateLimitHints?.observedAtMs ?? getCurrentNowMs();
+        const upstreamRateLimit =
+          err.status === 429
+            ? toUpstream429RateLimitSnapshot(
+                candidate.route.provider,
+                err.rateLimitHints,
+                err.retryAfterSeconds,
+                errorObservedAtMs,
+              )
+            : null;
         const cooldownPromise = setProviderCooldown(env, {
           userId,
           provider: candidate.route.provider,
           keyLabel: candidate.keyLabel,
           durationSeconds: cooldownDurationSeconds,
           reason: cooldownReason,
-          nowMs: nowMs + queuedMs,
+          ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
+          nowMs: errorObservedAtMs,
         }).catch(() => {
           // Non-fatal DO cooldown write error
         });

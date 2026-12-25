@@ -12,7 +12,6 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
-  Star,
 } from 'lucide-react';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import {
@@ -123,12 +122,10 @@ export interface ChatTurnProps {
   readonly message: ChatMessage;
   readonly isStreaming?: boolean;
   readonly isThinkingActive?: boolean;
-  readonly showStarLink?: boolean;
-  readonly githubRepoUrl: string;
+  readonly githubRepoUrl?: string;
   readonly onInspectReceipt: (modelId: string, receiptId: string) => Promise<void>;
   readonly onRegenerate?: () => void;
   readonly onRetryWithNeverStop?: () => void;
-  readonly onRetryNeverStop?: () => void;
 }
 
 function formatLimitTypeLabel(limitType: string | undefined, code: string | undefined): string | null {
@@ -154,17 +151,28 @@ export const ChatTurn = React.memo(function ChatTurn({
   message,
   isStreaming = false,
   isThinkingActive = false,
-  showStarLink = false,
-  githubRepoUrl,
   onInspectReceipt,
   onRegenerate,
   onRetryWithNeverStop,
-  onRetryNeverStop,
 }: ChatTurnProps) {
   const { t } = useI18n();
   const [thinkingOpen, setThinkingOpen] = React.useState(false);
   const [fetchingProof, setFetchingProof] = React.useState(false);
-  const [starDismissed, setStarDismissed] = React.useState(false);
+
+  const safeCitations = React.useMemo(() => {
+    if (!message.citations || message.citations.length === 0) return [];
+    const out: Array<{ readonly title: string; readonly url: string; readonly snippet?: string }> = [];
+    for (const c of message.citations) {
+      const safeUrl = sanitizeCitationUrl(c.url);
+      if (!safeUrl) continue;
+      out.push({
+        title: c.title,
+        url: safeUrl,
+        ...(c.snippet ? { snippet: c.snippet } : {}),
+      });
+    }
+    return out;
+  }, [message.citations]);
 
   if (message.role === 'user') {
     return (
@@ -200,21 +208,6 @@ export const ChatTurn = React.memo(function ChatTurn({
     typeof message.thinkingDurationMs === 'number'
       ? Math.max(0.1, message.thinkingDurationMs / 1000).toFixed(1)
       : null;
-
-  const safeCitations = React.useMemo(() => {
-    if (!message.citations || message.citations.length === 0) return [];
-    const out: Array<{ readonly title: string; readonly url: string; readonly snippet?: string }> = [];
-    for (const c of message.citations) {
-      const safeUrl = sanitizeCitationUrl(c.url);
-      if (!safeUrl) continue;
-      out.push({
-        title: c.title,
-        url: safeUrl,
-        ...(c.snippet ? { snippet: c.snippet } : {}),
-      });
-    }
-    return out;
-  }, [message.citations]);
 
   async function handleInspectClick() {
     if (!meta?.receiptId || fetchingProof) return;
@@ -385,7 +378,7 @@ export const ChatTurn = React.memo(function ChatTurn({
         const keysHref = primaryTargetProvider
           ? `/keys?provider=${encodeURIComponent(primaryTargetProvider)}`
           : '/keys';
-        const retryHandler = onRetryWithNeverStop ?? onRetryNeverStop;
+        const retryHandler = onRetryWithNeverStop;
         const showNeverStopRetry = Boolean(
           retryHandler &&
             (errCtx?.suggestedModifiers?.includes(':never-stop') ||
@@ -420,7 +413,7 @@ export const ChatTurn = React.memo(function ChatTurn({
         return (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-r-lg border-s-2 border-failed bg-failed/5 px-3 py-2.5 text-xs text-failed"
+            className="flex items-start gap-2.5 rounded-e-lg border-s-2 border-failed bg-failed/5 px-3 py-2.5 text-xs text-failed"
           >
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1 space-y-1.5">
@@ -486,126 +479,70 @@ export const ChatTurn = React.memo(function ChatTurn({
         );
       })()}
 
-      {/* Ed25519 Verified Receipt Footer */}
+      {/* Quiet Minimal Turn Footer */}
       {!isStreaming && (meta?.receiptId || message.content.trim().length > 0) && (
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {meta?.receiptId && (
-              <button
-                type="button"
-                onClick={() => void handleInspectClick()}
-                disabled={fetchingProof}
-                aria-label={t.chat.inspectProof}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg/60 px-2 py-0.5 text-[10.5px] font-medium text-verified transition-colors hover:bg-verified-bg disabled:opacity-60 instrument-press"
-              >
-                {fetchingProof ? (
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck className="size-3" aria-hidden="true" />
-                )}
-                <span dir="ltr" className="font-mono">
-                  {meta.modelServed || displayModel}
+        <footer className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+          {message.content.trim().length > 0 && (
+            <CopyButton
+              value={message.content}
+              label={t.common.copy}
+              copiedLabel={t.common.copied}
+              iconOnly
+              className="size-6 rounded-md border-transparent hover:border-border"
+            />
+          )}
+
+          {onRegenerate && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              aria-label={t.chat.regenerate}
+              title={t.chat.regenerate}
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-surface hover:text-foreground instrument-press"
+            >
+              <RefreshCw className="size-3" aria-hidden="true" />
+            </button>
+          )}
+
+          {meta?.receiptId && (
+            <button
+              type="button"
+              onClick={() => void handleInspectClick()}
+              disabled={fetchingProof}
+              aria-label={t.chat.inspectProof}
+              title={t.chat.inspectProof}
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-verified disabled:opacity-60 instrument-press"
+            >
+              {fetchingProof ? (
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+              ) : (
+                <ShieldCheck className="size-3 text-verified/80" aria-hidden="true" />
+              )}
+              {typeof meta.ttftMs === 'number' && (
+                <span dir="ltr" className="tabular-nums">
+                  {meta.ttftMs}ms
                 </span>
-                {displayProvider && (
-                  <span dir="ltr" className="font-mono opacity-80">
-                    · {displayProvider}
-                  </span>
-                )}
-                {typeof meta.ttftMs === 'number' && (
-                  <span dir="ltr" className="font-mono tabular-nums opacity-80">
-                    · {meta.ttftMs}ms
-                  </span>
-                )}
-              </button>
-            )}
+              )}
+            </button>
+          )}
 
-            {meta?.failoverCount && meta.failoverCount > 0 ? (
-              <span
-                dir="ltr"
-                className="rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground"
-              >
-                failover ×{meta.failoverCount}
-              </span>
-            ) : null}
+          {meta?.failoverCount && meta.failoverCount > 0 ? (
+            <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
+              failover ×{meta.failoverCount}
+            </span>
+          ) : null}
 
-            {meta?.redactedCount && meta.redactedCount > 0 ? (
-              <span
-                dir="ltr"
-                className="rounded-full border border-verified-border px-1.5 py-0.5 font-mono text-[10px] text-verified"
-              >
-                redacted {meta.redactedCount}
-              </span>
-            ) : null}
+          {meta?.redactedCount && meta.redactedCount > 0 ? (
+            <span dir="ltr" className="font-mono text-[10px] text-verified/85">
+              redacted {meta.redactedCount}
+            </span>
+          ) : null}
 
-            {meta?.cacheStatus === 'HIT' && (
-              <span
-                dir="ltr"
-                className="rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-verified"
-              >
-                cache HIT
-              </span>
-            )}
-
-            {meta?.zdrEnforced && (
-              <span
-                dir="ltr"
-                className="rounded-full border border-verified-border px-1.5 py-0.5 font-mono text-[10px] text-verified"
-              >
-                ZDR
-              </span>
-            )}
-
-            {meta?.receiptId && (
-              <Link
-                href={`/verify?receipt=${encodeURIComponent(meta.receiptId)}`}
-                className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <span>{t.chat.verifyReceipt}</span>
-                <ArrowUpRight className="size-3" aria-hidden="true" />
-              </Link>
-            )}
-
-            {showStarLink && !starDismissed && meta?.receiptId && (
-              <span className="inline-flex items-center gap-1.5 ps-1">
-                <span aria-hidden="true" className="opacity-35">
-                  ·
-                </span>
-                <a
-                  href={githubRepoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setStarDismissed(true)}
-                  className="inline-flex items-center gap-1 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <Star className="size-3 text-verified" aria-hidden="true" />
-                  <span>{t.chat.starCta}</span>
-                </a>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1">
-            {message.content.trim().length > 0 && (
-              <CopyButton
-                value={message.content}
-                label={t.common.copy}
-                copiedLabel={t.common.copied}
-                iconOnly
-                className="size-6 rounded-md border-transparent hover:border-border"
-              />
-            )}
-            {onRegenerate && (
-              <button
-                type="button"
-                onClick={onRegenerate}
-                aria-label={t.chat.regenerate}
-                title={t.chat.regenerate}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-surface hover:text-foreground instrument-press"
-              >
-                <RefreshCw className="size-3" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+          {meta?.cacheStatus === 'HIT' && (
+            <span dir="ltr" className="font-mono text-[10px] text-verified/85">
+              cached
+            </span>
+          )}
         </footer>
       )}
     </article>

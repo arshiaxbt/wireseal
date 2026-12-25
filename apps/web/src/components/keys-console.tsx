@@ -9,7 +9,6 @@ import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/r
 import {
   AlertTriangle,
   ArrowRight,
-  Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -32,7 +31,6 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
-  Star,
   Trash2,
   X,
   Zap,
@@ -51,15 +49,13 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
-import type { PrivacyPolicy, WiresealReceipt } from '@wireseal/shared/headers';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
 import { useWireseal } from './app-providers';
-import { AnimatedNumber } from './animated-number';
-import { BrandIcon, getModelBrandKey, type BrandKey } from './brand-icon';
+import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
-import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
 import {
   invalidateAccountQuotas,
@@ -74,7 +70,6 @@ import {
   PrivacyPolicyPill,
   ProviderMark,
 } from './keys-console/provider-badges';
-import { UnlockedModelsInspector } from './keys-console/unlocked-models-inspector';
 import { EN_KEYS_UI } from './keys-console-locales/en';
 
 const ComboBuilder = dynamic(
@@ -217,13 +212,13 @@ const ZERO_REG_OAUTH_CARDS: readonly OAuthCardDef[] = [
   {
     providerId: 'openrouter',
     startPath: '/api/oauth/openrouter/start',
-    subtitle: 'GLM-5.3 · Nemotron · Works at $0',
+    subtitle: '$0 · Instant key',
     availabilityKey: 'openrouter',
   },
   {
     providerId: 'kilo-gateway',
     startPath: '/api/oauth/kilo/start',
-    subtitle: '18+ models · Auto-refresh',
+    subtitle: 'Auto-refresh',
     availabilityKey: 'kilo',
     autoRefresh: true,
   },
@@ -236,7 +231,7 @@ const ZERO_REG_OAUTH_CARDS: readonly OAuthCardDef[] = [
   {
     providerId: 'orcarouter',
     startPath: '/api/oauth/orcarouter/start',
-    subtitle: '50/day · GLM-5.3',
+    subtitle: '50/day · 90d TTL',
     availabilityKey: 'orcarouter',
     ttlNote: '90d TTL',
   },
@@ -267,7 +262,6 @@ interface ZeroSignupCloudPoolDef {
   readonly specs: string;
   readonly supportsPersonalKey: boolean;
   readonly personalKeyPlaceholder: string;
-  readonly oauthStartPath?: string;
 }
 
 const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
@@ -275,7 +269,7 @@ const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
     providerId: 'aihorde',
     defaultSecret: '0000000000',
     defaultLabel: 'Remote Volunteer GPUs · 0000000000',
-    subtitle: 'Haidra remote GPUs · 90 RPM · Enabled by default',
+    subtitle: 'Remote volunteer GPUs · 90 RPM',
     specs: '90 RPM · Anonymous 0000000000',
     supportsPersonalKey: true,
     personalKeyPlaceholder: 'Optional personal AI Horde API key',
@@ -284,20 +278,10 @@ const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
     providerId: 'blockrun',
     defaultSecret: 'keyless',
     defaultLabel: 'HF0/NVIDIA Remote Pool · keyless',
-    subtitle: 'HF0/NVIDIA pool · 9 free models · Enabled by default',
+    subtitle: 'HF0/NVIDIA keyless pool · 10 RPM',
     specs: '10 RPM · 100 RPH · Keyless',
     supportsPersonalKey: false,
     personalKeyPlaceholder: 'Optional BlockRun API key',
-  },
-  {
-    providerId: 'kilo-gateway',
-    defaultSecret: 'keyless',
-    defaultLabel: 'Kilo Gateway Remote Cloud · keyless',
-    subtitle: '17+ free models · Enabled by default · Optional 1-Click OAuth',
-    specs: 'Keyless default · Optional OAuth 2.1 CIMD',
-    supportsPersonalKey: false,
-    personalKeyPlaceholder: 'Optional Kilo Gateway token',
-    oauthStartPath: '/api/oauth/kilo/start',
   },
 ];
 
@@ -374,7 +358,7 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   'cloudflare-workers-ai': '10,000 Neurons/day (~750K tok) · 00:00 UTC',
   requesty: '200 RPD · 20 RPM · 00:00 UTC',
   'nvidia-nim': '~40 RPM shared eval pool · SMS verify',
-  'kilo-gateway': 'OAuth 2.1 CIMD · 18+ Free Models · Rolling 24h',
+  'kilo-gateway': 'OAuth 2.1 CIMD · Auto-refresh · Rolling 24h',
   cohere: '1,000 req/mo + north-mini-code $0 · Monthly',
   vaaya: '30 RPM · 200K TPD chat + 1M embed + Kokoro TTS · 18:30 UTC',
   clod: '50 RPD · 200K TPD ZDR + 5 img & 3 vid/day · 00:00 UTC',
@@ -436,27 +420,6 @@ async function loadKeysUiStrings(locale: Locale): Promise<KeysUiStrings> {
   }
   keysUiLocaleCache.set(locale, loaded);
   return loaded;
-}
-
-const TOTAL_CATALOG_MODELS = new Set([
-  ...ALL_MODELS.map((m) => m.id),
-  ...MEDIA_MODELS.map((m) => m.id),
-]).size;
-
-interface UnlockedModelItem {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: 'llm' | 'media';
-  readonly tagLabel: string;
-  readonly isFlagship: boolean;
-  readonly popularityRank: number;
-  readonly matchedProviders: readonly UpstreamProviderId[];
-}
-
-interface ConnectedSourceSummary {
-  readonly providerId: UpstreamProviderId;
-  readonly shortName: string;
-  readonly count: number;
 }
 
 function formatMediaModalityTag(modality: MediaModality): string {
@@ -652,9 +615,7 @@ export function KeysConsole({
   const {
     directory,
     apiBaseUrl,
-    githubRepoUrl,
     openProofForModel,
-    openCalculator,
     lastMintedKey,
     setLastMintedKey,
   } = useWireseal();
@@ -751,12 +712,6 @@ export function KeysConsole({
   const revealRequestedRef = React.useRef(false);
   const createKeyInputRef = React.useRef<HTMLInputElement | null>(null);
   const baseUrlTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const unlockedPanelRef = React.useRef<HTMLElement | null>(null);
-  const oauthSectionRef = React.useRef<HTMLElement | null>(null);
-  const zeroSignupSectionRef = React.useRef<HTMLElement | null>(null);
-  const byokSectionRef = React.useRef<HTMLElement | null>(null);
-  const [quickStartDismissed, setQuickStartDismissed] = React.useState(false);
 
   // Unified Free-Pool Telemetry HUD & Account Identities
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
@@ -777,7 +732,6 @@ export function KeysConsole({
   // Provider Vault, OAuth Availability, Remote Cloud Pools & Collapsible Grouped BYOK
   const [oauthAvailability, setOauthAvailability] =
     React.useState<OAuthAvailability>(DEFAULT_OAUTH_AVAILABILITY);
-  const [byokMode, setByokMode] = React.useState<'vault' | 'stateless'>('vault');
   const [byokFilter, setByokFilter] = React.useState<ByokFilter>('all');
   const [openGroups, setOpenGroups] = React.useState<Record<ByokGroupKey, boolean>>(() => {
     const focusedGroup = isByokProviderId(focusedProviderParam)
@@ -785,7 +739,7 @@ export function KeysConsole({
       : null;
     return {
       core: true,
-      nonzdr: true,
+      nonzdr: focusedGroup === 'nonzdr',
       optin: focusedGroup === 'optin',
       media: focusedGroup === 'media',
     };
@@ -823,7 +777,6 @@ export function KeysConsole({
   const isAuthenticated = Boolean(session?.user) || demoSignedIn;
   const apiBase = apiBaseUrl;
   const baseEndpoint = `${apiBase}/v1`;
-  const totalCatalogModels = TOTAL_CATALOG_MODELS;
   const focusedProviderMeta: ProviderMetadata | null =
     focusedProviderParam &&
     !focusedProviderDismissed &&
@@ -839,7 +792,6 @@ export function KeysConsole({
   React.useEffect(() => {
     return () => {
       if (baseUrlTimerRef.current) clearTimeout(baseUrlTimerRef.current);
-      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
   }, []);
 
@@ -899,92 +851,53 @@ export function KeysConsole({
 
   const activeConnectedProviderCount = activeConnectedProviderIds.length;
 
-  const { unlockedModels, unlockedLlmCount, unlockedMediaCount, connectedSourceSummaries } =
-    React.useMemo(() => {
-      if (activeConnectedProviderIds.length === 0) {
-        return {
-          unlockedModels: [] as readonly UnlockedModelItem[],
-          unlockedLlmCount: 0,
-          unlockedMediaCount: 0,
-          connectedSourceSummaries: [] as readonly ConnectedSourceSummary[],
-        };
+  const offlineProviderSet = React.useMemo(
+    () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
+    [directory.offlineProviders],
+  );
+
+  const liveLlmEntries = React.useMemo(
+    () =>
+      directory.models.filter(
+        (e) => e.liveAvailable !== false && e.healthState !== 'pruned',
+      ),
+    [directory.models],
+  );
+
+  const liveMediaModels = React.useMemo(
+    () =>
+      MEDIA_MODELS.filter((m) =>
+        m.routes.some((route) => !offlineProviderSet.has(route.provider)),
+      ),
+    [offlineProviderSet],
+  );
+
+  const liveCatalogTotal = liveLlmEntries.length + liveMediaModels.length;
+
+  const unlockedTotal = React.useMemo(() => {
+    if (activeConnectedProviderIds.length === 0) return 0;
+    const activeSet = new Set<UpstreamProviderId>(activeConnectedProviderIds);
+    const seenIds = new Set<string>();
+    for (const entry of liveLlmEntries) {
+      if (
+        entry.model.routes.some(
+          (route) => activeSet.has(route.provider) && !offlineProviderSet.has(route.provider),
+        )
+      ) {
+        seenIds.add(entry.model.id);
       }
-
-      const activeSet = new Set<UpstreamProviderId>(activeConnectedProviderIds);
-      const seenIds = new Set<string>();
-      const llms: UnlockedModelItem[] = [];
-      const media: UnlockedModelItem[] = [];
-      const countByProvider = new Map<UpstreamProviderId, number>();
-
-      const sortedLlms = [...ALL_MODELS].sort((a, b) => a.popularityRank - b.popularityRank);
-      for (const m of sortedLlms) {
-        if (seenIds.has(m.id)) continue;
-        const matched: UpstreamProviderId[] = [];
-        for (const route of m.routes) {
-          if (activeSet.has(route.provider) && !matched.includes(route.provider)) {
-            matched.push(route.provider);
-          }
-        }
-        if (matched.length > 0) {
-          seenIds.add(m.id);
-          llms.push({
-            id: m.id,
-            name: m.name,
-            kind: 'llm',
-            tagLabel: 'LLM',
-            isFlagship: Boolean(m.isFlagship),
-            popularityRank: m.popularityRank,
-            matchedProviders: matched,
-          });
-          for (const p of matched) {
-            countByProvider.set(p, (countByProvider.get(p) ?? 0) + 1);
-          }
-        }
+    }
+    for (const m of liveMediaModels) {
+      if (
+        m.routes.some(
+          (route) => activeSet.has(route.provider) && !offlineProviderSet.has(route.provider),
+        )
+      ) {
+        seenIds.add(m.id);
       }
-
-      const sortedMedia = [...MEDIA_MODELS].sort((a, b) => a.popularityRank - b.popularityRank);
-      for (const m of sortedMedia) {
-        if (seenIds.has(m.id)) continue;
-        const matched: UpstreamProviderId[] = [];
-        for (const route of m.routes) {
-          if (activeSet.has(route.provider) && !matched.includes(route.provider)) {
-            matched.push(route.provider);
-          }
-        }
-        if (matched.length > 0) {
-          seenIds.add(m.id);
-          media.push({
-            id: m.id,
-            name: m.name,
-            kind: 'media',
-            tagLabel: formatMediaModalityTag(m.modality),
-            isFlagship: Boolean(m.isFlagship),
-            popularityRank: m.popularityRank,
-            matchedProviders: matched,
-          });
-          for (const p of matched) {
-            countByProvider.set(p, (countByProvider.get(p) ?? 0) + 1);
-          }
-        }
-      }
-
-      const summaries: ConnectedSourceSummary[] = activeConnectedProviderIds
-        .map((providerId) => ({
-          providerId,
-          shortName: PROVIDER_METADATA[providerId].shortName,
-          count: countByProvider.get(providerId) ?? 0,
-        }))
-        .sort((a, b) => b.count - a.count);
-
-      return {
-        unlockedModels: [...llms, ...media],
-        unlockedLlmCount: llms.length,
-        unlockedMediaCount: media.length,
-        connectedSourceSummaries: summaries,
-      };
-    }, [activeConnectedProviderIds]);
-
-  const unlockedTotal = unlockedModels.length;
+    }
+    return seenIds.size;
+  }, [activeConnectedProviderIds, liveLlmEntries, liveMediaModels, offlineProviderSet]);
 
   const connectedByokCount = React.useMemo(() => {
     let count = 0;
@@ -1044,9 +957,6 @@ export function KeysConsole({
       if (keysRes.ok) {
         const data = (await keysRes.json()) as { keys: ApiKeyItem[] };
         setKeys(data.keys);
-        if (data.keys.some((k) => k.requestCount > 0)) {
-          setPingState((prev) => (prev.error ? prev : { ...prev, connected: true }));
-        }
       }
       if (credsRes.ok) {
         const data = (await credsRes.json()) as {
@@ -1198,28 +1108,6 @@ export function KeysConsole({
     });
   }
 
-  function handleJumpToUnlockedModels() {
-    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-    const behavior: ScrollBehavior = reduceMotion ? 'auto' : 'smooth';
-    if (consoleTab !== 'keys') {
-      setConsoleTab('keys');
-      scrollTimerRef.current = setTimeout(() => {
-        unlockedPanelRef.current?.scrollIntoView({ behavior, block: 'start' });
-      }, 180);
-    } else {
-      unlockedPanelRef.current?.scrollIntoView({ behavior, block: 'start' });
-    }
-  }
-
-  function handleConnectOAuthFromInspector() {
-    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-    const behavior: ScrollBehavior = reduceMotion ? 'auto' : 'smooth';
-    setConsoleTab('sources');
-    scrollTimerRef.current = setTimeout(() => {
-      oauthSectionRef.current?.scrollIntoView({ behavior, block: 'start' });
-    }, 180);
-  }
-
   async function handleGithubSignIn() {
     setAuthError(null);
     if (!isGithubOAuthConfigured) {
@@ -1327,15 +1215,6 @@ export function KeysConsole({
       }
       return preset;
     });
-  }
-
-  function handleToggleZdrPill(checked: boolean) {
-    setNewKeyZdrOnly(checked);
-    if (checked && newKeyScopePreset === 'all') {
-      setNewKeyScopePreset('zdr');
-    } else if (!checked && newKeyScopePreset === 'zdr') {
-      setNewKeyScopePreset('all');
-    }
   }
 
   function handleToggleAllowedModel(modelId: string) {
@@ -2029,150 +1908,71 @@ export function KeysConsole({
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      {/* Signature Compact OpticalSilkCanvas Hero Strip */}
-      <section
+      {/* Slim Hairline Hero Header */}
+      <header
         aria-label={t.keys.title}
-        className="relative overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+        className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5"
       >
-        <OpticalSilkCanvas
-          seed={isAuthenticated ? 2.4 : 1.7}
-          className="absolute inset-0 block h-full w-full"
-        />
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-5 px-6 py-5">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {t.keys.title}
-            </h1>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
+            {t.keys.title}
+          </h1>
 
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-              {isAuthenticated ? (
-                <>
-                  <span className="flex items-baseline gap-1.5">
-                    <AnimatedNumber
-                      value={keys.length}
-                      className="font-mono font-semibold text-foreground tabular-nums"
-                    />
-                    <span className="text-muted-foreground">{ui.activeKeysUnit}</span>
-                  </span>
-                  <span className="flex items-baseline gap-1.5">
-                    <span
-                      dir="ltr"
-                      className={cn(
-                        'font-mono font-semibold tabular-nums',
-                        activeConnectedProviderCount > 0 ? 'text-verified' : 'text-foreground',
-                      )}
-                    >
-                      {activeConnectedProviderCount}/{PROVIDER_LIST.length}
-                    </span>
-                    <span className="text-muted-foreground">{ui.freeSourcesUnit}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleJumpToUnlockedModels}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-md transition-colors instrument-press',
-                      !hasLoadedKeys
-                        ? 'border-border-strong bg-background/45 text-muted-foreground'
-                        : unlockedTotal > 0
-                          ? 'border-verified-border bg-verified-bg/80 text-verified hover:bg-verified-bg'
-                          : 'border-degraded-border bg-degraded-bg/75 text-degraded hover:bg-degraded-bg',
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        !hasLoadedKeys
-                          ? 'bg-muted-foreground/60'
-                          : unlockedTotal > 0
-                            ? 'bg-verified'
-                            : 'bg-degraded',
-                      )}
-                    />
-                    <span dir="ltr" className="font-mono font-semibold tabular-nums">
-                      {hasLoadedKeys
-                        ? `${unlockedTotal} / ${totalCatalogModels}`
-                        : `— / ${totalCatalogModels}`}
-                    </span>
-                    <span>{ui.heroModelsUnlocked}</span>
-                  </button>
-                </>
-              ) : (
-                <span className="text-secondary-foreground">
-                  {ui.heroSignedOutSummary}
-                </span>
-              )}
-
-              <button
-                type="button"
-                onClick={handleCopyBaseUrl}
-                aria-label={`${baseEndpoint} — ${ui.copyBaseUrl}`}
-                title={ui.copyBaseUrl}
-                className={cn(
-                  'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-background/45 px-2.5 py-0.5 font-mono text-[11px] backdrop-blur-md transition-colors instrument-press',
-                  baseUrlCopied
-                    ? 'border-verified-border text-verified'
-                    : 'border-border-strong text-secondary-foreground hover:border-foreground/35 hover:text-foreground',
-                )}
-              >
-                <span dir="ltr" className="truncate">
-                  {baseEndpoint}
-                </span>
-                {baseUrlCopied ? (
-                  <Check className="size-3 shrink-0 text-verified" aria-hidden="true" />
-                ) : (
-                  <Copy className="size-3 shrink-0 opacity-70" aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-col items-start gap-2 sm:items-end">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={openCalculator}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/45 px-3.5 text-xs font-medium text-foreground backdrop-blur-md transition-colors hover:border-verified/60 hover:text-verified instrument-press"
-              >
-                <Calculator className="size-3.5 text-verified" aria-hidden="true" />
-                <span>{t.keys.quotaCalculatorBtn}</span>
-              </button>
-
-              {isAuthenticated && (
-                <button
-                  type="button"
-                  onClick={handleHeroNewKeyClick}
-                  className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  <span>{ui.newApiKey}</span>
-                </button>
-              )}
-            </div>
-
-            {isAuthenticated && (
-              <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground">
-                <span dir="ltr" className="max-w-[220px] truncate font-mono">
-                  {identities && !identities.isSyntheticEmail && identities.email
-                    ? identities.email
-                    : (session?.user?.email ?? 'local-preview@wireseal.dev')}
-                </span>
-                <span aria-hidden="true" className="opacity-45">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
-                >
-                  <LogOut className="size-3" aria-hidden="true" />
-                  <span>{t.keys.signOut}</span>
-                </button>
-              </div>
+          <button
+            type="button"
+            onClick={handleCopyBaseUrl}
+            aria-label={`${baseEndpoint} — ${ui.copyBaseUrl}`}
+            title={ui.copyBaseUrl}
+            className={cn(
+              'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-surface px-2.5 py-1 font-mono text-[11px] transition-colors instrument-press',
+              baseUrlCopied
+                ? 'border-verified-border text-verified'
+                : 'border-border-strong text-secondary-foreground hover:border-foreground/35 hover:text-foreground',
             )}
-          </div>
+          >
+            <span dir="ltr" className="truncate">
+              {baseEndpoint}
+            </span>
+            {baseUrlCopied ? (
+              <Check className="size-3 shrink-0 text-verified" aria-hidden="true" />
+            ) : (
+              <Copy className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+            )}
+          </button>
         </div>
-      </section>
+
+        {isAuthenticated && (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <span dir="ltr" className="max-w-[220px] truncate font-mono">
+                {identities && !identities.isSyntheticEmail && identities.email
+                  ? identities.email
+                  : (session?.user?.email ?? 'local-preview@wireseal.dev')}
+              </span>
+              <span aria-hidden="true" className="opacity-45">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+              >
+                <LogOut className="size-3" aria-hidden="true" />
+                <span>{t.keys.signOut}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleHeroNewKeyClick}
+              className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>{ui.newApiKey}</span>
+            </button>
+          </div>
+        )}
+      </header>
 
       {/* OAuth & Policy Notices (All 6 OAuth Providers Handled Cleanly) */}
       <AnimatePresence initial={false}>
@@ -2373,7 +2173,7 @@ export function KeysConsole({
                           <span>
                             {ui.connectVerb} {focusedProviderMeta.shortName}
                           </span>
-                          <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
+                          <ArrowRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden="true" />
                         </a>
                       );
                     }
@@ -2434,13 +2234,17 @@ export function KeysConsole({
                     </p>
                   </div>
                 </div>
-                <ArrowRight className="size-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                <ArrowRight className="size-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
               </a>
 
               {/* 3 Additional Zero-Reg 1-Click OAuth Providers (Kilo, BazaarLink, OrcaRouter) */}
               <div className="grid gap-2.5 sm:grid-cols-3">
                 {ZERO_REG_OAUTH_CARDS.slice(1).map((card) => {
                   const meta = PROVIDER_METADATA[card.providerId];
+                  const dynamicSubtitle =
+                    card.providerId === 'kilo-gateway'
+                      ? `${modelCountsByProvider.get('kilo-gateway') ?? 0} ${ui.modelPlural} · ${ui.autoRefreshLabel}`
+                      : card.subtitle;
                   return (
                     <a
                       key={card.providerId}
@@ -2458,10 +2262,10 @@ export function KeysConsole({
                             {meta.shortName}
                           </span>
                         </span>
-                        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-verified" />
+                        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-verified rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
                       </div>
                       <p dir="ltr" className="line-clamp-2 font-mono text-[10.5px] text-muted-foreground">
-                        {card.subtitle}
+                        {dynamicSubtitle}
                       </p>
                     </a>
                   );
@@ -2831,36 +2635,14 @@ export function KeysConsole({
                             />
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                            <span>
-                              {ui.baseUrlLabel}:{' '}
-                              <code dir="ltr" className="font-mono text-foreground">
-                                {baseEndpoint}
-                              </code>
-                            </span>
+                          <div className="flex justify-end text-[11px] text-muted-foreground">
                             <Link
                               href={connectGuideHref}
                               className="inline-flex items-center gap-1 font-medium text-foreground hover:underline underline-offset-4"
                             >
                               <span>{ui.openConnectGuide}</span>
-                              <ArrowRight className="size-3" />
+                              <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                             </Link>
-                          </div>
-
-                          <div
-                            data-minted-key-star-cta="true"
-                            className="flex flex-wrap items-center gap-1.5 border-t border-verified-border/40 pt-2 text-[11px] text-muted-foreground"
-                          >
-                            <span>{ui.keyMintedStarPrefix}</span>
-                            <a
-                              href={githubRepoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground hover:underline underline-offset-4"
-                            >
-                              <Star className="size-3 shrink-0" aria-hidden="true" />
-                              <span>{t.chat.starCta}</span>
-                            </a>
                           </div>
                         </section>
                       </motion.div>
@@ -2907,25 +2689,6 @@ export function KeysConsole({
                               aria-label={t.keys.createKey}
                               className="h-9 min-w-48 flex-1 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                             />
-
-                            <label
-                              title={t.keys.enforceZdrKey}
-                              className={cn(
-                                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium transition-colors',
-                                newKeyZdrOnly
-                                  ? 'border-verified-border bg-verified-bg text-verified'
-                                  : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-                              )}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={newKeyZdrOnly}
-                                onChange={(e) => handleToggleZdrPill(e.target.checked)}
-                                className="sr-only"
-                              />
-                              <Shield className="size-3 shrink-0" aria-hidden="true" />
-                              <span>{ui.zdrToggleShort}</span>
-                            </label>
 
                             <button
                               type="button"
@@ -3361,6 +3124,7 @@ export function KeysConsole({
                                               </code>
                                             </div>
                                             <span
+                                              dir="ltr"
                                               aria-hidden="true"
                                               className={cn(
                                                 'inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors',
@@ -3448,7 +3212,7 @@ export function KeysConsole({
                         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                       >
                         <span>{t.keys.setupGuide}</span>
-                        <ArrowRight className="size-3" />
+                        <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                       </Link>
                     </div>
 
@@ -3522,6 +3286,15 @@ export function KeysConsole({
                                       const rpmCap = key.rateLimitMax ?? 120;
                                       const isZdrBadge = key.zdrOnly || key.scopePreset === 'zdr';
                                       const allowedCount = key.allowedModels?.length ?? 0;
+                                      const hasNonDefaultRules =
+                                        rpmCap < 120 ||
+                                        (key.rateLimitRpd != null && key.rateLimitRpd > 0) ||
+                                        (key.rateLimitTpd != null && key.rateLimitTpd > 0) ||
+                                        key.enabled === false ||
+                                        Boolean(expiryBadge) ||
+                                        Boolean(key.redactSecrets) ||
+                                        Boolean(key.compactContext) ||
+                                        Boolean(key.cacheEnabled);
 
                                       return (
                                         <div className="space-y-1.5">
@@ -3562,76 +3335,80 @@ export function KeysConsole({
                                             )}
                                           </div>
 
-                                          <div className="flex flex-wrap items-center gap-1">
-                                            <span
-                                              dir="ltr"
-                                              className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
-                                            >
-                                              {rpmCap} RPM
-                                            </span>
-                                            {key.rateLimitRpd != null && key.rateLimitRpd > 0 && (
-                                              <span
-                                                dir="ltr"
-                                                className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
-                                              >
-                                                {key.rateLimitRpd.toLocaleString()} RPD
-                                              </span>
-                                            )}
-                                            {key.rateLimitTpd != null && key.rateLimitTpd > 0 && (
-                                              <span
-                                                dir="ltr"
-                                                className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
-                                              >
-                                                {Math.round(key.rateLimitTpd / 1000).toLocaleString()}K TPD
-                                              </span>
-                                            )}
-                                            {key.enabled === false && (
-                                              <span className="inline-flex items-center rounded-full border border-degraded-border bg-degraded-bg px-2 py-px font-mono text-[10px] text-degraded">
-                                                {ui.keyBadgePaused}
-                                              </span>
-                                            )}
-                                            {expiryBadge && (
-                                              <span
-                                                className={cn(
-                                                  'inline-flex items-center rounded-full border px-2 py-px font-mono text-[10px] tabular-nums',
-                                                  expiryBadge.tone === 'expired'
-                                                    ? 'border-failed-border bg-failed-bg text-failed'
-                                                    : expiryBadge.tone === 'urgent'
-                                                      ? 'border-degraded-border bg-degraded-bg text-degraded'
-                                                      : 'border-border bg-background/55 text-muted-foreground',
-                                                )}
-                                              >
-                                                {expiryBadge.label}
-                                              </span>
-                                            )}
-                                            {key.redactSecrets && (
-                                              <span
-                                                dir="ltr"
-                                                title={ui.ruleModRedactDesc}
-                                                className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-2 py-px font-mono text-[10px] font-medium text-verified"
-                                              >
-                                                :redact
-                                              </span>
-                                            )}
-                                            {key.compactContext && (
-                                              <span
-                                                dir="ltr"
-                                                title={ui.ruleModCompactDesc}
-                                                className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-px font-mono text-[10px] font-medium text-secondary-foreground"
-                                              >
-                                                :compact
-                                              </span>
-                                            )}
-                                            {key.cacheEnabled && (
-                                              <span
-                                                dir="ltr"
-                                                title={ui.ruleModCacheDesc}
-                                                className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-2 py-px font-mono text-[10px] font-medium text-verified"
-                                              >
-                                                :cache
-                                              </span>
-                                            )}
-                                          </div>
+                                          {hasNonDefaultRules && (
+                                            <div className="flex flex-wrap items-center gap-1">
+                                              {rpmCap < 120 && (
+                                                <span
+                                                  dir="ltr"
+                                                  className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
+                                                >
+                                                  {rpmCap} RPM
+                                                </span>
+                                              )}
+                                              {key.rateLimitRpd != null && key.rateLimitRpd > 0 && (
+                                                <span
+                                                  dir="ltr"
+                                                  className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
+                                                >
+                                                  {key.rateLimitRpd.toLocaleString()} RPD
+                                                </span>
+                                              )}
+                                              {key.rateLimitTpd != null && key.rateLimitTpd > 0 && (
+                                                <span
+                                                  dir="ltr"
+                                                  className="inline-flex items-center rounded-full border border-border bg-background/55 px-2 py-px font-mono text-[10px] text-secondary-foreground tabular-nums"
+                                                >
+                                                  {Math.round(key.rateLimitTpd / 1000).toLocaleString()}K TPD
+                                                </span>
+                                              )}
+                                              {key.enabled === false && (
+                                                <span className="inline-flex items-center rounded-full border border-degraded-border bg-degraded-bg px-2 py-px font-mono text-[10px] text-degraded">
+                                                  {ui.keyBadgePaused}
+                                                </span>
+                                              )}
+                                              {expiryBadge && (
+                                                <span
+                                                  className={cn(
+                                                    'inline-flex items-center rounded-full border px-2 py-px font-mono text-[10px] tabular-nums',
+                                                    expiryBadge.tone === 'expired'
+                                                      ? 'border-failed-border bg-failed-bg text-failed'
+                                                      : expiryBadge.tone === 'urgent'
+                                                        ? 'border-degraded-border bg-degraded-bg text-degraded'
+                                                        : 'border-border bg-background/55 text-muted-foreground',
+                                                  )}
+                                                >
+                                                  {expiryBadge.label}
+                                                </span>
+                                              )}
+                                              {key.redactSecrets && (
+                                                <span
+                                                  dir="ltr"
+                                                  title={ui.ruleModRedactDesc}
+                                                  className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-2 py-px font-mono text-[10px] font-medium text-verified"
+                                                >
+                                                  :redact
+                                                </span>
+                                              )}
+                                              {key.compactContext && (
+                                                <span
+                                                  dir="ltr"
+                                                  title={ui.ruleModCompactDesc}
+                                                  className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-px font-mono text-[10px] font-medium text-secondary-foreground"
+                                                >
+                                                  :compact
+                                                </span>
+                                              )}
+                                              {key.cacheEnabled && (
+                                                <span
+                                                  dir="ltr"
+                                                  title={ui.ruleModCacheDesc}
+                                                  className="inline-flex items-center rounded-full border border-verified-border/80 bg-verified-bg/60 px-2 py-px font-mono text-[10px] font-medium text-verified"
+                                                >
+                                                  :cache
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
                                         </div>
                                       );
                                     })()}
@@ -3755,19 +3532,6 @@ export function KeysConsole({
                               {ui.details}
                             </button>
                           )}
-                          <a
-                            href={githubRepoUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label="Star Wireseal on GitHub"
-                            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                          >
-                            <Star className="size-3" aria-hidden="true" />
-                            <span>Star</span>
-                          </a>
-                          <span className="basis-full text-[11px] text-muted-foreground">
-                            {ui.pingReceiptNote}
-                          </span>
                         </div>
                       ) : activeConnectedProviderCount > 0 ? (
                         <span className="text-muted-foreground">
@@ -3780,7 +3544,7 @@ export function KeysConsole({
                           className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                         >
                           <span>{ui.connectSourceFirst}</span>
-                          <ArrowRight className="size-3" />
+                          <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -3800,127 +3564,160 @@ export function KeysConsole({
                     </button>
                   </section>
 
-                  <ObservabilityPanel
-                    signedIn={Boolean(session?.user) && !demoSignedIn}
-                    authHeaders={authHeaders}
-                  />
-
-                  {/* Compact Single-Row Sign-In & Recovery Strip */}
-                  {identities && (
-                    <section
-                      aria-label={ui.signInMethodsLabel}
-                      className="space-y-2 rounded-xl border border-border bg-surface px-4 py-3"
+                  {/* Quiet Unlocked Models Link Row */}
+                  <div className="flex items-center justify-between border-t border-border/70 pt-3 text-xs">
+                    <Link
+                      href="/models?tab=my-access"
+                      className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4"
                     >
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="text-xs font-semibold text-foreground">
-                            {ui.signInMethodsLabel}
-                          </span>
+                      <span>
+                        {!hasLoadedKeys
+                          ? ui.unlockedLoadingLabel
+                          : locale === 'en'
+                            ? `${unlockedTotal} ${unlockedTotal === 1 ? ui.modelSingular : ui.modelPlural} ready`
+                            : formatMessage(ui.unlockedReadyTitle, {
+                                count: unlockedTotal,
+                                total: liveCatalogTotal,
+                              })}
+                      </span>
+                      <ArrowRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden="true" />
+                    </Link>
+                  </div>
 
-                          {identities.githubLinked ? (
-                            <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
-                              <Github className="size-3 shrink-0" aria-hidden="true" />
-                              <span>GitHub</span>
-                              <Check className="size-3 shrink-0" aria-hidden="true" />
-                            </span>
-                          ) : isGithubOAuthConfigured ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleLinkGithub()}
-                              disabled={linkGithubBusy}
-                              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                            >
-                              {linkGithubBusy ? (
-                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                              ) : (
-                                <Github className="size-3 shrink-0" aria-hidden="true" />
+                  {/* Sign-In & Recovery: Full Card Only When Missing Recovery, Else Collapsed 1-Line <details> */}
+                  {identities &&
+                    (() => {
+                      const hasVerifiedEmail = Boolean(
+                        !identities.isSyntheticEmail &&
+                          identities.emailVerified &&
+                          identities.email,
+                      );
+                      const allRecoveryLinked =
+                        hasVerifiedEmail &&
+                        (identities.githubLinked || !isGithubOAuthConfigured);
+
+                      const recoveryContent = (
+                        <div className="space-y-2">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              {!allRecoveryLinked && (
+                                <span className="text-xs font-semibold text-foreground">
+                                  {ui.signInMethodsLabel}
+                                </span>
                               )}
-                              <span>{ui.linkGithubBtn}</span>
-                            </button>
-                          ) : null}
-                        </div>
 
-                        {!identities.isSyntheticEmail &&
-                        identities.emailVerified &&
-                        identities.email ? (
-                          <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 font-mono text-[11px] font-medium text-verified">
-                            <Mail className="size-3 shrink-0" aria-hidden="true" />
-                            <span dir="ltr" className="truncate">
-                              {identities.email}
-                            </span>
-                            <Check className="size-3 shrink-0" aria-hidden="true" />
-                          </span>
-                        ) : (
-                          <form
-                            onSubmit={handleLinkEmailSubmit}
-                            className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap"
-                          >
-                            <input
-                              type="email"
-                              required
-                              dir="ltr"
-                              value={linkEmailInput}
-                              onChange={(e) => {
-                                setLinkEmailInput(e.target.value);
-                                if (linkInlineFeedback) setLinkInlineFeedback(null);
-                              }}
-                              placeholder={ui.linkEmailPlaceholder}
-                              aria-label={ui.emailAria}
-                              className="h-7 min-w-44 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none sm:w-52 sm:flex-none"
-                            />
-                            <button
-                              type="submit"
-                              disabled={linkEmailBusy || !linkEmailInput.trim()}
-                              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-45 instrument-press"
-                            >
-                              {linkEmailBusy ? (
-                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                              ) : (
+                              {identities.githubLinked ? (
+                                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
+                                  <Github className="size-3 shrink-0" aria-hidden="true" />
+                                  <span>GitHub</span>
+                                  <Check className="size-3 shrink-0" aria-hidden="true" />
+                                </span>
+                              ) : isGithubOAuthConfigured ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleLinkGithub()}
+                                  disabled={linkGithubBusy}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                                >
+                                  {linkGithubBusy ? (
+                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Github className="size-3 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>{ui.linkGithubBtn}</span>
+                                </button>
+                              ) : null}
+                            </div>
+
+                            {hasVerifiedEmail ? (
+                              <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 font-mono text-[11px] font-medium text-verified">
                                 <Mail className="size-3 shrink-0" aria-hidden="true" />
+                                <span dir="ltr" className="truncate">
+                                  {identities.email}
+                                </span>
+                                <Check className="size-3 shrink-0" aria-hidden="true" />
+                              </span>
+                            ) : (
+                              <form
+                                onSubmit={handleLinkEmailSubmit}
+                                className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap"
+                              >
+                                <input
+                                  type="email"
+                                  required
+                                  dir="ltr"
+                                  value={linkEmailInput}
+                                  onChange={(e) => {
+                                    setLinkEmailInput(e.target.value);
+                                    if (linkInlineFeedback) setLinkInlineFeedback(null);
+                                  }}
+                                  placeholder={ui.linkEmailPlaceholder}
+                                  aria-label={ui.emailAria}
+                                  className="h-7 min-w-44 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none sm:w-52 sm:flex-none"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={linkEmailBusy || !linkEmailInput.trim()}
+                                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-45 instrument-press"
+                                >
+                                  {linkEmailBusy ? (
+                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Mail className="size-3 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>{linkEmailBusy ? ui.linkingBtn : ui.linkEmailBtn}</span>
+                                </button>
+                              </form>
+                            )}
+                          </div>
+
+                          {linkInlineFeedback && (
+                            <div
+                              className={cn(
+                                'flex items-center justify-between gap-2 border-s-2 ps-2.5 text-[11.5px]',
+                                linkInlineFeedback.status === 'ok'
+                                  ? 'border-verified text-verified'
+                                  : 'border-failed text-failed',
                               )}
-                              <span>{linkEmailBusy ? ui.linkingBtn : ui.linkEmailBtn}</span>
-                            </button>
-                          </form>
-                        )}
-                      </div>
-
-                      {linkInlineFeedback && (
-                        <div
-                          className={cn(
-                            'flex items-center justify-between gap-2 border-s-2 ps-2.5 text-[11.5px]',
-                            linkInlineFeedback.status === 'ok'
-                              ? 'border-verified text-verified'
-                              : 'border-failed text-failed',
+                            >
+                              <span>{linkInlineFeedback.message}</span>
+                              <button
+                                type="button"
+                                onClick={() => setLinkInlineFeedback(null)}
+                                aria-label={ui.dismiss}
+                                className="cursor-pointer text-muted-foreground hover:text-foreground"
+                              >
+                                <X className="size-3" aria-hidden="true" />
+                              </button>
+                            </div>
                           )}
-                        >
-                          <span>{linkInlineFeedback.message}</span>
-                          <button
-                            type="button"
-                            onClick={() => setLinkInlineFeedback(null)}
-                            aria-label={ui.dismiss}
-                            className="cursor-pointer text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="size-3" aria-hidden="true" />
-                          </button>
                         </div>
-                      )}
-                    </section>
-                  )}
+                      );
 
-                  {/* Accessible Models for Your wsl_live_ Key Inspector */}
-                  <UnlockedModelsInspector
-                    panelRef={unlockedPanelRef}
-                    hasLoaded={hasLoadedKeys}
-                    unlockedModels={unlockedModels}
-                    unlockedLlmCount={unlockedLlmCount}
-                    unlockedMediaCount={unlockedMediaCount}
-                    totalCatalogModels={totalCatalogModels}
-                    connectedSourceSummaries={connectedSourceSummaries}
-                    ui={ui}
-                    reduceMotion={reduceMotion}
-                    onConnectOAuth={handleConnectOAuthFromInspector}
-                    onOpenSources={() => setConsoleTab('sources')}
-                  />
+                      if (allRecoveryLinked) {
+                        return (
+                          <details className="group border-t border-border/70 pt-3">
+                            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+                              <span>{ui.signInMethodsLabel}</span>
+                              <ChevronDown
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-180"
+                              />
+                            </summary>
+                            <div className="mt-3">{recoveryContent}</div>
+                          </details>
+                        );
+                      }
+
+                      return (
+                        <section
+                          aria-label={ui.signInMethodsLabel}
+                          className="rounded-xl border border-border bg-surface px-4 py-3"
+                        >
+                          {recoveryContent}
+                        </section>
+                      );
+                    })()}
                 </div>
               )}
 
@@ -3966,15 +3763,75 @@ export function KeysConsole({
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          <a
-                            href={focusedProviderMeta.signupUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                          >
-                            <span>{ui.getFreeKey}</span>
-                            <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-                          </a>
+                          {(() => {
+                            const oauthCard = visibleOAuthCards.find(
+                              (c) =>
+                                c.providerId === focusedProviderMeta.id &&
+                                oauthAvailability[c.availabilityKey],
+                            );
+                            if (oauthCard) {
+                              const isConnected =
+                                (credsByProvider.get(focusedProviderMeta.id)?.length ?? 0) > 0;
+                              return (
+                                <a
+                                  href={`${oauthCard.startPath}${modelQuerySuffix}`}
+                                  className="cta-glint inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                                >
+                                  <Zap className="size-3 shrink-0" aria-hidden="true" />
+                                  <span>
+                                    {isConnected ? ui.reconnectVerb : ui.connectVerb}{' '}
+                                    {focusedProviderMeta.shortName}
+                                  </span>
+                                  <ArrowRight
+                                    className="size-3 shrink-0 rtl:rotate-180"
+                                    aria-hidden="true"
+                                  />
+                                </a>
+                              );
+                            }
+                            if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(focusedProviderMeta.id)) {
+                              const poolId = focusedProviderMeta.id;
+                              const isDisabled = disabledZeroSignupSet.has(poolId);
+                              const toggling = Boolean(poolPrefsSaving[poolId]);
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={toggling}
+                                  onClick={() => void handleToggleZeroSignupPool(poolId, isDisabled)}
+                                  className={cn(
+                                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-opacity disabled:opacity-40 instrument-press',
+                                    !isDisabled
+                                      ? 'border border-border-strong bg-background/70 text-foreground hover:border-failed/50 hover:text-failed'
+                                      : 'bg-primary text-primary-foreground hover:opacity-90',
+                                  )}
+                                >
+                                  {toggling ? (
+                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Cloud className="size-3" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {toggling
+                                      ? ui.poolUpdatingBtn
+                                      : !isDisabled
+                                        ? ui.poolDisableBtn
+                                        : ui.poolEnableBtn}
+                                  </span>
+                                </button>
+                              );
+                            }
+                            return (
+                              <a
+                                href={focusedProviderMeta.signupUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                              >
+                                <span>{ui.getFreeKey}</span>
+                                <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                              </a>
+                            );
+                          })()}
                           <button
                             type="button"
                             onClick={() => {
@@ -4029,408 +3886,233 @@ export function KeysConsole({
                       invalidateAccountQuotas();
                       void loadConsoleData();
                     }}
+                    onRefreshBalances={() => void loadBalances()}
+                    balancesLoading={balancesLoading}
+                    hasOAuthBalances={hasActiveOAuthBalanceTarget && !demoSignedIn}
                   />
 
-                  {/* Quick Paste Any Key Bar + Vault | Stateless Segmented Toggle */}
+                  {/* Quick Paste Any Key Bar */}
                   <section className="space-y-3 border-b border-border pb-6">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="text-xs font-medium text-foreground">
-                          {t.keys.quickAddTitle}
-                        </span>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-xs font-medium text-foreground">
+                        {t.keys.quickAddTitle}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEnvImportOpen(true)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-foreground/40 hover:bg-surface-hover instrument-press"
+                      >
+                        <FileUp className="size-3 text-verified" />
+                        <span>{ui.importEnvBtn}</span>
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {quickDetectedProvider && (
+                          <motion.span
+                            key={quickDetectedProvider}
+                            initial={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, transform: 'translateY(3px)' }
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: { duration: reduceMotion ? 0.01 : 0.15, ease: EASE_OUT },
+                            }}
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.01 } }
+                                : {
+                                    opacity: 0,
+                                    transform: 'translateY(2px)',
+                                    transition: { duration: 0.1, ease: EASE_OUT },
+                                  }
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10.5px] font-medium text-verified"
+                          >
+                            <ProviderMark providerId={quickDetectedProvider} size={11} />
+                            <span>{t.keys.quickAddDetected}:</span>
+                            <span dir="ltr" className="font-mono">
+                              {PROVIDER_METADATA[quickDetectedProvider].shortName}
+                            </span>
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <form onSubmit={handleQuickSaveKey} className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <input
+                          type="password"
+                          dir="ltr"
+                          value={quickKey}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setQuickKey(val);
+                            setQuickFeedback(null);
+                            const auto = detectProviderFromKeyPrefix(val);
+                            if (auto && auto !== quickEffectiveProvider) {
+                              setQuickAttested(false);
+                            }
+                          }}
+                          placeholder={ui.quickPasteHint}
+                          aria-label={t.keys.quickAddTitle}
+                          className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                        />
+
+                        <select
+                          aria-label={t.keys.quickAddSelectProvider}
+                          value={quickEffectiveProvider}
+                          onChange={(e) => {
+                            setQuickManualProvider(e.target.value as UpstreamProviderId | '');
+                            setQuickAttested(false);
+                            setQuickFeedback(null);
+                          }}
+                          className="h-9 w-48 shrink-0 border-b border-border bg-background px-1 text-xs text-foreground focus:border-foreground focus:outline-none"
+                        >
+                          <option value="">{t.keys.quickAddSelectProvider}…</option>
+                          {PROVIDER_LIST.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+
                         <button
                           type="button"
-                          onClick={() => setEnvImportOpen(true)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-foreground/40 hover:bg-surface-hover instrument-press"
+                          onClick={() => void handleQuickTestKey()}
+                          disabled={
+                            !quickKey.trim() ||
+                            !quickEffectiveProvider ||
+                            quickTesting ||
+                            quickSaving
+                          }
+                          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
                         >
-                          <FileUp className="size-3 text-verified" />
-                          <span>{ui.importEnvBtn}</span>
+                          {quickTesting ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <FlaskConical className="size-3" />
+                          )}
+                          <span>{quickTesting ? ui.testingBtn : ui.testBtn}</span>
                         </button>
-                        <AnimatePresence initial={false}>
-                          {quickDetectedProvider && byokMode === 'vault' && (
-                            <motion.span
-                              key={quickDetectedProvider}
-                              initial={
+
+                        <button
+                          type="submit"
+                          disabled={
+                            !quickKey.trim() ||
+                            !quickEffectiveProvider ||
+                            quickSaving ||
+                            quickTesting ||
+                            Boolean(quickCompliance && !quickAttested)
+                          }
+                          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
+                        >
+                          {quickSaving ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Lock className="size-3" />
+                          )}
+                          <span>{quickSaving ? ui.savingBtn : t.keys.quickAddSave}</span>
+                        </button>
+                      </div>
+
+                      <AnimatePresence initial={false}>
+                        {quickCompliance &&
+                          (quickKey.trim().length > 0 ||
+                            quickEffectiveProvider === 'coarena') && (
+                            <motion.div
+                              key={`quick-compliance-${quickEffectiveProvider}`}
+                              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                              animate={
                                 reduceMotion
-                                  ? { opacity: 0 }
-                                  : { opacity: 0, transform: 'translateY(3px)' }
+                                  ? { opacity: 1, transition: { duration: 0.01 } }
+                                  : {
+                                      height: 'auto',
+                                      opacity: 1,
+                                      transition: { duration: 0.18, ease: EASE_DRAWER },
+                                    }
                               }
-                              animate={{
-                                opacity: 1,
-                                transform: 'translateY(0px)',
-                                transition: { duration: reduceMotion ? 0.01 : 0.15, ease: EASE_OUT },
-                              }}
                               exit={
                                 reduceMotion
                                   ? { opacity: 0, transition: { duration: 0.01 } }
                                   : {
+                                      height: 0,
                                       opacity: 0,
-                                      transform: 'translateY(2px)',
-                                      transition: { duration: 0.1, ease: EASE_OUT },
+                                      transition: { duration: 0.13, ease: EASE_OUT },
                                     }
                               }
-                              className="inline-flex items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10.5px] font-medium text-verified"
+                              className="space-y-2 overflow-hidden"
                             >
-                              <ProviderMark providerId={quickDetectedProvider} size={11} />
-                              <span>{t.keys.quickAddDetected}:</span>
-                              <span dir="ltr" className="font-mono">
-                                {PROVIDER_METADATA[quickDetectedProvider].shortName}
-                              </span>
-                            </motion.span>
+                              {quickEffectiveProvider === 'coarena' && (
+                                <CoArenaDataLicensingNotice
+                                  message={quickCompliance.body}
+                                  compact
+                                />
+                              )}
+                              <label className="flex cursor-pointer items-start gap-2 border-s-2 border-degraded ps-3 text-xs text-foreground">
+                                <input
+                                  type="checkbox"
+                                  checked={quickAttested}
+                                  onChange={(e) => setQuickAttested(e.target.checked)}
+                                  className="mt-0.5 size-3.5 shrink-0 accent-current"
+                                />
+                                <span className="leading-snug">
+                                  <strong className="text-degraded">{quickCompliance.title}:</strong>{' '}
+                                  {quickCompliance.checkbox}
+                                </span>
+                              </label>
+                            </motion.div>
                           )}
-                        </AnimatePresence>
-                      </div>
+                      </AnimatePresence>
 
-                      {/* Subtle Vault | Stateless Header Segmented Control */}
-                      <LayoutGroup id="keys-byok-mode-toggle">
-                        <div
-                          role="group"
-                          aria-label={t.keys.byokProvidersTitle}
-                          className="inline-flex items-center rounded-full border border-border bg-surface p-0.5 text-[11px]"
-                        >
-                          {(
-                            [
-                              { id: 'vault' as const, label: ui.vaultModeShort },
-                              { id: 'stateless' as const, label: ui.statelessModeShort },
-                            ]
-                          ).map((mode) => {
-                            const active = byokMode === mode.id;
-                            return (
-                              <button
-                                key={mode.id}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => setByokMode(mode.id)}
-                                className={cn(
-                                  'relative cursor-pointer rounded-full px-3 py-1 font-medium transition-colors duration-150 instrument-press',
-                                  active
-                                    ? 'text-primary-foreground'
-                                    : 'text-muted-foreground hover:text-foreground',
-                                )}
-                              >
-                                {active && (
-                                  <motion.span
-                                    layoutId="keys-byok-mode-pill"
-                                    aria-hidden="true"
-                                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                                    className="pointer-events-none absolute inset-0 z-0 rounded-full bg-primary"
-                                  />
-                                )}
-                                <span className="relative z-10">{mode.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </LayoutGroup>
-                    </div>
-
-                    <AnimatePresence mode="wait" initial={false}>
-                      {byokMode === 'stateless' ? (
-                        <motion.div
-                          key="byok-mode-stateless"
-                          initial={
-                            reduceMotion
-                              ? { opacity: 0 }
-                              : { opacity: 0, transform: 'translateY(5px)' }
-                          }
-                          animate={{
-                            opacity: 1,
-                            transform: 'translateY(0px)',
-                            transition: { duration: reduceMotion ? 0.01 : 0.17, ease: EASE_OUT },
-                          }}
-                          exit={
-                            reduceMotion
-                              ? { opacity: 0, transition: { duration: 0.01 } }
-                              : {
-                                  opacity: 0,
-                                  transform: 'translateY(4px)',
-                                  transition: { duration: 0.1, ease: EASE_OUT },
-                                }
-                          }
-                          className="space-y-2.5 pt-1"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                            <p className="flex items-center gap-1.5">
-                              <code dir="ltr" className="font-mono text-foreground">
-                                X-Provider-Key
-                              </code>
-                              <span aria-hidden="true">·</span>
-                              <span>{ui.statelessDesc}</span>
-                            </p>
-                            <CopyButton
-                              value={`curl ${baseEndpoint}/chat/completions \\\n  -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\\n  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\\n  -d '{"model":"google/gemini-helium","messages":[{"role":"user","content":"Hi"}]}'`}
-                              label={t.common.copy}
-                              copiedLabel={t.common.copied}
-                            />
-                          </div>
-                          <pre
-                            dir="ltr"
-                            tabIndex={0}
-                            aria-label="Stateless cURL example"
-                            className="overflow-x-auto rounded-lg border border-border bg-inset p-4 font-mono text-xs text-foreground"
-                          >{`curl ${baseEndpoint}/chat/completions \\
-  -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\
-  -H "X-Provider-Key: $UPSTREAM_FREE_KEY" \\
-  -d '{"model":"google/gemini-helium","messages":[{"role":"user","content":"Hi"}]}'`}</pre>
-                        </motion.div>
-                      ) : (
-                        <motion.form
-                          key="byok-mode-vault"
-                          initial={
-                            reduceMotion
-                              ? { opacity: 0 }
-                              : { opacity: 0, transform: 'translateY(5px)' }
-                          }
-                          animate={{
-                            opacity: 1,
-                            transform: 'translateY(0px)',
-                            transition: { duration: reduceMotion ? 0.01 : 0.17, ease: EASE_OUT },
-                          }}
-                          exit={
-                            reduceMotion
-                              ? { opacity: 0, transition: { duration: 0.01 } }
-                              : {
-                                  opacity: 0,
-                                  transform: 'translateY(4px)',
-                                  transition: { duration: 0.1, ease: EASE_OUT },
-                                }
-                          }
-                          onSubmit={handleQuickSaveKey}
-                          className="space-y-3"
-                        >
-                          <div className="flex flex-wrap items-center gap-3">
-                            <input
-                              type="password"
-                              dir="ltr"
-                              value={quickKey}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setQuickKey(val);
-                                setQuickFeedback(null);
-                                const auto = detectProviderFromKeyPrefix(val);
-                                if (auto && auto !== quickEffectiveProvider) {
-                                  setQuickAttested(false);
-                                }
-                              }}
-                              placeholder={ui.quickPasteHint}
-                              aria-label={t.keys.quickAddTitle}
-                              className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                            />
-
-                            <select
-                              aria-label={t.keys.quickAddSelectProvider}
-                              value={quickEffectiveProvider}
-                              onChange={(e) => {
-                                setQuickManualProvider(e.target.value as UpstreamProviderId | '');
-                                setQuickAttested(false);
-                                setQuickFeedback(null);
-                              }}
-                              className="h-9 w-48 shrink-0 border-b border-border bg-background px-1 text-xs text-foreground focus:border-foreground focus:outline-none"
-                            >
-                              <option value="">{t.keys.quickAddSelectProvider}…</option>
-                              {PROVIDER_LIST.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
-                            </select>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleQuickTestKey()}
-                              disabled={
-                                !quickKey.trim() ||
-                                !quickEffectiveProvider ||
-                                quickTesting ||
-                                quickSaving
-                              }
-                              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
-                            >
-                              {quickTesting ? (
-                                <Loader2 className="size-3 animate-spin" />
-                              ) : (
-                                <FlaskConical className="size-3" />
+                      <AnimatePresence initial={false}>
+                        {quickFeedback && (
+                          <motion.div
+                            key={`quick-fb-${quickFeedback.status}-${quickFeedback.message}`}
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={
+                              reduceMotion
+                                ? { opacity: 1, transition: { duration: 0.01 } }
+                                : {
+                                    height: 'auto',
+                                    opacity: 1,
+                                    transition: { duration: 0.18, ease: EASE_OUT },
+                                  }
+                            }
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.01 } }
+                                : {
+                                    height: 0,
+                                    opacity: 0,
+                                    transition: { duration: 0.13, ease: EASE_OUT },
+                                  }
+                            }
+                            className="overflow-hidden"
+                          >
+                            <div
+                              className={cn(
+                                'border-s-2 ps-3 text-xs',
+                                quickFeedback.status === 'valid'
+                                  ? 'border-verified text-verified'
+                                  : quickFeedback.status === 'warning'
+                                    ? 'border-degraded text-degraded'
+                                    : quickFeedback.status === 'error'
+                                      ? 'border-failed text-failed'
+                                      : 'border-border text-muted-foreground',
                               )}
-                              <span>{quickTesting ? ui.testingBtn : ui.testBtn}</span>
-                            </button>
-
-                            <button
-                              type="submit"
-                              disabled={
-                                !quickKey.trim() ||
-                                !quickEffectiveProvider ||
-                                quickSaving ||
-                                quickTesting ||
-                                Boolean(quickCompliance && !quickAttested)
-                              }
-                              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
                             >
-                              {quickSaving ? (
-                                <Loader2 className="size-3 animate-spin" />
-                              ) : (
-                                <Lock className="size-3" />
-                              )}
-                              <span>{quickSaving ? ui.savingBtn : t.keys.quickAddSave}</span>
-                            </button>
-                          </div>
-
-                          <AnimatePresence initial={false}>
-                            {quickCompliance &&
-                              (quickKey.trim().length > 0 ||
-                                quickEffectiveProvider === 'coarena') && (
-                              <motion.div
-                                key={`quick-compliance-${quickEffectiveProvider}`}
-                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                                animate={
-                                  reduceMotion
-                                    ? { opacity: 1, transition: { duration: 0.01 } }
-                                    : {
-                                        height: 'auto',
-                                        opacity: 1,
-                                        transition: { duration: 0.18, ease: EASE_DRAWER },
-                                      }
-                                }
-                                exit={
-                                  reduceMotion
-                                    ? { opacity: 0, transition: { duration: 0.01 } }
-                                    : {
-                                        height: 0,
-                                        opacity: 0,
-                                        transition: { duration: 0.13, ease: EASE_OUT },
-                                      }
-                                }
-                                className="space-y-2 overflow-hidden"
-                              >
-                                {quickEffectiveProvider === 'coarena' && (
-                                  <CoArenaDataLicensingNotice
-                                    message={quickCompliance.body}
-                                    compact
-                                  />
-                                )}
-                                <label className="flex cursor-pointer items-start gap-2 border-s-2 border-degraded ps-3 text-xs text-foreground">
-                                  <input
-                                    type="checkbox"
-                                    checked={quickAttested}
-                                    onChange={(e) => setQuickAttested(e.target.checked)}
-                                    className="mt-0.5 size-3.5 shrink-0 accent-current"
-                                  />
-                                  <span className="leading-snug">
-                                    <strong className="text-degraded">{quickCompliance.title}:</strong>{' '}
-                                    {quickCompliance.checkbox}
-                                  </span>
-                                </label>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-
-                          <AnimatePresence initial={false}>
-                            {quickFeedback && (
-                              <motion.div
-                                key={`quick-fb-${quickFeedback.status}-${quickFeedback.message}`}
-                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                                animate={
-                                  reduceMotion
-                                    ? { opacity: 1, transition: { duration: 0.01 } }
-                                    : {
-                                        height: 'auto',
-                                        opacity: 1,
-                                        transition: { duration: 0.18, ease: EASE_OUT },
-                                      }
-                                }
-                                exit={
-                                  reduceMotion
-                                    ? { opacity: 0, transition: { duration: 0.01 } }
-                                    : {
-                                        height: 0,
-                                        opacity: 0,
-                                        transition: { duration: 0.13, ease: EASE_OUT },
-                                      }
-                                }
-                                className="overflow-hidden"
-                              >
-                                <div
-                                  className={cn(
-                                    'border-s-2 ps-3 text-xs',
-                                    quickFeedback.status === 'valid'
-                                      ? 'border-verified text-verified'
-                                      : quickFeedback.status === 'warning'
-                                        ? 'border-degraded text-degraded'
-                                        : quickFeedback.status === 'error'
-                                          ? 'border-failed text-failed'
-                                          : 'border-border text-muted-foreground',
-                                  )}
-                                >
-                                  {quickFeedback.message}
-                                </div>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-                        </motion.form>
-                      )}
-                    </AnimatePresence>
+                              {quickFeedback.message}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </form>
                   </section>
 
-                  {/* Minimal 1-Row Quick-Start Strip (Auto-hides once user connects ≥1 provider) */}
-                  {credentials.length === 0 && !quickStartDismissed && (
-                    <div
-                      aria-label="Quick start"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface/50 px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                          {locale === 'fa' ? 'شروع سریع:' : locale === 'zh' ? '快速开始：' : locale === 'es' ? 'Inicio rápido:' : 'Quick start:'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            zeroSignupSectionRef.current?.scrollIntoView({
-                              behavior: reduceMotion ? 'auto' : 'smooth',
-                              block: 'start',
-                            })
-                          }
-                          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border bg-background px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-border-strong instrument-press"
-                        >
-                          {locale === 'fa' ? 'تست فوری (بدون کلید)' : locale === 'zh' ? '免密钥试用' : locale === 'es' ? 'Probar sin claves' : 'Try now (0 keys)'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            oauthSectionRef.current?.scrollIntoView({
-                              behavior: reduceMotion ? 'auto' : 'smooth',
-                              block: 'start',
-                            })
-                          }
-                          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-verified-border bg-verified-bg/60 px-3 text-[11.5px] font-medium text-verified transition-colors hover:bg-verified-bg instrument-press"
-                        >
-                          {locale === 'fa' ? 'پیشنهادی کدنویسی (OAuth)' : locale === 'zh' ? '编程推荐（一键 OAuth）' : locale === 'es' ? 'Código (OAuth 1-clic)' : 'Coding (1-click OAuth)'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setByokFilter('core');
-                            byokSectionRef.current?.scrollIntoView({
-                              behavior: reduceMotion ? 'auto' : 'smooth',
-                              block: 'start',
-                            });
-                          }}
-                          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border bg-background px-3 text-[11.5px] font-medium text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground instrument-press"
-                        >
-                          {locale === 'fa' ? 'کد خصوصی (ZDR)' : locale === 'zh' ? '隐私代码（ZDR）' : locale === 'es' ? 'Código privado (ZDR)' : 'Private code (ZDR)'}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setQuickStartDismissed(true)}
-                        aria-label={ui.dismiss}
-                        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
-
                   {/* SECTION 1 — 1-CLICK OAUTH CONNECT (Zero Key Copy-Paste!) */}
-                  <section ref={oauthSectionRef} className="scroll-mt-6 space-y-3.5">
+                  <section className="scroll-mt-6 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2
                         className={cn(
@@ -4463,6 +4145,14 @@ export function KeysConsole({
                         const compliance = getComplianceForProvider(providerId, ui);
                         const attested = Boolean(providerAttested[providerId]);
 
+                        const isKiloKeylessPool = providerId === 'kilo-gateway';
+                        const isKiloKeylessDisabled =
+                          isKiloKeylessPool && disabledZeroSignupSet.has('kilo-gateway');
+                        const isKiloKeylessActive =
+                          isKiloKeylessPool && !isConnected && !isKiloKeylessDisabled;
+                        const togglingKiloPool =
+                          isKiloKeylessPool && Boolean(poolPrefsSaving['kilo-gateway']);
+
                         return (
                           <div
                             key={providerId}
@@ -4481,7 +4171,7 @@ export function KeysConsole({
                                   <span
                                     className={cn(
                                       'size-1.5 shrink-0 rounded-full',
-                                      hasActiveSlot
+                                      hasActiveSlot || isKiloKeylessActive
                                         ? 'bg-verified'
                                         : isConnected
                                           ? 'bg-degraded'
@@ -4508,6 +4198,18 @@ export function KeysConsole({
                                 </div>
 
                                 <div className="flex shrink-0 items-center gap-1.5">
+                                  {isKiloKeylessPool && !isConnected && (
+                                    isKiloKeylessActive ? (
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
+                                        <CheckCircle2 className="size-2.5" aria-hidden="true" />
+                                        {ui.poolEnabledByDefault}
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                        {ui.poolDisabled}
+                                      </span>
+                                    )
+                                  )}
                                   <PrivacyPolicyPill policy={meta.privacyPolicy} />
                                   {isConnected && liveBalance && (
                                     <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] text-verified">
@@ -4537,14 +4239,9 @@ export function KeysConsole({
                                 </div>
                               </div>
 
-                              <div className="space-y-1">
-                                <p dir="ltr" className="font-mono text-[11.5px] text-secondary-foreground">
-                                  {card.subtitle}
-                                </p>
-                                <p dir="ltr" className="text-[11px] text-muted-foreground">
-                                  {SHORT_FREE_LIMITS[providerId]}
-                                </p>
-                              </div>
+                              <p dir="ltr" className="text-[11.5px] text-muted-foreground">
+                                {SHORT_FREE_LIMITS[providerId]}
+                              </p>
 
                               {/* Saved Labeled Slots */}
                               {storedList.length > 0 && (
@@ -4768,6 +4465,25 @@ export function KeysConsole({
                                 >
                                   {backupOpen ? t.common.cancel : ui.backupKey}
                                 </button>
+                                {isKiloKeylessPool && !isConnected && (
+                                  <button
+                                    type="button"
+                                    disabled={togglingKiloPool}
+                                    onClick={() =>
+                                      void handleToggleZeroSignupPool(
+                                        'kilo-gateway',
+                                        isKiloKeylessDisabled,
+                                      )
+                                    }
+                                    className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4 disabled:opacity-40"
+                                  >
+                                    {togglingKiloPool
+                                      ? ui.poolUpdatingBtn
+                                      : isKiloKeylessDisabled
+                                        ? ui.poolEnableBtn
+                                        : ui.poolDisableBtn}
+                                  </button>
+                                )}
                               </div>
 
                               {card.ttlNote && (
@@ -4782,8 +4498,8 @@ export function KeysConsole({
                     </div>
                   </section>
 
-                  {/* SECTION 2 — ZERO-SIGNUP REMOTE CLOUD POOLS (AI Horde, BlockRun & Kilo Gateway — Remote GPUs, NOT local!) */}
-                  <section ref={zeroSignupSectionRef} className="scroll-mt-6 space-y-3 border-t border-border pt-6">
+                  {/* SECTION 2 — ZERO-SIGNUP REMOTE CLOUD POOLS (AI Horde & BlockRun — Remote GPUs) */}
+                  <section className="scroll-mt-6 space-y-3 border-t border-border pt-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
@@ -4803,13 +4519,12 @@ export function KeysConsole({
                       </div>
                     </div>
 
-                    <div className="grid gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3.5 md:grid-cols-2">
                       {ZERO_SIGNUP_REMOTE_POOLS.map((pool) => {
                         const meta = PROVIDER_METADATA[pool.providerId];
                         const storedList = credsByProvider.get(pool.providerId) ?? [];
                         const isDisabled = disabledZeroSignupSet.has(pool.providerId);
                         const isEnabled = storedList.length > 0 || !isDisabled;
-                        const attested = Boolean(providerAttested[pool.providerId]);
                         const saving = Boolean(providerSaving[pool.providerId]);
                         const togglingPool = Boolean(poolPrefsSaving[pool.providerId]);
                         const feedback = providerFeedback[pool.providerId];
@@ -4850,40 +4565,30 @@ export function KeysConsole({
                                     {modelCount === 1 ? ui.modelSingular : ui.modelPlural}
                                   </span>
                                 </div>
-                                <PrivacyPolicyPill policy={meta.privacyPolicy} />
+                                {storedList.length > 0 ? (
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
+                                    <CheckCircle2 className="size-2.5" aria-hidden="true" />
+                                    {ui.poolPersonalKeyActive}
+                                  </span>
+                                ) : isEnabled ? (
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
+                                    <CheckCircle2 className="size-2.5" aria-hidden="true" />
+                                    {ui.poolEnabledByDefault}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                    {ui.poolDisabled}
+                                  </span>
+                                )}
                               </div>
 
                               <p dir="ltr" className="text-[11px] text-muted-foreground">
                                 {pool.subtitle}
                               </p>
 
-                              {/* Default-On / Opt-Out Status Pill + Non-ZDR disclosure */}
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border/70 py-1.5 text-xs">
-                                {storedList.length > 0 ? (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
-                                    <CheckCircle2 className="size-2.5" />
-                                    {storedList[0]?.credentialType === 'oauth-kilo'
-                                      ? ui.poolOAuthActive
-                                      : ui.poolPersonalKeyActive}
-                                  </span>
-                                ) : isEnabled ? (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
-                                    <CheckCircle2 className="size-2.5" />
-                                    {ui.poolEnabledByDefault}
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                    {ui.poolDisabled}
-                                  </span>
-                                )}
-                                <span className="font-mono text-[10px] text-muted-foreground">
-                                  {ui.poolNonZdrBlocked}
-                                </span>
-                              </div>
-
-                              {/* Optional stored personal / OAuth slots */}
+                              {/* Optional stored personal slots */}
                               {storedList.length > 0 && (
-                                <div className="divide-y divide-border/70 border-b border-border/70">
+                                <div className="divide-y divide-border/70 border-y border-border/70">
                                   {storedList.map((cred) => (
                                     <div
                                       key={cred.id}
@@ -4997,16 +4702,6 @@ export function KeysConsole({
                                 </span>
                               </button>
 
-                              {pool.oauthStartPath && storedList.length === 0 && (
-                                <a
-                                  href={`${pool.oauthStartPath}${modelQuerySuffix}`}
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-verified hover:underline underline-offset-4"
-                                >
-                                  <Zap className="size-3" />
-                                  <span>{ui.poolOAuthUpgrade}</span>
-                                </a>
-                              )}
-
                               {pool.supportsPersonalKey && (
                                 <button
                                   type="button"
@@ -5024,7 +4719,7 @@ export function KeysConsole({
                   </section>
 
                   {/* SECTION 3 — ORGANIZED RECURRING $0.00 BYOK POOLS (Grouped & Collapsible) */}
-                  <section ref={byokSectionRef} className="scroll-mt-6 space-y-4 border-t border-border pt-6">
+                  <section className="scroll-mt-6 space-y-4 border-t border-border pt-6">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
                       <LayoutGroup id="keys-byok-filter-pills">
                         <div
@@ -5485,19 +5180,27 @@ export function KeysConsole({
 
               {/* TAB 4: USAGE & ANALYTICS */}
               {consoleTab === 'usage' && (
-                <UsageDashboard
-                  keys={keys}
-                  initialTelemetry={telemetry}
-                  authHeaders={authHeaders}
-                  ui={ui}
-                  locale={locale}
-                  connectedProviderCount={activeConnectedProviderCount}
-                  connectGuideHref={connectGuideHref}
-                  pinging={pinging}
-                  refreshSignal={usageRefreshSignal}
-                  onRunTestPing={() => void handleTestPing()}
-                  onOpenSources={() => setConsoleTab('sources')}
-                />
+                <div className="space-y-6">
+                  <UsageDashboard
+                    keys={keys}
+                    initialTelemetry={telemetry}
+                    authHeaders={authHeaders}
+                    ui={ui}
+                    locale={locale}
+                    connectedProviderCount={activeConnectedProviderCount}
+                    connectGuideHref={connectGuideHref}
+                    pinging={pinging}
+                    refreshSignal={usageRefreshSignal}
+                    onRunTestPing={() => void handleTestPing()}
+                    onOpenSources={() => setConsoleTab('sources')}
+                  />
+                  {Boolean(session?.user) && !demoSignedIn && (
+                    <ObservabilityPanel
+                      signedIn={Boolean(session?.user) && !demoSignedIn}
+                      authHeaders={authHeaders}
+                    />
+                  )}
+                </div>
               )}
             </motion.div>
           </AnimatePresence>
@@ -5688,13 +5391,11 @@ function ProviderLedgerRow({
               <span>{modelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
             </span>
 
-            <span
-              className={
-                providerMeta.id === 'coarena' ? 'inline-flex' : 'hidden sm:inline-flex'
-              }
-            >
-              <PrivacyPolicyPill policy={providerMeta.privacyPolicy} />
-            </span>
+            {providerMeta.privacyPolicy === 'zdr' && (
+              <span className="hidden sm:inline-flex">
+                <PrivacyPolicyPill policy={providerMeta.privacyPolicy} />
+              </span>
+            )}
 
             {isConnected ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[11px] font-medium text-verified">
@@ -5722,13 +5423,6 @@ function ProviderLedgerRow({
             />
           </div>
         </button>
-
-        {/* Pre-selection CoArena Data-Licensing & Opt-Out Warning (always visible before expanding/enabling) */}
-        {providerMeta.id === 'coarena' && (
-          <div className="px-3 pb-3 sm:px-4">
-            <CoArenaDataLicensingNotice message={ui.coarenaPreSelectWarning} compact />
-          </div>
-        )}
       </div>
 
       {/* Expanded 3C · Inline Drawer */}
@@ -5761,6 +5455,10 @@ function ProviderLedgerRow({
             className="overflow-hidden"
           >
             <div className="space-y-4 border-t border-dashed border-border px-4 pb-5 pt-4">
+              {providerMeta.id === 'coarena' && (
+                <CoArenaDataLicensingNotice message={ui.coarenaPreSelectWarning} compact />
+              )}
+
               {/* Full Provider Limits & Get Free Key Link */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <p dir="ltr" className="text-muted-foreground">

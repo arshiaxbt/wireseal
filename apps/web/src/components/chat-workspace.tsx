@@ -67,14 +67,9 @@ import {
 import {
   computeModelQuotaStatus,
   computeVirtualRouterQuotaStatus,
-  formatCompactCount,
-  formatModelQuotaBadge,
-  formatVirtualRouterQuotaBadge,
   isQuotaStatusUsable,
   type AccountQuotaSnapshot,
   type ModelQuotaStatus,
-  type ProviderQuotaStatus,
-  type QuotaCopyLabels,
   type QuotaState,
   type VirtualRouterQuotaStatus,
 } from '@/lib/model-quota';
@@ -358,43 +353,25 @@ const CHAT_ONBOARDING_COPY: Readonly<
   Record<
     Locale,
     {
-      readonly readyExplainBanner: string;
-      readonly readyExplainPopover: string;
       readonly keyPopoverHelper: string;
     }
   >
 > = {
   en: {
-    readyExplainBanner:
-      '{badge} on free cloud — mint a $0 wsl_live_ key to stream.',
-    readyExplainPopover:
-      '"{badge}" shows live models reachable across free-cloud & connected pools. A free wsl_live_ gateway key is still required to authenticate requests.',
     keyPopoverHelper:
-      'Free Wireseal gateway key (starts with wsl_live_). No card required; held in RAM unless kept in this tab.',
+      'Paste a wsl_live_ key — kept in memory unless saved to this tab.',
   },
   es: {
-    readyExplainBanner:
-      '{badge} en nube gratis — crea una clave $0 wsl_live_ para chatear.',
-    readyExplainPopover:
-      '"{badge}" muestra modelos en vivo alcanzables en pools gratuitos y conectados. Aún se requiere una clave gratuita wsl_live_ para autenticar peticiones.',
     keyPopoverHelper:
-      'Clave gratuita del gateway Wireseal (empieza por wsl_live_). Sin tarjeta; solo en RAM salvo que la guardes en esta pestaña.',
+      'Pega una clave wsl_live_ — en memoria salvo que la guardes en esta pestaña.',
   },
   zh: {
-    readyExplainBanner:
-      '免费云池已有 {badge} 可用，获取免费 wsl_live_ 密钥即可直接对话。',
-    readyExplainPopover:
-      '“{badge}” 统计免费云池与已连接来源当前可达的在线模型；发送请求仍需填写免费的 wsl_live_ 网关密钥。',
     keyPopoverHelper:
-      '免费 Wireseal 网关密钥（以 wsl_live_ 开头），免绑卡；默认仅驻留内存，除非勾选在本标签页保留。',
+      '粘贴 wsl_live_ 密钥 — 默认仅存内存，除非保存在当前标签页。',
   },
   fa: {
-    readyExplainBanner:
-      '{badge} روی منابع ابری رایگان آماده است — برای ارسال پیام کلید رایگان wsl_live_ بسازید.',
-    readyExplainPopover:
-      '«{badge}» مدل‌های زنده در دسترس روی منابع ابری رایگان و متصل را نشان می‌دهد؛ برای ارسال درخواست همچنان کلید رایگان درگاه wsl_live_ لازم است.',
     keyPopoverHelper:
-      'کلید رایگان درگاه Wireseal (شروع با wsl_live_). بدون نیاز به کارت؛ به‌صورت پیش‌فرض فقط در حافظه موقت می‌ماند.',
+      'کلید wsl_live_ را وارد کنید — فقط در حافظه می‌ماند مگر در این تب ذخیره شود.',
   },
 };
 
@@ -403,7 +380,6 @@ export function ChatWorkspace() {
   const {
     directory,
     apiBaseUrl,
-    githubRepoUrl,
     modelCount,
     lastMintedKey,
     setLastMintedKey,
@@ -454,11 +430,6 @@ export function ChatWorkspace() {
   const keyInputRef = React.useRef<HTMLInputElement | null>(null);
   const prevLastMintedKeyRef = React.useRef<string | null>(lastMintedKey);
 
-  // Live Quota Pill popover state
-  const [quotaPopoverOpen, setQuotaPopoverOpen] = React.useState(false);
-  const quotaPopoverRef = React.useRef<HTMLDivElement | null>(null);
-  const quotaPopoverDialogRef = React.useRef<HTMLDivElement | null>(null);
-
   // Composer & stream state
   const [input, setInput] = React.useState('');
   const [modifiers, setModifiers] = React.useState<ChatModifierFlags>(DEFAULT_CHAT_MODIFIERS);
@@ -466,7 +437,6 @@ export function ChatWorkspace() {
   const [attachment, setAttachment] = React.useState<PendingImageAttachment | null>(null);
   const [streamingMessageId, setStreamingMessageId] = React.useState<string | null>(null);
   const [thinkingActiveId, setThinkingActiveId] = React.useState<string | null>(null);
-  const [firstVerifiedMessageId, setFirstVerifiedMessageId] = React.useState<string | null>(null);
   const [providerCooldowns, setProviderCooldowns] = React.useState<readonly LocalCooldownOverlay[]>(
     [],
   );
@@ -483,33 +453,11 @@ export function ChatWorkspace() {
 
   useDialogFocusTrap(keyPopoverDialogRef, keyPopoverOpen, { initialFocusRef: keyInputRef });
   useDialogFocusTrap(modelPickerDialogRef, modelPickerOpen, { initialFocusRef: modelSearchRef });
-  useDialogFocusTrap(quotaPopoverDialogRef, quotaPopoverOpen);
 
   const { snapshot: effectiveQuotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
     offlineProviders: directory.offlineProviders,
     extraActiveCooldowns: providerCooldowns,
   });
-
-  const quotaLabels = React.useMemo<QuotaCopyLabels>(
-    () => ({
-      freeCloud: t.chat.freeCloud,
-      quotaReady: t.chat.quotaReady,
-      quotaExhausted: t.chat.quotaExhausted,
-      quotaNeedsSetup: t.chat.quotaNeedsSetup,
-      quotaNoZdr: t.chat.quotaNoZdr,
-      quotaChecking: t.chat.quotaChecking,
-      quotaOffline: t.chat.quotaOffline,
-    }),
-    [
-      t.chat.freeCloud,
-      t.chat.quotaChecking,
-      t.chat.quotaExhausted,
-      t.chat.quotaNeedsSetup,
-      t.chat.quotaNoZdr,
-      t.chat.quotaOffline,
-      t.chat.quotaReady,
-    ],
-  );
 
   const effectiveApiKey = (localApiKey || lastMintedKey || '').trim();
   const isProviderKeyMistake = isLikelyUpstreamProviderKey(effectiveApiKey);
@@ -746,7 +694,7 @@ export function ChatWorkspace() {
 
   // Close popovers on outside click or Escape
   React.useEffect(() => {
-    if (!modelPickerOpen && !keyPopoverOpen && !quotaPopoverOpen) return;
+    if (!modelPickerOpen && !keyPopoverOpen) return;
     function onPointerDown(e: MouseEvent) {
       const target = e.target as Node;
       if (modelPickerOpen && modelPickerRef.current && !modelPickerRef.current.contains(target)) {
@@ -755,15 +703,11 @@ export function ChatWorkspace() {
       if (keyPopoverOpen && keyPopoverRef.current && !keyPopoverRef.current.contains(target)) {
         setKeyPopoverOpen(false);
       }
-      if (quotaPopoverOpen && quotaPopoverRef.current && !quotaPopoverRef.current.contains(target)) {
-        setQuotaPopoverOpen(false);
-      }
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setModelPickerOpen(false);
         setKeyPopoverOpen(false);
-        setQuotaPopoverOpen(false);
       }
     }
     document.addEventListener('mousedown', onPointerDown);
@@ -772,7 +716,7 @@ export function ChatWorkspace() {
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [modelPickerOpen, keyPopoverOpen, quotaPopoverOpen]);
+  }, [modelPickerOpen, keyPopoverOpen]);
 
   React.useEffect(() => {
     if (modelPickerOpen) {
@@ -783,7 +727,8 @@ export function ChatWorkspace() {
   }, [modelPickerOpen]);
 
   const liveModels = React.useMemo(
-    () => directory.models.filter((e) => e.liveAvailable !== false),
+    () =>
+      directory.models.filter((e) => e.liveAvailable !== false).filter((e) => e.healthState !== 'pruned'),
     [directory.models],
   );
 
@@ -805,7 +750,7 @@ export function ChatWorkspace() {
     return liveModels.length + liveMediaCount;
   }, [directory.models.length, liveModels.length, modelCount, offlineProviderSet]);
 
-  // Self-heal selectedModelId if a previously chosen concrete model goes offline
+  // Self-heal selectedModelId if a previously chosen concrete model goes offline or pruned
   React.useEffect(() => {
     if (
       !selectedModelId ||
@@ -815,7 +760,9 @@ export function ChatWorkspace() {
       return;
     }
     const isOfflineModel = directory.models.some(
-      (m) => m.model.id === selectedModelId && m.liveAvailable === false,
+      (m) =>
+        m.model.id === selectedModelId &&
+        (m.liveAvailable === false || m.healthState === 'pruned'),
     );
     if (isOfflineModel) {
       setModifiers(resetNeverStopOnModelSwitch);
@@ -966,14 +913,7 @@ export function ChatWorkspace() {
 
   const isVirtualRouter = isVirtualRouterModel(selectedModelId);
 
-  const activeQuotaHeader = React.useMemo<{
-    readonly state: QuotaState;
-    readonly badge: string;
-    readonly routes: readonly ProviderQuotaStatus[];
-    readonly actionProvider: UpstreamProviderId | null;
-    readonly zdrBlocked: boolean;
-    readonly allOffline: boolean;
-  }>(() => {
+  const activeModelQuotaState = React.useMemo<QuotaState>(() => {
     if (selectedModelId.startsWith(COMBO_MODEL_PREFIX)) {
       const slug = selectedModelId.slice(COMBO_MODEL_PREFIX.length);
       const combo = userCombos.find((c) => c.slug === slug);
@@ -981,80 +921,37 @@ export function ChatWorkspace() {
         ? resolveComboCandidateModels(combo.steps, liveWiresealModels)
         : liveWiresealModels;
       const zdrStrict = modifiers.zdr || Boolean(combo?.zdrOnly);
-      const vrStatus = computeVirtualRouterQuotaStatus(
+      return computeVirtualRouterQuotaStatus(
         selectedModelId,
         candidateModels,
         effectiveQuotaSnapshot,
         { zdrOnly: zdrStrict, nowMs: quotaNowMs },
-      );
-      return {
-        state: vrStatus.state,
-        badge: formatVirtualRouterQuotaBadge(vrStatus, quotaLabels),
-        routes: vrStatus.routes,
-        actionProvider: vrStatus.missingProviders[0] ?? null,
-        zdrBlocked: zdrStrict && vrStatus.zdrBlocked,
-        allOffline: Boolean(vrStatus.allOffline),
-      };
+      ).state;
     }
 
     if (isVirtualRouterModel(selectedModelId)) {
-      const vrStatus = computeVirtualRouterQuotaStatus(
+      return computeVirtualRouterQuotaStatus(
         selectedModelId,
         liveWiresealModels,
         effectiveQuotaSnapshot,
         { zdrOnly: modifiers.zdr, nowMs: quotaNowMs },
-      );
-      return {
-        state: vrStatus.state,
-        badge: formatVirtualRouterQuotaBadge(vrStatus, quotaLabels),
-        routes: vrStatus.routes,
-        actionProvider: vrStatus.missingProviders[0] ?? null,
-        zdrBlocked: modifiers.zdr && vrStatus.zdrBlocked,
-        allOffline: Boolean(vrStatus.allOffline),
-      };
+      ).state;
     }
 
     const found = directory.models.find((m) => m.model.id === selectedModelId);
-    if (!found) {
-      return {
-        state: 'ready',
-        badge: directory.models.length === 0 ? t.chat.quotaChecking : t.chat.freeCloud,
-        routes: [],
-        actionProvider: null,
-        zdrBlocked: false,
-        allOffline: false,
-      };
-    }
+    if (!found) return 'ready';
 
-    const mStatus = computeModelQuotaStatus(found.model, effectiveQuotaSnapshot, {
+    return computeModelQuotaStatus(found.model, effectiveQuotaSnapshot, {
       zdrOnly: modifiers.zdr,
       nowMs: quotaNowMs,
-    });
-    const disconnectedOrExhausted =
-      mStatus.missingProviders[0] ??
-      mStatus.routes.find(
-        (r) => r.accessMethod === 'unconnected' || r.state === 'exhausted',
-      )?.provider ??
-      null;
-
-    return {
-      state: mStatus.state,
-      badge: formatModelQuotaBadge(mStatus, quotaLabels, { compact: false }),
-      routes: mStatus.routes,
-      actionProvider: disconnectedOrExhausted,
-      zdrBlocked: modifiers.zdr && mStatus.zdrBlocked,
-      allOffline: Boolean(mStatus.allOffline),
-    };
+    }).state;
   }, [
     directory.models,
     effectiveQuotaSnapshot,
     liveWiresealModels,
     modifiers.zdr,
-    quotaLabels,
     quotaNowMs,
     selectedModelId,
-    t.chat.freeCloud,
-    t.chat.quotaChecking,
     userCombos,
   ]);
 
@@ -1224,7 +1121,6 @@ export function ChatWorkspace() {
     readonly priorMessages: readonly ChatMessage[];
     readonly skipSavingUserMessage?: boolean;
     readonly modifiersOverride?: ChatModifierFlags;
-    readonly modelOverride?: string;
   }) {
     const trimmedPrompt = options.promptText.trim();
     if (!trimmedPrompt && !options.pendingImage) return;
@@ -1234,7 +1130,7 @@ export function ChatWorkspace() {
       return;
     }
     const effectiveModifiers = options.modifiersOverride ?? modifiers;
-    const effectiveModelId = options.modelOverride ?? selectedModelId;
+    const effectiveModelId = selectedModelId;
 
     const now = Date.now();
     const isNewThread = !options.existingThreadId;
@@ -1403,9 +1299,6 @@ export function ChatWorkspace() {
           await putMessage(finalMsg);
         }
         updateAssistantMessage(() => finalMsg);
-        if (imgRes.meta.receiptId && !firstVerifiedMessageId) {
-          setFirstVerifiedMessageId(assistantMsgId);
-        }
         return;
       }
 
@@ -1435,9 +1328,6 @@ export function ChatWorkspace() {
           await putMessage(finalMsg);
         }
         updateAssistantMessage(() => finalMsg);
-        if (ocrRes.meta.receiptId && !firstVerifiedMessageId) {
-          setFirstVerifiedMessageId(assistantMsgId);
-        }
         return;
       }
 
@@ -1563,9 +1453,6 @@ export function ChatWorkspace() {
         await putMessage(finalMsg);
       }
       updateAssistantMessage(() => finalMsg);
-      if (result.meta.receiptId && !firstVerifiedMessageId) {
-        setFirstVerifiedMessageId(assistantMsgId);
-      }
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||
@@ -1640,7 +1527,7 @@ export function ChatWorkspace() {
     });
   }
 
-  async function handleRegenerate(assistantMsgIndex: number, forceNeverStop = false) {
+  async function handleRegenerate(assistantMsgIndex: number) {
     if (retryingRef.current || isStreaming || !activeThreadId) return;
     const targetAssistant = messages[assistantMsgIndex];
     const precedingUser = messages[assistantMsgIndex - 1];
@@ -1662,11 +1549,6 @@ export function ChatWorkspace() {
         return;
       }
 
-      const nextModifiers = forceNeverStop ? { ...modifiers, neverStop: true } : modifiers;
-      if (forceNeverStop && !modifiers.neverStop) {
-        setModifiers(nextModifiers);
-      }
-
       setKeyError(null);
       await deleteMessage(targetAssistant.id);
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
@@ -1678,7 +1560,6 @@ export function ChatWorkspace() {
         existingThreadId: activeThreadId,
         priorMessages: trimmedHistory,
         skipSavingUserMessage: true,
-        modifiersOverride: nextModifiers,
       });
     } finally {
       retryingRef.current = false;
@@ -1707,10 +1588,9 @@ export function ChatWorkspace() {
         return;
       }
 
-      const nextModifiers = resetNeverStopOnModelSwitch(modifiers);
+      const nextModifiers: ChatModifierFlags = { ...modifiers, neverStop: true };
       setKeyError(null);
       setModifiers(nextModifiers);
-      setSelectedModelId(DEFAULT_CHAT_MODEL);
       await deleteMessage(targetAssistant.id);
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
       setMessages(trimmedHistory);
@@ -1722,7 +1602,6 @@ export function ChatWorkspace() {
         priorMessages: trimmedHistory,
         skipSavingUserMessage: true,
         modifiersOverride: nextModifiers,
-        modelOverride: DEFAULT_CHAT_MODEL,
       });
     } finally {
       retryingRef.current = false;
@@ -1730,8 +1609,11 @@ export function ChatWorkspace() {
   }
 
   function handleStarterPrompt(prompt: string, enableOnline = false) {
-    if (enableOnline) {
-      setModifiers((prev) => ({ ...prev, online: true, zdr: false }));
+    const nextModifiers: ChatModifierFlags | undefined = enableOnline
+      ? { ...modifiers, online: true, zdr: false }
+      : undefined;
+    if (nextModifiers) {
+      setModifiers(nextModifiers);
       setZdrOnlineNotice(false);
     }
     if (!effectiveApiKey) {
@@ -1745,6 +1627,7 @@ export function ChatWorkspace() {
       pendingImage: null,
       existingThreadId: activeThreadId,
       priorMessages: messages,
+      ...(nextModifiers ? { modifiersOverride: nextModifiers } : {}),
     });
   }
 
@@ -1804,14 +1687,12 @@ export function ChatWorkspace() {
                 aria-haspopup="dialog"
                 aria-label={`${activeModelDisplayName} — ${t.chat.modelPicker}`}
                 onClick={() => {
-                  setQuotaPopoverOpen(false);
                   setKeyPopoverOpen(false);
                   setModelPickerOpen((prev) => !prev);
                 }}
                 onKeyDown={(e) => {
                   if (!modelPickerOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
                     e.preventDefault();
-                    setQuotaPopoverOpen(false);
                     setModelPickerOpen(true);
                   }
                 }}
@@ -1822,12 +1703,12 @@ export function ChatWorkspace() {
                     aria-hidden="true"
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
-                      activeQuotaHeader.state === 'ready'
+                      activeModelQuotaState === 'ready'
                         ? 'bg-verified'
-                        : activeQuotaHeader.state === 'low' ||
-                            activeQuotaHeader.state === 'cooldown'
+                        : activeModelQuotaState === 'low' ||
+                            activeModelQuotaState === 'cooldown'
                           ? 'bg-degraded'
-                          : activeQuotaHeader.state === 'exhausted'
+                          : activeModelQuotaState === 'exhausted'
                             ? 'bg-failed'
                             : 'bg-border-strong',
                     )}
@@ -1850,7 +1731,7 @@ export function ChatWorkspace() {
                   ref={modelPickerDialogRef}
                   role="dialog"
                   aria-label={t.chat.modelPicker}
-                  className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-w-[380px] overflow-hidden rounded-xl border border-border-strong bg-surface-solid shadow-2xl sm:absolute sm:inset-x-auto sm:start-0 sm:top-[calc(100%+6px)] sm:mx-0 sm:w-[380px]"
+                  className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-w-[380px] overflow-hidden rounded-xl border border-border-strong bg-surface-solid shadow-2xl md:absolute md:inset-x-auto md:start-0 md:top-[calc(100%+6px)] md:mx-0 md:w-[380px]"
                 >
                   <div className="flex items-center gap-2 border-b border-border px-3 py-2">
                     <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -1963,10 +1844,26 @@ export function ChatWorkspace() {
                               effectiveQuotaSnapshot,
                               { zdrOnly: modifiers.zdr, nowMs: quotaNowMs },
                             );
-                          const routerBadge = formatVirtualRouterQuotaBadge(
-                            routerQuota,
-                            quotaLabels,
-                          );
+                          const routerNumericAlert =
+                            routerQuota.state === 'cooldown'
+                              ? `429 · ${Math.max(1, routerQuota.shortestCooldownSeconds ?? 1)}s`
+                              : routerQuota.state === 'exhausted'
+                                ? `0/${routerQuota.totalCandidateModels}`
+                                : routerQuota.state === 'low'
+                                  ? `${routerQuota.readyModelCount}/${routerQuota.totalCandidateModels}`
+                                  : null;
+                          const routerLockTitle =
+                            routerQuota.state === 'needs-setup'
+                              ? routerQuota.zdrBlocked
+                                ? t.chat.quotaNoZdr
+                                : routerQuota.allOffline
+                                  ? t.chat.quotaOffline
+                                  : routerQuota.missingProviders[0]
+                                    ? formatMessage(t.chat.quotaNeedsSetup, {
+                                        provider: formatProviderShort(routerQuota.missingProviders[0]),
+                                      })
+                                    : t.chat.notConnected
+                              : undefined;
                           return (
                             <button
                               key={router.id}
@@ -1996,36 +1893,28 @@ export function ChatWorkspace() {
                                 </div>
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
-                                <span
-                                  dir="auto"
-                                  className={cn(
-                                    'inline-flex items-center gap-1 font-mono text-[10px] tabular-nums',
-                                    routerQuota.state === 'ready'
-                                      ? 'text-verified'
-                                      : routerQuota.state === 'low' ||
-                                          routerQuota.state === 'cooldown'
-                                        ? 'text-degraded'
-                                        : routerQuota.state === 'exhausted'
-                                          ? 'text-failed'
-                                          : 'text-muted-foreground',
-                                  )}
-                                >
+                                {routerNumericAlert && (
                                   <span
-                                    aria-hidden="true"
+                                    dir="ltr"
                                     className={cn(
-                                      'size-1.5 shrink-0 rounded-full',
-                                      routerQuota.state === 'ready'
-                                        ? 'bg-verified'
-                                        : routerQuota.state === 'low' ||
-                                            routerQuota.state === 'cooldown'
-                                          ? 'bg-degraded'
-                                          : routerQuota.state === 'exhausted'
-                                            ? 'bg-failed'
-                                            : 'bg-border-strong',
+                                      'font-mono text-[10px] tabular-nums',
+                                      routerQuota.state === 'exhausted'
+                                        ? 'text-failed'
+                                        : 'text-degraded',
                                     )}
-                                  />
-                                  <span>{routerBadge}</span>
-                                </span>
+                                  >
+                                    {routerNumericAlert}
+                                  </span>
+                                )}
+                                {routerLockTitle && (
+                                  <span
+                                    title={routerLockTitle}
+                                    className="inline-flex items-center text-muted-foreground"
+                                  >
+                                    <Lock className="size-3" aria-hidden="true" />
+                                    <span className="sr-only"> — {routerLockTitle}</span>
+                                  </span>
+                                )}
                                 {active && <Check className="size-3.5 shrink-0 text-verified" />}
                               </div>
                             </button>
@@ -2103,7 +1992,6 @@ export function ChatWorkspace() {
                             filteredPicker.routers.length + filteredPicker.combos.length + mIdx;
                           const active = selectedModelId === entry.model.id;
                           const highlighted = highlightedPickerIdx === flatIdx;
-                          const hasZdr = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
                           const rowQuota =
                             pickerQuotaMaps.modelMap.get(entry.model.id) ??
                             computeModelQuotaStatus(
@@ -2111,9 +1999,30 @@ export function ChatWorkspace() {
                               effectiveQuotaSnapshot,
                               { zdrOnly: modifiers.zdr, nowMs: quotaNowMs },
                             );
-                          const rowBadge = formatModelQuotaBadge(rowQuota, quotaLabels, {
-                            compact: true,
-                          });
+                          const numericAlert =
+                            rowQuota.state === 'cooldown'
+                              ? `429 · ${Math.max(1, rowQuota.shortestCooldownSeconds ?? 1)}s`
+                              : rowQuota.state === 'exhausted'
+                                ? rowQuota.limit !== null
+                                  ? `0/${rowQuota.limit}`
+                                  : '0'
+                                : rowQuota.state === 'low' && rowQuota.remaining !== null
+                                  ? rowQuota.limit !== null
+                                    ? `${rowQuota.remaining}/${rowQuota.limit}`
+                                    : String(rowQuota.remaining)
+                                  : null;
+                          const lockTitle =
+                            rowQuota.state === 'needs-setup'
+                              ? rowQuota.zdrBlocked
+                                ? t.chat.quotaNoZdr
+                                : rowQuota.allOffline
+                                  ? t.chat.quotaOffline
+                                  : rowQuota.missingProviders[0]
+                                    ? formatMessage(t.chat.quotaNeedsSetup, {
+                                        provider: formatProviderShort(rowQuota.missingProviders[0]),
+                                      })
+                                    : t.chat.notConnected
+                              : undefined;
                           return (
                             <button
                               key={entry.model.id}
@@ -2134,54 +2043,38 @@ export function ChatWorkspace() {
                                     : 'hover:bg-surface-hover',
                               )}
                             >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span dir="ltr" className="truncate text-xs font-medium text-foreground">
-                                    {entry.model.name}
-                                  </span>
-                                  {hasZdr && (
-                                    <span
-                                      dir="ltr"
-                                      className="shrink-0 font-mono text-[9.5px] font-medium text-verified"
-                                    >
-                                      ZDR
-                                    </span>
-                                  )}
-                                </div>
-                                <div dir="ltr" className="truncate font-mono text-[10.5px] text-muted-foreground">
-                                  {entry.model.id} · {formatContextLength(entry.model.contextLength)}
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <span
-                                  dir="auto"
-                                  data-picker-quota={rowQuota.state}
-                                  className={cn(
-                                    'inline-flex items-center gap-1 font-mono text-[10px] tabular-nums',
-                                    rowQuota.state === 'ready'
-                                      ? 'text-verified'
-                                      : rowQuota.state === 'low' || rowQuota.state === 'cooldown'
-                                        ? 'text-degraded'
-                                        : rowQuota.state === 'exhausted'
-                                          ? 'text-failed'
-                                          : 'text-muted-foreground',
-                                  )}
-                                >
+                              <span dir="ltr" className="min-w-0 truncate text-xs font-medium text-foreground">
+                                {entry.model.name}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-2">
+                                {numericAlert && (
                                   <span
-                                    aria-hidden="true"
+                                    dir="ltr"
                                     className={cn(
-                                      'size-1.5 shrink-0 rounded-full',
-                                      rowQuota.state === 'ready'
-                                        ? 'bg-verified'
-                                        : rowQuota.state === 'low' || rowQuota.state === 'cooldown'
-                                          ? 'bg-degraded'
-                                          : rowQuota.state === 'exhausted'
-                                            ? 'bg-failed'
-                                            : 'bg-border-strong',
+                                      'font-mono text-[10px] tabular-nums',
+                                      rowQuota.state === 'exhausted'
+                                        ? 'text-failed'
+                                        : 'text-degraded',
                                     )}
-                                  />
-                                  <span>{rowBadge}</span>
+                                  >
+                                    {numericAlert}
+                                  </span>
+                                )}
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                                >
+                                  {formatContextLength(entry.model.contextLength)}
                                 </span>
+                                {lockTitle && (
+                                  <span
+                                    title={lockTitle}
+                                    className="inline-flex items-center text-muted-foreground"
+                                  >
+                                    <Lock className="size-3" aria-hidden="true" />
+                                    <span className="sr-only"> — {lockTitle}</span>
+                                  </span>
+                                )}
                                 {active && <Check className="size-3.5 shrink-0 text-verified" />}
                               </div>
                             </button>
@@ -2282,275 +2175,20 @@ export function ChatWorkspace() {
                 </div>
               )}
             </div>
-
-            {/* Compact Live Quota Pill + Route Breakdown Popover */}
-            <div ref={quotaPopoverRef} className="relative shrink-0">
-              <button
-                type="button"
-                data-chat-quota-pill={activeQuotaHeader.state}
-                aria-expanded={quotaPopoverOpen}
-                aria-haspopup="dialog"
-                onClick={() => {
-                  setModelPickerOpen(false);
-                  setKeyPopoverOpen(false);
-                  setQuotaPopoverOpen((prev) => !prev);
-                }}
-                className={cn(
-                  'inline-flex h-8 max-w-[116px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-1 font-mono text-[11px] font-medium transition-colors sm:max-w-[180px] sm:gap-1.5 sm:px-2.5 instrument-press',
-                  activeQuotaHeader.state === 'ready'
-                    ? 'border-verified-border/70 bg-verified-bg/45 text-verified hover:bg-verified-bg'
-                    : activeQuotaHeader.state === 'low' || activeQuotaHeader.state === 'cooldown'
-                      ? 'border-degraded/45 bg-degraded/10 text-degraded hover:bg-degraded/15'
-                      : activeQuotaHeader.state === 'exhausted'
-                        ? 'border-failed/40 bg-failed/10 text-failed hover:bg-failed/15'
-                        : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                )}
-              >
-                {activeQuotaHeader.state === 'needs-setup' ? (
-                  <Lock className="size-3 shrink-0" aria-hidden="true" />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'size-1.5 shrink-0 rounded-full',
-                      activeQuotaHeader.state === 'ready'
-                        ? 'bg-verified'
-                        : activeQuotaHeader.state === 'low' ||
-                            activeQuotaHeader.state === 'cooldown'
-                          ? 'bg-degraded'
-                          : 'bg-failed',
-                    )}
-                  />
-                )}
-                <span dir="auto" className="min-w-0 truncate tabular-nums">
-                  {activeQuotaHeader.badge}
-                </span>
-              </button>
-
-              {quotaPopoverOpen && (
-                <div
-                  ref={quotaPopoverDialogRef}
-                  role="dialog"
-                  aria-label={t.chat.quotaTitle}
-                  className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-h-[calc(100dvh-5rem)] max-w-[360px] space-y-2.5 overflow-y-auto rounded-xl border border-border-strong bg-surface-solid p-3.5 shadow-2xl md:absolute md:inset-x-auto md:start-0 md:top-[calc(100%+6px)] md:mx-0 md:w-[340px] md:max-w-[calc(100vw-2rem)]"
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-foreground">
-                        {t.chat.quotaTitle}
-                      </span>
-                      {modifiers.zdr && (
-                        <span
-                          dir="ltr"
-                          className="rounded border border-verified-border bg-verified-bg px-1.5 py-px font-mono text-[9.5px] font-medium text-verified"
-                        >
-                          :zdr
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setQuotaPopoverOpen(false)}
-                      aria-label={t.common.close}
-                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  {!effectiveApiKey && (
-                    <div
-                      data-chat-ready-vs-key="true"
-                      className="rounded-lg border border-verified-border/60 bg-verified-bg/35 px-2.5 py-2 text-[11px] leading-relaxed text-secondary-foreground"
-                    >
-                      {formatMessage(onboardingCopy.readyExplainPopover, {
-                        badge: activeQuotaHeader.badge,
-                      })}
-                    </div>
-                  )}
-
-                  {activeQuotaHeader.routes.length === 0 ? (
-                    <p className="text-[11.5px] text-muted-foreground">
-                      {activeQuotaHeader.zdrBlocked
-                        ? t.chat.quotaNoZdr
-                        : activeQuotaHeader.allOffline
-                          ? t.chat.quotaOffline
-                          : t.chat.quotaChecking}
-                    </p>
-                  ) : (
-                    <div className="max-h-60 divide-y divide-border/60 overflow-y-auto">
-                      {activeQuotaHeader.routes.map((route) => {
-                        const connBadge =
-                          route.accessMethod === 'zero-signup-cloud'
-                            ? t.chat.freeCloud
-                            : route.accessMethod === 'oauth'
-                              ? 'OAuth'
-                              : route.accessMethod === 'byok'
-                                ? 'BYOK'
-                                : t.chat.notConnected;
-                        const primaryNumber =
-                          route.state === 'cooldown'
-                            ? `429 · ${route.cooldownSeconds ?? 1}s`
-                            : route.accessMethod === 'unconnected'
-                              ? null
-                              : route.source === 'free-cloud'
-                                ? t.chat.freeCloud
-                                : route.remaining === null
-                                  ? route.balanceLabel ?? t.chat.quotaReady
-                                  : route.unit === 'req' && route.limit !== null
-                                    ? `${route.remaining}/${route.limit} req`
-                                    : route.limit !== null
-                                      ? `${formatCompactCount(route.remaining)}/${formatCompactCount(route.limit)} ${route.unit}`
-                                      : `${formatCompactCount(route.remaining)} ${route.unit}`;
-                        const sourceNote =
-                          route.accessMethod === 'unconnected' || route.state === 'cooldown'
-                            ? null
-                            : route.source === 'free-cloud'
-                              ? formatMessage(t.chat.resetsLabel, {
-                                  schedule: route.resetSchedule,
-                                })
-                              : [
-                                  route.isEstimate
-                                    ? t.chat.quotaSourceEst
-                                    : t.chat.quotaSourceLive,
-                                  route.usedToday > 0
-                                    ? formatMessage(t.chat.quotaUsedToday, {
-                                        count: route.usedToday,
-                                      })
-                                    : null,
-                                  route.resetSchedule,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ');
-
-                        return (
-                          <div
-                            key={route.provider}
-                            className="flex items-start justify-between gap-2 py-2 text-[11.5px]"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    'size-1.5 shrink-0 rounded-full',
-                                    route.state === 'ready'
-                                      ? 'bg-verified'
-                                      : route.state === 'low' || route.state === 'cooldown'
-                                        ? 'bg-degraded'
-                                        : route.state === 'exhausted'
-                                          ? 'bg-failed'
-                                          : 'bg-border-strong',
-                                  )}
-                                />
-                                <span
-                                  dir="ltr"
-                                  className="truncate font-medium text-foreground"
-                                >
-                                  {formatProviderShort(route.provider)}
-                                </span>
-                                <span className="shrink-0 rounded border border-border px-1.5 py-px font-mono text-[9.5px] text-muted-foreground">
-                                  {connBadge}
-                                </span>
-                              </div>
-                              {sourceNote && (
-                                <div className="ps-3 text-[10px] text-muted-foreground">
-                                  {sourceNote}
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="shrink-0 text-end">
-                              {route.accessMethod === 'unconnected' ? (
-                                <Link
-                                  href={`/keys?provider=${encodeURIComponent(route.provider)}`}
-                                  onClick={() => setQuotaPopoverOpen(false)}
-                                  className="inline-flex items-center gap-0.5 font-mono text-[10.5px] font-medium text-verified hover:underline underline-offset-4"
-                                >
-                                  <span>{t.common.getKey}</span>
-                                  <ArrowUpRight className="size-3" aria-hidden="true" />
-                                </Link>
-                              ) : (
-                                <span
-                                  dir="auto"
-                                  className={cn(
-                                    'font-mono text-[11px] font-medium tabular-nums',
-                                    route.state === 'exhausted'
-                                      ? 'text-failed'
-                                      : route.state === 'cooldown' || route.state === 'low'
-                                        ? 'text-degraded'
-                                        : 'text-verified',
-                                  )}
-                                >
-                                  {primaryNumber}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[11px]">
-                    <Link
-                      href={
-                        activeQuotaHeader.actionProvider
-                          ? `/keys?provider=${encodeURIComponent(activeQuotaHeader.actionProvider)}`
-                          : '/keys?tab=sources'
-                      }
-                      onClick={() => setQuotaPopoverOpen(false)}
-                      className="inline-flex items-center gap-1 font-medium text-foreground hover:text-verified hover:underline underline-offset-4"
-                    >
-                      <span>{t.chat.connectProvidersHint}</span>
-                      <ArrowUpRight className="size-3" aria-hidden="true" />
-                    </Link>
-
-                    {!effectiveApiKey && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuotaPopoverOpen(false);
-                          handleOpenMintKeyModal();
-                        }}
-                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-verified hover:underline underline-offset-4"
-                      >
-                        <KeyRound className="size-3" aria-hidden="true" />
-                        <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
 
-          {/* Right: Compact API Key Pill */}
-          <div ref={keyPopoverRef} className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {!effectiveApiKey && isSignedIn && messages.length > 0 && (
-              <button
-                type="button"
-                onClick={handleOpenMintKeyModal}
-                aria-label={t.chat.mintChatKey}
-                title={t.chat.mintChatKey}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-2.5 text-[11.5px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 sm:px-3 instrument-press"
-              >
-                <KeyRound className="size-3 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">{t.chat.mintChatKey}</span>
-              </button>
-            )}
-
+          {/* Right: Single Compact API Key Button */}
+          <div ref={keyPopoverRef} className="relative flex shrink-0 items-center">
             <button
               type="button"
               aria-expanded={keyPopoverOpen}
               aria-haspopup="dialog"
               onClick={() => {
                 setModelPickerOpen(false);
-                setQuotaPopoverOpen(false);
                 setKeyPopoverOpen((prev) => !prev);
               }}
               className={cn(
-                'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11.5px] font-medium transition-colors sm:gap-1.5 sm:px-2.5 instrument-press',
+                'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors instrument-press',
                 effectiveApiKey
                   ? 'border-verified-border bg-verified-bg/60 text-verified hover:bg-verified-bg'
                   : 'border-border-strong bg-surface text-foreground hover:bg-surface-hover',
@@ -2578,7 +2216,7 @@ export function ChatWorkspace() {
                 role="dialog"
                 aria-modal="true"
                 aria-label={t.chat.keyNeeded}
-                className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-w-[340px] space-y-3 rounded-xl border border-border-strong bg-surface-solid p-3.5 shadow-2xl sm:absolute sm:inset-x-auto sm:end-0 sm:top-[calc(100%+6px)] sm:mx-0 sm:w-[340px]"
+                className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-w-[340px] space-y-3 rounded-xl border border-border-strong bg-surface-solid p-3.5 shadow-2xl md:absolute md:inset-x-auto md:end-0 md:top-[calc(100%+6px)] md:mx-0 md:w-[340px]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">{t.chat.keyNeeded}</span>
@@ -2714,40 +2352,23 @@ export function ChatWorkspace() {
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {messages.length === 0 ? (
-            <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-7 px-4 py-10 sm:px-6">
-              <div className="space-y-2">
+            <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-6 px-4 py-10 sm:px-6">
+              <div className="space-y-1.5">
                 <div className="inline-flex items-center gap-2 text-foreground">
-                  <WiresealLogo size={22} />
+                  <WiresealLogo size={20} />
                   <h1 className="text-xl font-semibold tracking-[-0.025em] sm:text-2xl">
                     {t.chat.title}
                   </h1>
                 </div>
                 <p
                   dir="auto"
-                  className="text-xs leading-relaxed text-muted-foreground sm:text-[13px]"
+                  className="text-xs leading-relaxed text-muted-foreground/75"
                 >
                   {formatMessage(t.chat.subtitle, { models: liveModelCount })}
                 </p>
-              </div>
 
-              {/* Quiet Key Prompt Banner when no API key is active */}
-              {!effectiveApiKey && (
-                <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="font-medium text-foreground">{t.chat.emptyKeyPrompt}</p>
-                    {(activeQuotaHeader.state === 'ready' ||
-                      activeQuotaHeader.state === 'low') && (
-                      <p
-                        data-chat-ready-vs-key="true"
-                        className="text-[11.5px] text-muted-foreground"
-                      >
-                        {formatMessage(onboardingCopy.readyExplainBanner, {
-                          badge: activeQuotaHeader.badge,
-                        })}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {!effectiveApiKey && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1.5">
                     <button
                       type="button"
                       onClick={handleOpenMintKeyModal}
@@ -2764,8 +2385,8 @@ export function ChatWorkspace() {
                       {t.chat.pasteKey}
                     </button>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               {/* 4 Crisp Hairline Starter Prompts */}
               <div className="grid gap-2 sm:grid-cols-2">
@@ -2799,8 +2420,6 @@ export function ChatWorkspace() {
                   message={msg}
                   isStreaming={streamingMessageId === msg.id}
                   isThinkingActive={thinkingActiveId === msg.id}
-                  showStarLink={firstVerifiedMessageId === msg.id}
-                  githubRepoUrl={githubRepoUrl}
                   onInspectReceipt={handleInspectReceipt}
                   onRegenerate={
                     msg.role === 'assistant' && !isStreaming && idx === messages.length - 1

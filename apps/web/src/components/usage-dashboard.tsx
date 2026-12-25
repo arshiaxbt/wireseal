@@ -9,14 +9,12 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  CheckCircle2,
   Clock,
   Cpu,
   KeyRound,
   Loader2,
   Radio,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -789,15 +787,9 @@ export function UsageDashboard({
     <div className="space-y-6">
       {/* Header Row: Title + 24h/7d/30d Switcher + Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
-            {ui.usageTitle}
-          </h2>
-          <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified">
-            <ShieldCheck className="size-2.5 shrink-0" aria-hidden="true" />
-            <span>{ui.usageLogsZeroPiiBadge}</span>
-          </span>
-        </div>
+        <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
+          {ui.usageTitle}
+        </h2>
 
         <div className="flex shrink-0 items-center gap-2">
           <LayoutGroup id="usage-window-days">
@@ -1083,7 +1075,7 @@ export function UsageDashboard({
                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover instrument-press"
               >
                 <span>{ui.usageEmptyOpenConnectBtn}</span>
-                <ArrowRight className="size-3.5" aria-hidden="true" />
+                <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
               </Link>
             </div>
           </div>
@@ -1790,26 +1782,20 @@ export function UsageDashboard({
             </section>
           </div>
 
-          {/* Recent Activity Log (Zero-PII Metadata — Last 25 Calls, 3C Hairline Ledger) */}
+          {/* Recent Activity Log (Last 25 Calls, 3C Hairline Ledger) */}
           <section
             aria-label={ui.usageLogsTitle}
             className="border-t border-border pt-6"
           >
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3
-                  className={cn(
-                    'text-xs font-semibold text-foreground',
-                    locale === 'en' && 'uppercase tracking-[0.06em]',
-                  )}
-                >
-                  {ui.usageLogsTitle}
-                </h3>
-                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background/55 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                  <CheckCircle2 className="size-2.5 text-verified" aria-hidden="true" />
-                  <span>{ui.usageLogsZeroPiiBadge}</span>
-                </span>
-              </div>
+              <h3
+                className={cn(
+                  'text-xs font-semibold text-foreground',
+                  locale === 'en' && 'uppercase tracking-[0.06em]',
+                )}
+              >
+                {ui.usageLogsTitle}
+              </h3>
               <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {recentLogs.length} / 25
               </span>
@@ -2000,11 +1986,11 @@ export function UsageDashboard({
                           <td className="whitespace-nowrap py-2.5 ps-2.5 text-end">
                             {log.receiptId ? (
                               <Link
-                                href={`/verify?id=${encodeURIComponent(log.receiptId)}&receipt=${encodeURIComponent(log.receiptId)}`}
+                                href={`/verify?receipt=${encodeURIComponent(log.receiptId)}`}
                                 className="inline-flex items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
                               >
                                 <span>{ui.usageLogsVerifyBtn}</span>
-                                <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
+                                <ArrowRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden="true" />
                               </Link>
                             ) : (
                               <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">

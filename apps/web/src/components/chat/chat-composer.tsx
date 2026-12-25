@@ -4,13 +4,17 @@
 import * as React from 'react';
 import {
   ArrowUp,
+  Check,
   Eye,
   FileText,
+  Globe,
   ImagePlus,
+  SlidersHorizontal,
   Square,
   X,
 } from 'lucide-react';
 import type { ChatModifierFlags } from '@/lib/chat-stream';
+import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 
@@ -153,9 +157,29 @@ const MODIFIER_ITEMS: readonly {
   { key: 'neverStop', label: ':never-stop' },
   { key: 'zdr', label: ':zdr' },
   { key: 'redact', label: ':redact' },
-  { key: 'online', label: ':online' },
   { key: 'cache', label: ':cache' },
 ];
+
+const IMAGE_ATTACH_ERROR_COPY: Readonly<Record<Locale, string>> = {
+  en: 'Unsupported or unreadable image. Use PNG, JPEG, WebP, or GIF.',
+  es: 'Imagen no compatible o ilegible. Usa PNG, JPEG, WebP o GIF.',
+  zh: '不支持或无法读取的图片，请使用 PNG、JPEG、WebP 或 GIF。',
+  fa: 'تصویر پشتیبانی نمی‌شود یا قابل خواندن نیست (PNG، JPEG، WebP یا GIF).',
+};
+
+const OPTIONS_BUTTON_LABEL: Readonly<Record<Locale, string>> = {
+  en: 'Routing & privacy options',
+  es: 'Opciones de ruta y privacidad',
+  zh: '路由与隐私选项',
+  fa: 'تنظیمات مسیریابی و حریم خصوصی',
+};
+
+const WEB_SEARCH_LABEL: Readonly<Record<Locale, string>> = {
+  en: 'Web search (:online)',
+  es: 'Búsqueda web (:online)',
+  zh: '联网搜索 (:online)',
+  fa: 'جستجوی وب (:online)',
+};
 
 export function ChatComposer({
   value,
@@ -172,11 +196,15 @@ export function ChatComposer({
   onSubmit,
   onStop,
 }: ChatComposerProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const optionsRef = React.useRef<HTMLDivElement | null>(null);
+  const optionsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const mountedRef = React.useRef(true);
   const [dragActive, setDragActive] = React.useState(false);
+  const [optionsOpen, setOptionsOpen] = React.useState(false);
+  const [attachError, setAttachError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -184,6 +212,34 @@ export function ChatComposer({
       mountedRef.current = false;
     };
   }, []);
+
+  React.useEffect(() => {
+    if (!attachError) return;
+    const timer = window.setTimeout(() => setAttachError(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [attachError]);
+
+  React.useEffect(() => {
+    if (!optionsOpen) return;
+    function onPointerDown(e: MouseEvent) {
+      if (optionsRef.current && !optionsRef.current.contains(e.target as Node)) {
+        setOptionsOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOptionsOpen(false);
+        optionsTriggerRef.current?.focus();
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [optionsOpen]);
 
   // Auto-resize textarea cleanly up to 200px
   React.useEffect(() => {
@@ -193,9 +249,17 @@ export function ChatComposer({
     el.style.height = `${Math.min(200, Math.max(44, el.scrollHeight))}px`;
   }, [value]);
 
+  const imageErrorMessage = IMAGE_ATTACH_ERROR_COPY[locale];
+
   const handleAttachFile = React.useCallback(
     async (file: File | undefined) => {
-      if (!file || !file.type.startsWith('image/')) return;
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        if (mountedRef.current) {
+          setAttachError(imageErrorMessage);
+        }
+        return;
+      }
       try {
         const processed = await processImageFile(file);
         if (!mountedRef.current) {
@@ -205,18 +269,22 @@ export function ChatComposer({
         if (attachment?.previewUrl) {
           URL.revokeObjectURL(attachment.previewUrl);
         }
+        setAttachError(null);
         onAttachmentChange(processed);
       } catch {
-        // Ignore unreadable image files
+        if (mountedRef.current) {
+          setAttachError(imageErrorMessage);
+        }
       }
     },
-    [attachment, onAttachmentChange],
+    [attachment, imageErrorMessage, onAttachmentChange],
   );
 
   function handleClearAttachment() {
     if (attachment?.previewUrl) {
       URL.revokeObjectURL(attachment.previewUrl);
     }
+    setAttachError(null);
     onAttachmentChange(null);
   }
 
@@ -224,13 +292,15 @@ export function ChatComposer({
     const items = event.clipboardData?.items;
     if (!items) return;
     for (const item of Array.from(items)) {
-      if (item.type.startsWith('image/')) {
+      if (item.kind === 'file') {
         const file = item.getAsFile();
-        if (file) {
-          event.preventDefault();
-          void handleAttachFile(file);
+        event.preventDefault();
+        if (!file || !item.type.startsWith('image/')) {
+          setAttachError(imageErrorMessage);
           return;
         }
+        void handleAttachFile(file);
+        return;
       }
     }
   }
@@ -239,7 +309,7 @@ export function ChatComposer({
     event.preventDefault();
     setDragActive(false);
     const file = event.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
+    if (file) {
       void handleAttachFile(file);
     }
   }
@@ -257,48 +327,37 @@ export function ChatComposer({
   const visibleModifiers = isVirtualRouter
     ? MODIFIER_ITEMS.filter((item) => item.key !== 'neverStop')
     : MODIFIER_ITEMS;
+  const activeModifierCount = visibleModifiers.reduce(
+    (count, item) => count + (modifiers[item.key] ? 1 : 0),
+    0,
+  );
 
   return (
     <div className="shrink-0 border-t border-border bg-background/95 px-3 py-3 backdrop-blur-md sm:px-6">
       <div className="mx-auto w-full max-w-[760px] space-y-2">
-        {/* Modifier Pills Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {visibleModifiers.map((item) => {
-              const active = modifiers[item.key];
-              const isFallback = item.key === 'neverStop';
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  data-chat-modifier={item.key}
-                  aria-pressed={active}
-                  title={isFallback ? t.chat.fallbackTooltip : undefined}
-                  onClick={() => onToggleModifier(item.key)}
-                  className={cn(
-                    'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[10.5px] font-medium transition-colors instrument-press',
-                    isFallback ? 'font-sans' : 'font-mono',
-                    active
-                      ? 'border-verified-border bg-verified-bg text-verified'
-                      : 'border-border bg-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'size-1.5 rounded-full',
-                      active ? 'bg-verified' : 'bg-border-strong',
-                    )}
-                  />
-                  <span dir={isFallback ? 'auto' : 'ltr'}>
-                    {isFallback ? t.chat.fallbackToggle : item.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        {(activeModelCooldownLabel || zdrOnlineNotice || attachError) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              {zdrOnlineNotice && (
+                <p className="text-degraded" role="status">
+                  {t.chat.zdrOnlineConflict}
+                </p>
+              )}
+              {attachError && (
+                <div role="alert" className="inline-flex items-center gap-1.5 text-failed">
+                  <span>{attachError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachError(null)}
+                    aria-label={t.common.close}
+                    className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </div>
 
-          <div className="flex items-center gap-2">
             {activeModelCooldownLabel && (
               <span
                 role="status"
@@ -309,17 +368,7 @@ export function ChatComposer({
                 {activeModelCooldownLabel}
               </span>
             )}
-            <span dir="ltr" className="hidden font-mono text-[10px] text-muted-foreground sm:inline">
-              /imagine &lt;prompt&gt;
-            </span>
           </div>
-        </div>
-
-        {/* Clean 1-line conflict note when :zdr and :online toggle each other */}
-        {zdrOnlineNotice && (
-          <p className="text-[11px] text-degraded" role="status">
-            {t.chat.zdrOnlineConflict}
-          </p>
         )}
 
         {/* Attached Image Preview + Vision vs OCR Toggle */}
@@ -417,16 +466,104 @@ export function ChatComposer({
             }}
           />
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label={t.chat.attachImage}
-            title={t.chat.attachImage}
-            disabled={isStreaming}
-            className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
-          >
-            <ImagePlus className="size-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={t.chat.attachImage}
+              title={t.chat.attachImage}
+              disabled={isStreaming}
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
+            >
+              <ImagePlus className="size-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              data-chat-modifier="online"
+              onClick={() => onToggleModifier('online')}
+              aria-pressed={modifiers.online}
+              aria-label={WEB_SEARCH_LABEL[locale]}
+              title={WEB_SEARCH_LABEL[locale]}
+              className={cn(
+                'inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
+                modifiers.online
+                  ? 'bg-verified-bg text-verified'
+                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+              )}
+            >
+              <Globe className="size-4" aria-hidden="true" />
+            </button>
+
+            <div ref={optionsRef} className="relative">
+              <button
+                ref={optionsTriggerRef}
+                type="button"
+                aria-expanded={optionsOpen}
+                aria-haspopup="dialog"
+                aria-label={OPTIONS_BUTTON_LABEL[locale]}
+                title={OPTIONS_BUTTON_LABEL[locale]}
+                onClick={() => setOptionsOpen((prev) => !prev)}
+                className={cn(
+                  'relative inline-flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-1.5 transition-colors instrument-press',
+                  optionsOpen || activeModifierCount > 0
+                    ? 'bg-verified-bg/60 text-verified'
+                    : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                )}
+              >
+                <SlidersHorizontal className="size-4" aria-hidden="true" />
+                {activeModifierCount > 0 && (
+                  <span
+                    dir="ltr"
+                    className="font-mono text-[10px] font-semibold leading-none tabular-nums"
+                  >
+                    {activeModifierCount}
+                  </span>
+                )}
+              </button>
+
+              <div
+                role="dialog"
+                aria-label={OPTIONS_BUTTON_LABEL[locale]}
+                hidden={!optionsOpen}
+                className={cn(
+                  'panel-enter absolute bottom-[calc(100%+8px)] start-0 z-40 w-52 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl',
+                  !optionsOpen && 'hidden',
+                )}
+              >
+                <div className="space-y-0.5">
+                  {visibleModifiers.map((item) => {
+                    const active = modifiers[item.key];
+                    const isFallback = item.key === 'neverStop';
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        data-chat-modifier={item.key}
+                        aria-pressed={active}
+                        title={isFallback ? t.chat.fallbackTooltip : undefined}
+                        onClick={() => onToggleModifier(item.key)}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition-colors',
+                          active
+                            ? 'bg-verified-bg/70 text-verified'
+                            : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
+                        )}
+                      >
+                        <span
+                          dir={isFallback ? 'auto' : 'ltr'}
+                          className={cn(isFallback ? 'font-medium' : 'font-mono text-[11.5px]')}
+                        >
+                          {isFallback ? t.chat.fallbackToggle : item.label}
+                        </span>
+                        {active && <Check className="size-3.5 shrink-0 text-verified" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
 
           <textarea
             ref={textareaRef}

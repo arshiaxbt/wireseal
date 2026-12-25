@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FlaskConical,
   Loader2,
+  RefreshCw,
   X,
   XCircle,
 } from 'lucide-react';
@@ -161,6 +162,9 @@ export interface PoolResetHudProps {
   readonly telemetryAvailable: boolean;
   readonly authHeaders: () => HeadersInit;
   readonly onCooldownsCleared?: () => Promise<void> | void;
+  readonly onRefreshBalances?: () => Promise<void> | void;
+  readonly balancesLoading?: boolean;
+  readonly hasOAuthBalances?: boolean;
 }
 
 interface KeyProbeOutcome {
@@ -311,13 +315,14 @@ function secondsUntilPacificMidnight(nowMs: number): number {
 }
 
 export function PoolResetHud({
-  connectedProviderCount,
-  totalProviders,
   credentials,
   telemetry,
   telemetryAvailable,
   authHeaders,
   onCooldownsCleared,
+  onRefreshBalances,
+  balancesLoading = false,
+  hasOAuthBalances = false,
 }: PoolResetHudProps) {
   const { t, locale } = useI18n();
   const s = POOL_HUD_STRINGS[locale];
@@ -328,7 +333,7 @@ export function PoolResetHud({
   const [testingAll, setTestingAll] = React.useState(false);
   const [probeResults, setProbeResults] = React.useState<Record<string, KeyProbeOutcome>>({});
 
-  const activeProviderQuotas = React.useMemo(
+  const trackedProviderQuotas = React.useMemo(
     () =>
       buildPoolHudProviderQuotas({
         credentials,
@@ -336,7 +341,12 @@ export function PoolResetHud({
         telemetry,
         telemetryAvailable,
         evalNowMs: Math.max(nowMs, quotaNowMs),
-      }),
+      }).filter(
+        (pq) =>
+          pq.source !== 'free-cloud' &&
+          pq.state !== 'needs-setup' &&
+          pq.accessMethod !== 'unconnected',
+      ),
     [credentials, nowMs, quotaNowMs, quotaSnapshot, telemetry, telemetryAvailable],
   );
 
@@ -511,50 +521,9 @@ export function PoolResetHud({
   };
 
   return (
-    <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-3.5">
+    <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span
-              className={cn(
-                'size-1.5 rounded-full',
-                connectedProviderCount > 0 ? 'bg-verified' : 'bg-border-strong',
-              )}
-              aria-hidden="true"
-            />
-            <span className="text-muted-foreground">{s.connected}</span>
-            <span
-              dir="ltr"
-              className={cn(
-                'font-mono font-semibold tabular-nums',
-                connectedProviderCount > 0 ? 'text-verified' : 'text-foreground',
-              )}
-            >
-              {connectedProviderCount}/{totalProviders}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-muted-foreground">{s.today}</span>
-            <span dir="ltr" className="font-mono font-semibold text-foreground tabular-nums">
-              {telemetry?.requestsToday ?? 0}
-            </span>
-            <span className="text-muted-foreground">{s.reqUnit}</span>
-          </div>
-
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-muted-foreground">{s.failovers}</span>
-            <span
-              dir="ltr"
-              className={cn(
-                'font-mono font-semibold tabular-nums',
-                (telemetry?.failoversDodgedToday ?? 0) > 0 ? 'text-verified' : 'text-foreground',
-              )}
-            >
-              {telemetry?.failoversDodgedToday ?? 0}
-            </span>
-          </div>
-
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
           <div
             className="flex items-center gap-1.5 whitespace-nowrap"
             title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
@@ -568,6 +537,57 @@ export function PoolResetHud({
               UTC {formatHm(utcSec)} · PT {formatHm(ptSec)}
             </span>
           </div>
+
+          {trackedProviderQuotas.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {trackedProviderQuotas.map((pq) => {
+                const label =
+                  pq.state === 'cooldown'
+                    ? `429 · ${pq.cooldownSeconds ?? 1}s`
+                    : pq.state === 'exhausted'
+                      ? t.chat.quotaExhausted
+                      : pq.remaining === null
+                        ? pq.balanceLabel ?? t.chat.quotaReady
+                        : pq.unit === 'req' && pq.limit !== null
+                          ? `${pq.remaining}/${pq.limit}`
+                          : `${formatCompactCount(pq.remaining)} ${pq.unit}`;
+                return (
+                  <Link
+                    key={pq.provider}
+                    href={`/keys?provider=${encodeURIComponent(pq.provider)}`}
+                    data-pool-chip-state={pq.state}
+                    title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-border-strong',
+                      pq.state === 'exhausted'
+                        ? 'border-failed/40 bg-failed/10 text-failed'
+                        : pq.state === 'cooldown' || pq.state === 'low'
+                          ? 'border-degraded/40 bg-degraded/10 text-degraded'
+                          : 'border-border bg-surface text-secondary-foreground hover:text-foreground',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        pq.state === 'exhausted'
+                          ? 'bg-failed'
+                          : pq.state === 'cooldown' || pq.state === 'low'
+                            ? 'bg-degraded'
+                            : 'bg-verified',
+                      )}
+                    />
+                    <span dir="ltr" className="font-medium text-foreground">
+                      {formatProviderShort(pq.provider)}
+                    </span>
+                    <span dir="auto" className="tabular-nums opacity-85">
+                      {label}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
 
           {telemetryAvailable && activeCooldowns.length > 0 && (
             <div ref={cooldownMenuRef} className="relative">
@@ -635,99 +655,54 @@ export function PoolResetHud({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
-          {probeEntries.length > 0 && !testingAll && (
-            <button
-              type="button"
-              onClick={() => setProbeResults({})}
-              aria-label={s.clearResults}
-              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground instrument-press"
-            >
-              <X className="size-3" />
-              <span>{s.clearResults}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleTestAllKeys()}
-            disabled={testingAll || testableCredentials.length === 0}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
-          >
-            {testingAll ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <FlaskConical className="size-3 text-verified" />
-            )}
-            <span>
-              {testingAll ? t.keys.testingAllKeys : `${s.testKeys} (${testableCredentials.length})`}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Active Pool Remaining-Quota Chips */}
-      {activeProviderQuotas.length > 0 && (
-        <div
-          data-pool-quota-chips="true"
-          className="mt-2.5 flex flex-wrap items-center gap-1.5"
-        >
-          {activeProviderQuotas.map((pq) => {
-            const isNeedsSetup = pq.state === 'needs-setup' || pq.accessMethod === 'unconnected';
-            const label =
-              pq.state === 'cooldown'
-                ? `429 · ${pq.cooldownSeconds ?? 1}s`
-                : pq.state === 'exhausted'
-                  ? t.chat.quotaExhausted
-                  : isNeedsSetup
-                    ? t.chat.notConnected
-                    : pq.source === 'free-cloud'
-                      ? t.chat.freeCloud
-                      : pq.remaining === null
-                        ? pq.balanceLabel ?? t.chat.quotaReady
-                        : pq.unit === 'req' && pq.limit !== null
-                          ? `${pq.remaining}/${pq.limit}`
-                          : `${formatCompactCount(pq.remaining)} ${pq.unit}`;
-            return (
-              <Link
-                key={pq.provider}
-                href={`/keys?provider=${encodeURIComponent(pq.provider)}`}
-                data-pool-chip-state={isNeedsSetup ? 'needs-setup' : pq.state}
-                title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-border-strong',
-                  pq.state === 'exhausted'
-                    ? 'border-failed/40 bg-failed/10 text-failed'
-                    : pq.state === 'cooldown' || pq.state === 'low'
-                      ? 'border-degraded/40 bg-degraded/10 text-degraded'
-                      : isNeedsSetup
-                        ? 'border-degraded/35 bg-surface text-muted-foreground hover:text-foreground'
-                        : 'border-border bg-surface text-secondary-foreground hover:text-foreground',
-                )}
+        {(hasOAuthBalances && onRefreshBalances) || testableCredentials.length > 0 ? (
+          <div className="flex shrink-0 items-center gap-3">
+            {hasOAuthBalances && onRefreshBalances && (
+              <button
+                type="button"
+                onClick={() => void onRefreshBalances()}
+                disabled={balancesLoading}
+                aria-label={t.keys.refreshBalances}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground disabled:opacity-40 instrument-press"
               >
-                <span
+                <RefreshCw
+                  className={cn('size-3', balancesLoading && 'animate-spin')}
                   aria-hidden="true"
-                  className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    pq.state === 'exhausted'
-                      ? 'bg-failed'
-                      : pq.state === 'cooldown' || pq.state === 'low'
-                        ? 'bg-degraded'
-                        : isNeedsSetup
-                          ? 'bg-border-strong'
-                          : 'bg-verified',
-                  )}
                 />
-                <span dir="ltr" className="font-medium text-foreground">
-                  {formatProviderShort(pq.provider)}
+                <span>{t.keys.refreshBalances}</span>
+              </button>
+            )}
+            {probeEntries.length > 0 && !testingAll && (
+              <button
+                type="button"
+                onClick={() => setProbeResults({})}
+                aria-label={s.clearResults}
+                className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground instrument-press"
+              >
+                <X className="size-3" />
+                <span>{s.clearResults}</span>
+              </button>
+            )}
+            {testableCredentials.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleTestAllKeys()}
+                disabled={testingAll}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
+              >
+                {testingAll ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <FlaskConical className="size-3 text-verified" />
+                )}
+                <span>
+                  {testingAll ? t.keys.testingAllKeys : `${s.testKeys} (${testableCredentials.length})`}
                 </span>
-                <span dir="auto" className="tabular-nums opacity-85">
-                  {label}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      )}
+              </button>
+            )}
+          </div>
+        ) : null}
+      </div>
 
       {/* Hairline Per-Key Probe Results */}
       {probeEntries.length > 0 && (

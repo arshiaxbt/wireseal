@@ -22,7 +22,7 @@ export function KeyEditModal({
 }) {
   const [name, setName] = React.useState('');
   const [enabled, setEnabled] = React.useState(true);
-  const [rpm, setRpm] = React.useState(120);
+  const [rpm, setRpm] = React.useState('120');
   const [rpd, setRpd] = React.useState('');
   const [tpd, setTpd] = React.useState('');
   const [zdrOnly, setZdrOnly] = React.useState(false);
@@ -39,7 +39,7 @@ export function KeyEditModal({
     if (!apiKeyRecord) return;
     setName(apiKeyRecord.name);
     setEnabled(apiKeyRecord.enabled);
-    setRpm(apiKeyRecord.rateLimitMax);
+    setRpm(String(apiKeyRecord.rateLimitMax));
     setRpd(apiKeyRecord.rateLimitRpd != null ? String(apiKeyRecord.rateLimitRpd) : '');
     setTpd(apiKeyRecord.rateLimitTpd != null ? String(apiKeyRecord.rateLimitTpd) : '');
     setZdrOnly(apiKeyRecord.zdrOnly);
@@ -97,6 +97,12 @@ export function KeyEditModal({
       parsedTpd = n;
     }
 
+    const rpmTrimmed = rpm.trim();
+    const parsedRpm = rpmTrimmed === '' ? apiKeyRecord.rateLimitMax : Number(rpmTrimmed);
+    const clampedRpm = Number.isFinite(parsedRpm)
+      ? Math.max(1, Math.min(120, Math.floor(parsedRpm)))
+      : 120;
+
     setSaving(true);
     try {
       const res = await fetch('/api/keys', {
@@ -110,7 +116,7 @@ export function KeyEditModal({
           action: 'update',
           name: name.trim() || apiKeyRecord.name,
           enabled,
-          rateLimitMax: Math.max(1, Math.min(120, Math.floor(rpm || 120))),
+          rateLimitMax: clampedRpm,
           rateLimitRpd: parsedRpd,
           rateLimitTpd: parsedTpd,
           zdrOnly,
@@ -217,7 +223,15 @@ export function KeyEditModal({
                 min={1}
                 max={120}
                 value={rpm}
-                onChange={(e) => setRpm(Number(e.target.value))}
+                onChange={(e) => setRpm(e.target.value)}
+                onBlur={() => {
+                  const trimmed = rpm.trim();
+                  if (trimmed === '') return;
+                  const parsed = Number(trimmed);
+                  if (Number.isFinite(parsed)) {
+                    setRpm(String(Math.max(1, Math.min(120, Math.floor(parsed)))));
+                  }
+                }}
                 className="h-8 w-full rounded-md border border-border bg-surface px-2 font-mono text-foreground"
               />
             </label>

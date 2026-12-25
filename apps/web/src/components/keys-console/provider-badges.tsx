@@ -2,7 +2,7 @@
 'use client';
 
 import * as React from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Shield } from 'lucide-react';
 import type { UpstreamProviderId } from '@wireseal/shared/models';
 import type { PrivacyPolicy } from '@wireseal/shared/headers';
 import { BrandIcon, type BrandKey } from '../brand-icon';
@@ -61,30 +61,12 @@ export function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }
         title="Zero Data Retention — eligible for :zdr routing"
         className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 font-mono text-[10px] font-medium text-verified"
       >
-        ZDR
+        <Shield className="size-2.5 shrink-0" aria-hidden="true" />
+        <span>ZDR</span>
       </span>
     );
   }
-  if (policy === 'upstream-logs-no-train') {
-    return (
-      <span
-        dir="ltr"
-        title="Upstream may log or relay prompts (no model training); auto-blocked (422) under :zdr"
-        className="inline-flex shrink-0 items-center rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-secondary-foreground"
-      >
-        Logs · No Train
-      </span>
-    );
-  }
-  return (
-    <span
-      dir="ltr"
-      title="Non-ZDR: prompts may be logged, archived, or used for training — auto-blocked (422) under :zdr"
-      className="inline-flex shrink-0 items-center rounded-full border border-degraded/45 bg-degraded/10 px-2 py-0.5 font-mono text-[10px] font-medium text-degraded"
-    >
-      Non-ZDR / Trains
-    </span>
-  );
+  return null;
 }
 
 export function CoArenaDataLicensingNotice({

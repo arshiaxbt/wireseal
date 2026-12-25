@@ -11,19 +11,16 @@ import { cn } from '@/lib/utils';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { WiresealLogo } from './wireseal-logo';
 
 type McpClientId = 'claude' | 'chatgpt' | 'cursor' | 'claudecode' | 'vscode' | 'windsurf';
 type McpTransport = 'http' | 'stdio';
 
 interface McpCopy {
   readonly title: string;
-  readonly protocolPill: string;
   readonly pitch: string;
   readonly serverUrlLabel: string;
   readonly remoteHttp: string;
   readonly localStdio: string;
-  readonly badges: Readonly<Record<McpClientId, string>>;
   readonly keyAutoFilled: string;
   readonly keyPlaceholderHint: string;
   readonly getKeyLink: string;
@@ -31,11 +28,14 @@ interface McpCopy {
   readonly installInVsCode: string;
   readonly oneClickHint: string;
   readonly orPasteConfig: string;
+  readonly addToConfig: string;
   readonly runInTerminal: string;
   readonly copyCommand: string;
   readonly copyConfig: string;
   readonly claudeConnectorTitle: string;
   readonly claudeConnectorStep: string;
+  readonly claudeStdioHint: string;
+  readonly switchToLocalStdio: string;
   readonly chatgptStepsTitle: string;
   readonly chatgptStep1: string;
   readonly chatgptStep2: string;
@@ -45,39 +45,15 @@ interface McpCopy {
   readonly mcpUrlField: string;
   readonly authHeaderField: string;
   readonly windsurfHint: string;
-  readonly oauthReadyBadge: string;
-  readonly toolDesc: Readonly<Record<McpToolName, string>>;
 }
-
-type McpToolName =
-  | 'wireseal_delegate_subtask'
-  | 'wireseal_list_live_models'
-  | 'wireseal_verify_receipt'
-  | 'wireseal_check_pool_health';
-
-const MCP_TOOLS: readonly McpToolName[] = [
-  'wireseal_delegate_subtask',
-  'wireseal_list_live_models',
-  'wireseal_verify_receipt',
-  'wireseal_check_pool_health',
-];
 
 const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   en: {
     title: 'Wireseal MCP Server',
-    protocolPill: 'Streamable HTTP · Stdio',
     pitch: 'Zero-card free models & live Ed25519 verification in your AI apps.',
     serverUrlLabel: 'MCP Server URL',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
-    badges: {
-      claude: 'Desktop · Web',
-      chatgpt: 'Connectors',
-      cursor: '1-Click',
-      claudecode: 'CLI',
-      vscode: '1-Click',
-      windsurf: 'IDE',
-    },
     keyAutoFilled: 'Key auto-filled (RAM-only)',
     keyPlaceholderHint: 'Using placeholder key.',
     getKeyLink: 'Get free key to auto-fill',
@@ -85,11 +61,14 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     installInVsCode: 'Install in VS Code',
     oneClickHint: 'Opens preconfigured in your editor.',
     orPasteConfig: 'Or add to',
+    addToConfig: 'Add to',
     runInTerminal: 'Run one command in your terminal',
     copyCommand: 'Copy Command',
     copyConfig: 'Copy Config',
     claudeConnectorTitle: 'Claude.ai Web & Desktop Connector',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
+    claudeStdioHint: 'Using claude_desktop_config.json instead?',
+    switchToLocalStdio: 'Switch to Local Stdio',
     chatgptStepsTitle: 'ChatGPT Custom Connector (3 steps)',
     chatgptStep1: 'Open Settings → Apps & Connectors → Create Connector.',
     chatgptStep2: 'Paste the MCP Server URL below.',
@@ -99,29 +78,13 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'MCP Server URL',
     authHeaderField: 'Authorization Header',
     windsurfHint: 'Add to Windsurf MCP settings',
-    oauthReadyBadge: 'OAuth 2.1 Ready',
-    toolDesc: {
-      wireseal_delegate_subtask: 'Run verified free models via your vault',
-      wireseal_list_live_models: 'Inspect live catalog, ZDR & speeds',
-      wireseal_verify_receipt: 'Verify Ed25519 & Merkle inclusion',
-      wireseal_check_pool_health: 'Check connected pools & cooldowns',
-    },
   },
   fa: {
     title: 'سرور MCP وایرسیل',
-    protocolPill: 'Streamable HTTP · Stdio',
     pitch: 'مدل‌های رایگان بدون کارت و راستی‌آزمایی زنده Ed25519 در اپ‌های هوش مصنوعی.',
     serverUrlLabel: 'نشانی سرور MCP',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
-    badges: {
-      claude: 'دسکتاپ · وب',
-      chatgpt: 'کانکتورها',
-      cursor: 'نصب ۱ کلیک',
-      claudecode: 'ترمینال',
-      vscode: 'نصب ۱ کلیک',
-      windsurf: 'محیط کدنویسی',
-    },
     keyAutoFilled: 'کلید جای‌گذاری شد (فقط در رم)',
     keyPlaceholderHint: 'در حال نمایش کلید نمونه.',
     getKeyLink: 'دریافت کلید رایگان برای جای‌گذاری خودکار',
@@ -129,11 +92,14 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     installInVsCode: 'نصب در VS Code',
     oneClickHint: 'با تنظیمات آماده در ویرایشگر باز می‌شود.',
     orPasteConfig: 'یا اضافه کنید به',
+    addToConfig: 'اضافه کنید به',
     runInTerminal: 'این دستور را در ترمینال اجرا کنید',
     copyCommand: 'کپی دستور',
     copyConfig: 'کپی تنظیمات',
     claudeConnectorTitle: 'کانکتور وب و دسکتاپ Claude.ai',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
+    claudeStdioHint: 'از claude_desktop_config.json استفاده می‌کنید؟',
+    switchToLocalStdio: 'تغییر به Local Stdio',
     chatgptStepsTitle: 'اتصال به ChatGPT در ۳ مرحله',
     chatgptStep1: 'تنظیمات ChatGPT را باز کنید و در Apps & Connectors گزینه Create Connector را بزنید.',
     chatgptStep2: 'نشانی سرور MCP زیر را وارد کنید.',
@@ -143,29 +109,13 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'نشانی سرور MCP',
     authHeaderField: 'هدر Authorization',
     windsurfHint: 'به فایل تنظیمات MCP در Windsurf اضافه کنید',
-    oauthReadyBadge: 'آماده OAuth 2.1',
-    toolDesc: {
-      wireseal_delegate_subtask: 'اجرای مدل‌های رایگان تاییدشده از خزانه شما',
-      wireseal_list_live_models: 'بررسی فهرست زنده، ZDR و سرعت‌ها',
-      wireseal_verify_receipt: 'راستی‌آزمایی امضای Ed25519 و اثبات Merkle',
-      wireseal_check_pool_health: 'وضعیت سرویس‌دهنده‌های متصل و سهمیه‌ها',
-    },
   },
   zh: {
     title: 'Wireseal MCP 服务器',
-    protocolPill: 'Streamable HTTP · Stdio',
     pitch: '在你的 AI 应用中使用免卡免费模型与实时 Ed25519 验证。',
     serverUrlLabel: 'MCP 服务器地址',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
-    badges: {
-      claude: '桌面 · 网页',
-      chatgpt: '连接器',
-      cursor: '一键安装',
-      claudecode: 'CLI',
-      vscode: '一键安装',
-      windsurf: 'IDE',
-    },
     keyAutoFilled: '密钥已自动填入（仅内存）',
     keyPlaceholderHint: '当前为示例密钥。',
     getKeyLink: '获取免费密钥以自动填入',
@@ -173,11 +123,14 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     installInVsCode: '安装到 VS Code',
     oneClickHint: '直接拉起编辑器并预填配置。',
     orPasteConfig: '或粘贴至',
+    addToConfig: '添加至',
     runInTerminal: '在终端运行一行命令',
     copyCommand: '复制命令',
     copyConfig: '复制配置',
     claudeConnectorTitle: 'Claude.ai 网页与桌面连接器',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
+    claudeStdioHint: '如需配置 claude_desktop_config.json？',
+    switchToLocalStdio: '切换至 Local Stdio',
     chatgptStepsTitle: 'ChatGPT 自定义连接器（3 步）',
     chatgptStep1: '打开 Settings → Apps & Connectors → Create Connector。',
     chatgptStep2: '粘贴下方 MCP Server URL。',
@@ -187,29 +140,13 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'MCP 服务器地址',
     authHeaderField: 'Authorization 请求头',
     windsurfHint: '添加到 Windsurf MCP 配置文件',
-    oauthReadyBadge: '支持 OAuth 2.1',
-    toolDesc: {
-      wireseal_delegate_subtask: '通过你的密钥池执行免费模型任务',
-      wireseal_list_live_models: '查询实时模型目录、ZDR 与速率',
-      wireseal_verify_receipt: '核验 Ed25519 签名与 Merkle 证明',
-      wireseal_check_pool_health: '查看已连接池状态与冷却时间',
-    },
   },
   es: {
     title: 'Servidor MCP de Wireseal',
-    protocolPill: 'Streamable HTTP · Stdio',
     pitch: 'Modelos gratis sin tarjeta y verificación Ed25519 en vivo en tus apps de IA.',
     serverUrlLabel: 'URL del Servidor MCP',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
-    badges: {
-      claude: 'Escritorio · Web',
-      chatgpt: 'Conectores',
-      cursor: '1 Clic',
-      claudecode: 'CLI',
-      vscode: '1 Clic',
-      windsurf: 'IDE',
-    },
     keyAutoFilled: 'Clave autocompletada (solo RAM)',
     keyPlaceholderHint: 'Usando clave de ejemplo.',
     getKeyLink: 'Obtén una clave gratis para autocompletar',
@@ -217,11 +154,14 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     installInVsCode: 'Instalar en VS Code',
     oneClickHint: 'Abre tu editor ya preconfigurado.',
     orPasteConfig: 'O añade a',
+    addToConfig: 'Añade a',
     runInTerminal: 'Ejecuta un comando en tu terminal',
     copyCommand: 'Copiar comando',
     copyConfig: 'Copiar config',
     claudeConnectorTitle: 'Conector Claude.ai Web y Escritorio',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
+    claudeStdioHint: '¿Usas claude_desktop_config.json?',
+    switchToLocalStdio: 'Cambiar a Local Stdio',
     chatgptStepsTitle: 'Conector personalizado de ChatGPT (3 pasos)',
     chatgptStep1: 'Abre Settings → Apps & Connectors → Create Connector.',
     chatgptStep2: 'Pega la URL del Servidor MCP debajo.',
@@ -231,13 +171,6 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'URL del Servidor MCP',
     authHeaderField: 'Cabecera Authorization',
     windsurfHint: 'Añade a la configuración MCP de Windsurf',
-    oauthReadyBadge: 'Listo para OAuth 2.1',
-    toolDesc: {
-      wireseal_delegate_subtask: 'Ejecuta modelos verificados desde tu bóveda',
-      wireseal_list_live_models: 'Consulta catálogo en vivo, ZDR y velocidades',
-      wireseal_verify_receipt: 'Verifica firmas Ed25519 e inclusión Merkle',
-      wireseal_check_pool_health: 'Revisa proveedores conectados y enfriamientos',
-    },
   },
 };
 
@@ -458,45 +391,31 @@ export function McpConnectShowcase({
       const zdrHeader = zdrOnly ? ` --header "X-Wireseal-Zdr-Only: true"` : '';
       return `claude mcp add --transport http wireseal ${mcpUrl} --header "Authorization: ${authHeaderValue}"${zdrHeader}`;
     }
-    return `claude mcp add wireseal -- npx --package=wireseal-verify wireseal mcp`;
-  }, [authHeaderValue, mcpUrl, transport, zdrOnly]);
+    const zdrEnv = zdrOnly ? ' -e WIRESEAL_ZDR_ONLY=true' : '';
+    return `claude mcp add wireseal -e WIRESEAL_API_KEY=${apiKey} -e WIRESEAL_API_URL=${apiBase}${zdrEnv} -- npx --package=wireseal-verify wireseal mcp`;
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
-  const claudeDesktopSnippet = React.useMemo(() => {
-    if (transport === 'http') {
-      return JSON.stringify(
+  const claudeDesktopSnippet = React.useMemo(
+    () =>
+      JSON.stringify(
         {
           mcpServers: {
             wireseal: {
-              url: mcpUrl,
-              headers: {
-                Authorization: authHeaderValue,
-                ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
+              command: 'npx',
+              args: ['--package=wireseal-verify', 'wireseal', 'mcp'],
+              env: {
+                WIRESEAL_API_KEY: apiKey,
+                WIRESEAL_API_URL: apiBase,
+                ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
               },
             },
           },
         },
         null,
         2,
-      );
-    }
-    return JSON.stringify(
-      {
-        mcpServers: {
-          wireseal: {
-            command: 'npx',
-            args: ['--package=wireseal-verify', 'wireseal', 'mcp'],
-            env: {
-              WIRESEAL_API_KEY: apiKey,
-              WIRESEAL_API_URL: apiBase,
-              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
-            },
-          },
-        },
-      },
-      null,
-      2,
-    );
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
+      ),
+    [apiBase, apiKey, zdrOnly],
+  );
 
   const windsurfSnippet = React.useMemo(() => {
     if (transport === 'http') {
@@ -542,32 +461,12 @@ export function McpConnectShowcase({
       className="space-y-4 border-t border-border pt-7"
     >
       <div className="space-y-4">
-        {/* Top Row: Brand Bridge + Title/Pitch | MCP URL Pill + Transport Toggle */}
+        {/* Top Row: Title/Pitch | MCP URL Pill + Transport Toggle */}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div
-                dir="ltr"
-                aria-hidden="true"
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-surface px-2"
-              >
-                <WiresealLogo size={14} className="text-foreground" />
-                <span className="size-1 rounded-full bg-verified" />
-                <ClientIcon client="mcp" size={14} className="text-foreground" />
-              </div>
-
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground">
-                {copy.title}
-              </h2>
-
-              <span
-                dir="ltr"
-                className="font-mono text-[10.5px] font-medium text-verified"
-              >
-                {copy.protocolPill}
-              </span>
-            </div>
-
+            <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground">
+              {copy.title}
+            </h2>
             <p className="text-xs text-muted-foreground">
               {copy.pitch}
             </p>
@@ -638,12 +537,12 @@ export function McpConnectShowcase({
           </div>
         </div>
 
-        {/* Visual AI Client Selector Dock: 6 Side-by-Side Brand Cards */}
+        {/* Single-Row Segmented Client Tab Bar */}
         <LayoutGroup id="mcp-client-selector">
           <div
             role="tablist"
             aria-label="MCP compatible AI clients"
-            className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
+            className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border bg-inset p-1"
           >
             {MCP_CLIENTS.map((client, index) => {
               const selected = selectedClient === client.id;
@@ -658,10 +557,10 @@ export function McpConnectShowcase({
                   onClick={() => handleSelectClient(client.id)}
                   onKeyDown={(e) => handleClientKeyDown(e, index)}
                   className={cn(
-                    'group relative flex cursor-pointer flex-col items-start gap-2.5 rounded-xl border px-3.5 py-3 text-start transition-colors duration-150 instrument-press',
+                    'relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors duration-150 instrument-press',
                     selected
-                      ? 'border-transparent bg-transparent'
-                      : 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover',
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {selected && (
@@ -669,52 +568,17 @@ export function McpConnectShowcase({
                       layoutId="mcp-client-active-ring"
                       aria-hidden="true"
                       transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                      className="pointer-events-none absolute -inset-px z-0 rounded-xl border border-verified/60 bg-verified/[0.06] shadow-[0_0_24px_-8px_rgba(16,185,129,0.4)]"
-                    >
-                      <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
-                    </motion.span>
-                  )}
-
-                  <div className="relative z-10 flex w-full items-center justify-between gap-2">
-                    <span
-                      className={cn(
-                        'inline-flex size-9 items-center justify-center rounded-lg border transition-colors duration-150',
-                        selected
-                          ? 'border-verified/45 bg-verified/12 text-foreground'
-                          : 'border-border bg-background/70 text-secondary-foreground group-hover:border-border-strong group-hover:text-foreground',
-                      )}
-                    >
-                      <ClientIcon client={client.icon} size={19} />
-                    </span>
-
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 rounded-full transition-opacity duration-150',
-                        selected
-                          ? 'bg-verified opacity-100 shadow-[0_0_6px_rgba(16,185,129,0.8)]'
-                          : 'bg-border-strong opacity-0 group-hover:opacity-60',
-                      )}
+                      className="pointer-events-none absolute inset-0 z-0 rounded-lg border border-border-strong bg-surface-solid shadow-xs"
                     />
-                  </div>
-
-                  <div className="relative z-10 w-full min-w-0 space-y-0.5">
-                    <div
-                      dir="ltr"
-                      className="truncate text-[13px] font-semibold leading-tight tracking-[-0.01em] text-foreground"
-                    >
-                      {client.name}
-                    </div>
-                    <div
-                      className={cn(
-                        'truncate leading-tight',
-                        locale === 'en' ? 'font-mono text-[10.5px]' : 'text-[11px]',
-                        selected ? 'text-verified' : 'text-muted-foreground',
-                      )}
-                    >
-                      {copy.badges[client.id]}
-                    </div>
-                  </div>
+                  )}
+                  <ClientIcon
+                    client={client.icon}
+                    size={14}
+                    className={cn('relative z-10 shrink-0', selected && 'text-verified')}
+                  />
+                  <span dir="ltr" className="relative z-10 whitespace-nowrap">
+                    {client.name}
+                  </span>
                 </button>
               );
             })}
@@ -960,38 +824,21 @@ export function McpConnectShowcase({
                   </div>
                 )}
 
-                {selectedClient === 'claude' && (
-                  <div className="grid gap-5 lg:grid-cols-12">
-                    {/* Left: Claude.ai Web & Desktop Custom Connector (zero duplicate URL box) */}
-                    <div className="flex flex-col justify-between gap-4 lg:col-span-5 lg:border-e lg:border-border lg:pe-5">
-                      <div className="space-y-1.5">
-                        <div className="text-xs font-semibold text-foreground">
-                          {copy.claudeConnectorTitle}
-                        </div>
-                        <p dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                          {copy.claudeConnectorStep}
-                        </p>
-                      </div>
-
-                      <ConnectorCopyField
-                        label={copy.authHeaderField}
-                        value={authHeaderValue}
-                        copyLabel={t.common.copy}
-                        copiedLabel={t.common.copied}
-                      />
-                    </div>
-
-                    {/* Right: claude_desktop_config.json */}
-                    <div className="flex min-w-0 flex-col gap-2 lg:col-span-7">
+                {selectedClient === 'claude' &&
+                  (transport === 'stdio' ? (
+                    <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                          claude_desktop_config.json
-                        </code>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <span>{copy.addToConfig}</span>
+                          <code dir="ltr" className="font-mono text-foreground">
+                            claude_desktop_config.json
+                          </code>
+                        </div>
                         <CopyButton
                           value={claudeDesktopSnippet}
                           label={copy.copyConfig}
                           copiedLabel={t.common.copied}
-                          className="rounded-full px-3"
+                          className="rounded-full border-transparent bg-primary px-3.5 text-primary-foreground hover:border-transparent hover:bg-primary hover:text-primary-foreground hover:opacity-90"
                         />
                       </div>
 
@@ -1000,13 +847,49 @@ export function McpConnectShowcase({
                         tabIndex={0}
                         role="region"
                         aria-label="Claude Desktop MCP configuration snippet"
-                        className="flex-1 overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
+                        className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
                         <HighlightedCode code={claudeDesktopSnippet} />
                       </pre>
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="space-y-1">
+                        <div className="text-xs font-semibold text-foreground">
+                          {copy.claudeConnectorTitle}
+                        </div>
+                        <p dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                          {copy.claudeConnectorStep}
+                        </p>
+                      </div>
+
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <ConnectorCopyField
+                          label={copy.mcpUrlField}
+                          value={mcpUrl}
+                          copyLabel={t.common.copy}
+                          copiedLabel={t.common.copied}
+                        />
+                        <ConnectorCopyField
+                          label={copy.authHeaderField}
+                          value={authHeaderValue}
+                          copyLabel={t.common.copy}
+                          copiedLabel={t.common.copied}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+                        <span>{copy.claudeStdioHint}</span>
+                        <button
+                          type="button"
+                          onClick={() => setTransport('stdio')}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                        >
+                          <span>{copy.switchToLocalStdio}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
 
                 {selectedClient === 'windsurf' && (
                   <div className="space-y-3">
@@ -1038,24 +921,6 @@ export function McpConnectShowcase({
                 )}
               </motion.div>
             </AnimatePresence>
-          </div>
-        </div>
-
-        {/* Single Quiet Footer Strip: OAuth 2.1 + 4 Tools */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-1 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-1.5 rounded-full bg-verified" aria-hidden="true" />
-            <span className="font-medium text-verified">{copy.oauthReadyBadge}</span>
-          </span>
-          <div dir="ltr" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10.5px]">
-            {MCP_TOOLS.map((toolName, idx) => (
-              <React.Fragment key={toolName}>
-                {idx > 0 && <span aria-hidden="true" className="opacity-35">·</span>}
-                <span title={copy.toolDesc[toolName]} className="hover:text-foreground">
-                  {toolName}
-                </span>
-              </React.Fragment>
-            ))}
           </div>
         </div>
       </div>

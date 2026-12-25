@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
-import { HardDrive, MessageSquarePlus, Search, Trash2, X } from 'lucide-react';
+import { MessageSquarePlus, Search, Trash2, X } from 'lucide-react';
 import type { ChatThread } from '@/lib/chat-db';
+import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
@@ -49,6 +50,13 @@ function groupThreadsByDate(
   return out;
 }
 
+const LOCAL_HISTORY_CAPTION: Readonly<Record<Locale, string>> = {
+  en: 'Local browser history',
+  es: 'Historial local',
+  zh: '本地浏览器记录',
+  fa: 'تاریخچه محلی مرورگر',
+};
+
 export function ChatThreadRail({
   threads,
   activeThreadId,
@@ -60,7 +68,7 @@ export function ChatThreadRail({
   onDeleteThread,
   onClearAll,
 }: ChatThreadRailProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [query, setQuery] = React.useState('');
   const [confirmClear, setConfirmClear] = React.useState(false);
   const mobileDrawerRef = React.useRef<HTMLDivElement | null>(null);
@@ -205,11 +213,8 @@ export function ChatThreadRail({
       </div>
 
       {/* Quiet Local-Only Footer */}
-      <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5 text-[10.5px] text-muted-foreground">
-        <div className="flex items-start gap-1.5 leading-snug">
-          <HardDrive className="mt-0.5 size-3 shrink-0 text-verified" aria-hidden="true" />
-          <span>{t.chat.localOnlyNote}</span>
-        </div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2 text-[10.5px] text-muted-foreground/75">
+        <span className="truncate">{LOCAL_HISTORY_CAPTION[locale]}</span>
 
         {threads.length > 0 && (
           <button
@@ -223,7 +228,7 @@ export function ChatThreadRail({
               onClearAll();
             }}
             className={cn(
-              'inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-medium transition-colors',
+              'inline-flex shrink-0 cursor-pointer items-center gap-1 text-[10.5px] font-medium transition-colors',
               confirmClear ? 'text-failed' : 'text-muted-foreground hover:text-foreground',
             )}
           >

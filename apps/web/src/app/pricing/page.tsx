@@ -119,16 +119,13 @@ export default function PricingPage() {
             </span>
           </div>
           <p className="text-xs leading-relaxed text-secondary-foreground">
-            Run on your own 1-Click OAuth sessions, AES-256-GCM BYOK keys (up to{' '}
-            {MAX_CREDENTIALS_PER_USER} slots), zero-signup remote cloud pools, or stateless{' '}
-            <code className="font-mono text-foreground">X-Provider-Key</code> headers.
+            Use 1-Click OAuth, encrypted BYOK keys (up to {MAX_CREDENTIALS_PER_USER} slots),
+            zero-signup cloud pools, or stateless <code className="font-mono text-foreground">X-Provider-Key</code> headers.
           </p>
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
-            <li>• <strong className="text-foreground">0% BYOK markup</strong> ($0.00 platform fee)</li>
-            <li>• <strong className="text-foreground">{TOTAL_MODELS}</strong> models ({ALL_MODELS.length} LLMs + {MEDIA_MODELS.length - DECISION_MODELS.length} Multimodal + {DECISION_MODELS.length} Decision)</li>
-            <li>• <strong className="text-foreground">{PROVIDER_COUNT}</strong> recurring zero-card providers</li>
-            <li>• Up to <strong className="text-foreground">25</strong> scoped <code className="font-mono">wsl_live_</code> keys (1–120 RPM)</li>
-            <li>• Up to <strong className="text-foreground">{MAX_USER_ROUTING_PRESETS}</strong> custom combos ({MAX_COMBO_STEPS} steps each)</li>
+            <li>• <strong className="text-foreground">0% BYOK markup</strong> ($0.00 fee)</li>
+            <li>• <strong className="text-foreground">{TOTAL_MODELS}</strong> models ({ALL_MODELS.length} LLMs, {MEDIA_MODELS.length - DECISION_MODELS.length} Media, {DECISION_MODELS.length} Decision) across <strong className="text-foreground">{PROVIDER_COUNT}</strong> providers</li>
+            <li>• <strong className="text-foreground">25</strong> scoped keys (1–120 RPM) · <strong className="text-foreground">{MAX_USER_ROUTING_PRESETS}</strong> custom combos ({MAX_COMBO_STEPS} steps)</li>
             <li>• Ed25519 receipts, C2SP Merkle log, <code className="font-mono">:zdr</code>, <code className="font-mono">:redact</code>, <code className="font-mono">:online</code>, <code className="font-mono">:cache</code></li>
           </ul>
         </article>
@@ -141,14 +138,14 @@ export default function PricingPage() {
             </span>
           </div>
           <p className="text-xs leading-relaxed text-secondary-foreground">
-            Deploy the complete gateway, verifier, and portal on your own Cloudflare Workers &amp;
-            Neon Postgres account (~48,000 req/day on free infrastructure tiers).
+            Deploy gateway, verifier, and portal on your own Cloudflare Workers &amp; Neon Postgres
+            free tiers (~48K req/day).
           </p>
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
-            <li>• Server &amp; web portal: <strong className="text-foreground">AGPL-3.0-only</strong></li>
-            <li>• SDKs (<code className="font-mono">@wireseal/sdk</code>, Python <code className="font-mono">wireseal</code>) &amp; CLI: <strong className="text-foreground">Apache-2.0</strong></li>
-            <li>• Zero vendor lock-in or enterprise paywall modules</li>
-            <li>• Offline receipt verification via <code className="font-mono">npx wireseal-verify</code></li>
+            <li>• Gateway &amp; portal: <strong className="text-foreground">AGPL-3.0-only</strong></li>
+            <li>• TypeScript &amp; Python SDKs + CLI: <strong className="text-foreground">Apache-2.0</strong></li>
+            <li>• No enterprise paywalls or feature gates</li>
+            <li>• Offline verification via <code className="font-mono">npx wireseal-verify</code></li>
           </ul>
         </article>
       </section>
@@ -235,14 +232,14 @@ export default function PricingPage() {
 
       <section className="space-y-2 border-t border-border pt-6 text-xs text-secondary-foreground">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">Zero-Operator-AI-Spend Policy</h2>
+          <h2 className="text-sm font-semibold text-foreground">Zero-Fee Policy</h2>
           <a href="/pricing.md" className="font-mono text-[11px] text-muted-foreground hover:text-foreground hover:underline">
             /pricing.md →
           </a>
         </div>
         <p className="max-w-[68ch] leading-relaxed">
-          Inference runs strictly on your own connected free-tier quotas or explicit zero-signup
-          pools. Review our{' '}
+          Inference runs on your own connected free-tier quotas or explicit zero-signup pools.
+          Review our{' '}
           <Link href="/terms" prefetch={false} className="text-foreground underline underline-offset-4">
             Terms of Service
           </Link>{' '}
@@ -250,7 +247,7 @@ export default function PricingPage() {
           <Link href="/privacy" prefetch={false} className="text-foreground underline underline-offset-4">
             Privacy Policy
           </Link>{' '}
-          before production deployment.
+          before production use.
         </p>
       </section>
     </div>

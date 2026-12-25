@@ -18,13 +18,11 @@ import {
   Flame,
   GitBranch,
   KeyRound,
-  Link2,
   Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   getNeverStopChainForModel,
@@ -41,14 +39,12 @@ import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import {
   evaluateMediaModelAvailability,
-  formatCheckedUtcTimestamp,
 } from '@/lib/live-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useDirectory } from './directory-provider';
 import { WiresealLogo } from './wireseal-logo';
-import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { HighlightedCode } from './code-highlight';
 import { AnimatedNumber } from './animated-number';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
@@ -66,11 +62,9 @@ import {
   computeMediaModelQuotaStatus,
   computeModelQuotaStatus,
   formatCompactCount,
-  formatModelQuotaBadge,
   isQuotaStatusUsable,
   type AccountQuotaSnapshot,
   type ModelQuotaStatus,
-  type QuotaCopyLabels,
   type RouteQuotaDetail,
 } from '@/lib/model-quota';
 
@@ -106,7 +100,6 @@ import {
   getTrendingRank,
   groupMediaByBrand,
   groupModelsByBrand,
-  hashSeed,
   isMediaTab,
   isNicheLlmEntry,
   isTrendingModelId,
@@ -244,7 +237,7 @@ export function BeamSplitModels() {
     zdrOnly,
     setZdrOnly,
   } = useWireseal();
-  const { liveFetchedAt, liveError, isLiveLoading, retryLiveFeed } = useDirectory();
+  const { liveError, isLiveLoading, retryLiveFeed } = useDirectory();
   const { locale, t } = useI18n();
   const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
   const reduceMotion = useReducedMotion();
@@ -265,39 +258,20 @@ export function BeamSplitModels() {
     offlineProviders: directory.offlineProviders,
   });
 
-  const quotaLabels = React.useMemo<QuotaCopyLabels>(
-    () => ({
-      freeCloud: t.chat.freeCloud,
-      quotaReady: t.chat.quotaReady,
-      quotaExhausted: t.chat.quotaExhausted,
-      quotaNeedsSetup: t.chat.quotaNeedsSetup,
-      quotaNoZdr: t.chat.quotaNoZdr,
-    }),
-    [
-      t.chat.freeCloud,
-      t.chat.quotaExhausted,
-      t.chat.quotaNeedsSetup,
-      t.chat.quotaNoZdr,
-      t.chat.quotaReady,
-    ],
-  );
-
-  const renderRouteQuotaLine = (route: RouteQuotaDetail, showUnconnectedLink = true) => {
+  const renderRouteQuotaLine = (route: RouteQuotaDetail) => {
     const methodLabel =
-      route.accessMethod === 'zero-signup-cloud'
-        ? t.chat.freeCloud
-        : route.accessMethod === 'oauth'
-          ? 'OAuth'
-          : route.accessMethod === 'byok'
-            ? 'BYOK'
-            : null;
+      route.accessMethod === 'oauth'
+        ? 'OAuth'
+        : route.accessMethod === 'byok'
+          ? 'BYOK'
+          : null;
     const quotaText =
       route.state === 'cooldown'
         ? `429 · ${route.cooldownSeconds ?? 1}s`
         : route.state === 'exhausted'
           ? `0/${route.limit ?? 0}`
           : route.source === 'free-cloud'
-            ? t.chat.freeCloud
+            ? t.chat.quotaReady
             : route.remaining === null
               ? route.balanceLabel ?? t.chat.quotaReady
               : route.unit === 'req' && route.limit !== null
@@ -332,18 +306,12 @@ export function BeamSplitModels() {
           )}
         </div>
         {route.accessMethod === 'unconnected' ? (
-          showUnconnectedLink ? (
-            <Link
-              href={`/keys?provider=${encodeURIComponent(route.provider)}`}
-              className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
-            >
-              {t.common.getKey}
-            </Link>
-          ) : (
-            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/70">
-              {t.chat.quotaNeedsSetup}
-            </span>
-          )
+          <Link
+            href={`/keys?provider=${encodeURIComponent(route.provider)}`}
+            className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
+          >
+            {t.common.getKey}
+          </Link>
         ) : (
           <span
             dir="auto"
@@ -640,7 +608,7 @@ export function BeamSplitModels() {
       for (const rawId of compareParam.split(',')) {
         const clean = rawId.trim();
         if (!clean || validIds.includes(clean)) continue;
-        if (allModels.some((m) => m.model.id === clean)) {
+        if (directory.models.some((m) => m.model.id === clean)) {
           validIds.push(clean);
           if (validIds.length >= MAX_PINNED) break;
         }
@@ -790,7 +758,6 @@ export function BeamSplitModels() {
     readyNowModelIdSet,
     unlockedLlmModels,
     unlockedMediaModels,
-    unlockedModelIdSet,
     connectedSourceCount,
   } = React.useMemo(
     () =>
@@ -1070,8 +1037,6 @@ export function BeamSplitModels() {
           if (!entry.model.isFlagship) return false;
         } else if (category === 'subagent') {
           if (!entry.model.isSubagent) return false;
-        } else if (category === 'vision') {
-          if (entry.model.category !== 'vision' && !entry.model.supportsVision) return false;
         } else if (category !== 'all' && entry.model.category !== category) {
           return false;
         }
@@ -1132,15 +1097,11 @@ export function BeamSplitModels() {
         if (category === 'trending' && !isTrendingModelId(entry.model.id)) continue;
         if (category === 'flagship' && !entry.model.isFlagship) continue;
         if (category === 'subagent' && !entry.model.isSubagent) continue;
-        if (category === 'vision' && entry.model.category !== 'vision' && !entry.model.supportsVision) {
-          continue;
-        }
         if (
           category !== 'all' &&
           category !== 'trending' &&
           category !== 'flagship' &&
           category !== 'subagent' &&
-          category !== 'vision' &&
           entry.model.category !== category
         ) {
           continue;
@@ -1287,9 +1248,9 @@ export function BeamSplitModels() {
   const pinnedEntries = React.useMemo(
     () =>
       pinnedIds
-        .map((id) => allModels.find((m) => m.model.id === id))
+        .map((id) => directory.models.find((m) => m.model.id === id))
         .filter((e): e is EnrichedModelEntry => Boolean(e)),
-    [allModels, pinnedIds],
+    [directory.models, pinnedIds],
   );
 
   React.useEffect(() => {
@@ -1524,14 +1485,8 @@ export function BeamSplitModels() {
           return t.home.categoryFlagship;
         case 'subagent':
           return t.home.categorySubagent;
-        case 'reasoning':
-          return t.home.categoryReasoning;
         case 'coding':
           return t.home.categoryCoding;
-        case 'vision':
-          return t.home.categoryVision;
-        case 'fast':
-          return t.home.categoryFast;
         case 'decision':
           return t.home.categoryDecision;
         case 'image':
@@ -1542,15 +1497,32 @@ export function BeamSplitModels() {
           return t.home.category3dVideo;
         case 'rag-ocr':
           return t.home.categoryRagOcr;
+        default:
+          return t.home.categoryAll;
       }
     },
     [t.home, ui.myAccessTab],
   );
 
+  const defaultAccessLabel =
+    locale === 'fa'
+      ? 'دسترسی'
+      : locale === 'zh'
+        ? '接入方式'
+        : locale === 'es'
+          ? 'Acceso'
+          : 'Access';
+  const activeAccessLabel =
+    accessFilter === 'no-signup'
+      ? ui.filterNoSignup
+      : accessFilter === 'oauth'
+        ? ui.filterOAuth
+        : accessFilter === 'api-key'
+          ? ui.filterApiKey
+          : defaultAccessLabel;
+
   const baseUrl = `${apiBaseUrl}/v1`;
   const displayKey = lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
-  const heroModelId = expandedId ?? selectedEntry?.model.id ?? defaultModelId;
-  const heroSeed = React.useMemo(() => hashSeed(heroModelId), [heroModelId]);
 
   const renderSortIcon = (col: SortKey) => {
     if (sortKey !== col) {
@@ -1577,7 +1549,6 @@ export function BeamSplitModels() {
         zdrOnly,
         nowMs: quotaNowMs,
       });
-    const isUnlocked = unlockedModelIdSet.has(model.id) && isQuotaStatusUsable(modelQuota);
     const isPinned = pinnedIds.includes(model.id);
     const pinDisabled = !isPinned && pinnedIds.length >= MAX_PINNED;
     const nameParts = splitBrandPrefix(model.name);
@@ -1592,7 +1563,6 @@ export function BeamSplitModels() {
     const uniquePools = Array.from(
       new Set(effectiveRoutes.map((r) => formatProviderShort(r.provider))),
     );
-    const modelQuotaLabel = formatModelQuotaBadge(modelQuota, quotaLabels, { compact: true });
     const checkState = liveChecks[model.id];
     const isSweeping = sweepingId === model.id;
     const isCodeOpen = codeOpenFor === model.id;
@@ -1660,17 +1630,6 @@ export function BeamSplitModels() {
                   >
                     {displayName}
                   </span>
-                  {isUnlocked && (
-                    <span
-                      data-unlocked-indicator="true"
-                      title={ui.unlockedBadge}
-                      className="inline-flex shrink-0 self-center items-center gap-1 font-mono text-[10px] font-medium text-verified"
-                    >
-                      <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
-                      <span className="hidden sm:inline">{ui.unlockedBadge}</span>
-                      <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
-                    </span>
-                  )}
                 </div>
                 {model.complianceGate === 'data-sale-optin' && (
                   <span
@@ -1699,35 +1658,6 @@ export function BeamSplitModels() {
               dir="ltr"
               className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums sm:gap-5 sm:text-xs"
             >
-              <span
-                dir="auto"
-                data-model-quota-state={modelQuota.state}
-                className={cn(
-                  'hidden items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-medium sm:inline-flex',
-                  modelQuota.state === 'ready'
-                    ? 'border-verified-border/65 bg-verified-bg/40 text-verified'
-                    : modelQuota.state === 'low' || modelQuota.state === 'cooldown'
-                      ? 'border-degraded/45 bg-degraded/10 text-degraded'
-                      : modelQuota.state === 'exhausted'
-                        ? 'border-failed/40 bg-failed/10 text-failed'
-                        : 'border-border bg-transparent text-muted-foreground',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    modelQuota.state === 'ready'
-                      ? 'bg-verified'
-                      : modelQuota.state === 'low' || modelQuota.state === 'cooldown'
-                        ? 'bg-degraded'
-                        : modelQuota.state === 'exhausted'
-                          ? 'bg-failed'
-                          : 'bg-border-strong',
-                  )}
-                />
-                <span>{modelQuotaLabel}</span>
-              </span>
               <span className="hidden w-16 text-right text-muted-foreground lg:inline">
                 {uniquePools.length}{' '}
                 {uniquePools.length === 1 ? t.home.poolSingular : t.home.poolPlural}
@@ -2006,9 +1936,7 @@ export function BeamSplitModels() {
                         data-model-route-quotas={model.id}
                         className="space-y-1 pt-0.5"
                       >
-                        {modelQuota.routes.map((route) =>
-                          renderRouteQuotaLine(route, modelQuota.routes.length > 1),
-                        )}
+                        {modelQuota.routes.map((route) => renderRouteQuotaLine(route))}
                       </div>
                     ) : (
                       <div className="font-medium text-foreground">
@@ -2246,7 +2174,6 @@ export function BeamSplitModels() {
   };
 
   const totalCatalogCount = allModels.length + liveMediaModels.length;
-  const fullCatalogTotalCount = directory.models.length + MEDIA_MODELS.length;
   const heroModelCount = isMyAccessView
     ? filteredUnlockedLlms.length + filteredUnlockedMedia.length
     : activeMediaView
@@ -2269,7 +2196,6 @@ export function BeamSplitModels() {
         zdrOnly,
         nowMs: quotaNowMs,
       });
-    const isUnlocked = unlockedModelIdSet.has(media.id) && isQuotaStatusUsable(mediaQuota);
     const showCode = codeOpenFor === media.id;
     const { rest } = splitBrandPrefix(media.name);
     const displayName = showBrandIcon ? media.name : rest;
@@ -2285,7 +2211,6 @@ export function BeamSplitModels() {
     const uniqueProviders = [
       ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
-    const mediaQuotaLabel = formatModelQuotaBadge(mediaQuota, quotaLabels, { compact: true });
     const copiedMediaSlug = applyZdrSlug(media.id, zdrOnly);
     const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey, zdrOnly) : '';
 
@@ -2336,17 +2261,6 @@ export function BeamSplitModels() {
                 >
                   {displayName}
                 </span>
-                {isUnlocked && (
-                  <span
-                    data-unlocked-indicator="true"
-                    title={ui.unlockedBadge}
-                    className="inline-flex shrink-0 self-center items-center gap-1 font-mono text-[10px] font-medium text-verified"
-                  >
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
-                    <span className="hidden sm:inline">{ui.unlockedBadge}</span>
-                    <span className="sr-only sm:hidden">{ui.unlockedBadge}</span>
-                  </span>
-                )}
                 {showCategoryTag && (
                   <span className="hidden shrink-0 rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
                     {getCategoryLabel(media.tabGroup)}
@@ -2370,35 +2284,6 @@ export function BeamSplitModels() {
               dir="ltr"
               className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums sm:gap-5 sm:text-xs"
             >
-              <span
-                dir="auto"
-                data-model-quota-state={mediaQuota.state}
-                className={cn(
-                  'hidden items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-medium sm:inline-flex',
-                  mediaQuota.state === 'ready'
-                    ? 'border-verified-border/65 bg-verified-bg/40 text-verified'
-                    : mediaQuota.state === 'low' || mediaQuota.state === 'cooldown'
-                      ? 'border-degraded/45 bg-degraded/10 text-degraded'
-                      : mediaQuota.state === 'exhausted'
-                        ? 'border-failed/40 bg-failed/10 text-failed'
-                        : 'border-border bg-transparent text-muted-foreground',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    mediaQuota.state === 'ready'
-                      ? 'bg-verified'
-                      : mediaQuota.state === 'low' || mediaQuota.state === 'cooldown'
-                        ? 'bg-degraded'
-                        : mediaQuota.state === 'exhausted'
-                          ? 'bg-failed'
-                          : 'bg-border-strong',
-                  )}
-                />
-                <span>{mediaQuotaLabel}</span>
-              </span>
               <span className="hidden w-16 text-right lg:inline">
                 {uniqueProviders.length}{' '}
                 {uniqueProviders.length === 1 ? t.home.poolSingular : t.home.poolPlural}
@@ -2517,7 +2402,7 @@ export function BeamSplitModels() {
                         ease: EASE_OUT,
                       },
                     }}
-                    className="min-w-0 space-y-1.5 lg:border-l lg:border-border/70 lg:pl-6"
+                    className="min-w-0 space-y-1.5 lg:border-s lg:border-border/70 lg:ps-6"
                   >
                     <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-muted-foreground">
                       <span>
@@ -2560,9 +2445,7 @@ export function BeamSplitModels() {
                         data-model-route-quotas={media.id}
                         className="space-y-1 pt-0.5"
                       >
-                        {mediaQuota.routes.map((route) =>
-                          renderRouteQuotaLine(route, mediaQuota.routes.length > 1),
-                        )}
+                        {mediaQuota.routes.map((route) => renderRouteQuotaLine(route))}
                       </div>
                     ) : (
                       <div className="text-xs font-medium text-foreground">
@@ -2745,207 +2628,196 @@ export function BeamSplitModels() {
   return (
     <>
       <div className="mx-auto w-full max-w-[1360px] px-4 py-6 pb-6 sm:px-8 lg:px-10">
-        {/* A3 Precision Strip Hero — Pure Obsidian/Porcelain GPU WebGL Silk Ribbon */}
-        <section
+        {/* Band 1: Slim Borderless Header + Inline Search & Primary CTA */}
+        <header
           aria-label="Wireseal catalog overview"
-          className="relative mb-5 overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+          className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
         >
-          <OpticalSilkCanvas seed={heroSeed} className="absolute inset-0 block h-full w-full" />
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:gap-5 sm:px-6 sm:py-5">
-            <div className="min-w-0">
-              <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
-                {t.home.title}
-              </h1>
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:gap-x-5">
-                <span className="flex items-baseline gap-1.5" data-hero-model-count="true">
-                  <AnimatedNumber
-                    value={heroModelCount}
-                    className="font-mono font-semibold text-foreground tabular-nums"
-                  />
-                  <span className="text-muted-foreground">
-                    {heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}
-                  </span>
-                </span>
-                <span className="flex items-baseline gap-1.5">
-                  <span className="font-mono font-semibold text-foreground tabular-nums">
-                    {directory.providers.length}
-                  </span>
-                  <span className="text-muted-foreground">{t.home.freeSources}</span>
-                </span>
-                <span className="flex items-baseline gap-1.5">
-                  <span className="font-mono font-semibold text-verified">{t.home.signedBadge}</span>
-                  <span className="text-muted-foreground">{t.home.verifiedReplies}</span>
-                </span>
-                {liveFetchedAt && (
-                  <span
-                    dir="ltr"
-                    data-catalog-scope-summary="true"
-                    title={ui.catalogScopeLabel(
-                      fullCatalogTotalCount,
-                      directory.models.length,
-                      MEDIA_MODELS.length,
-                    )}
-                    className="hidden font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline"
-                  >
-                    {ui.lastCheckedPrefix} {formatCheckedUtcTimestamp(liveFetchedAt)}
-                  </span>
-                )}
-                {liveError && (
-                  <button
-                    type="button"
-                    onClick={retryLiveFeed}
-                    disabled={isLiveLoading}
-                    className="inline-flex cursor-pointer items-center gap-1 font-medium text-degraded underline underline-offset-4 hover:text-foreground"
-                  >
-                    <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
-                    <span>{ui.retryFeedBtn}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
+              {t.home.title}
+            </h1>
+            <span
+              data-hero-model-count="true"
+              className="inline-flex items-baseline gap-1 font-mono text-xs text-muted-foreground tabular-nums"
+            >
+              <AnimatedNumber
+                value={heroModelCount}
+                className="font-medium text-secondary-foreground tabular-nums"
+              />
+              <span>{heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
+            </span>
+            {liveError && (
               <button
                 type="button"
-                data-hero-chain="true"
-                onClick={() => openChainBuilder(pinnedIds.length > 0 ? pinnedIds : [])}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/45 px-3.5 text-xs font-medium text-foreground backdrop-blur-md transition-colors hover:border-verified/60 hover:text-verified instrument-press"
+                onClick={retryLiveFeed}
+                disabled={isLiveLoading}
+                className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-degraded underline underline-offset-4 hover:text-foreground"
               >
-                <GitBranch className="size-3.5" aria-hidden="true" />
-                <span>{t.home.autoSwitchChain}</span>
+                <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
+                <span>{ui.retryFeedBtn}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => openKeyModal()}
-                className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-              >
-                {t.common.getFreeKey}
-              </button>
-            </div>
+            )}
           </div>
-        </section>
 
-        {/* Borderless Flush Category Baseline + Access-Method & ZDR Filter Bar */}
-        <div className="mb-5 space-y-2.5">
-          <div className="min-w-0 max-w-full overflow-hidden border-b border-border">
-            <LayoutGroup id="catalog-filter-underline">
-              <div className="relative min-w-0 max-w-full overflow-hidden">
-                <div
-                  role="tablist"
-                  tabIndex={0}
-                  aria-label="Filter models by category"
-                  onKeyDown={handleTabListKeyDown}
-                  className="no-scrollbar flex max-w-full items-center gap-4 overflow-x-auto overflow-y-hidden pr-8 sm:gap-5 md:pr-0"
+          <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
+            <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-surface/60 px-3.5 transition-colors focus-within:border-border-strong sm:w-64 sm:flex-initial">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label={t.home.searchPlaceholder}
+                placeholder={t.home.searchPlaceholder}
+                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="cursor-pointer text-muted-foreground hover:text-foreground"
                 >
-                  {LLM_CATEGORIES.map((cat) => {
-                    const active = category === cat.id;
-                    const isMyAccess = cat.id === 'my-access';
-                    const isTrendingTab = cat.id === 'trending';
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        role="tab"
-                        tabIndex={active ? 0 : -1}
-                        aria-selected={active}
-                        data-my-access-tab={isMyAccess ? 'true' : undefined}
-                        data-trending-tab={isTrendingTab ? 'true' : undefined}
-                        onClick={() => {
-                          setCategory(cat.id);
-                          setSortKey(null);
-                        }}
-                        className={cn(
-                          'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
-                          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          {isTrendingTab && (
-                            <Flame
-                              aria-hidden="true"
-                              className={cn(
-                                'size-3 shrink-0',
-                                active ? 'text-verified' : 'text-muted-foreground',
-                              )}
-                            />
-                          )}
-                          {isMyAccess && unlockedTotalCount > 0 && (
-                            <span
-                              aria-hidden="true"
-                              className="size-1.5 rounded-full bg-verified"
-                            />
-                          )}
-                          <span>{getCategoryLabel(cat.id)}</span>
-                          {isMyAccess && unlockedTotalCount > 0 && (
-                            <span className="font-mono text-[10.5px] font-medium text-verified tabular-nums">
-                              · {unlockedTotalCount}
-                            </span>
-                          )}
-                        </span>
-                        {active && (
-                          <motion.span
-                            layoutId="category-underline"
-                            aria-hidden="true"
-                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
-                            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
+                  <X className="size-3.5" />
+                </button>
+              ) : (
+                <span aria-hidden="true" className="font-mono text-[11px] text-muted-foreground/65">
+                  /
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => openKeyModal()}
+              className="cta-glint inline-flex h-9 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              {t.common.getFreeKey}
+            </button>
+          </div>
+        </header>
 
+        {/* Band 2: Single Unified Control Bar (Category Tabs + Compact Filters) */}
+        <div className="mb-4 space-y-2.5">
+          <div className="flex flex-col gap-2.5 border-b border-border lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <LayoutGroup id="catalog-filter-underline">
+                <div className="relative min-w-0 max-w-full overflow-hidden">
+                  <div
+                    role="tablist"
+                    tabIndex={0}
+                    aria-label="Filter models by category"
+                    onKeyDown={handleTabListKeyDown}
+                    className="no-scrollbar flex max-w-full items-center gap-4 overflow-x-auto overflow-y-hidden pe-8 sm:gap-5 md:pe-0"
+                  >
+                    {LLM_CATEGORIES.map((cat) => {
+                      const active = category === cat.id;
+                      const isMyAccess = cat.id === 'my-access';
+                      const isTrendingTab = cat.id === 'trending';
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          tabIndex={active ? 0 : -1}
+                          aria-selected={active}
+                          data-my-access-tab={isMyAccess ? 'true' : undefined}
+                          data-trending-tab={isTrendingTab ? 'true' : undefined}
+                          onClick={() => {
+                            setCategory(cat.id);
+                            setSortKey(null);
+                          }}
+                          className={cn(
+                            'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                            active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            {isTrendingTab && (
+                              <Flame
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-3 shrink-0',
+                                  active ? 'text-verified' : 'text-muted-foreground',
+                                )}
+                              />
+                            )}
+                            {isMyAccess && unlockedTotalCount > 0 && (
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 rounded-full bg-verified"
+                              />
+                            )}
+                            <span>{getCategoryLabel(cat.id)}</span>
+                            {isMyAccess && unlockedTotalCount > 0 && (
+                              <span className="font-mono text-[10.5px] font-medium text-verified tabular-nums">
+                                · {unlockedTotalCount}
+                              </span>
+                            )}
+                          </span>
+                          {active && (
+                            <motion.span
+                              layoutId="category-underline"
+                              aria-hidden="true"
+                              transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    <span
+                      aria-hidden="true"
+                      className="mb-3 h-3.5 w-px shrink-0 bg-border-strong/80"
+                    />
+
+                    {MEDIA_CATEGORIES.map((cat) => {
+                      const active = category === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          tabIndex={active ? 0 : -1}
+                          aria-selected={active}
+                          data-media-tab={cat.id}
+                          onClick={() => {
+                            setCategory(cat.id);
+                            setSortKey(null);
+                            setExpandedId(null);
+                            setCodeOpenFor(null);
+                          }}
+                          className={cn(
+                            'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                            active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {getCategoryLabel(cat.id)}
+                          {active && (
+                            <motion.span
+                              layoutId="category-underline"
+                              aria-hidden="true"
+                              transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <span
                     aria-hidden="true"
-                    className="mb-3 h-3.5 w-px shrink-0 bg-border-strong/80"
+                    className="pointer-events-none absolute inset-y-0 end-0 w-10 bg-gradient-to-l from-background via-background/85 to-transparent rtl:bg-gradient-to-r md:hidden"
                   />
-
-                  {MEDIA_CATEGORIES.map((cat) => {
-                    const active = category === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        role="tab"
-                        tabIndex={active ? 0 : -1}
-                        aria-selected={active}
-                        data-media-tab={cat.id}
-                        onClick={() => {
-                          setCategory(cat.id);
-                          setSortKey(null);
-                          setExpandedId(null);
-                          setCodeOpenFor(null);
-                        }}
-                        className={cn(
-                          'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
-                          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {getCategoryLabel(cat.id)}
-                        {active && (
-                          <motion.span
-                            layoutId="category-underline"
-                            aria-hidden="true"
-                            transition={reduceMotion ? { duration: 0.01 } : SPRING_CATEGORY}
-                            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
                 </div>
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background via-background/85 to-transparent md:hidden"
-                />
-              </div>
-            </LayoutGroup>
-          </div>
+              </LayoutGroup>
+            </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div
               role="group"
               aria-label={ui.filterAccessGroupLabel}
-              className="flex flex-wrap items-center gap-1.5"
+              className="flex shrink-0 flex-wrap items-center gap-1.5 pb-2.5 lg:pb-2"
             >
               {!isMyAccessView && (
                 <>
@@ -2970,62 +2842,8 @@ export function BeamSplitModels() {
                     />
                     <span>{t.home.filterReadyNow}</span>
                   </button>
-
-                  <span
-                    aria-hidden="true"
-                    className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-border sm:inline-block"
-                  />
                 </>
               )}
-
-              {(
-                [
-                  {
-                    id: 'no-signup' as const,
-                    label: ui.filterNoSignup,
-                    title: ui.filterNoSignupTitle,
-                    Icon: Zap,
-                  },
-                  {
-                    id: 'oauth' as const,
-                    label: ui.filterOAuth,
-                    title: ui.filterOAuthTitle,
-                    Icon: Link2,
-                  },
-                  {
-                    id: 'api-key' as const,
-                    label: ui.filterApiKey,
-                    title: ui.filterApiKeyTitle,
-                    Icon: KeyRound,
-                  },
-                ] as const
-              ).map(({ id, label, title, Icon }) => {
-                const active = accessFilter === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-filter-access={id}
-                    aria-pressed={active}
-                    title={title}
-                    onClick={() => setAccessFilter((prev) => (prev === id ? null : id))}
-                    className={cn(
-                      'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
-                      active
-                        ? 'border-verified/60 bg-verified/12 text-verified'
-                        : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-                    )}
-                  >
-                    <Icon className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-
-              <span
-                aria-hidden="true"
-                className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-border sm:inline-block"
-              />
 
               <button
                 type="button"
@@ -3043,33 +2861,46 @@ export function BeamSplitModels() {
                 <ShieldCheck className="size-3 shrink-0" aria-hidden="true" />
                 <span>ZDR</span>
               </button>
-            </div>
 
-            <div className="flex min-w-0 items-center gap-2 border-b border-border/70 pb-1 transition-colors focus-within:border-border-strong sm:w-64 sm:shrink-0">
-              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label={t.home.searchPlaceholder}
-                placeholder={t.home.searchPlaceholder}
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="cursor-pointer text-muted-foreground hover:text-foreground"
+              <div className="relative inline-flex shrink-0 items-center">
+                <select
+                  aria-label={`${activeAccessLabel} — ${ui.filterAccessGroupLabel}`}
+                  data-filter-access-select="true"
+                  value={accessFilter ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAccessFilter(
+                      val === 'no-signup' || val === 'oauth' || val === 'api-key' ? val : null,
+                    );
+                  }}
+                  className={cn(
+                    'h-7 cursor-pointer appearance-none rounded-full border bg-background pe-6 ps-2.5 font-mono text-[11px] font-medium transition-colors duration-150 focus:outline-none focus-visible:border-verified',
+                    accessFilter
+                      ? 'border-verified/60 bg-verified/12 text-verified'
+                      : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                  )}
                 >
-                  <X className="size-3.5" />
-                </button>
-              ) : (
-                <span aria-hidden="true" className="font-mono text-xs text-muted-foreground/65">
-                  /
-                </span>
-              )}
+                  <option value="" className="bg-background text-foreground">
+                    {defaultAccessLabel}
+                  </option>
+                  <option value="no-signup" className="bg-background text-foreground">
+                    {ui.filterNoSignup}
+                  </option>
+                  <option value="oauth" className="bg-background text-foreground">
+                    {ui.filterOAuth}
+                  </option>
+                  <option value="api-key" className="bg-background text-foreground">
+                    {ui.filterApiKey}
+                  </option>
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    'pointer-events-none absolute end-2 size-3',
+                    accessFilter ? 'text-verified' : 'text-muted-foreground',
+                  )}
+                />
+              </div>
             </div>
           </div>
 
@@ -3164,7 +2995,9 @@ export function BeamSplitModels() {
                   className="cta-glint inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                 >
                   <span>{ui.connectFreeSources}</span>
-                  <span aria-hidden="true">→</span>
+                  <span aria-hidden="true" className="inline-block rtl:scale-x-[-1]">
+                    →
+                  </span>
                 </Link>
               </div>
             </div>
@@ -3211,7 +3044,9 @@ export function BeamSplitModels() {
                   className="inline-flex shrink-0 items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
                 >
                   <span>{ui.unlockMoreSources}</span>
-                  <span aria-hidden="true">→</span>
+                  <span aria-hidden="true" className="inline-block rtl:scale-x-[-1]">
+                    →
+                  </span>
                 </Link>
               </div>
 
@@ -3318,10 +3153,8 @@ export function BeamSplitModels() {
                                 className={cn(
                                   'size-3.5 text-muted-foreground motion-reduce:transition-none',
                                   !reduceMotion && 'transition-transform duration-200',
+                                  collapsed && '-rotate-90 rtl:rotate-90',
                                 )}
-                                style={{
-                                  transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-                                }}
                               />
                             </button>
 
@@ -3417,10 +3250,8 @@ export function BeamSplitModels() {
                                 className={cn(
                                   'size-3.5 text-muted-foreground motion-reduce:transition-none',
                                   !reduceMotion && 'transition-transform duration-200',
+                                  collapsed && '-rotate-90 rtl:rotate-90',
                                 )}
-                                style={{
-                                  transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-                                }}
                               />
                             </button>
 
@@ -3569,10 +3400,8 @@ export function BeamSplitModels() {
                         className={cn(
                           'size-3.5 text-muted-foreground motion-reduce:transition-none',
                           !reduceMotion && 'transition-transform duration-200',
+                          collapsed && '-rotate-90 rtl:rotate-90',
                         )}
-                        style={{
-                          transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-                        }}
                       />
                     </button>
 
@@ -3673,7 +3502,7 @@ export function BeamSplitModels() {
                   aria-pressed={sortKey === 'pools'}
                   onClick={() => handleSortClick('pools')}
                   className={cn(
-                    'group hidden w-16 cursor-pointer items-center justify-end gap-1 transition-colors md:inline-flex',
+                    'group hidden w-16 cursor-pointer items-center justify-end gap-1 transition-colors lg:inline-flex',
                     sortKey === 'pools' ? 'text-foreground' : 'hover:text-foreground',
                   )}
                 >
@@ -3852,12 +3681,10 @@ export function BeamSplitModels() {
                     <ChevronDown
                       aria-hidden="true"
                       className={cn(
-                        'size-3.5 text-muted-foreground',
+                        'size-3.5 text-muted-foreground motion-reduce:transition-none',
                         !reduceMotion && 'transition-transform duration-200',
+                        collapsed && '-rotate-90 rtl:rotate-90',
                       )}
-                      style={{
-                        transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-                      }}
                     />
                   </button>
 

@@ -1466,7 +1466,7 @@ export function LandingLusionFlow() {
       topbarRef.current?.setAttribute('data-over-overview', overFooter ? 'true' : 'false');
       chapterRailRef.current?.setAttribute(
         'data-hidden',
-        rect.top <= window.innerHeight * 0.85 ? 'true' : 'false',
+        rect.top <= window.innerHeight * 0.55 ? 'true' : 'false',
       );
     };
 
@@ -1682,10 +1682,10 @@ export function LandingLusionFlow() {
   const langAriaLabel = `${LOCALE_META[locale].shortLabel} · ${t.nav.language}: ${LOCALE_META[locale].nativeName}`;
 
   const chapterAriaLabels = [
-    `${t.landing.ch1Eyebrow}: ${t.landing.ch1Line1} ${t.landing.ch1Line2}`,
-    `${t.landing.ch2Eyebrow}: ${t.landing.ch2Headline}`,
-    `${t.landing.ch3Eyebrow}: ${t.landing.ch3Line1} ${t.landing.ch3Line2}`,
-    `${t.landing.ch4Eyebrow}: ${t.landing.ch4Line1} ${t.landing.ch4Line2}`,
+    `${t.landing.ch1Line1} ${t.landing.ch1Line2}`,
+    t.landing.ch2Headline,
+    `${t.landing.ch3Line1} ${t.landing.ch3Line2}`,
+    `${t.landing.ch4Line1} ${t.landing.ch4Line2}`,
   ] as const;
 
   const footerCopy = FOOTER_COPY[locale] ?? FOOTER_COPY.en;
@@ -1838,7 +1838,7 @@ export function LandingLusionFlow() {
         <span className="lusion-scroll-cue-line" />
       </div>
 
-      {/* 4 Generous 100vh Minimalist Editorial Chapters */}
+      {/* 4 Minimalist Editorial Chapters */}
       <main id="main-content" className="lusion-main">
         <section
           id="chapter-1"
@@ -1855,10 +1855,6 @@ export function LandingLusionFlow() {
             dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
-            <div className="lusion-chapter-index">
-              <span className="lusion-chapter-index-dot" aria-hidden="true" />
-              <span>{t.landing.ch1Eyebrow}</span>
-            </div>
             <h1 className="lusion-headline">
               {t.landing.ch1Line1}{' '}
               <br />
@@ -1899,10 +1895,6 @@ export function LandingLusionFlow() {
             dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
-            <div className="lusion-chapter-index">
-              <span className="lusion-chapter-index-dot" aria-hidden="true" />
-              <span>{t.landing.ch2Eyebrow}</span>
-            </div>
             <h2 className="lusion-headline">
               {t.landing.ch2Headline}
               <span className="lusion-emerald-dot">.</span>
@@ -1926,10 +1918,6 @@ export function LandingLusionFlow() {
             dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
-            <div className="lusion-chapter-index">
-              <span className="lusion-chapter-index-dot" aria-hidden="true" />
-              <span>{t.landing.ch3Eyebrow}</span>
-            </div>
             <h2 className="lusion-headline">
               {t.landing.ch3Line1}{' '}
               <br />
@@ -1957,10 +1945,6 @@ export function LandingLusionFlow() {
             dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
-            <div className="lusion-chapter-index">
-              <span className="lusion-chapter-index-dot" aria-hidden="true" />
-              <span>{t.landing.ch4Eyebrow}</span>
-            </div>
             <h2 className="lusion-headline">
               {t.landing.ch4Line1}{' '}
               <br />

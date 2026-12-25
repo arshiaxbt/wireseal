@@ -326,8 +326,7 @@ export const fa: Messages = {
   },
   chat: {
     title: 'گفتگوی Wireseal',
-    subtitle:
-      '{models} مدل رایگان · استریم مستقیم از مرورگر · تاریخچه کاملاً محلی · رسید امضاشده Ed25519.',
+    subtitle: '{models} مدل رایگان',
     newChat: 'گفتگوی جدید',
     threads: 'گفتگوها',
     noThreads: 'هنوز گفتگویی ثبت نشده است.',
@@ -335,7 +334,7 @@ export const fa: Messages = {
     today: 'امروز',
     yesterday: 'دیروز',
     earlier: 'پیش‌تر',
-    localOnlyNote: 'ذخیره فقط روی IndexedDB مرورگر شما · صفر ذخیره روی سرور',
+    localOnlyNote: 'ذخیره فقط روی مرورگر شما',
     clearHistory: 'پاک کردن همه',
     confirmClear: 'تأیید حذف همه',
     deleteThread: 'حذف گفتگو',
@@ -379,7 +378,7 @@ export const fa: Messages = {
     starterReason: 'تفاوت اثبات مرکل RFC 6962 و زنجیره هش را در ۵ نکته کوتاه مقایسه کن.',
     starterOnline: 'جدیدترین مدل‌های کدنویسی متن‌باز منتشرشده در این ماه را خلاصه کن.',
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
-    emptyKeyPrompt: 'برای استریم مستقیم از درگاه، یک کلید wsl_live_ متصل کنید.',
+    emptyKeyPrompt: 'برای شروع گفتگو یک کلید رایگان متصل کنید.',
     connectProvidersHint: 'رفتن به /keys',
     regenerateAttachmentMissing:
       'تصویر پیوست‌شده اصلی از حافظه محلی خوانده نشد. برای تلاش دوباره تصویر را مجدداً بفرستید.',
@@ -476,9 +475,9 @@ export const fa: Messages = {
     ch1Line1: 'یک کلید برای',
     ch1Line2: 'همه هوش مصنوعی‌های رایگان',
     ch1Subtitle:
-      'منابع رایگان بدون کارت را یک‌بار وصل کنید؛ جابه‌جایی خودکار در ۴۲۹، ۰٪ کارمزد و امضای Ed25519.',
+      'یک کلید API برای همه سرویس‌های رایگان هوش مصنوعی؛ جایگزینی خودکار در محدودیت، ۰٪ کارمزد و پاسخ‌های تأییدشده.',
     ch2Eyebrow: '۰۲ · بدون توقف',
-    ch2Headline: 'جابه‌جایی خودکار در ۴۲۹',
+    ch2Headline: 'جایگزینی خودکار در محدودیت',
     ch2Subtitle: 'وقتی سهمیه یک منبع تمام شود، درخواست خودکار روی مسیر بعدی شما اجرا می‌شود.',
     ch3Eyebrow: '۰۳ · API یکپارچه',
     ch3Line1: 'همه مدل‌ها.',
@@ -487,6 +486,6 @@ export const fa: Messages = {
     ch4Eyebrow: '۰۴ · بدون کارت بانکی',
     ch4Line1: 'رایگان شروع کنید.',
     ch4Line2: 'تأییدشده بسازید',
-    ch4Subtitle: 'فقط آدرس API را عوض کنید. هر پاسخ با امضای Ed25519.',
+    ch4Subtitle: 'فقط آدرس API را عوض کنید. همه پاسخ‌ها با امضای رمزنگاری تأیید می‌شوند.',
   },
 };

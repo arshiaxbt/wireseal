@@ -328,8 +328,7 @@ export const en: Messages = {
   },
   chat: {
     title: 'Wireseal Chat',
-    subtitle:
-      '{models} free models · Direct browser streaming · Local-only history · Ed25519 signed receipts.',
+    subtitle: '{models} free models',
     newChat: 'New chat',
     threads: 'Threads',
     noThreads: 'No conversations yet.',
@@ -337,7 +336,7 @@ export const en: Messages = {
     today: 'Today',
     yesterday: 'Yesterday',
     earlier: 'Previous',
-    localOnlyNote: 'Stored locally in IndexedDB · Zero prompt storage on servers',
+    localOnlyNote: 'Stored locally in your browser',
     clearHistory: 'Clear all',
     confirmClear: 'Confirm clear',
     deleteThread: 'Delete thread',
@@ -381,7 +380,7 @@ export const en: Messages = {
     starterReason: 'Compare RFC 6962 Merkle inclusion proofs vs. hash chains in 5 crisp bullets.',
     starterOnline: 'Summarize the latest open-weights coding models released this month.',
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
-    emptyKeyPrompt: 'Connect a wsl_live_ key to stream directly from Wireseal Edge.',
+    emptyKeyPrompt: 'Add a free Wireseal key to start chatting.',
     connectProvidersHint: 'Open /keys',
     regenerateAttachmentMissing:
       'Original attached image could not be read from local storage. Send the image again to retry.',
@@ -478,9 +477,9 @@ export const en: Messages = {
     ch1Line1: 'One key for',
     ch1Line2: 'all your free AI',
     ch1Subtitle:
-      'Connect zero-card free pools once — auto-failover on 429s, 0% BYOK fee, Ed25519 signed.',
+      'One API key across free AI providers. Auto-failover on rate limits, 0% fee, verified replies.',
     ch2Eyebrow: '02 · Never-Stop',
-    ch2Headline: 'Auto-failover on 429s',
+    ch2Headline: 'Automatic failover on rate limits',
     ch2Subtitle: 'When one free pool hits its limit, requests switch cleanly to your next route.',
     ch3Eyebrow: '03 · Unified API',
     ch3Line1: 'Every modality.',
@@ -489,6 +488,6 @@ export const en: Messages = {
     ch4Eyebrow: '04 · Zero Card',
     ch4Line1: 'Start free.',
     ch4Line2: 'Ship verified',
-    ch4Subtitle: 'Drop in one base URL. Every reply is Ed25519 signed.',
+    ch4Subtitle: 'Swap one base URL. Every reply is cryptographically signed.',
   },
 };

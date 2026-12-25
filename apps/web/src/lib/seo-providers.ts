@@ -55,7 +55,7 @@ export const PROVIDER_GROUP_META: Readonly<Record<ProviderGroup, ProviderGroupMe
     title: '1-Click OAuth Providers',
     shortTitle: '1-Click OAuth',
     description:
-      'Instant PKCE/OAuth connection directly from Wireseal with zero manual API key copy-paste and zero credit card.',
+      'Instant PKCE/OAuth connection — zero manual key copy-paste and zero credit card.',
     tone: 'verified',
   },
   'zero-signup': {
@@ -64,7 +64,7 @@ export const PROVIDER_GROUP_META: Readonly<Record<ProviderGroup, ProviderGroupMe
     title: 'Zero-Signup Remote Cloud Pools',
     shortTitle: 'Zero-Signup Cloud',
     description:
-      'Immediate remote cloud execution without creating an upstream developer account. Non-ZDR by design and auto-blocked under :zdr.',
+      'Immediate remote cloud execution without creating an upstream account (non-ZDR; auto-blocked under :zdr).',
     tone: 'warning',
   },
   'zdr-byok': {
@@ -73,7 +73,7 @@ export const PROVIDER_GROUP_META: Readonly<Record<ProviderGroup, ProviderGroupMe
     title: 'Zero Data Retention (ZDR) Free BYOK',
     shortTitle: 'ZDR BYOK',
     description:
-      'Recurring $0.00 BYOK providers that enforce zero prompt retention and zero model training. Fully eligible for fail-closed :zdr routing.',
+      'Recurring $0.00 BYOK providers with zero prompt retention and zero model training (:zdr eligible).',
     tone: 'verified',
   },
   'non-zdr-byok': {
@@ -82,7 +82,7 @@ export const PROVIDER_GROUP_META: Readonly<Record<ProviderGroup, ProviderGroupMe
     title: 'High-Quota Free BYOK (Non-ZDR)',
     shortTitle: 'High-Quota Non-ZDR',
     description:
-      'Generous recurring free tiers that may log, archive, or train on prompts. Automatically blocked (HTTP 422) on :zdr; pair with :redact to shield secrets.',
+      'High-quota free tiers that may log or train on prompts (blocked under :zdr; pair with :redact).',
     tone: 'warning',
   },
   regional: {
@@ -91,7 +91,7 @@ export const PROVIDER_GROUP_META: Readonly<Record<ProviderGroup, ProviderGroupMe
     title: 'Opt-In Regional Free BYOK',
     shortTitle: 'Regional BYOK',
     description:
-      'Official regional free inference pools requiring regional SSO or local account verification with zero credit card.',
+      'Regional free inference pools requiring local SSO or account verification with zero credit card.',
     tone: 'neutral',
   },
   media: {
@@ -100,7 +100,7 @@ export const PROVIDER_GROUP_META: Readonly<Record<ProviderGroup, ProviderGroupMe
     title: 'Free Audio & Speech BYOK',
     shortTitle: 'Audio & Media',
     description:
-      'Dedicated recurring monthly free tiers for neural Text-to-Speech (/v1/audio/speech) and Speech-to-Text (/v1/audio/transcriptions).',
+      'Recurring monthly free tiers for neural TTS (/v1/audio/speech) and STT (/v1/audio/transcriptions).',
     tone: 'neutral',
   },
 };

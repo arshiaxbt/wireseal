@@ -313,7 +313,7 @@ export const zh: Messages = {
   },
   chat: {
     title: 'Wireseal 对话',
-    subtitle: '{models} 个免费模型 · 浏览器直连流式输出 · 仅本地存储历史 · 每条回复附带 Ed25519 签名回执。',
+    subtitle: '{models} 个免费模型',
     newChat: '新对话',
     threads: '会话列表',
     noThreads: '暂无对话记录。',
@@ -321,7 +321,7 @@ export const zh: Messages = {
     today: '今天',
     yesterday: '昨天',
     earlier: '更早',
-    localOnlyNote: '仅存于本机 IndexedDB · 服务器零提示词留存',
+    localOnlyNote: '仅保存在本地浏览器',
     clearHistory: '清空全部',
     confirmClear: '确认清空',
     deleteThread: '删除会话',
@@ -365,7 +365,7 @@ export const zh: Messages = {
     starterReason: '用 5 条要点对比 RFC 6962 默克尔包含证明与传统哈希链。',
     starterOnline: '总结本月最新发布的开源权重编程模型。',
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
-    emptyKeyPrompt: '填入 wsl_live_ 密钥即可从浏览器直连 Wireseal 边缘网关。',
+    emptyKeyPrompt: '添加免费 Wireseal 密钥即可开始对话。',
     connectProvidersHint: '前往 /keys',
     regenerateAttachmentMissing: '无法从本地存储读取原始附图，请重新上传图片后再试。',
     quotaTitle: '模型配额',
@@ -460,7 +460,7 @@ export const zh: Messages = {
     ch1Line1: '一把密钥，',
     ch1Line2: '统一全部免费 AI',
     ch1Subtitle:
-      '一次连接免卡免费通道，限流自动切换，0% BYOK 加价，Ed25519 签名验证。',
+      '一把密钥连接多家免卡免费 AI，限流自动切换，0% 加价，回复可验证。',
     ch2Eyebrow: '02 · Never-Stop',
     ch2Headline: '限流自动切换',
     ch2Subtitle: '在你已连接的免卡免费通道间自动故障转移，零加价。',
@@ -471,6 +471,6 @@ export const zh: Messages = {
     ch4Eyebrow: '04 · 零信用卡',
     ch4Line1: '免费起步，',
     ch4Line2: '可验证交付',
-    ch4Subtitle: '替换一个端点，每次回复自带 Ed25519 签名。',
+    ch4Subtitle: '替换一个基础地址，每条回复均带密码学签名。',
   },
 };

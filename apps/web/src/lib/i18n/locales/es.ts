@@ -327,8 +327,7 @@ export const es: Messages = {
   },
   chat: {
     title: 'Wireseal Chat',
-    subtitle:
-      '{models} modelos gratis · Streaming directo desde el navegador · Historial local · Recibos Ed25519.',
+    subtitle: '{models} modelos gratis',
     newChat: 'Nuevo chat',
     threads: 'Conversaciones',
     noThreads: 'Aún no hay conversaciones.',
@@ -336,7 +335,7 @@ export const es: Messages = {
     today: 'Hoy',
     yesterday: 'Ayer',
     earlier: 'Anteriores',
-    localOnlyNote: 'Guardado localmente en IndexedDB · Cero prompts en servidores',
+    localOnlyNote: 'Guardado localmente en tu navegador',
     clearHistory: 'Borrar todo',
     confirmClear: 'Confirmar',
     deleteThread: 'Eliminar hilo',
@@ -380,7 +379,7 @@ export const es: Messages = {
     starterReason: 'Compara pruebas de inclusión Merkle RFC 6962 frente a cadenas de hash en 5 puntos.',
     starterOnline: 'Resume los últimos modelos abiertos de programación lanzados este mes.',
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
-    emptyKeyPrompt: 'Conecta una clave wsl_live_ para transmitir directamente desde Wireseal Edge.',
+    emptyKeyPrompt: 'Añade una clave gratuita de Wireseal para empezar.',
     connectProvidersHint: 'Abrir /keys',
     regenerateAttachmentMissing:
       'No se pudo leer la imagen adjunta original del almacenamiento local. Adjúntala de nuevo para reintentar.',
@@ -477,9 +476,9 @@ export const es: Messages = {
     ch1Line1: 'Una clave para',
     ch1Line2: 'toda tu IA gratis',
     ch1Subtitle:
-      'Conecta cuentas gratuitas sin tarjeta una vez: failover en 429, 0% margen BYOK y firma Ed25519.',
+      'Una clave API para proveedores gratuitos de IA. Respaldo automático ante límites, 0% comisión y respuestas verificadas.',
     ch2Eyebrow: '02 · Never-Stop',
-    ch2Headline: 'Failover automático en 429',
+    ch2Headline: 'Respaldo automático ante límites',
     ch2Subtitle: 'Cambia automáticamente entre tus pools gratuitos sin tarjeta conectados.',
     ch3Eyebrow: '03 · API Unificada',
     ch3Line1: 'Cada modalidad.',
@@ -488,6 +487,6 @@ export const es: Messages = {
     ch4Eyebrow: '04 · Sin Tarjeta',
     ch4Line1: 'Empieza gratis.',
     ch4Line2: 'Despliega verificado',
-    ch4Subtitle: 'Un solo endpoint. Cada respuesta firmada con Ed25519.',
+    ch4Subtitle: 'Cambia una sola URL base. Cada respuesta viene firmada.',
   },
 };

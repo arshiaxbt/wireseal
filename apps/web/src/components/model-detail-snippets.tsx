@@ -682,12 +682,7 @@ export function ModelDetailSnippets({
               <span className="shrink-0 text-muted-foreground">Install:</span>
               <code className="truncate text-foreground">{installCmd}</code>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="hidden rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified sm:inline-flex">
-                0 deps · Apache-2.0
-              </span>
-              <CopyButton value={installCmd} label="Copy" copiedLabel="Copied" />
-            </div>
+            <CopyButton value={installCmd} label="Copy" copiedLabel="Copied" />
           </div>
         )}
 
@@ -702,25 +697,6 @@ export function ModelDetailSnippets({
             </code>
           </pre>
         </div>
-
-        {kind === 'llm' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-[11px] text-muted-foreground">
-            <span>
-              Want zero-downtime flagship routing across all 8 top providers? Pass{' '}
-              <code dir="ltr" className="font-mono text-foreground">
-                wireseal/never-stop
-              </code>{' '}
-              or append{' '}
-              <code dir="ltr" className="font-mono text-verified">
-                :never-stop
-              </code>{' '}
-              for deterministic 4-model peer failover on HTTP 402/429.
-            </span>
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {lastMintedKey ? 'Using active session key' : '0% BYOK markup'}
-            </span>
-          </div>
-        )}
       </div>
     </section>
   );

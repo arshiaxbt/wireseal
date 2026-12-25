@@ -27,7 +27,6 @@ import {
   PROVIDER_GROUP_META,
   PROVIDER_GROUP_ORDER,
   SEO_LAST_UPDATED_ISO,
-  SEO_LAST_UPDATED_LABEL,
   type ProviderGroup,
 } from '@/lib/seo-providers';
 import { BrandIcon } from '@/components/brand-icon';
@@ -158,7 +157,7 @@ export default function ProvidersDirectoryPage() {
       />
 
       {/* Breadcrumb Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
+      <div className="border-b border-border pb-3.5 text-xs">
         <nav
           aria-label="Breadcrumb"
           className="flex flex-wrap items-center gap-1.5 text-muted-foreground"
@@ -171,14 +170,10 @@ export default function ProvidersDirectoryPage() {
             Providers
           </span>
         </nav>
-
-        <span className="font-mono text-[11px] text-muted-foreground">
-          Updated {SEO_LAST_UPDATED_LABEL}
-        </span>
       </div>
 
       {/* Header */}
-      <header className="space-y-6">
+      <header className="space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
@@ -186,6 +181,10 @@ export default function ProvidersDirectoryPage() {
             </h1>
             <p className="text-xs text-muted-foreground">
               Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
+            </p>
+            <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              {allProviders.length} providers · {oauthCount} OAuth · {zeroSignupCount} keyless ·{' '}
+              <span className="text-verified">{zdrCount} ZDR</span> · {totalModels} models
             </p>
           </div>
 
@@ -206,34 +205,6 @@ export default function ProvidersDirectoryPage() {
             </Link>
           </div>
         </div>
-
-        {/* Hairline KPI Strip (crisp 1px grid seams) */}
-        <dl className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
-          <div className="bg-background px-3.5 py-3.5">
-            <dt className="text-[11px] text-muted-foreground">Zero-Card Providers</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              {allProviders.length}
-            </dd>
-          </div>
-          <div className="bg-background px-3.5 py-3.5">
-            <dt className="text-[11px] text-muted-foreground">Instant Connect</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
-              {oauthCount} OAuth · {zeroSignupCount} Keyless
-            </dd>
-          </div>
-          <div className="bg-background px-3.5 py-3.5">
-            <dt className="text-[11px] text-muted-foreground">Zero Data Retention</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
-              {zdrCount} ZDR
-            </dd>
-          </div>
-          <div className="bg-background px-3.5 py-3.5">
-            <dt className="text-[11px] text-muted-foreground">Verified Models</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              {totalModels}
-            </dd>
-          </div>
-        </dl>
 
         {/* Clean Underline Tier Navigation */}
         <nav aria-label="Provider tiers" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border pb-2.5 text-xs">
@@ -295,11 +266,10 @@ export default function ProvidersDirectoryPage() {
                 role="region"
                 aria-label={`${groupMeta.title} table`}
               >
-                <table className="w-full min-w-[820px] border-collapse text-start text-xs">
+                <table className="w-full min-w-[700px] border-collapse text-start text-xs">
                   <thead>
                     <tr className="border-b border-border text-[11px] text-muted-foreground">
                       <th className="py-2.5 pe-3 text-start font-medium">Provider</th>
-                      <th className="px-3 py-2.5 text-start font-medium">Access</th>
                       <th className="px-3 py-2.5 text-start font-medium">Free Limits ($0.00)</th>
                       <th className="px-3 py-2.5 text-start font-medium">Reset</th>
                       <th className="px-3 py-2.5 text-start font-medium">Privacy / ZDR</th>
@@ -328,18 +298,10 @@ export default function ProvidersDirectoryPage() {
                               <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-foreground">
                                 <BrandIcon brandKey={brandKey} size={14} />
                               </span>
-                              <div className="min-w-0">
-                                <div className="font-semibold text-foreground transition-colors group-hover:text-verified">
-                                  {provider.name}
-                                </div>
-                                <div className="font-mono text-[10px] text-muted-foreground">
-                                  {provider.badgeLabel}
-                                </div>
-                              </div>
+                              <span className="font-semibold text-foreground transition-colors group-hover:text-verified">
+                                {provider.name}
+                              </span>
                             </Link>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-[11px] text-secondary-foreground">
-                            {access.accessLabel}
                           </td>
                           <td className="max-w-[300px] px-3 py-3 text-[11px] leading-snug text-secondary-foreground">
                             {provider.freeLimits}

@@ -4,7 +4,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
-import { getModelById, PROVIDER_METADATA, type UpstreamProviderId } from '@wireseal/shared/models';
+import { getModelById, type UpstreamProviderId } from '@wireseal/shared/models';
 import { getMediaModelById } from '@wireseal/shared/media-models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import {
@@ -13,7 +13,6 @@ import {
   formatCheckedUtcTimestamp,
   type LiveModelAvailability,
 } from '@/lib/live-availability';
-import { formatProviderShort } from '@/lib/catalog-utils';
 import { cn } from '@/lib/utils';
 
 interface ApiModelsLivePayload {
@@ -142,12 +141,12 @@ export function ModelLiveAvailability({
     <section
       aria-label="Live route availability"
       className={cn(
-        'flex flex-col gap-3 rounded-xl border px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-col gap-2 border-y py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between',
         errorMessage
-          ? 'border-degraded-border bg-degraded-bg/50'
+          ? 'border-degraded-border'
           : availability && !availability.liveAvailable
-            ? 'border-failed-border bg-failed-bg/40'
-            : 'border-border bg-surface',
+            ? 'border-failed-border'
+            : 'border-border',
       )}
     >
       <div className="min-w-0 space-y-1">
@@ -208,40 +207,16 @@ export function ModelLiveAvailability({
               Browse live alternatives
             </Link>
           </p>
-        ) : availability && availability.liveProviders.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-            <span>Live routes:</span>
-            {availability.liveProviders.map((provId) => (
-              <Link
-                key={provId}
-                href={`/providers/${provId}`}
-                prefetch={false}
-                className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] text-verified hover:opacity-90"
-              >
-                {PROVIDER_METADATA[provId]?.shortName ?? formatProviderShort(provId)}
-              </Link>
-            ))}
-            {availability.offlineProviders.map((provId) => (
-              <Link
-                key={`off-${provId}`}
-                href={`/providers/${provId}`}
-                prefetch={false}
-                className="rounded border border-failed-border bg-failed-bg px-1.5 py-0.5 font-mono text-[10px] text-failed hover:opacity-90"
-              >
-                {PROVIDER_METADATA[provId]?.shortName ?? formatProviderShort(provId)} (offline)
-              </Link>
-            ))}
-          </div>
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center">
         <button
           type="button"
           onClick={() => void checkLive()}
           disabled={loading}
           aria-label="Retry live availability check"
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[11px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover disabled:opacity-50"
+          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:opacity-50"
         >
           <RefreshCw className={cn('size-3', loading && 'animate-spin')} aria-hidden="true" />
           <span>Retry</span>

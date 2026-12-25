@@ -215,34 +215,43 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
         </div>
       </section>
 
-      {/* Multimodal Sample Asset Quickstarts */}
-      <section className="space-y-4">
-        <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-foreground">Multimodal Sample Assets (OCR &amp; Whisper STT)</h2>
-          <p className="text-xs text-muted-foreground">
-            Test <code className="font-mono text-foreground">/v1/ocr</code> and{' '}
-            <code className="font-mono text-foreground">/v1/audio/transcriptions</code> directly with Wireseal&apos;s hosted sample assets (
-            <a href="/samples/invoice-sample.png" className="font-mono text-foreground underline underline-offset-4">
-              /samples/invoice-sample.png
-            </a>{' '}
-            and{' '}
-            <a href="/samples/speech-sample.wav" className="font-mono text-foreground underline underline-offset-4">
-              /samples/speech-sample.wav
-            </a>
-            ).
-          </p>
-        </div>
+      {/* Multimodal Sample Asset Quickstarts (collapsed to keep page calm; sample links remain in SSR HTML) */}
+      <section className="max-w-3xl">
+        <details className="group border-y border-border py-3.5">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-foreground [&::-webkit-details-marker]:hidden">
+            <span>Multimodal samples: OCR &amp; Whisper STT</span>
+            <span className="font-mono text-[11px] font-normal text-muted-foreground group-open:hidden">
+              Show cURL +
+            </span>
+            <span className="hidden font-mono text-[11px] font-normal text-muted-foreground group-open:inline">
+              Hide −
+            </span>
+          </summary>
 
-        <div className="grid max-w-3xl grid-cols-1 gap-4">
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
-              cURL — OCR (/samples/invoice-sample.png)
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label="OCR cURL example"
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
-            >
+          <div className="mt-4 space-y-4">
+            <p className="text-xs text-muted-foreground">
+              Test <code className="font-mono text-foreground">/v1/ocr</code> and{' '}
+              <code className="font-mono text-foreground">/v1/audio/transcriptions</code> with hosted sample assets (
+              <a href="/samples/invoice-sample.png" className="font-mono text-foreground underline underline-offset-4">
+                /samples/invoice-sample.png
+              </a>{' '}
+              and{' '}
+              <a href="/samples/speech-sample.wav" className="font-mono text-foreground underline underline-offset-4">
+                /samples/speech-sample.wav
+              </a>
+              ).
+            </p>
+
+            <div className="grid grid-cols-1 gap-4">
+              <div className="overflow-hidden rounded-xl border border-border bg-inset">
+                <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+                  cURL — OCR (/samples/invoice-sample.png)
+                </div>
+                <pre
+                  tabIndex={0}
+                  aria-label="OCR cURL example"
+                  className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+                >
 {`curl -i https://api.wireseal.dev/v1/ocr \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
@@ -250,26 +259,28 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
     "model": "wireseal/ocr:zdr",
     "image_url": "https://wireseal.dev/samples/invoice-sample.png"
   }'`}
-            </pre>
-          </div>
+                </pre>
+              </div>
 
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
-              cURL — Whisper STT (/samples/speech-sample.wav)
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label="Whisper STT cURL example"
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
-            >
+              <div className="overflow-hidden rounded-xl border border-border bg-inset">
+                <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+                  cURL — Whisper STT (/samples/speech-sample.wav)
+                </div>
+                <pre
+                  tabIndex={0}
+                  aria-label="Whisper STT cURL example"
+                  className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+                >
 {`curl -sL https://wireseal.dev/samples/speech-sample.wav -o speech-sample.wav && \\
 curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -F "model=openai/whisper-large-v3-turbo:zdr" \\
   -F "file=@speech-sample.wav"`}
-            </pre>
+                </pre>
+              </div>
+            </div>
           </div>
-        </div>
+        </details>
       </section>
 
       {/* Failover Modes, Rate Limits & Versioning */}
@@ -298,29 +309,39 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
       </section>
 
       {/* Machine-Readable Specs */}
-      <section className="space-y-2.5">
+      <section className="space-y-3">
         <h2 className="text-sm font-semibold text-foreground">Machine-Readable Specs &amp; Open Source</h2>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-mono text-xs text-secondary-foreground">
-          <a href="/openapi.json" className="hover:text-verified">/openapi.json</a>
-          <a href="/.well-known/ard.json" className="hover:text-verified">/.well-known/ard.json</a>
-          <a href="/.well-known/api-catalog" className="hover:text-verified">/.well-known/api-catalog</a>
-          <a href="/.well-known/mcp/server-card.json" className="hover:text-verified">/.well-known/mcp/server-card.json</a>
-          <a href="/auth.md" className="hover:text-verified">/auth.md</a>
-          <a href="/ask" className="hover:text-verified">/ask</a>
-          <a href="/server.json" className="hover:text-verified">/server.json</a>
-          <a href="/llms.txt" className="hover:text-verified">/llms.txt</a>
-          <a href="/llms-full.txt" className="hover:text-verified">/llms-full.txt</a>
-          <a href="/pricing.md" className="hover:text-verified">/pricing.md</a>
-          <a href="/SKILL.md" className="hover:text-verified">/SKILL.md</a>
-          <a href="/.well-known/ai-catalog.json" className="hover:text-verified">/.well-known/ai-catalog.json</a>
-          <a href="/.well-known/agent-card.json" className="hover:text-verified">/.well-known/agent-card.json</a>
-          <a href="https://github.com/arshiaxbt/wireseal" target="_blank" rel="noopener noreferrer" className="hover:text-verified">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-xs text-secondary-foreground">
+          <a href="/openapi.json" className="font-medium text-foreground hover:text-verified">/openapi.json</a>
+          <a href="/llms.txt" className="font-medium text-foreground hover:text-verified">/llms.txt</a>
+          <Link href="/sandbox" className="font-medium text-foreground hover:text-verified">/sandbox</Link>
+          <a href="https://github.com/arshiaxbt/wireseal" target="_blank" rel="noopener noreferrer" className="font-medium text-foreground hover:text-verified">
             GitHub ↗
           </a>
-          <a href="https://glama.ai/mcp/connectors/dev.wireseal/gateway" target="_blank" rel="noopener noreferrer" className="hover:text-verified">
+          <a href="https://glama.ai/mcp/connectors/dev.wireseal/gateway" target="_blank" rel="noopener noreferrer" className="font-medium text-foreground hover:text-verified">
             Glama MCP ↗
           </a>
         </div>
+
+        <details className="group border-t border-border/70 pt-3">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <span>Agent &amp; discovery manifests</span>
+            <span className="font-mono text-[10.5px] opacity-75">(11)</span>
+          </summary>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 font-mono text-[11.5px] text-secondary-foreground">
+            <a href="/.well-known/ard.json" className="hover:text-verified">/.well-known/ard.json</a>
+            <a href="/.well-known/api-catalog" className="hover:text-verified">/.well-known/api-catalog</a>
+            <a href="/.well-known/mcp/server-card.json" className="hover:text-verified">/.well-known/mcp/server-card.json</a>
+            <a href="/.well-known/ai-catalog.json" className="hover:text-verified">/.well-known/ai-catalog.json</a>
+            <a href="/.well-known/agent-card.json" className="hover:text-verified">/.well-known/agent-card.json</a>
+            <a href="/auth.md" className="hover:text-verified">/auth.md</a>
+            <a href="/ask" className="hover:text-verified">/ask</a>
+            <a href="/server.json" className="hover:text-verified">/server.json</a>
+            <a href="/llms-full.txt" className="hover:text-verified">/llms-full.txt</a>
+            <a href="/pricing.md" className="hover:text-verified">/pricing.md</a>
+            <a href="/SKILL.md" className="hover:text-verified">/SKILL.md</a>
+          </div>
+        </details>
       </section>
     </div>
   );

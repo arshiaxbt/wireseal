@@ -42,12 +42,11 @@ import {
 import {
   evaluateLlmModelAvailability,
   evaluateMediaModelAvailability,
-  type LiveModelAvailability,
   type OfferAvailabilitySchemaUrl,
 } from '@/lib/live-availability';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { readCachedLiveKvSnapshot } from '@/lib/live-kv-snapshot';
-import { formatContextLength, formatModalitiesLabel, formatPrivacyPolicyBadge, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { formatContextLength, formatModalitiesLabel, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 import { BRAND_META, BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
@@ -513,25 +512,6 @@ function getRelatedMediaModels(current: WiresealMediaModel): readonly WiresealMe
   return picked;
 }
 
-function formatVerificationBadge(availability: LiveModelAvailability): {
-  readonly label: string;
-  readonly isLive: boolean;
-} {
-  if (!availability.liveAvailable) {
-    return { label: 'Pruned / Offline', isLive: false };
-  }
-  switch (availability.verificationState) {
-    case 'challenge-verified':
-      return { label: 'Challenge Verified', isLive: true };
-    case 'traffic-observed':
-      return { label: 'Live Verified', isLive: true };
-    case 'catalog-live':
-      return { label: 'Catalog Live', isLive: true };
-    default:
-      return { label: 'Monitoring', isLive: availability.liveAvailable };
-  }
-}
-
 async function readSafeKvLiveSnapshot(modelId: string): Promise<{
   readonly hasSnapshot: boolean;
   readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
@@ -579,11 +559,8 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           modelHealth: snapshot.modelHealth,
         });
   const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
-  const modelPrivacyInfo = formatPrivacyPolicyBadge(model.privacyPolicy);
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
-
-  const statusInfo = formatVerificationBadge(liveAvailability);
 
   const neverStopChainIds =
     resolved.kind === 'llm' ? getNeverStopChainForModel(model.id) : [];
@@ -632,13 +609,12 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
     readonly label: string;
     readonly value: string;
     readonly detail?: string;
-    readonly accent?: 'verified' | 'muted';
     readonly mono?: boolean;
   }> =
     resolved.kind === 'llm'
       ? [
           {
-            label: 'Context Window',
+            label: 'Context',
             value: formatContextLength(resolved.model.contextLength),
             detail: `${resolved.model.contextLength.toLocaleString('en-US')} tokens`,
           },
@@ -648,92 +624,39 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             detail: `${resolved.model.maxOutputTokens.toLocaleString('en-US')} tokens`,
           },
           {
-            label: 'Throughput',
+            label: 'Speed',
             value: `~${resolved.model.typicalTokPerSec} tok/s`,
             detail: `Reasoning ${resolved.model.scores.reasoning} · Code ${resolved.model.scores.coding}`,
           },
           {
-            label: 'Verification & Receipt',
-            value: liveAvailability.liveAvailable ? 'Ed25519 Sealed' : 'Offline / Pruned',
-            detail: `${statusInfo.label} · C2SP Merkle`,
-            accent: statusInfo.isLive ? 'verified' : 'muted',
-          },
-          {
-            label: 'Input Modalities',
+            label: 'Capabilities',
             value: formatModalitiesLabel(resolved.model),
-            detail: resolved.model.supportsVision ? 'Vision enabled' : 'Text & code',
-          },
-          {
-            label: 'Tool Calling',
-            value: resolved.model.supportsTools ? 'Supported' : 'Text Only',
-            detail: resolved.model.supportsTools ? 'Anti-StealC firewall active' : 'No tool schema',
-          },
-          {
-            label: 'Zero-Card Providers',
-            value: `${uniqueProviderCount} ${uniqueProviderCount === 1 ? 'Provider' : 'Providers'}`,
-            detail: `Reset: ${resolved.model.resetSchedule}`,
-          },
-          {
-            label: 'Privacy Posture',
-            value:
-              resolved.model.privacyPolicy === 'zdr'
-                ? 'Zero Data Retention'
-                : hasZdrRoute
-                  ? 'ZDR Route Available'
-                  : modelPrivacyInfo.label,
-            detail: hasZdrRoute ? 'Supports fail-closed :zdr' : modelPrivacyInfo.detail,
-            accent: hasZdrRoute ? 'verified' : 'muted',
+            detail: resolved.model.supportsTools ? 'Tool calling · Ed25519' : 'Text · Ed25519',
           },
         ]
       : [
           {
-            label: 'Modality',
-            value: MODALITY_DISPLAY[resolved.model.modality].label.split(' (')[0] ?? resolved.model.modality,
-            detail: resolved.model.bestFor,
-          },
-          {
-            label: 'API Endpoint',
+            label: 'Endpoint',
             value: resolved.model.endpoint,
-            detail: 'Authenticated POST · Ed25519',
+            detail: MODALITY_DISPLAY[resolved.model.modality].label.split(' (')[0] ?? resolved.model.modality,
             mono: true,
           },
           {
-            label: 'Specification',
+            label: 'Spec',
             value: resolved.model.specLabel,
             detail: resolved.model.defaultVoice
-              ? `Default voice: ${resolved.model.defaultVoice}`
-              : resolved.model.tabGroup,
+              ? `Voice: ${resolved.model.defaultVoice}`
+              : `Power ${resolved.model.powerScore}/100`,
           },
           {
-            label: 'Speed / Allowance',
+            label: 'Speed',
             value: resolved.model.speedLabel,
             detail: `Reset: ${resolved.model.resetSchedule}`,
           },
           {
-            label: 'Power Score',
-            value: `${resolved.model.powerScore}/100`,
-            detail: `Rank #${resolved.model.popularityRank} in catalog`,
-          },
-          {
-            label: 'Zero-Card Providers',
+            label: 'Providers',
             value: `${uniqueProviderCount} ${uniqueProviderCount === 1 ? 'Provider' : 'Providers'}`,
             detail: sortedRoutes.map((r) => formatProviderShort(r.provider)).join(' · '),
-          },
-          {
-            label: 'Privacy Posture',
-            value:
-              resolved.model.privacyPolicy === 'zdr'
-                ? 'Zero Data Retention'
-                : hasZdrRoute
-                  ? 'ZDR Route Available'
-                  : modelPrivacyInfo.label,
-            detail: hasZdrRoute ? 'Supports fail-closed :zdr' : modelPrivacyInfo.detail,
-            accent: hasZdrRoute ? 'verified' : 'muted',
-          },
-          {
-            label: 'Release & License',
-            value: resolved.model.releasedAt,
-            detail: resolved.model.license,
           },
         ];
 
@@ -786,28 +709,10 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                     ? CATEGORY_DISPLAY[resolved.model.category]
                     : MODALITY_DISPLAY[resolved.model.modality].label}
                 </span>
-                {model.isFlagship && (
-                  <span className="rounded border border-border-strong bg-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-foreground">
-                    Flagship
-                  </span>
-                )}
-                {model.isSubagent && (
-                  <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-secondary-foreground">
-                    Subagent
-                  </span>
-                )}
-                {hasZdrRoute ? (
+                {hasZdrRoute && (
                   <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 text-[10px] font-medium text-verified">
                     <ShieldCheck className="size-3" aria-hidden="true" />
                     <span>ZDR</span>
-                  </span>
-                ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
-                  <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
-                    Logs · No Train
-                  </span>
-                ) : (
-                  <span className="rounded border border-degraded-border bg-degraded-bg px-1.5 py-0.5 text-[10px] font-medium text-degraded">
-                    Non-ZDR / Trains
                   </span>
                 )}
               </div>
@@ -823,28 +728,6 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                   {model.id}
                 </code>
                 <CopyButton value={model.id} label="Copy" copiedLabel="Copied" />
-                {snapshot.hasSnapshot && (
-                  <>
-                    <span className="text-border-strong">·</span>
-                    <span
-                      className={
-                        statusInfo.isLive
-                          ? 'inline-flex items-center gap-1.5 font-medium text-verified'
-                          : 'inline-flex items-center gap-1.5 font-medium text-failed'
-                      }
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={
-                          statusInfo.isLive
-                            ? 'size-1.5 rounded-full bg-verified'
-                            : 'size-1.5 rounded-full bg-failed'
-                        }
-                      />
-                      {statusInfo.label}
-                    </span>
-                  </>
-                )}
                 <span className="text-border-strong">·</span>
                 <span className="font-mono text-[11px] text-muted-foreground">
                   {model.releasedAt ?? '2026'}
@@ -858,14 +741,14 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               </p>
 
               {llmSemanticAliases.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
                   <span>Aliases:</span>
                   {llmSemanticAliases.map((a, idx) => (
                     <span key={a.id}>
-                      {idx > 0 ? ', ' : ''}
                       <code dir="ltr" className="font-mono text-foreground">
                         {a.id}
                       </code>
+                      {idx < llmSemanticAliases.length - 1 ? ',' : ''}
                     </span>
                   ))}
                 </div>
@@ -918,9 +801,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 className={
                   spec.mono
                     ? 'mt-1.5 truncate font-mono text-sm font-semibold text-foreground tabular-nums'
-                    : spec.accent === 'verified'
-                      ? 'mt-1.5 text-sm font-semibold text-verified tabular-nums'
-                      : 'mt-1.5 text-sm font-semibold text-foreground tabular-nums'
+                    : 'mt-1.5 text-sm font-semibold text-foreground tabular-nums'
                 }
               >
                 {spec.value}
@@ -954,8 +835,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               Zero-Card Upstream Routes &amp; Failover Pool
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Every route executes strictly on your own free-tier OAuth PKCE or BYOK credential
-              (100% Zero-Operator-AI-Spend, hard-stop free tiers).
+              Routes run on your connected free OAuth or BYOK keys at 0% markup.
             </p>
           </div>
           <span className="font-mono text-[11px] text-muted-foreground">
@@ -1009,9 +889,6 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                           </a>
                         )}
                       </div>
-                      <span className="text-[10px] text-muted-foreground">
-                        {meta?.badgeLabel ?? 'Free BYOK'}
-                      </span>
                     </td>
                     <td className="px-3 py-3">
                       <code
@@ -1232,7 +1109,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         <div className="divide-y divide-border border-y border-border">
           {faqs.map((faq) => (
             <details key={faq.question} className="group py-3.5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground [&::-webkit-details-marker]:hidden">
                 <span>{faq.question}</span>
                 <ChevronRight
                   className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"

@@ -18,7 +18,6 @@ import {
   Sun,
 } from 'lucide-react';
 import {
-  DirectorySliceContext,
   useWiresealCore,
   type ThemePreference,
 } from './app-providers';
@@ -34,31 +33,14 @@ export function AppShellFrame({
   readonly pathname: string;
   readonly children: React.ReactNode;
 }) {
-  const core = useWiresealCore();
-  const scopedSlice = React.useContext(DirectorySliceContext);
-  const activeSlice = scopedSlice ?? core.registeredDirectorySlice;
   const {
-    modelCount,
-    providerCount,
     githubRepoUrl,
     themePreference,
     cycleTheme,
     setPaletteOpen,
     openKeyModal,
-  } = core;
+  } = useWiresealCore();
   const { locale, setLocale, t } = useI18n();
-
-  const liveModelsCount = React.useMemo(() => {
-    if (!activeSlice) return modelCount;
-    if (typeof activeSlice.liveModelsCount === 'number') {
-      return activeSlice.liveModelsCount;
-    }
-    if (activeSlice.directory.models.length > 0) {
-      const offlineLlmCount = activeSlice.directory.models.filter((m) => !m.liveAvailable).length;
-      return Math.max(0, modelCount - offlineLlmCount);
-    }
-    return modelCount;
-  }, [activeSlice, modelCount]);
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
   const [sidebarExpanded, setSidebarExpanded] = React.useState(false);
@@ -147,23 +129,13 @@ export function AppShellFrame({
   const navItems = React.useMemo(
     () =>
       [
-        {
-          href: '/models',
-          label: t.nav.models,
-          icon: Layers,
-          count: liveModelsCount > 0 ? liveModelsCount : null,
-        },
-        { href: '/chat', label: t.nav.chat, icon: MessageSquare, count: null },
-        {
-          href: '/keys',
-          label: t.nav.keys,
-          icon: KeyRound,
-          count: providerCount > 0 ? providerCount : null,
-        },
-        { href: '/verify', label: t.nav.verify, icon: ShieldCheck, count: null },
-        { href: '/connect', label: t.nav.connect, icon: Code2, count: null },
+        { href: '/models', label: t.nav.models, icon: Layers },
+        { href: '/chat', label: t.nav.chat, icon: MessageSquare },
+        { href: '/keys', label: t.nav.keys, icon: KeyRound },
+        { href: '/verify', label: t.nav.verify, icon: ShieldCheck },
+        { href: '/connect', label: t.nav.connect, icon: Code2 },
       ] as const,
-    [t.nav, liveModelsCount, providerCount],
+    [t.nav],
   );
 
   const themeLabel =
@@ -335,17 +307,6 @@ export function AppShellFrame({
                     >
                       {item.label}
                     </span>
-                    {item.count !== null && (
-                      <span
-                        dir="ltr"
-                        className={cn(
-                          'shrink-0 font-mono text-[10.5px] text-secondary-foreground tabular-nums transition-opacity duration-150',
-                          sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
-                        )}
-                      >
-                        {item.count}
-                      </span>
-                    )}
                   </Link>
                   {!sidebarExpanded && (
                     <span

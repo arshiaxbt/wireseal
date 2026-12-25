@@ -6,12 +6,16 @@ import {
   canonicalReceiptPayload,
   COMBO_MODEL_PREFIX,
   generateReceiptId,
+  getAliasById,
   getModelById,
   hashLeaf,
   importPublicKeyFromJwk,
+  isInlineModelChain,
   isValidReceiptModelMatch,
+  parseInlineModelChain,
   parseModelSlugModifiers,
   PROVIDER_METADATA,
+  resolveModelOrAlias,
   SEMANTIC_ALIASES,
   sha256Hex,
   verifyCheckpoint,
@@ -1308,6 +1312,29 @@ async function handleDelegateSubtaskTool(
     redactedCount: redactSession?.redactedCount ?? 0,
     onlineActive,
   });
+  const parsedInline = isInlineModelChain(args.model) ? parseInlineModelChain(args.model) : null;
+  const neverStop =
+    args.never_stop || isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
+  const disableFallbacksByPref = providerPrefs?.allow_fallbacks === false;
+  const effectiveAllowFallback =
+    !disableFallbacksByPref &&
+    (parsedSlug.modifiers.fallback || Boolean(parsedInline?.modifiers.fallback));
+  const effectiveNeverStop =
+    !disableFallbacksByPref &&
+    (neverStop ||
+      parsedSlug.modifiers.neverStop ||
+      Boolean(parsedInline?.modifiers.neverStop) ||
+      parsedSlug.baseModelId === 'wireseal/never-stop');
+  const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
+  const isAliasOrVirtual =
+    Boolean(parsedInline) ||
+    Boolean(parsedSlug.comboSlug) ||
+    Boolean(getAliasById(parsedSlug.baseModelId));
+  const isPinnedRequest = !isAliasOrVirtual && !effectiveAllowFallback && !effectiveNeverStop;
+  const canonicalPinnedModelId = isPinnedRequest
+    ? (resolveModelOrAlias(parsedSlug.baseModelId)?.model.id ?? parsedSlug.baseModelId)
+    : null;
+
   let edgeCacheUrl: string | null = null;
   if (cacheDecision.active) {
     edgeCacheUrl = await computeEdgeCacheUrl({
@@ -1316,12 +1343,24 @@ async function handleDelegateSubtaskTool(
       canonicalModel: parsedSlug.baseModelId,
       providerPrefs,
       scopeKey: buildPrincipalCacheScopeKey(effectivePrincipal),
+      routingPosture: {
+        allowFallback: effectiveAllowFallback,
+        neverStop: effectiveNeverStop,
+        fast: effectiveFast,
+        ...(parsedInline ? { inlineChain: parsedInline.modelIds } : {}),
+        ...(parsedSlug.comboSlug ? { comboSlug: parsedSlug.comboSlug } : {}),
+      },
       ...(effectivePrincipal.statelessProviderKey
         ? { statelessProviderKey: effectivePrincipal.statelessProviderKey }
         : {}),
       normalizedBody: normalizedRequest,
     });
-    const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const cachedHit =
+      rawCachedHit &&
+      !(isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId)
+        ? rawCachedHit
+        : null;
     if (cachedHit) {
       const cachedModelObj = getModelById(cachedHit.modelServed);
       if (
@@ -1486,8 +1525,6 @@ async function handleDelegateSubtaskTool(
   const requestSha256Promise = sha256Hex(canonicalReqPayload);
 
   let plan;
-  const neverStop =
-    args.never_stop || isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
   try {
     plan = await planRouteExecution({
       requestedModel: args.model,

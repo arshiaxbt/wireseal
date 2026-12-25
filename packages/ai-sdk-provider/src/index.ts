@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { WiresealEmbeddingModel } from './embedding-model.js';
-import { WiresealImageModel } from './image-model.js';
-import { WiresealLanguageModel, WiresealProviderError } from './language-model.js';
+import { isSafeImageUrl, WiresealImageModel } from './image-model.js';
+import {
+  WiresealLanguageModel,
+  WiresealProviderError,
+  type WiresealProviderErrorOptions,
+} from './language-model.js';
 import {
   buildWiresealModelId,
   DEFAULT_WIRESEAL_BASE_URL,
@@ -42,11 +46,13 @@ export {
   buildWiresealModelId,
   DEFAULT_WIRESEAL_BASE_URL,
   extractWiresealProviderMetadata,
+  isSafeImageUrl,
   parseWebCitationsHeader,
   WiresealEmbeddingModel,
   WiresealImageModel,
   WiresealLanguageModel,
   WiresealProviderError,
+  type WiresealProviderErrorOptions,
 };
 
 export type {

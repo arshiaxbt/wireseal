@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   CLI_VERSION as _CLI_VERSION,
+  DEFAULT_STATE_FILE as _DEFAULT_STATE_FILE,
+  formatChatCitations as _formatChatCitations,
+  formatChatResult as _formatChatResult,
+  formatChatTurnFooter as _formatChatTurnFooter,
+  formatLogVerifyResult as _formatLogVerifyResult,
+  formatReceiptResult as _formatReceiptResult,
+  HEADER_WIRESEAL_WEB_CITATIONS as _HEADER_WIRESEAL_WEB_CITATIONS,
+  parseWebCitationsHeader as _parseWebCitationsHeader,
   runChat as _runChat,
   runChatRepl as _runChatRepl,
   runCli as _runCli,
@@ -15,6 +23,7 @@ import {
   runModels as _runModels,
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
+  runReceiptVerificationWithRetry as _runReceiptVerificationWithRetry,
   runUsage as _runUsage,
   streamChatTurn as _streamChatTurn,
 } from 'wireseal-verify';
@@ -23,6 +32,7 @@ import type {
   ChatReplOptions,
   ChatReplResult,
   ChatResult,
+  ChatWebCitation,
   CliIo,
   CombosCommandOptions,
   CombosResult,
@@ -107,6 +117,8 @@ export type {
 } from './types.js';
 
 export const CLI_VERSION: string = _CLI_VERSION;
+export const DEFAULT_STATE_FILE: string = _DEFAULT_STATE_FILE;
+export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATIONS;
 export const runCli: (argv: readonly string[], io?: CliIo) => Promise<number> = _runCli;
 export const runInit: (options?: InitCommandOptions) => Promise<InitResult> = _runInit;
 export const runLogin: (options?: LoginCommandOptions) => Promise<LoginResult> = _runLogin;
@@ -116,6 +128,16 @@ export const runChat: (options: ChatCommandOptions) => Promise<ChatResult> = _ru
 export const streamChatTurn: (
   options: StreamChatTurnOptions,
 ) => Promise<StreamChatTurnResult> = _streamChatTurn;
+export const parseWebCitationsHeader: (raw: string | null) => readonly ChatWebCitation[] =
+  _parseWebCitationsHeader;
+export const formatChatCitations: (
+  citations: readonly ChatWebCitation[],
+  noColor?: boolean,
+) => string = _formatChatCitations;
+export const formatChatTurnFooter: (result: StreamChatTurnResult, noColor?: boolean) => string =
+  _formatChatTurnFooter;
+export const formatChatResult: (result: ChatResult, noColor?: boolean) => string =
+  _formatChatResult;
 export const runChatRepl: (options?: ChatReplOptions) => Promise<ChatReplResult> = _runChatRepl;
 export const runCombos: (options?: CombosCommandOptions) => Promise<CombosResult> = _runCombos;
 export const runCooldownsClear: (
@@ -126,7 +148,16 @@ export const runMcpBridge: (options?: McpBridgeOptions) => Promise<McpBridgeResu
 export const runReceiptVerification: (
   options: ReceiptCommandOptions,
 ) => Promise<ReceiptVerificationResult> = _runReceiptVerification;
+export const runReceiptVerificationWithRetry: (
+  options: ReceiptCommandOptions & { readonly retryDelaysMs?: readonly number[] },
+) => Promise<ReceiptVerificationResult> = _runReceiptVerificationWithRetry;
+export const formatReceiptResult: (
+  result: ReceiptVerificationResult,
+  noColor?: boolean,
+) => string = _formatReceiptResult;
 export const runLogVerification: (options?: LogVerifyOptions) => Promise<LogVerifyResult> =
   _runLogVerification;
+export const formatLogVerifyResult: (result: LogVerifyResult, noColor?: boolean) => string =
+  _formatLogVerifyResult;
 export const runProbe: (options: ProbeCommandOptions) => Promise<ProbeResult> = _runProbe;
 export const runDiffAudit: (options: DiffCommandOptions) => Promise<DiffResult> = _runDiffAudit;

@@ -103,6 +103,7 @@ export interface ProviderRoutingOptions {
 export interface WiresealWebCitation {
   readonly title: string;
   readonly url: string;
+  readonly snippet: string;
   readonly source: string;
 }
 
@@ -1100,6 +1101,14 @@ function decodeBase64UrlToUtf8(raw: string): string | null {
   }
 }
 
+function deriveCitationSource(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
 function parseWebCitationsHeader(val: string | null): readonly WiresealWebCitation[] {
   if (!val) return [];
   const decoded = decodeBase64UrlToUtf8(val);
@@ -1130,13 +1139,15 @@ function parseWebCitationsHeader(val: string | null): readonly WiresealWebCitati
         : typeof rec.title === 'string'
           ? rec.title.trim()
           : '';
-    const source =
+    const snippet =
       typeof rec.s === 'string'
         ? rec.s.trim()
-        : typeof rec.source === 'string'
-          ? rec.source.trim()
+        : typeof rec.snippet === 'string'
+          ? rec.snippet.trim()
           : '';
-    citations.push({ title, url: rawUrl, source });
+    const explicitSource = typeof rec.source === 'string' ? rec.source.trim() : '';
+    const source = explicitSource || deriveCitationSource(rawUrl);
+    citations.push({ title, url: rawUrl, snippet, source });
   }
   return citations;
 }
@@ -1254,6 +1265,96 @@ export async function sha256Hex(input: string | Uint8Array): Promise<string> {
 
 const RECEIPT_TRAILER_PREFIX = ': wireseal-receipt ';
 
+function isMeaningfulStreamErrorValue(val: unknown): boolean {
+  if (val === null || val === undefined || val === false) return false;
+  if (typeof val === 'string') return val.trim().length > 0;
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === 'object') {
+    return Object.values(val as Record<string, unknown>).some(isMeaningfulStreamErrorValue);
+  }
+  return Boolean(val);
+}
+
+function buildStreamWiresealError(
+  parsed: Record<string, unknown>,
+  meta: WiresealResponseMeta,
+): WiresealError | null {
+  let rawErr: unknown = undefined;
+  let isResponseFailed = false;
+
+  if (isMeaningfulStreamErrorValue(parsed.error)) {
+    rawErr = parsed.error;
+  } else if (parsed.type === 'response.failed') {
+    isResponseFailed = true;
+    const respObj =
+      parsed.response && typeof parsed.response === 'object' && !Array.isArray(parsed.response)
+        ? (parsed.response as Record<string, unknown>)
+        : undefined;
+    if (respObj && isMeaningfulStreamErrorValue(respObj.error)) {
+      rawErr = respObj.error;
+    }
+  }
+
+  if (rawErr === undefined && !isResponseFailed) {
+    return null;
+  }
+
+  const errObj =
+    rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr)
+      ? (rawErr as Record<string, unknown>)
+      : undefined;
+  const message =
+    typeof errObj?.message === 'string' && errObj.message.trim()
+      ? errObj.message.trim()
+      : typeof rawErr === 'string' && rawErr.trim()
+        ? rawErr.trim()
+        : isResponseFailed
+          ? 'Wireseal response stream failed'
+          : 'Wireseal mid-stream error';
+  const code =
+    typeof errObj?.code === 'string' && errObj.code.trim()
+      ? errObj.code.trim()
+      : undefined;
+  const type =
+    typeof errObj?.type === 'string' && errObj.type.trim()
+      ? errObj.type.trim()
+      : undefined;
+  const status =
+    typeof errObj?.status === 'number'
+      ? errObj.status
+      : typeof errObj?.status_code === 'number'
+        ? errObj.status_code
+        : typeof errObj?.code === 'number'
+          ? errObj.code
+          : type === 'security_policy_error' ||
+              type === 'permission_error' ||
+              code === 'security_policy_error' ||
+              code === 'permission_error' ||
+              code === 'upstream_forged_tool_call_blocked'
+            ? 403
+            : type === 'rate_limit_error' ||
+                code === 'rate_limit_error' ||
+                code === 'rate_limit_exceeded' ||
+                code === 'upstream_429'
+              ? 429
+              : type === 'authentication_error' ||
+                  code === 'authentication_error' ||
+                  code === 'invalid_api_key'
+                ? 401
+                : type === 'invalid_request_error' || code === 'invalid_request_error'
+                  ? 400
+                  : 502;
+
+  return new WiresealError({
+    message,
+    status,
+    ...(code ? { code } : {}),
+    ...(type ? { type } : {}),
+    meta,
+    body: parsed,
+  });
+}
+
 /**
  * AsyncIterable SSE stream returned when `stream: true`.
  *
@@ -1263,6 +1364,7 @@ const RECEIPT_TRAILER_PREFIX = ': wireseal-receipt ';
  */
 export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterable<TChunk> {
   private _meta: WiresealResponseMeta;
+  private readonly _servedModelFromHeader: boolean;
   private _receiptTrailer: WiresealStreamReceiptTrailer | null = null;
   private _consumed = false;
   private _resolveFinalMeta!: (meta: WiresealResponseMeta) => void;
@@ -1273,6 +1375,9 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
   constructor(response: Response, initialMeta: WiresealResponseMeta, idleTimeoutMs?: number) {
     this.response = response;
     this._meta = initialMeta;
+    this._servedModelFromHeader = Boolean(
+      initialMeta.servedModel && initialMeta.servedModel.trim(),
+    );
     this._idleTimeoutMs =
       typeof idleTimeoutMs === 'number' && idleTimeoutMs > 0 ? idleTimeoutMs : undefined;
     this.finalMeta = new Promise<WiresealResponseMeta>((resolve) => {
@@ -1288,12 +1393,22 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     return this._receiptTrailer;
   }
 
+  get receipt(): WiresealStreamReceiptTrailer | null {
+    return this._receiptTrailer;
+  }
+
   private applyTrailer(rawJson: string): void {
     try {
       const parsed: unknown = JSON.parse(rawJson);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
       const trailer = parsed as WiresealStreamReceiptTrailer;
       this._receiptTrailer = trailer;
+      const trailerModel =
+        !this._servedModelFromHeader &&
+        typeof trailer.upstreamModel === 'string' &&
+        trailer.upstreamModel.trim()
+          ? trailer.upstreamModel.trim()
+          : this._meta.servedModel;
       this._meta = {
         ...this._meta,
         receiptId:
@@ -1304,6 +1419,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
           typeof trailer.sig === 'string' && trailer.sig.trim()
             ? trailer.sig.trim()
             : this._meta.signature,
+        servedModel: trailerModel,
         toolSafety:
           typeof trailer.toolCallSafety === 'string' && trailer.toolCallSafety.trim()
             ? trailer.toolCallSafety.trim()
@@ -1338,6 +1454,10 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     const decoder = new TextDecoder();
     let buffer = '';
     let dataLines: string[] = [];
+    let sawSseData = false;
+    const nonSseLines: string[] = [];
+    let nonSseChars = 0;
+    let pendingErrorPayload: Record<string, unknown> | null = null;
 
     const flushEvent = (): { done: boolean; chunk?: TChunk } => {
       if (dataLines.length === 0) return { done: false };
@@ -1345,63 +1465,35 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       dataLines = [];
       if (!payload) return { done: false };
       if (payload === '[DONE]') return { done: true };
+      if (pendingErrorPayload !== null) return { done: false };
+
       let parsed: unknown;
       try {
         parsed = JSON.parse(payload);
       } catch {
         return { done: false };
       }
-      if (
-        parsed &&
-        typeof parsed === 'object' &&
-        !Array.isArray(parsed) &&
-        'error' in parsed &&
-        (parsed as Record<string, unknown>).error !== undefined &&
-        (parsed as Record<string, unknown>).error !== null
-      ) {
-        const rawErr = (parsed as Record<string, unknown>).error;
-        const errObj =
-          rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr)
-            ? (rawErr as Record<string, unknown>)
-            : undefined;
-        const message =
-          typeof errObj?.message === 'string' && errObj.message.trim()
-            ? errObj.message.trim()
-            : typeof rawErr === 'string' && rawErr.trim()
-              ? rawErr.trim()
-              : 'Wireseal mid-stream error';
-        const code =
-          typeof errObj?.code === 'string' && errObj.code.trim()
-            ? errObj.code.trim()
-            : undefined;
-        const type =
-          typeof errObj?.type === 'string' && errObj.type.trim()
-            ? errObj.type.trim()
-            : undefined;
-        const status =
-          typeof errObj?.status === 'number'
-            ? errObj.status
-            : typeof errObj?.status_code === 'number'
-              ? errObj.status_code
-              : typeof errObj?.code === 'number'
-                ? errObj.code
-                : type === 'security_policy_error' || type === 'permission_error'
-                  ? 403
-                  : type === 'rate_limit_error'
-                    ? 429
-                    : type === 'authentication_error'
-                      ? 401
-                      : type === 'invalid_request_error'
-                        ? 400
-                        : 502;
-        throw new WiresealError({
-          message,
-          status,
-          ...(code ? { code } : {}),
-          ...(type ? { type } : {}),
-          meta: this._meta,
-          body: parsed,
-        });
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        if (buildStreamWiresealError(record, this._meta) !== null) {
+          pendingErrorPayload = record;
+          return { done: false };
+        }
+        if (!this._servedModelFromHeader && !this._meta.servedModel) {
+          const chunkModel =
+            typeof record.model === 'string' && record.model.trim()
+              ? record.model.trim()
+              : record.response &&
+                  typeof record.response === 'object' &&
+                  !Array.isArray(record.response) &&
+                  typeof (record.response as Record<string, unknown>).model === 'string' &&
+                  ((record.response as Record<string, unknown>).model as string).trim()
+                ? ((record.response as Record<string, unknown>).model as string).trim()
+                : null;
+          if (chunkModel) {
+            this._meta = { ...this._meta, servedModel: chunkModel };
+          }
+        }
       }
       return { done: false, chunk: parsed as TChunk };
     };
@@ -1428,6 +1520,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     };
 
     try {
+      let doneSeen = false;
       for (;;) {
         const { value, done } = await readNextChunk();
         if (done) break;
@@ -1443,41 +1536,98 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
 
           if (line === '') {
             const evt = flushEvent();
-            if (evt.done) return;
+            if (evt.done) {
+              doneSeen = true;
+              break;
+            }
             if (evt.chunk !== undefined) yield evt.chunk;
           } else if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
             this.applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
           } else if (line.startsWith(':')) {
             // Other SSE comment line — ignore
           } else if (line.startsWith('data:')) {
+            sawSseData = true;
             const rawData = line.slice(5);
             dataLines.push(rawData.startsWith(' ') ? rawData.slice(1) : rawData);
+          } else if (
+            !sawSseData &&
+            !line.startsWith('event:') &&
+            !line.startsWith('id:') &&
+            !line.startsWith('retry:') &&
+            nonSseChars < 65536
+          ) {
+            nonSseLines.push(line);
+            nonSseChars += line.length;
           }
 
           newlineIndex = buffer.indexOf('\n');
         }
+        if (doneSeen) break;
       }
 
-      buffer += decoder.decode();
-      if (buffer.length > 0) {
-        const trailingLines = buffer.split(/\r?\n/);
-        for (const line of trailingLines) {
-          if (line === '') {
-            const evt = flushEvent();
-            if (evt.done) return;
-            if (evt.chunk !== undefined) yield evt.chunk;
-          } else if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
-            this.applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
-          } else if (line.startsWith('data:')) {
-            const rawData = line.slice(5);
-            dataLines.push(rawData.startsWith(' ') ? rawData.slice(1) : rawData);
+      if (!doneSeen) {
+        buffer += decoder.decode();
+        if (buffer.length > 0) {
+          const trailingLines = buffer.split(/\r?\n/);
+          for (const line of trailingLines) {
+            if (line === '') {
+              const evt = flushEvent();
+              if (evt.done) {
+                doneSeen = true;
+                break;
+              }
+              if (evt.chunk !== undefined) yield evt.chunk;
+            } else if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
+              this.applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
+            } else if (line.startsWith(':')) {
+              // ignore
+            } else if (line.startsWith('data:')) {
+              sawSseData = true;
+              const rawData = line.slice(5);
+              dataLines.push(rawData.startsWith(' ') ? rawData.slice(1) : rawData);
+            } else if (
+              !sawSseData &&
+              !line.startsWith('event:') &&
+              !line.startsWith('id:') &&
+              !line.startsWith('retry:') &&
+              nonSseChars < 65536
+            ) {
+              nonSseLines.push(line);
+              nonSseChars += line.length;
+            }
+          }
+        }
+
+        if (!doneSeen) {
+          const finalEvt = flushEvent();
+          if (!finalEvt.done && finalEvt.chunk !== undefined) {
+            yield finalEvt.chunk;
           }
         }
       }
 
-      const finalEvt = flushEvent();
-      if (!finalEvt.done && finalEvt.chunk !== undefined) {
-        yield finalEvt.chunk;
+      if (pendingErrorPayload !== null) {
+        const err = buildStreamWiresealError(pendingErrorPayload, this._meta);
+        if (err !== null) throw err;
+      }
+
+      if (!sawSseData && nonSseLines.length > 0) {
+        const candidate = nonSseLines.join('\n').trim();
+        if (candidate.startsWith('{')) {
+          let parsedBare: unknown;
+          try {
+            parsedBare = JSON.parse(candidate);
+          } catch {
+            parsedBare = null;
+          }
+          if (parsedBare && typeof parsedBare === 'object' && !Array.isArray(parsedBare)) {
+            const bareErr = buildStreamWiresealError(
+              parsedBare as Record<string, unknown>,
+              this._meta,
+            );
+            if (bareErr !== null) throw bareErr;
+          }
+        }
       }
     } finally {
       this._resolveFinalMeta(this._meta);

@@ -603,12 +603,27 @@ function extractHostnamesFromHeader(rawHost: string | null | undefined): string[
       hosts.push('invalid');
       continue;
     }
-    const withoutPort = part.startsWith('[')
-      ? part.slice(0, part.indexOf(']') + 1)
-      : (part.split(':')[0] ?? '');
+    const withoutPort =
+      part === '::1'
+        ? '::1'
+        : part.startsWith('[')
+          ? part.includes(']')
+            ? part.slice(0, part.indexOf(']') + 1)
+            : 'invalid'
+          : (part.split(':')[0] ?? '');
     hosts.push(withoutPort || 'invalid');
   }
   return hosts;
+}
+
+function isLocalLoopbackHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '[::1]'
+  );
 }
 
 function inferRequestUrlFromHeaders(reqHeaders?: Headers | null): URL | undefined {
@@ -617,10 +632,10 @@ function inferRequestUrlFromHeaders(reqHeaders?: Headers | null): URL | undefine
   const rawHost = reqHeaders.get('host')?.trim();
   if (!rawHost) return undefined;
   const hostNoPort = extractHostnamesFromHeader(rawHost)[0] ?? null;
-  const proto =
-    hostNoPort === 'localhost' || hostNoPort === '127.0.0.1' ? 'http' : 'https';
+  const proto = hostNoPort && isLocalLoopbackHost(hostNoPort) ? 'http' : 'https';
+  const formattedHost = rawHost === '::1' ? '[::1]' : rawHost;
   try {
-    return new URL(`${proto}://${rawHost}`);
+    return new URL(`${proto}://${formattedHost}`);
   } catch {
     return undefined;
   }
@@ -663,7 +678,7 @@ export async function isLocalDemoAllowed(
   hostCandidates.push(...extractHostnamesFromHeader(reqHeaders?.get('x-forwarded-host')));
 
   if (hostCandidates.length === 0) return false;
-  return hostCandidates.every((host) => host === 'localhost' || host === '127.0.0.1');
+  return hostCandidates.every((host) => isLocalLoopbackHost(host));
 }
 
 /**

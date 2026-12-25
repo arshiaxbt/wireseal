@@ -324,7 +324,8 @@ export const fa: Messages = {
   },
   chat: {
     title: 'گفتگوی Wireseal',
-    subtitle: 'استریم مستقیم از مرورگر · تاریخچه کاملاً محلی · رسید امضاشده Ed25519.',
+    subtitle:
+      '{models} مدل رایگان · استریم مستقیم از مرورگر · تاریخچه کاملاً محلی · رسید امضاشده Ed25519.',
     newChat: 'گفتگوی جدید',
     threads: 'گفتگوها',
     noThreads: 'هنوز گفتگویی ثبت نشده است.',
@@ -339,6 +340,10 @@ export const fa: Messages = {
     modelPicker: 'انتخاب مدل',
     searchModels: 'جستجوی مدل، مسیریاب یا سرویس‌دهنده...',
     virtualRouters: 'مسیریاب‌های هوشمند',
+    routerNeverStopDesc: 'جایگزینی خودکار میان استخرهای پرچم‌دار بدون کارت',
+    routerAutoCodeDesc: 'بهترین مدل‌های تأییدشده کدنویسی و خطایابی',
+    routerReasoningDesc: 'مدل‌های استدلال عمیق و گام‌به‌گام',
+    routerVisionDesc: 'تحلیل چندوجهی تصویر و اسکرین‌شات',
     yourCombos: 'زنجیره‌های شما',
     verifiedModels: 'مدل‌های رایگان تأییدشده',
     keyActive: 'کلید فعال',
@@ -374,6 +379,8 @@ export const fa: Messages = {
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
     emptyKeyPrompt: 'برای استریم مستقیم از درگاه، یک کلید wsl_live_ متصل کنید.',
     connectProvidersHint: 'رفتن به /keys',
+    regenerateAttachmentMissing:
+      'تصویر پیوست‌شده اصلی از حافظه محلی خوانده نشد. برای تلاش دوباره تصویر را مجدداً بفرستید.',
   },
   wizard: {
     title: 'راه‌اندازی سریع در ۳۰ ثانیه',

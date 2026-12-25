@@ -64,9 +64,75 @@ function extractEmbeddingCallOverrides(
   };
 }
 
+interface EmbeddingErrorContext {
+  readonly url: string;
+  readonly requestBodyValues: unknown;
+  readonly responseHeaders: Record<string, string>;
+}
+
+function decodeBase64ToBytes(rawBase64: string): Uint8Array | null {
+  const trimmed = rawBase64.trim();
+  if (!trimmed || !/^[A-Za-z0-9+/=\-_]+$/.test(trimmed)) return null;
+  const normalized = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+  if (normalized.length % 4 === 1) return null;
+  const unpadded = normalized.replace(/=+$/, '');
+  const padded = unpadded + '='.repeat((4 - (unpadded.length % 4)) % 4);
+  try {
+    if (typeof atob === 'function') {
+      const binary = atob(padded);
+      const out = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        out[i] = binary.charCodeAt(i);
+      }
+      return out;
+    }
+    const bufCtor = (globalThis as { Buffer?: { from(s: string, enc: string): Uint8Array } }).Buffer;
+    if (bufCtor) {
+      return new Uint8Array(bufCtor.from(padded, 'base64'));
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64Float32Vector(
+  rawBase64: string,
+  idx: number,
+  fullJson: unknown,
+  context: EmbeddingErrorContext,
+): number[] {
+  const bytes = decodeBase64ToBytes(rawBase64);
+  if (!bytes || bytes.byteLength === 0 || bytes.byteLength % 4 !== 0) {
+    throw new WiresealProviderError({
+      message: `Wireseal embedding item at index ${idx} does not contain a valid base64 float32 vector.`,
+      statusCode: 502,
+      responseBody: JSON.stringify(fullJson),
+      ...context,
+    });
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const dims = bytes.byteLength / 4;
+  const vector = new Array<number>(dims);
+  for (let i = 0; i < dims; i++) {
+    const val = view.getFloat32(i * 4, true);
+    if (!Number.isFinite(val)) {
+      throw new WiresealProviderError({
+        message: `Wireseal embedding item at index ${idx} decoded a non-finite float32 value.`,
+        statusCode: 502,
+        responseBody: JSON.stringify(fullJson),
+        ...context,
+      });
+    }
+    vector[i] = val;
+  }
+  return vector;
+}
+
 function parseBatchEmbeddings(
   json: unknown,
   expectedCount: number,
+  context: EmbeddingErrorContext,
 ): {
   readonly embeddings: EmbeddingModelV2Embedding[];
   readonly tokens: number | undefined;
@@ -76,6 +142,7 @@ function parseBatchEmbeddings(
       message: 'Wireseal embeddings response was not a JSON object.',
       statusCode: 502,
       responseBody: JSON.stringify(json ?? null),
+      ...context,
     });
   }
 
@@ -92,6 +159,7 @@ function parseBatchEmbeddings(
       message: 'Wireseal embeddings response is missing a valid "data" array.',
       statusCode: 502,
       responseBody: JSON.stringify(json),
+      ...context,
     });
   }
 
@@ -101,11 +169,18 @@ function parseBatchEmbeddings(
         message: `Wireseal embedding item at position ${pos} is not an object.`,
         statusCode: 502,
         responseBody: JSON.stringify(json),
+        ...context,
       });
     }
     const item = entry as { readonly index?: unknown; readonly embedding?: unknown };
     const idx =
       typeof item.index === 'number' && Number.isInteger(item.index) ? item.index : pos;
+    if (typeof item.embedding === 'string') {
+      return {
+        idx,
+        vector: decodeBase64Float32Vector(item.embedding, idx, json, context),
+      };
+    }
     if (
       !Array.isArray(item.embedding) ||
       !item.embedding.every((v) => typeof v === 'number' && Number.isFinite(v))
@@ -114,6 +189,7 @@ function parseBatchEmbeddings(
         message: `Wireseal embedding item at index ${idx} does not contain a numeric vector.`,
         statusCode: 502,
         responseBody: JSON.stringify(json),
+        ...context,
       });
     }
     return { idx, vector: item.embedding as number[] };
@@ -127,6 +203,7 @@ function parseBatchEmbeddings(
       message: `Wireseal embeddings response returned ${embeddings.length} vector(s) for ${expectedCount} input(s).`,
       statusCode: 502,
       responseBody: JSON.stringify(json),
+      ...context,
     });
   }
 
@@ -172,12 +249,18 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
     this.supportsParallelCalls = settings.supportsParallelCalls ?? true;
   }
 
-  private async throwResponseError(response: Response): Promise<never> {
+  private async throwResponseError(
+    response: Response,
+    url: string,
+    requestBodyValues: unknown,
+  ): Promise<never> {
     const rawText = await response.text().catch(() => '');
     let message = `Wireseal API error (HTTP ${response.status})`;
+    let parsedData: unknown;
     if (rawText) {
       try {
         const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
+        parsedData = parsed;
         const extracted = parsed?.error?.message ?? parsed?.message;
         if (typeof extracted === 'string' && extracted.trim()) {
           message = extracted.trim();
@@ -188,8 +271,12 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
     }
     throw new WiresealProviderError({
       message,
+      url,
+      requestBodyValues,
       statusCode: response.status,
+      responseHeaders: headersToRecord(response.headers),
       responseBody: rawText,
+      ...(parsedData !== undefined ? { data: parsedData } : {}),
     });
   }
 
@@ -296,7 +383,7 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
       });
 
       if (!response.ok) {
-        await this.throwResponseError(response);
+        await this.throwResponseError(response, url, body);
       }
 
       lastMeta = extractWiresealProviderMetadata(response.headers);
@@ -306,7 +393,11 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
       lastHeaders = headersToRecord(response.headers);
       lastBody = await response.json();
 
-      const parsed = parseBatchEmbeddings(lastBody, batch.length);
+      const parsed = parseBatchEmbeddings(lastBody, batch.length, {
+        url,
+        requestBodyValues: body,
+        responseHeaders: lastHeaders,
+      });
       allEmbeddings.push(...parsed.embeddings);
       if (parsed.tokens !== undefined) {
         totalTokens += parsed.tokens;

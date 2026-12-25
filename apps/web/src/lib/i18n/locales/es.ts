@@ -325,7 +325,8 @@ export const es: Messages = {
   },
   chat: {
     title: 'Wireseal Chat',
-    subtitle: 'Streaming directo desde el navegador · Historial local · Recibos Ed25519.',
+    subtitle:
+      '{models} modelos gratis · Streaming directo desde el navegador · Historial local · Recibos Ed25519.',
     newChat: 'Nuevo chat',
     threads: 'Conversaciones',
     noThreads: 'Aún no hay conversaciones.',
@@ -340,6 +341,10 @@ export const es: Messages = {
     modelPicker: 'Elegir modelo',
     searchModels: 'Buscar modelos, routers o proveedores...',
     virtualRouters: 'Routers Virtuales',
+    routerNeverStopDesc: 'Failover automático entre pools insignia sin tarjeta',
+    routerAutoCodeDesc: 'Mejores modelos verificados para código y depuración',
+    routerReasoningDesc: 'Modelos de razonamiento profundo paso a paso',
+    routerVisionDesc: 'Análisis multimodal de imágenes y capturas',
     yourCombos: 'Tus Combos',
     verifiedModels: 'Modelos Gratuitos Verificados',
     keyActive: 'Clave activa',
@@ -375,6 +380,8 @@ export const es: Messages = {
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
     emptyKeyPrompt: 'Conecta una clave wsl_live_ para transmitir directamente desde Wireseal Edge.',
     connectProvidersHint: 'Abrir /keys',
+    regenerateAttachmentMissing:
+      'No se pudo leer la imagen adjunta original del almacenamiento local. Adjúntala de nuevo para reintentar.',
   },
   wizard: {
     title: 'Configuración Rápida (30s)',

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { resolveBaseUrl } from '@/lib/auth';
 import {
   isLocalDemoAllowed,
   readRuntimeEnvVar,
@@ -20,14 +21,16 @@ const KILO_SCOPE = 'kilo-gateway:inference';
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
+  const baseOrigin = await resolveBaseUrl(requestUrl);
+  const canonicalUrl = new URL(requestUrl.pathname + requestUrl.search, baseOrigin);
   const [actor, databaseUrl, demoAllowed] = await Promise.all([
-    resolveCredentialActor(request.headers, { requestUrl }),
+    resolveCredentialActor(request.headers, { requestUrl: canonicalUrl }),
     readRuntimeEnvVar('DATABASE_URL'),
     isLocalDemoAllowed(request.headers, requestUrl),
   ]);
 
   if (!actor && !databaseUrl && !demoAllowed) {
-    return redirectToKeys(requestUrl, { oauth_error: 'session_failed', provider: 'kilo-gateway' });
+    return redirectToKeys(canonicalUrl, { oauth_error: 'session_failed', provider: 'kilo-gateway' });
   }
 
   const isDemo = actor ? actor.isDemo : demoAllowed;
@@ -49,14 +52,14 @@ export async function GET(request: Request) {
   });
 
   if (!sealedCookie) {
-    return redirectToKeys(requestUrl, {
+    return redirectToKeys(canonicalUrl, {
       oauth_error: 'vault_unavailable',
       provider: 'kilo-gateway',
     });
   }
 
-  const clientId = `${requestUrl.origin}/oauth/kilo-client.json`;
-  const redirectUri = `${requestUrl.origin}/api/oauth/kilo/callback`;
+  const clientId = `${baseOrigin}/oauth/kilo-client.json`;
+  const redirectUri = `${baseOrigin}/api/oauth/kilo/callback`;
 
   const authUrl = new URL(KILO_AUTHORIZE_URL);
   authUrl.searchParams.set('client_id', clientId);
@@ -70,6 +73,6 @@ export async function GET(request: Request) {
 
   const response = NextResponse.redirect(authUrl, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
-  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(requestUrl, sealedCookie));
+  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(canonicalUrl, sealedCookie));
   return response;
 }

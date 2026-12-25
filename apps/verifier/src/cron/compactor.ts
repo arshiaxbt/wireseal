@@ -865,6 +865,17 @@ export async function runBatchCompaction(
   let checkpoint: StoredCheckpoint | null;
   let checkpointUpdated = false;
 
+  const githubMirror =
+    options.env.GITHUB_AUDIT_TOKEN && options.env.GITHUB_AUDIT_REPO
+      ? {
+          token: options.env.GITHUB_AUDIT_TOKEN,
+          repo: options.env.GITHUB_AUDIT_REPO,
+          branch: options.env.GITHUB_AUDIT_BRANCH,
+          path: options.env.GITHUB_AUDIT_PATH,
+          fetchFn: options.fetchFn,
+        }
+      : undefined;
+
   if (unmerklized.length > 0) {
     const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
     const batchResult = await appendReceiptsBatchToMerkleLog({
@@ -872,16 +883,7 @@ export async function runBatchCompaction(
       receipts: unmerklized.map((item) => item.receipt),
       signingKeys,
       origin,
-      githubMirror:
-        options.env.GITHUB_AUDIT_TOKEN && options.env.GITHUB_AUDIT_REPO
-          ? {
-              token: options.env.GITHUB_AUDIT_TOKEN,
-              repo: options.env.GITHUB_AUDIT_REPO,
-              branch: options.env.GITHUB_AUDIT_BRANCH,
-              path: options.env.GITHUB_AUDIT_PATH,
-              fetchFn: options.fetchFn,
-            }
-          : undefined,
+      githubMirror,
     });
     receiptsCompacted = batchResult.appendedCount;
     treeSize = batchResult.treeSize;
@@ -892,6 +894,7 @@ export async function runBatchCompaction(
       store.getTreeSize(),
       store.getCheckpoint(origin),
     ]);
+    const prevCheckpointTreeSize = checkpoint?.treeSize ?? 0;
     if (treeSize === 0 && checkpoint === null) {
       const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
       checkpoint = await publishGenesisCheckpoint({
@@ -901,6 +904,20 @@ export async function runBatchCompaction(
         nowIso: startedAt,
       });
       checkpointUpdated = true;
+    } else if (treeSize > prevCheckpointTreeSize) {
+      const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
+      const batchResult = await appendReceiptsBatchToMerkleLog({
+        store,
+        receipts: [],
+        signingKeys,
+        origin,
+        githubMirror,
+      });
+      receiptsCompacted = batchResult.appendedCount;
+      treeSize = batchResult.treeSize;
+      checkpoint = batchResult.checkpoint;
+      checkpointUpdated =
+        batchResult.appendedCount > 0 || (batchResult.checkpoint?.treeSize ?? 0) > prevCheckpointTreeSize;
     }
   }
 

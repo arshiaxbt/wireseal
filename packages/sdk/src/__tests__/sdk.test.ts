@@ -176,9 +176,16 @@ describe('parseWiresealHeaders', () => {
     const encodeB64Url = (value: unknown): string =>
       bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
 
+    const snippet1 =
+      'Ed25519 receipts provide cryptographic non-repudiation for every Wireseal inference call.';
     const encoded = encodeB64Url([
-      { t: 'Wireseal Docs — Ed25519', u: 'https://wireseal.dev/docs', s: 'duckduckgo' },
-      { t: 'C2SP Transparency', u: 'http://c2sp.org/tlog-tiles', s: 'wikipedia' },
+      { t: 'Wireseal Docs — Ed25519', u: 'https://www.wireseal.dev/docs', s: snippet1 },
+      {
+        t: 'C2SP Transparency',
+        u: 'http://c2sp.org/tlog-tiles',
+        s: 'Sunlight-compatible Merkle transparency log tiles.',
+        source: 'c2sp-spec',
+      },
       // Unsafe URLs must be filtered out
       { t: 'XSS', u: 'javascript:alert(1)', s: 'duckduckgo' },
       { t: 'Data URI', u: 'data:text/html,<h1>x</h1>', s: 'duckduckgo' },
@@ -197,22 +204,32 @@ describe('parseWiresealHeaders', () => {
     expect(meta.webSearchActive).toBe(true);
     expect(meta.webSources).toBe(2);
     expect(meta.webCitations).toEqual([
-      { title: 'Wireseal Docs — Ed25519', url: 'https://wireseal.dev/docs', source: 'duckduckgo' },
-      { title: 'C2SP Transparency', url: 'http://c2sp.org/tlog-tiles', source: 'wikipedia' },
+      {
+        title: 'Wireseal Docs — Ed25519',
+        url: 'https://www.wireseal.dev/docs',
+        snippet: snippet1,
+        source: 'wireseal.dev',
+      },
+      {
+        title: 'C2SP Transparency',
+        url: 'http://c2sp.org/tlog-tiles',
+        snippet: 'Sunlight-compatible Merkle transparency log tiles.',
+        source: 'c2sp-spec',
+      },
     ]);
     expect(meta.webSourceUrls).toEqual([
-      'https://wireseal.dev/docs',
+      'https://www.wireseal.dev/docs',
       'http://c2sp.org/tlog-tiles',
     ]);
 
     // Backward-compatible merge when X-Wireseal-Web-Sources also carries CSV URLs
     const merged = parseWiresealHeaders({
-      'X-Wireseal-Web-Sources': 'https://legacy.example/a, https://wireseal.dev/docs',
+      'X-Wireseal-Web-Sources': 'https://legacy.example/a, https://www.wireseal.dev/docs',
       'X-Wireseal-Web-Citations': encoded,
     });
     expect(merged.webSourceUrls).toEqual([
       'https://legacy.example/a',
-      'https://wireseal.dev/docs',
+      'https://www.wireseal.dev/docs',
       'http://c2sp.org/tlog-tiles',
     ]);
   });
@@ -1037,8 +1054,10 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
 
   it('surfaces mid-stream SSE error envelopes as WiresealError instead of silently ignoring them (P2-5)', async () => {
     const sseFragments = [
-      'data: {"id":"chatcmpl_e1","object":"chat.completion.chunk","created":1700000001,"model":"wireseal/auto","choices":[{"index":0,"delta":{"content":"Partial"},"finish_reason":null}]}\n\n',
+      'data: {"id":"chatcmpl_e1","object":"chat.completion.chunk","created":1700000001,"model":"wireseal/auto","error":null,"choices":[{"index":0,"delta":{"content":"Partial"},"finish_reason":null}]}\n\n',
+      'data: {"id":"chatcmpl_e1","object":"chat.completion.chunk","created":1700000001,"model":"wireseal/auto","error":"","choices":[{"index":0,"delta":{"content":"!"},"finish_reason":null}]}\n\n',
       'event: error\ndata: {"error":{"type":"security_policy_error","code":"upstream_forged_tool_call_blocked","message":"Safe-Egress blocked undeclared tool exfil"}}\n\n',
+      ': wireseal-receipt {"id":"rcpt_stream_err_1","kid":"k1","sig":"sig_err_drained","toolCallSafety":"blocked-undeclared","upstreamModel":"bad/upstream-v1"}\n\n',
       'data: [DONE]\n\n',
     ];
     const mockFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
@@ -1065,7 +1084,7 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
       caught = err;
     }
 
-    expect(received).toEqual(['Partial']);
+    expect(received).toEqual(['Partial', '!']);
     expect(caught).toBeInstanceOf(WiresealError);
     expect(caught).toMatchObject({
       name: 'WiresealError',
@@ -1075,5 +1094,51 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
       message: 'Safe-Egress blocked undeclared tool exfil',
     });
     expect((caught as WiresealError).meta.receiptId).toBe('rcpt_stream_err_1');
+    expect((caught as WiresealError).meta.signature).toBe('sig_err_drained');
+    expect((caught as WiresealError).meta.toolSafety).toBe('blocked-undeclared');
+    expect((caught as WiresealError).meta.servedModel).toBe('bad/upstream-v1');
+    expect(stream.receipt?.sig).toBe('sig_err_drained');
+
+    // Responses API mid-stream response.failed + HTTP 200 bare JSON error body
+    const respFailedFetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        createSseResponse([
+          'data: {"type":"response.failed","response":{"id":"resp_1","error":{"code":"rate_limit_exceeded","message":"Responses rate limit hit"}}}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { type: 'rate_limit_error', code: 'proxy_429', message: 'Bare 200 JSON error' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/plain' } },
+        ),
+      );
+    const rClient = createWiresealClient({ apiKey: 'wsl_live_rerr', fetch: respFailedFetch });
+    const rStream = await rClient.responses.create({
+      model: 'wireseal/auto',
+      input: 'hello',
+      stream: true,
+    });
+    await expect(rStream.toArray()).rejects.toMatchObject({
+      name: 'WiresealError',
+      status: 429,
+      code: 'rate_limit_exceeded',
+      message: 'Responses rate limit hit',
+    });
+
+    const bareStream = await rClient.chat.completions.create({
+      model: 'wireseal/auto',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    });
+    await expect(bareStream.toArray()).rejects.toMatchObject({
+      name: 'WiresealError',
+      status: 429,
+      code: 'proxy_429',
+      message: 'Bare 200 JSON error',
+    });
   });
 });

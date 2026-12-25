@@ -1,10 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  AISDKError,
+  APICallError,
+  NoSuchModelError,
+  type EmbeddingModelV2 as OfficialEmbeddingModelV2,
+  type ImageModelV2 as OfficialImageModelV2,
+  type LanguageModelV2 as OfficialLanguageModelV2,
+  type ProviderV2 as OfficialProviderV2,
+} from '@ai-sdk/provider';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createWiresealProvider,
+  isSafeImageUrl,
   wireseal,
   WiresealEmbeddingModel,
   WiresealImageModel,
+  WiresealNoSuchModelError,
   WiresealProviderError,
   type LanguageModelV2StreamPart,
 } from '../index.js';
@@ -58,7 +69,23 @@ async function readAllStreamParts(
 }
 
 describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
-  it('exposes specificationVersion v2 on provider and language models', () => {
+  it('exposes specificationVersion v2 on provider and language models and satisfies @ai-sdk/provider@2.0.5 types', () => {
+    // Compile-time strict assignability assertions against @ai-sdk/provider@2.0.5
+    const officialProvider: OfficialProviderV2 = wireseal;
+    const officialCallableModel: OfficialLanguageModelV2 = wireseal('wireseal/never-stop');
+    const officialLangModel: OfficialLanguageModelV2 =
+      wireseal.languageModel('wireseal/never-stop');
+    const officialEmbedModel: OfficialEmbeddingModelV2<string> =
+      wireseal.textEmbeddingModel('wireseal/embed');
+    const officialImageModel: OfficialImageModelV2 = wireseal.imageModel(
+      'black-forest-labs/flux-2-dev',
+    );
+    expect(officialProvider).toBe(wireseal);
+    expect(officialCallableModel.specificationVersion).toBe('v2');
+    expect(officialLangModel.specificationVersion).toBe('v2');
+    expect(officialEmbedModel.specificationVersion).toBe('v2');
+    expect(officialImageModel.specificationVersion).toBe('v2');
+
     expect(wireseal.specificationVersion).toBe('v2');
     const model = wireseal('wireseal/never-stop');
     expect(model.specificationVersion).toBe('v2');
@@ -66,6 +93,80 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     expect(model.modelId).toBe('wireseal/never-stop');
     expect(wireseal.languageModel('wireseal/fast').modelId).toBe('wireseal/fast');
     expect(wireseal.chat('wireseal/fast').modelId).toBe('wireseal/fast');
+  });
+
+  it('marks WiresealProviderError with Vercel AI SDK APICallError symbols and attaches request/response metadata (B2)', async () => {
+    const directErr = new WiresealProviderError({
+      message: 'Upstream rate limit',
+      url: 'https://api.wireseal.dev/v1/chat/completions',
+      requestBodyValues: { model: 'wireseal/never-stop' },
+      statusCode: 429,
+      responseHeaders: { 'retry-after': '2', 'x-wireseal-receipt-id': 'rcpt_err_429' },
+      responseBody: '{"error":{"message":"Upstream rate limit"}}',
+      data: { error: { message: 'Upstream rate limit' } },
+    });
+
+    expect((directErr as unknown as Record<symbol, unknown>)[Symbol.for('vercel.ai.error')]).toBe(
+      true,
+    );
+    expect(
+      (directErr as unknown as Record<symbol, unknown>)[
+        Symbol.for('vercel.ai.error.AI_APICallError')
+      ],
+    ).toBe(true);
+    expect(AISDKError.isInstance(directErr)).toBe(true);
+    expect(APICallError.isInstance(directErr)).toBe(true);
+    expect(WiresealProviderError.isInstance(directErr)).toBe(true);
+    expect(directErr.url).toBe('https://api.wireseal.dev/v1/chat/completions');
+    expect(directErr.requestBodyValues).toEqual({ model: 'wireseal/never-stop' });
+    expect(directErr.responseHeaders).toEqual({
+      'retry-after': '2',
+      'x-wireseal-receipt-id': 'rcpt_err_429',
+    });
+    expect(directErr.isRetryable).toBe(true);
+
+    const nonRetryable = new WiresealProviderError({
+      message: 'Bad request',
+      statusCode: 400,
+      responseBody: 'bad',
+    });
+    expect(APICallError.isInstance(nonRetryable)).toBe(true);
+    expect(nonRetryable.isRetryable).toBe(false);
+
+    const noSuch = new WiresealNoSuchModelError({
+      modelId: 'missing',
+      modelType: 'imageModel',
+    });
+    expect(AISDKError.isInstance(noSuch)).toBe(true);
+    expect(NoSuchModelError.isInstance(noSuch)).toBe(true);
+
+    // End-to-end doGenerate 503 error carries url, requestBodyValues, responseHeaders, and passes APICallError.isInstance
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: 'Service temporarily overloaded' } }), {
+        status: 503,
+        headers: { 'Retry-After': '5', 'X-Wireseal-Failover-Count': '2' },
+      }),
+    );
+    const provider = createWiresealProvider({ apiKey: 'wsl_live_err', fetch: mockFetch });
+    let caught: unknown;
+    try {
+      await provider('wireseal/never-stop').doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Ping' }] }],
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(APICallError.isInstance(caught)).toBe(true);
+    if (APICallError.isInstance(caught)) {
+      expect(caught.url).toBe('https://api.wireseal.dev/v1/chat/completions');
+      expect(caught.statusCode).toBe(503);
+      expect(caught.isRetryable).toBe(true);
+      expect(caught.responseHeaders?.['retry-after']).toBe('5');
+      expect(caught.requestBodyValues).toMatchObject({
+        model: 'wireseal/never-stop',
+        stream: false,
+      });
+    }
   });
 
   it('executes doGenerate with tools, responseFormat, reasoning, and providerMetadata.wireseal', async () => {
@@ -549,10 +650,17 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
   });
 
   it('exposes decoded webCitations from X-Wireseal-Web-Citations on language models and resists malformed headers', async () => {
+    const snippet1 =
+      'Wireseal signs every inference response with an Ed25519 receipt anchored in a C2SP Merkle transparency log.';
     const encodedCitations = encodeBase64UrlJson([
-      { t: 'Wireseal Gateway', u: 'https://wireseal.dev', s: 'duckduckgo' },
-      { t: 'RFC 8032 Ed25519', u: 'https://datatracker.ietf.org/doc/html/rfc8032', s: 'wikipedia' },
-      { t: 'Blocked JS', u: 'javascript:alert(1)', s: 'duckduckgo' },
+      { t: 'Wireseal Gateway', u: 'https://www.wireseal.dev/docs', s: snippet1 },
+      {
+        t: 'RFC 8032 Ed25519',
+        u: 'https://datatracker.ietf.org/doc/html/rfc8032',
+        s: 'Edwards-Curve Digital Signature Algorithm (EdDSA)',
+        source: 'ietf',
+      },
+      { t: 'Blocked JS', u: 'javascript:alert(1)', s: 'ignored' },
     ]);
 
     const mockFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
@@ -602,13 +710,45 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     expect(gen.providerMetadata.wireseal.webSearchActive).toBe(true);
     expect(gen.providerMetadata.wireseal.webSources).toBe(2);
     expect(gen.providerMetadata.wireseal.webCitations).toEqual([
-      { title: 'Wireseal Gateway', url: 'https://wireseal.dev', source: 'duckduckgo' },
+      {
+        title: 'Wireseal Gateway',
+        url: 'https://www.wireseal.dev/docs',
+        snippet: snippet1,
+        source: 'wireseal.dev',
+      },
       {
         title: 'RFC 8032 Ed25519',
         url: 'https://datatracker.ietf.org/doc/html/rfc8032',
-        source: 'wikipedia',
+        snippet: 'Edwards-Curve Digital Signature Algorithm (EdDSA)',
+        source: 'ietf',
       },
     ]);
+
+    // Falsy mid-stream error fields (null, "", false, {}) must NOT emit false-positive error parts
+    const falsyErrStreamFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      createSseResponse([
+        'data: {"id":"s_falsy","error":null,"choices":[{"index":0,"delta":{"content":"A"},"finish_reason":null}]}\n\n',
+        'data: {"id":"s_falsy","error":"","choices":[{"index":0,"delta":{"content":"B"},"finish_reason":null}]}\n\n',
+        'data: {"id":"s_falsy","error":false,"choices":[{"index":0,"delta":{"content":"C"},"finish_reason":null}]}\n\n',
+        'data: {"id":"s_falsy","error":{},"choices":[{"index":0,"delta":{"content":"D"},"finish_reason":"stop"}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    );
+    const falsyProvider = createWiresealProvider({
+      apiKey: 'wsl_live_falsy',
+      fetch: falsyErrStreamFetch,
+    });
+    const { stream: falsyStream } = await falsyProvider('openai/gpt-6.2-sol').doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Falsy error fields' }] }],
+    });
+    const falsyParts = await readAllStreamParts(falsyStream);
+    expect(falsyParts.filter((p) => p.type === 'error')).toEqual([]);
+    expect(
+      falsyParts
+        .filter((p): p is Extract<LanguageModelV2StreamPart, { type: 'text-delta' }> => p.type === 'text-delta')
+        .map((p) => p.delta)
+        .join(''),
+    ).toBe('ABCD');
 
     const { stream } = await provider('openai/gpt-6.2-sol').doStream({
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'Malformed header test' }] }],
@@ -749,13 +889,58 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
       batchReceiptIds: ['rcpt_embed_batch_1', 'rcpt_embed_batch_2', 'rcpt_embed_batch_3'],
     });
 
-    // HTTP 429 error propagates as retryable WiresealProviderError
-    await expect(model.doEmbed({ values: ['__trigger_429__'] })).rejects.toMatchObject({
+    // HTTP 429 error propagates as retryable WiresealProviderError satisfying APICallError.isInstance
+    let embedErr: unknown;
+    try {
+      await model.doEmbed({ values: ['__trigger_429__'] });
+    } catch (err) {
+      embedErr = err;
+    }
+    expect(APICallError.isInstance(embedErr)).toBe(true);
+    expect(embedErr).toMatchObject({
       name: 'WiresealProviderError',
+      url: 'https://api.wireseal.dev/v1/embeddings',
       statusCode: 429,
       isRetryable: true,
       message: 'Embedding quota rate limited',
     });
+
+    // Base64 little-endian Float32Array decoding when encodingFormat: 'base64' is used (B13)
+    const encodeFloat32LeBase64 = (values: readonly number[]): string => {
+      const buf = new ArrayBuffer(values.length * 4);
+      const view = new DataView(buf);
+      values.forEach((val, idx) => view.setFloat32(idx * 4, val, true));
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]!);
+      }
+      return btoa(binary);
+    };
+
+    const vec0 = [0.125, -0.5, 3.25, 0];
+    const vec1 = [-1.75, 2.5, 0.0625, 42];
+    const b64Fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          object: 'list',
+          model: 'wireseal/embed',
+          data: [
+            { object: 'embedding', index: 1, embedding: encodeFloat32LeBase64(vec1) },
+            { object: 'embedding', index: 0, embedding: encodeFloat32LeBase64(vec0) },
+          ],
+          usage: { prompt_tokens: 8, total_tokens: 8 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const b64Model = createWiresealProvider({
+      apiKey: 'wsl_live_b64',
+      fetch: b64Fetch,
+    }).textEmbeddingModel('wireseal/embed', { encodingFormat: 'base64' });
+    const b64Res = await b64Model.doEmbed({ values: ['first', 'second'] });
+    expect(b64Res.embeddings).toEqual([vec0, vec1]);
+    expect(b64Res.usage).toEqual({ tokens: 8 });
   });
 
   it('implements native ImageModelV2 (doGenerate, b64_json, URL binary fallback, warnings, metadata, and errors)', async () => {
@@ -907,21 +1092,154 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
       { revisedPrompt: 'Crystal seal', url: 'https://cdn.example.com/generated.png' },
     ]);
 
-    // 3. HTTP 503 throws retryable WiresealProviderError
-    await expect(
-      imgModel.doGenerate({
+    // 3. HTTP 503 throws retryable WiresealProviderError satisfying APICallError.isInstance
+    let imgErr: unknown;
+    try {
+      await imgModel.doGenerate({
         prompt: 'TRIGGER_ERROR',
         n: 1,
         size: undefined,
         aspectRatio: undefined,
         seed: undefined,
         providerOptions: {},
-      }),
-    ).rejects.toMatchObject({
+      });
+    } catch (err) {
+      imgErr = err;
+    }
+    expect(APICallError.isInstance(imgErr)).toBe(true);
+    expect(imgErr).toMatchObject({
       name: 'WiresealProviderError',
+      url: 'https://api.wireseal.dev/v1/images/generations',
       statusCode: 503,
       isRetryable: true,
       message: 'Image backend overloaded',
     });
+  });
+
+  it('blocks SSRF targets and unsafe redirects in WiresealImageModel URL download fallback (B9)', async () => {
+    const blockedUrls = [
+      'http://cdn.example.com/insecure.png',
+      'https://localhost/admin.png',
+      'https://sub.localhost/admin.png',
+      'https://127.0.0.1/loopback.png',
+      'https://127.255.255.254/loopback.png',
+      'https://0.0.0.0/zero.png',
+      'https://169.254.169.254/latest/meta-data/iam/security-credentials/',
+      'https://10.0.0.1/internal.png',
+      'https://172.16.0.1/internal.png',
+      'https://172.31.255.255/internal.png',
+      'https://192.168.1.1/internal.png',
+      'https://100.64.0.1/cgnat.png',
+      'https://[::1]/ipv6-loopback.png',
+      'https://[::ffff:127.0.0.1]/ipv4-mapped-loopback.png',
+      'https://[::ffff:169.254.169.254]/ipv4-mapped-imds.png',
+      'https://[fe80::1]/link-local.png',
+      'https://[fc00::1]/ula.png',
+      'https://[fd12:3456:789a::1]/ula2.png',
+      'https://metadata.google.internal/computeMetadata/v1/',
+      'https://printer.local/img.png',
+      'https://singlelabel/img.png',
+      'https://user:pass@cdn.example.com/img.png',
+    ];
+
+    for (const unsafeUrl of blockedUrls) {
+      expect(isSafeImageUrl(unsafeUrl)).toBe(false);
+    }
+    expect(isSafeImageUrl('https://cdn.example.com/generated.png')).toBe(true);
+    expect(isSafeImageUrl('https://[2606:4700:4700::1111]/image.png')).toBe(true);
+
+    const fetchedImageUrls: string[] = [];
+    const ssrfFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/images/generations')) {
+        const reqBody = JSON.parse(String(init?.body ?? '{}')) as { prompt: string };
+        return new Response(
+          JSON.stringify({
+            created: 1766600300,
+            model: 'black-forest-labs/flux-2-dev',
+            data: [{ url: reqBody.prompt }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      fetchedImageUrls.push(url);
+      expect(init?.redirect).toBe('manual');
+
+      if (url === 'https://cdn.example.com/evil-redirect') {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'http://169.254.169.254/latest/meta-data/' },
+        });
+      }
+      if (url === 'https://cdn.example.com/safe-redirect') {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'https://images.example.com/final.png' },
+        });
+      }
+      if (url === 'https://images.example.com/final.png') {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      throw new Error(`Unexpected fetch to ${url}`);
+    });
+
+    const imgModel = createWiresealProvider({
+      apiKey: 'wsl_live_ssrf',
+      fetch: ssrfFetch,
+    }).imageModel('black-forest-labs/flux-2-dev');
+
+    // Direct SSRF targets must be rejected before issuing any secondary GET fetch
+    for (const target of [
+      'https://169.254.169.254/latest/meta-data/',
+      'https://localhost/secret',
+      'https://10.0.0.1/secret',
+      'https://[::ffff:127.0.0.1]/secret',
+      'http://cdn.example.com/plain.png',
+      'https://service.internal/secret',
+    ]) {
+      await expect(
+        imgModel.doGenerate({
+          prompt: target,
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          providerOptions: {},
+        }),
+      ).rejects.toMatchObject({
+        name: 'WiresealProviderError',
+        statusCode: 502,
+        isRetryable: false,
+      });
+    }
+    expect(fetchedImageUrls).toEqual([]);
+
+    // 302 redirect from public HTTPS host to cloud metadata IP must be blocked before following
+    await expect(
+      imgModel.doGenerate({
+        prompt: 'https://cdn.example.com/evil-redirect',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        providerOptions: {},
+      }),
+    ).rejects.toThrow(/Refused to follow unsafe image redirect URL/);
+    expect(fetchedImageUrls).toEqual(['https://cdn.example.com/evil-redirect']);
+
+    // 302 redirect from public HTTPS host to another public HTTPS CDN host succeeds cleanly
+    const safeRedirectRes = await imgModel.doGenerate({
+      prompt: 'https://cdn.example.com/safe-redirect',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      providerOptions: {},
+    });
+    expect(Array.from(safeRedirectRes.images[0] as Uint8Array)).toEqual([1, 2, 3, 4]);
   });
 });

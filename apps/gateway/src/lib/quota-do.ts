@@ -815,6 +815,18 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       baseTokens =
         Number(legacyRows[0]?.tokens ?? 0) +
         (dirtyKey ? dirtyKey.promptTokens + dirtyKey.completionTokens : 0);
+      if (baseRequests > 0 || baseTokens > 0) {
+        // Seed quota_key_day immediately so subsequent delta upserts & hibernate/wake cycles preserve legacy counts
+        this.sql.exec(
+          `INSERT OR IGNORE INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
+           VALUES (?, ?, ?, ?, ?)`,
+          userId,
+          apiKeyId,
+          day,
+          baseRequests,
+          baseTokens,
+        );
+      }
     }
 
     const dirtyKeyDay = this.dirtyKeyDays.get(cacheKey);
@@ -1221,9 +1233,16 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     try {
       writeCount = this.runAtomicSqlBatch(() => {
         let count = 0;
+        let latestDayFlushed: string | null = null;
+        const trackDay = (day: string): void => {
+          if (latestDayFlushed === null || day > latestDayFlushed) {
+            latestDayFlushed = day;
+          }
+        };
 
         for (const delta of this.dirtyUserDays.values()) {
           if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+          trackDay(delta.day);
           this.sql.exec(
             `INSERT INTO quota_user_day (user_id, day_bucket, requests, tokens)
              VALUES (?, ?, ?, ?)
@@ -1240,6 +1259,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
         for (const delta of this.dirtyKeyDays.values()) {
           if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+          trackDay(delta.day);
           this.sql.exec(
             `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
              VALUES (?, ?, ?, ?, ?)
@@ -1257,6 +1277,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
         for (const delta of this.dirtyGlobalDays.values()) {
           if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+          trackDay(delta.day);
           this.sql.exec(
             `INSERT INTO quota_global_day (day_bucket, requests, tokens)
              VALUES (?, ?, ?)
@@ -1317,11 +1338,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           count++;
         }
 
-        let latestDayFlushed: string | null = null;
         for (const delta of this.dirtyDailyUsage.values()) {
-          if (latestDayFlushed === null || delta.day > latestDayFlushed) {
-            latestDayFlushed = delta.day;
-          }
+          trackDay(delta.day);
           this.sql.exec(
             `INSERT INTO daily_usage_metrics (
                day, user_id, requests, prompt_tokens, completion_tokens, cached_tokens,
@@ -1501,17 +1519,20 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           count++;
         }
 
-        // Prune multi-day telemetry rows older than 35 days (runs at most once per UTC day)
+        // Prune multi-day telemetry & daily quota rows older than 35 days (runs at most once per UTC day)
         if (latestDayFlushed && this.lastPrunedRetentionDay !== latestDayFlushed) {
           const cutoffDay = subtractDaysFromDayBucket(latestDayFlushed, TELEMETRY_RETENTION_DAYS);
           const cutoffMs = Date.parse(`${cutoffDay}T00:00:00.000Z`);
           this.sql.exec('DELETE FROM daily_usage_metrics WHERE day < ?', cutoffDay);
           this.sql.exec('DELETE FROM key_usage_metrics WHERE day < ?', cutoffDay);
           this.sql.exec('DELETE FROM model_usage_metrics WHERE day < ?', cutoffDay);
+          this.sql.exec('DELETE FROM quota_user_day WHERE day_bucket < ?', cutoffDay);
+          this.sql.exec('DELETE FROM quota_key_day WHERE day_bucket < ?', cutoffDay);
+          this.sql.exec('DELETE FROM quota_global_day WHERE day_bucket < ?', cutoffDay);
           if (Number.isFinite(cutoffMs)) {
             this.sql.exec('DELETE FROM recent_request_logs WHERE timestamp_ms < ?', cutoffMs);
           }
-          count += 4;
+          count += 7;
           this.lastPrunedRetentionDay = latestDayFlushed;
         }
 
@@ -1932,6 +1953,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       leaseId,
       userId: input.userId,
       apiKeyId: input.apiKeyId ?? null,
+      enforcePerKeyDailyBudget: usePerKeyDailyBudget,
       quotaSource,
       estimatedTokens,
       dayBucket: day,
@@ -1954,20 +1976,28 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
 
     const wasClean = !this.hasDirtyState();
-    userDayState.requests += 1;
-    this.addDirtyUserDay(input.userId, day, 1, 0);
-    if (keyDayState && input.apiKeyId) {
-      keyDayState.requests += 1;
-      this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
-      this.flushDirtyKeyDays();
-    }
+    try {
+      userDayState.requests += 1;
+      this.addDirtyUserDay(input.userId, day, 1, 0);
+      if (keyDayState && input.apiKeyId) {
+        keyDayState.requests += 1;
+        this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
+      }
 
-    if (quotaSource === 'sandbox' && globalDayState) {
-      globalDayState.requests += 1;
-      this.addDirtyGlobalDay(day, 1, 0);
-    }
+      if (quotaSource === 'sandbox' && globalDayState) {
+        globalDayState.requests += 1;
+        this.addDirtyGlobalDay(day, 1, 0);
+      }
 
-    this.scheduleFlushAlarmIfNeeded(wasClean);
+      // Synchronously flush quota_key_day ONLY when explicit per-key RPD/TPD budgets apply
+      if (usePerKeyDailyBudget && input.apiKeyId) {
+        this.flushDirtyKeyDays();
+      }
+    } finally {
+      if (this.hasDirtyState()) {
+        this.scheduleFlushAlarmIfNeeded(wasClean);
+      }
+    }
 
     const effectiveRpmRemainingAfter = keyMinKey
       ? Math.min(Math.max(0, limits.rpm - (keyRpmUsed + 1)), Math.max(0, accountRpmCap - (userRpmUsed + 1)))
@@ -2018,15 +2048,20 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         const dayBucket = utcDayBucket(input.nowMs ?? Date.now());
         const userDayState = this.getOrHydrateUserDay(input.userId, dayBucket);
         const wasClean = !this.hasDirtyState();
-        userDayState.tokens += actualTokens;
-        this.addDirtyUserDay(input.userId, dayBucket, 0, actualTokens);
-        if (input.apiKeyId) {
-          const keyDayState = this.getOrHydrateKeyDay(input.userId, input.apiKeyId, dayBucket);
-          keyDayState.tokens += actualTokens;
-          this.addDirtyKeyDay(input.userId, input.apiKeyId, dayBucket, 0, actualTokens);
-          this.flushDirtyKeyDays();
+        try {
+          userDayState.tokens += actualTokens;
+          this.addDirtyUserDay(input.userId, dayBucket, 0, actualTokens);
+          if (input.apiKeyId) {
+            const keyDayState = this.getOrHydrateKeyDay(input.userId, input.apiKeyId, dayBucket);
+            keyDayState.tokens += actualTokens;
+            this.addDirtyKeyDay(input.userId, input.apiKeyId, dayBucket, 0, actualTokens);
+            this.flushDirtyKeyDays();
+          }
+        } finally {
+          if (this.hasDirtyState()) {
+            this.scheduleFlushAlarmIfNeeded(wasClean);
+          }
         }
-        this.scheduleFlushAlarmIfNeeded(wasClean);
         return {
           released: false,
           reconciledTokens: actualTokens,
@@ -2047,30 +2082,35 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
     const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
     const wasClean = !this.hasDirtyState();
+    let globalDayTokens = 0;
 
-    if (actualTokens > 0) {
-      userDayState.tokens += actualTokens;
-      this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
-      if (keyIdForRelease) {
-        const keyDayState = this.getOrHydrateKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
-        keyDayState.tokens += actualTokens;
-        this.addDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket, 0, actualTokens);
+    try {
+      if (actualTokens > 0) {
+        userDayState.tokens += actualTokens;
+        this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
+        if (keyIdForRelease) {
+          const keyDayState = this.getOrHydrateKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
+          keyDayState.tokens += actualTokens;
+          this.addDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket, 0, actualTokens);
+        }
+      }
+
+      if (lease.quotaSource === 'sandbox') {
+        const globalDayState = this.getOrHydrateGlobalDay(lease.dayBucket);
+        if (actualTokens > 0) {
+          globalDayState.tokens += actualTokens;
+          this.addDirtyGlobalDay(lease.dayBucket, 0, actualTokens);
+        }
+        globalDayTokens = globalDayState.tokens;
+      }
+
+      if (actualTokens > 0 && keyIdForRelease && lease.enforcePerKeyDailyBudget) {
         this.flushDirtyKeyDays();
       }
-    }
-
-    let globalDayTokens = 0;
-    if (lease.quotaSource === 'sandbox') {
-      const globalDayState = this.getOrHydrateGlobalDay(lease.dayBucket);
-      if (actualTokens > 0) {
-        globalDayState.tokens += actualTokens;
-        this.addDirtyGlobalDay(lease.dayBucket, 0, actualTokens);
+    } finally {
+      if (actualTokens > 0 && this.hasDirtyState()) {
+        this.scheduleFlushAlarmIfNeeded(wasClean);
       }
-      globalDayTokens = globalDayState.tokens;
-    }
-
-    if (actualTokens > 0) {
-      this.scheduleFlushAlarmIfNeeded(wasClean);
     }
 
     return {
@@ -3215,6 +3255,7 @@ interface InMemoryLease {
   readonly leaseId: string;
   readonly userId: string;
   readonly apiKeyId?: string | null;
+  readonly enforcePerKeyDailyBudget?: boolean;
   readonly quotaSource: QuotaSource;
   readonly estimatedTokens: number;
   readonly dayBucket: string;

@@ -317,6 +317,14 @@ def _is_safe_http_url(raw: str) -> bool:
         return False
 
 
+def _derive_citation_source(url: str) -> str:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        return host[4:] if host.startswith("www.") else host
+    except ValueError:
+        return ""
+
+
 def _parse_web_citations(val: str | None) -> list[dict[str, str]]:
     if not val:
         return []
@@ -341,12 +349,17 @@ def _parse_web_citations(val: str | None) -> list[dict[str, str]]:
         if not _is_safe_http_url(url):
             continue
         raw_title = item.get("t") if isinstance(item.get("t"), str) else item.get("title")
-        raw_source = item.get("s") if isinstance(item.get("s"), str) else item.get("source")
+        raw_snippet = item.get("s") if isinstance(item.get("s"), str) else item.get("snippet")
+        raw_source = item.get("source")
+        explicit_source = (
+            raw_source.strip() if isinstance(raw_source, str) and raw_source.strip() else ""
+        )
         citations.append(
             {
                 "title": raw_title.strip() if isinstance(raw_title, str) else "",
                 "url": url,
-                "source": raw_source.strip() if isinstance(raw_source, str) else "",
+                "snippet": raw_snippet.strip() if isinstance(raw_snippet, str) else "",
+                "source": explicit_source or _derive_citation_source(url),
             }
         )
     return citations
@@ -519,16 +532,41 @@ def build_wireseal_headers(
     return headers
 
 
-def _maybe_raise_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> None:
-    """Raise :class:`WiresealError` when an SSE payload contains a mid-stream error envelope."""
-    if "error" not in parsed or parsed["error"] is None:
-        return
-    raw_err = parsed["error"]
+def _is_meaningful_error_value(val: Any) -> bool:
+    if val is None or (isinstance(val, bool) and val is False):
+        return False
+    if isinstance(val, str):
+        return bool(val.strip())
+    if isinstance(val, dict):
+        return any(_is_meaningful_error_value(v) for v in val.values())
+    if isinstance(val, (list, tuple)):
+        return len(val) > 0
+    return bool(val)
+
+
+def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealError | None:
+    """Build :class:`WiresealError` when a payload carries a real mid-stream or bare JSON error."""
+    raw_err: Any = None
+    is_response_failed = False
+
+    if "error" in parsed and _is_meaningful_error_value(parsed["error"]):
+        raw_err = parsed["error"]
+    elif parsed.get("type") == "response.failed":
+        is_response_failed = True
+        resp_obj = parsed.get("response")
+        if isinstance(resp_obj, dict) and _is_meaningful_error_value(resp_obj.get("error")):
+            raw_err = resp_obj["error"]
+
+    if raw_err is None and not is_response_failed:
+        return None
+
     err_obj = raw_err if isinstance(raw_err, dict) else None
     if err_obj is not None and isinstance(err_obj.get("message"), str) and err_obj["message"].strip():
         message = err_obj["message"].strip()
     elif isinstance(raw_err, str) and raw_err.strip():
         message = raw_err.strip()
+    elif is_response_failed:
+        message = "Wireseal response stream failed"
     else:
         message = "Wireseal mid-stream error"
 
@@ -554,16 +592,27 @@ def _maybe_raise_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> Non
             status_code = raw_status_code
         elif isinstance(raw_code_num, int) and not isinstance(raw_code_num, bool):
             status_code = raw_code_num
-        elif error_type in ("security_policy_error", "permission_error"):
+        elif error_type in ("security_policy_error", "permission_error") or code in (
+            "security_policy_error",
+            "permission_error",
+            "upstream_forged_tool_call_blocked",
+        ):
             status_code = 403
-        elif error_type == "rate_limit_error":
+        elif error_type == "rate_limit_error" or code in (
+            "rate_limit_error",
+            "rate_limit_exceeded",
+            "upstream_429",
+        ):
             status_code = 429
-        elif error_type == "authentication_error":
+        elif error_type == "authentication_error" or code in (
+            "authentication_error",
+            "invalid_api_key",
+        ):
             status_code = 401
-        elif error_type == "invalid_request_error":
+        elif error_type == "invalid_request_error" or code == "invalid_request_error":
             status_code = 400
 
-    raise WiresealError(
+    return WiresealError(
         message,
         status_code=status_code,
         code=code,
@@ -573,15 +622,40 @@ def _maybe_raise_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> Non
     )
 
 
+def _maybe_raise_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> None:
+    """Raise :class:`WiresealError` when an SSE payload contains a mid-stream error envelope."""
+    err = _build_stream_error(parsed, meta)
+    if err is not None:
+        raise err
+
+
+def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
+    raw_model = parsed.get("model")
+    if isinstance(raw_model, str) and raw_model.strip():
+        return raw_model.strip()
+    resp_obj = parsed.get("response")
+    if isinstance(resp_obj, dict):
+        resp_model = resp_obj.get("model")
+        if isinstance(resp_model, str) and resp_model.strip():
+            return resp_model.strip()
+    return None
+
+
 class WiresealStream(Iterator[dict[str, Any]]):
     """Streaming SSE iterator that yields parsed JSON chunks and captures receipt trailer metadata."""
 
     def __init__(self, response: Any, meta: WiresealMeta) -> None:
         self._response = response
         self.meta = meta
+        self._served_model_from_header = bool(meta.served_model and meta.served_model.strip())
         self.receipt_trailer: dict[str, Any] | None = None
         self._closed = False
         self._iterator: Iterator[dict[str, Any]] = self._iter_events()
+
+    @property
+    def receipt(self) -> dict[str, Any] | None:
+        """Alias for :attr:`receipt_trailer` decoded from ``: wireseal-receipt {...}``."""
+        return self.receipt_trailer
 
     def _apply_trailer(self, raw_json: str) -> None:
         try:
@@ -601,9 +675,34 @@ class WiresealStream(Iterator[dict[str, Any]]):
             self.meta.silent_swap = parsed["silentSwap"]
         if isinstance(parsed.get("persisted"), bool):
             self.meta.receipt_persisted = parsed["persisted"]
+        if (
+            not self._served_model_from_header
+            and isinstance(parsed.get("upstreamModel"), str)
+            and parsed["upstreamModel"].strip()
+        ):
+            self.meta.served_model = parsed["upstreamModel"].strip()
+
+    def _drain_trailing_lines(self, max_lines: int = 64) -> None:
+        count = 0
+        for raw_line in self._response:
+            count += 1
+            line = (
+                raw_line.decode("utf-8", errors="replace")
+                if isinstance(raw_line, (bytes, bytearray))
+                else str(raw_line)
+            ).rstrip("\r\n")
+            if line.startswith(_RECEIPT_TRAILER_PREFIX):
+                self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
+            elif line.startswith("data:") and line[5:].strip() == "[DONE]":
+                break
+            if count >= max_lines:
+                break
 
     def _iter_events(self) -> Iterator[dict[str, Any]]:
         data_lines: list[str] = []
+        saw_sse_data = False
+        non_sse_lines: list[str] = []
+        non_sse_chars = 0
         try:
             for raw_line in self._response:
                 line = (
@@ -624,15 +723,31 @@ class WiresealStream(Iterator[dict[str, Any]]):
                             except ValueError:
                                 continue
                             if isinstance(parsed, dict):
-                                _maybe_raise_stream_error(parsed, self.meta)
+                                if _build_stream_error(parsed, self.meta) is not None:
+                                    self._drain_trailing_lines()
+                                    err = _build_stream_error(parsed, self.meta)
+                                    if err is not None:
+                                        raise err
+                                if not self._served_model_from_header and not self.meta.served_model:
+                                    chunk_model = _extract_chunk_model(parsed)
+                                    if chunk_model:
+                                        self.meta.served_model = chunk_model
                                 yield parsed
                 elif line.startswith(_RECEIPT_TRAILER_PREFIX):
                     self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
                 elif line.startswith(":"):
                     continue
                 elif line.startswith("data:"):
+                    saw_sse_data = True
                     raw_data = line[5:]
                     data_lines.append(raw_data[1:] if raw_data.startswith(" ") else raw_data)
+                elif (
+                    not saw_sse_data
+                    and not line.startswith(("event:", "id:", "retry:"))
+                    and non_sse_chars < 65536
+                ):
+                    non_sse_lines.append(line)
+                    non_sse_chars += len(line)
 
             if data_lines:
                 payload = "\n".join(data_lines).strip()
@@ -642,8 +757,26 @@ class WiresealStream(Iterator[dict[str, Any]]):
                     except ValueError:
                         parsed = None
                     if isinstance(parsed, dict):
-                        _maybe_raise_stream_error(parsed, self.meta)
+                        err = _build_stream_error(parsed, self.meta)
+                        if err is not None:
+                            raise err
+                        if not self._served_model_from_header and not self.meta.served_model:
+                            chunk_model = _extract_chunk_model(parsed)
+                            if chunk_model:
+                                self.meta.served_model = chunk_model
                         yield parsed
+
+            if not saw_sse_data and non_sse_lines:
+                candidate = "\n".join(non_sse_lines).strip()
+                if candidate.startswith("{"):
+                    try:
+                        parsed_bare = json.loads(candidate)
+                    except ValueError:
+                        parsed_bare = None
+                    if isinstance(parsed_bare, dict):
+                        bare_err = _build_stream_error(parsed_bare, self.meta)
+                        if bare_err is not None:
+                            raise bare_err
         finally:
             self.close()
 

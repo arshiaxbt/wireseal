@@ -49,9 +49,14 @@ async function isProdOrStagingRuntime(): Promise<boolean> {
   );
 }
 
-function isLocalLoopbackHostname(hostname: string): boolean {
+export function isLocalLoopbackHostname(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase();
-  return lower === 'localhost' || lower === '127.0.0.1';
+  return (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '[::1]'
+  );
 }
 
 function parseOriginSafe(rawUrl: string | undefined): string | null {
@@ -91,9 +96,10 @@ async function resolveAuthSecret(databaseUrl: string | undefined): Promise<strin
 
 /**
  * Resolves the Better Auth `baseURL` at runtime with strict anti-spoofing priority:
- * 1. Explicit `BETTER_AUTH_URL` env/Worker binding
- * 2. Explicit `NEXT_PUBLIC_APP_URL` env/Worker binding
- * 3. Non-production local loopback (`localhost` / `127.0.0.1`) `requestUrl.origin`
+ * 1. Non-production local loopback (`localhost`, `127.0.0.1`, `::1`, `[::1]`) `requestUrl.origin`
+ *    (so `wrangler dev` on `:8787` and IPv6 `[::1]:3000` work cleanly even when `wrangler.jsonc` sets `BETTER_AUTH_URL`)
+ * 2. Explicit `BETTER_AUTH_URL` env/Worker binding
+ * 3. Explicit `NEXT_PUBLIC_APP_URL` env/Worker binding
  * 4. Canonical `getPublicAppUrl()` (`https://wireseal.dev`)
  *
  * Never trusts arbitrary client-controlled `requestUrl.origin` or `Host` headers.
@@ -105,14 +111,6 @@ export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
     isProdOrStagingRuntime(),
   ]);
 
-  if (explicitAuthUrl && explicitAuthUrl.length > 0) {
-    return explicitAuthUrl.replace(/\/+$/, '');
-  }
-
-  if (explicitAppUrl && explicitAppUrl.length > 0) {
-    return explicitAppUrl.replace(/\/+$/, '');
-  }
-
   if (
     !isProdOrStaging &&
     requestUrl &&
@@ -122,6 +120,14 @@ export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
     isLocalLoopbackHostname(requestUrl.hostname)
   ) {
     return requestUrl.origin.replace(/\/+$/, '');
+  }
+
+  if (explicitAuthUrl && explicitAuthUrl.length > 0) {
+    return explicitAuthUrl.replace(/\/+$/, '');
+  }
+
+  if (explicitAppUrl && explicitAppUrl.length > 0) {
+    return explicitAppUrl.replace(/\/+$/, '');
   }
 
   return getPublicAppUrl();
@@ -269,6 +275,15 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
       }
     } catch {
       // Ignore malformed baseURL
+    }
+    if (
+      requestUrl &&
+      (requestUrl.protocol === 'http:' || requestUrl.protocol === 'https:') &&
+      requestUrl.origin &&
+      requestUrl.origin !== 'null' &&
+      isLocalLoopbackHostname(requestUrl.hostname)
+    ) {
+      trustedOriginSet.add(requestUrl.origin);
     }
   }
   const trustedOrigins = Array.from(trustedOriginSet).sort();

@@ -6,7 +6,7 @@ import { HighlightedCode } from '@/components/code-highlight';
 import { CopyButton } from '@/components/copy-button';
 import { cn } from '@/lib/utils';
 
-type MarkdownBlock =
+export type MarkdownBlock =
   | { readonly type: 'code'; readonly lang: string; readonly code: string }
   | { readonly type: 'heading'; readonly level: 1 | 2 | 3 | 4; readonly text: string }
   | { readonly type: 'blockquote'; readonly lines: readonly string[] }
@@ -43,7 +43,9 @@ function isTableSeparatorLine(line: string): boolean {
   return /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(trimmed);
 }
 
-function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
+const OPENING_FENCE_RE = /^```([A-Za-z0-9_+#.-]*)(?:\s+[^`]*)?$/;
+
+export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
   let i = 0;
@@ -57,8 +59,8 @@ function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
       continue;
     }
 
-    // Fenced code block (supports unclosed fence while streaming)
-    const fenceMatch = /^```([A-Za-z0-9_+#.-]*)\s*$/.exec(trimmed);
+    // Fenced code block (supports info strings with attributes and unclosed fences while streaming)
+    const fenceMatch = OPENING_FENCE_RE.exec(trimmed);
     if (fenceMatch) {
       const lang = fenceMatch[1] ?? '';
       const codeLines: string[] = [];
@@ -160,7 +162,7 @@ function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
       const nextTrim = next.trim();
       if (
         !nextTrim ||
-        /^```/.test(nextTrim) ||
+        OPENING_FENCE_RE.test(nextTrim) ||
         /^#{1,4}\s+/.test(nextTrim) ||
         /^>/.test(nextTrim) ||
         /^[-*+]\s+/.test(nextTrim) ||
@@ -186,7 +188,9 @@ function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
 }
 
 const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\[[^\]]+\]\([^)\s]+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*)/g;
+  /(`[^`\n]+`|\[[^\]]+\]\((?:[^()\s]+|\([^()\s]*\))+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*)/g;
+
+const INLINE_LINK_RE = /^\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)$/;
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -214,7 +218,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
         </code>,
       );
     } else if (token.startsWith('[')) {
-      const linkMatch = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
+      const linkMatch = INLINE_LINK_RE.exec(token);
       const label = linkMatch?.[1] ?? token;
       const safeHref = linkMatch?.[2] ? isSafeLinkHref(linkMatch[2]) : null;
       if (safeHref) {
@@ -374,7 +378,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
                 aria-label="Markdown table"
                 className="overflow-x-auto rounded-lg border border-border"
               >
-                <table className="w-full border-collapse text-left text-xs">
+                <table className="w-full border-collapse text-start text-xs">
                   <thead className="border-b border-border bg-surface text-muted-foreground">
                     <tr>
                       {block.headers.map((header, hIdx) => (

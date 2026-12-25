@@ -54,6 +54,7 @@ export interface ReceiptCommandOptions {
   readonly apiBaseUrl?: string;
   readonly json?: boolean;
   readonly noColor?: boolean;
+  readonly signal?: AbortSignal;
   readonly fetchFn?: FetchLike;
 }
 
@@ -90,12 +91,14 @@ function decodeHash32(encoded: string): Uint8Array<ArrayBuffer> {
 async function fetchCheckpointNote(
   apiBase: string,
   fetchFn: FetchLike,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   try {
     const cpUrl = `${apiBase}/v1/transparency/checkpoint`;
     const cpRes = await fetchFn(cpUrl, {
       method: 'GET',
       headers: { Accept: 'text/plain, application/json' },
+      ...(signal ? { signal } : {}),
     });
     if (!cpRes.ok) {
       return null;
@@ -110,7 +113,13 @@ async function fetchCheckpointNote(
     } else if (bodyText.trim().length > 0) {
       return bodyText;
     }
-  } catch {
+  } catch (err) {
+    if (
+      signal?.aborted ||
+      (err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError')
+    ) {
+      throw err;
+    }
     // Fall through to fail-closed caller check
   }
   return null;
@@ -144,13 +153,18 @@ export async function runReceiptVerification(
     };
   }
 
+  if (options.signal?.aborted) {
+    throw Object.assign(new Error('Receipt verification aborted'), { name: 'AbortError' });
+  }
+
   const receiptUrl = `${apiBase}/v1/receipts/${encodeURIComponent(receiptId)}`;
   const [receiptRes, jwks] = await Promise.all([
     fetchFn(receiptUrl, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      ...(options.signal ? { signal: options.signal } : {}),
     }),
-    fetchJwks(apiBase, fetchFn),
+    fetchJwks(apiBase, fetchFn, options.signal),
   ]);
 
   if (!receiptRes.ok) {
@@ -249,7 +263,7 @@ export async function runReceiptVerification(
   // Fetch the Ed25519-signed C2SP checkpoint whenever an inline Merkle proof lacks one OR
   // a live Gateway receipt carries `merkleIndex` without an inline proof envelope.
   if ((merkleProof !== null || hasLiveMerkleIndex) && checkpointNote === null) {
-    checkpointNote = await fetchCheckpointNote(apiBase, fetchFn);
+    checkpointNote = await fetchCheckpointNote(apiBase, fetchFn, options.signal);
   }
 
   if (checkpointNote !== null) {
@@ -358,7 +372,7 @@ export async function runReceiptVerification(
           ...corePayload
         } = receipt;
         const expectedLeafHash = await hashLeaf(canonicalReceiptPayload(corePayload));
-        const tileFetcher = new TileFetcher(apiBase, fetchFn);
+        const tileFetcher = new TileFetcher(apiBase, fetchFn, options.signal);
         const proofHashes = await tileFetcher.buildInclusionProof(
           receipt.merkleIndex,
           verifiedTreeSize,
@@ -375,6 +389,12 @@ export async function runReceiptVerification(
         }
       }
     } catch (err) {
+      if (
+        options.signal?.aborted ||
+        (err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError')
+      ) {
+        throw err;
+      }
       inclusionValid = false;
       errors.push(
         `C2SP Merkle tile verification error: ${err instanceof Error ? err.message : String(err)}`,
@@ -534,6 +554,25 @@ export function formatReceiptResult(
 
 const RECEIPT_RETRY_DELAYS_MS = [250, 500, 1000] as const;
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      Object.assign(new Error('Receipt verification aborted'), { name: 'AbortError' }),
+    );
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Receipt verification aborted'), { name: 'AbortError' }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * Retries receipt verification on transient HTTP 404 races when Gateway D1 persistence
  * completes asynchronously via `ctx.waitUntil` milliseconds after returning the response.
@@ -544,6 +583,9 @@ export async function runReceiptVerificationWithRetry(
   const delays = options.retryDelaysMs ?? RECEIPT_RETRY_DELAYS_MS;
   let lastResult = await runReceiptVerification(options);
   for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (options.signal?.aborted) {
+      throw Object.assign(new Error('Receipt verification aborted'), { name: 'AbortError' });
+    }
     if (lastResult.ok || lastResult.receipt !== null) {
       return lastResult;
     }
@@ -552,7 +594,7 @@ export async function runReceiptVerificationWithRetry(
       return lastResult;
     }
     const waitMs = delays[attempt] ?? 500;
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    await sleepWithAbort(waitMs, options.signal);
     lastResult = await runReceiptVerification(options);
   }
   return lastResult;

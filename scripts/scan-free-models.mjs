@@ -353,7 +353,8 @@ function detectPaidFlipsFromRows(existingRoutes, byId) {
     if (pricing && typeof pricing === 'object') {
       const promptZero = isZeroPrice(pricing.prompt ?? pricing.input ?? 0);
       const compZero = isZeroPrice(pricing.completion ?? pricing.output ?? 0);
-      const reqZero = pricing.request === undefined || isZeroPrice(pricing.request);
+      const reqZero =
+        pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
       if (!promptZero || !compZero || !reqZero) {
         paidFlips.push({
           ...route,
@@ -543,6 +544,29 @@ async function loadCurrentCatalog() {
   };
 }
 
+export function isOpenRouterFreeRow(row) {
+  const pricing = row?.pricing && typeof row.pricing === 'object' ? row.pricing : null;
+  if (!pricing) return false;
+  const promptZero = isZeroPrice(pricing.prompt);
+  const compZero = isZeroPrice(pricing.completion ?? 0);
+  const reqFree =
+    pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
+  return promptZero && compZero && reqFree;
+}
+
+export function isKiloFreeRow(row) {
+  const id = String(row?.id ?? '');
+  const pricing = row?.pricing && typeof row.pricing === 'object' ? row.pricing : null;
+  if (pricing) {
+    const promptZero = isZeroPrice(pricing.prompt);
+    const compZero = isZeroPrice(pricing.completion ?? 0);
+    const reqZero =
+      pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
+    return promptZero && compZero && reqZero;
+  }
+  return id.endsWith(':free');
+}
+
 async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
   const [chatPayload, embedOutcome, rerankOutcome] = await Promise.all([
     fetchJson('https://openrouter.ai/api/v1/models'),
@@ -564,10 +588,7 @@ async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
   const liveFreeIds = new Set();
   for (const row of rows) {
     const id = String(row.id ?? '');
-    const promptZero = isZeroPrice(row?.pricing?.prompt);
-    const compZero = isZeroPrice(row?.pricing?.completion);
-    const reqFree = !row?.pricing?.request || isZeroPrice(row?.pricing?.request);
-    if (promptZero && compZero && (id.endsWith(':free') || reqFree)) {
+    if (isOpenRouterFreeRow(row)) {
       liveFreeIds.add(id);
     }
   }
@@ -582,14 +603,12 @@ async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
       retired.push(route);
       continue;
     }
-    const promptZero = isZeroPrice(row?.pricing?.prompt);
-    const compZero = isZeroPrice(row?.pricing?.completion);
-    const reqFree = !row?.pricing?.request || isZeroPrice(row?.pricing?.request);
-    if (!promptZero || !compZero || !reqFree) {
+    if (!isOpenRouterFreeRow(row)) {
       paidFlips.push({
         ...route,
         promptPrice: row?.pricing?.prompt,
-        completionPrice: row?.pricing?.completion,
+        completionPrice: row?.pricing?.completion ?? null,
+        requestPrice: row?.pricing?.request ?? null,
         source: 'catalog-pricing',
       });
     }
@@ -634,10 +653,7 @@ async function scanKiloGateway(providerMeta, existingRoutes, syntheticPaidFlip) 
   const liveFreeIds = new Set();
   for (const row of rows) {
     const id = String(row.id ?? '');
-    const promptZero = isZeroPrice(row?.pricing?.prompt);
-    const compZero = isZeroPrice(row?.pricing?.completion);
-    const reqZero = !row?.pricing?.request || isZeroPrice(row.pricing.request);
-    if ((id.endsWith(':free') && reqZero) || (row?.pricing && promptZero && compZero && reqZero)) {
+    if (isKiloFreeRow(row)) {
       liveFreeIds.add(id);
     }
   }
@@ -1148,7 +1164,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[scan-free-models] FATAL:', err);
-  process.exit(1);
-});
+const isDirectCliExecution =
+  typeof process.argv[1] === 'string' &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectCliExecution) {
+  main().catch((err) => {
+    console.error('[scan-free-models] FATAL:', err);
+    process.exit(1);
+  });
+}

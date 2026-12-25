@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { resolveBaseUrl } from '@/lib/auth';
 import {
   isLocalDemoAllowed,
   readRuntimeEnvVar,
@@ -16,14 +17,16 @@ import {
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
+  const baseOrigin = await resolveBaseUrl(requestUrl);
+  const canonicalUrl = new URL(requestUrl.pathname + requestUrl.search, baseOrigin);
   const [actor, databaseUrl, demoAllowed] = await Promise.all([
-    resolveCredentialActor(request.headers, { requestUrl }),
+    resolveCredentialActor(request.headers, { requestUrl: canonicalUrl }),
     readRuntimeEnvVar('DATABASE_URL'),
     isLocalDemoAllowed(request.headers, requestUrl),
   ]);
 
   if (!actor && !databaseUrl && !demoAllowed) {
-    return redirectToKeys(requestUrl, { oauth_error: 'session_failed', provider: 'bazaarlink' });
+    return redirectToKeys(canonicalUrl, { oauth_error: 'session_failed', provider: 'bazaarlink' });
   }
 
   const isDemo = actor ? actor.isDemo : demoAllowed;
@@ -45,10 +48,10 @@ export async function GET(request: Request) {
   });
 
   if (!sealedCookie) {
-    return redirectToKeys(requestUrl, { oauth_error: 'vault_unavailable', provider: 'bazaarlink' });
+    return redirectToKeys(canonicalUrl, { oauth_error: 'vault_unavailable', provider: 'bazaarlink' });
   }
 
-  const callbackUrl = new URL('/api/oauth/bazaarlink/callback', requestUrl.origin);
+  const callbackUrl = new URL('/api/oauth/bazaarlink/callback', baseOrigin);
   callbackUrl.searchParams.set('state', state);
 
   const authUrl = new URL('https://bazaarlink.ai/auth');
@@ -60,6 +63,6 @@ export async function GET(request: Request) {
 
   const response = NextResponse.redirect(authUrl, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
-  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(requestUrl, sealedCookie));
+  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(canonicalUrl, sealedCookie));
   return response;
 }

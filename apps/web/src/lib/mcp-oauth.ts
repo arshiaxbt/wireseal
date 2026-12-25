@@ -12,6 +12,7 @@ import {
 } from '@wireseal/shared';
 import { apikey, createNeonHttpDb, serializeApiKeyMetadata } from '@wireseal/db';
 import { and, eq, isNull } from 'drizzle-orm';
+import { resolveBaseUrl } from './auth';
 import {
   getDemoKeysStore,
   getVaultMasterKey,
@@ -24,7 +25,7 @@ import {
   readRuntimeEnvVar,
   type CloudflareKvBinding,
 } from './runtime-env';
-import { getPublicApiBaseUrl, getPublicAppUrl } from './utils';
+import { getPublicApiBaseUrl } from './utils';
 
 export const MCP_OAUTH_SCOPES = ['mcp:read', 'mcp:inference'] as const;
 export type McpOAuthScope = (typeof MCP_OAUTH_SCOPES)[number];
@@ -231,43 +232,10 @@ export function buildMcpOAuthCorsHeaders(methods: string): Record<string, string
 export async function resolveMcpOAuthOrigins(
   requestUrl?: URL | null,
 ): Promise<McpOAuthOrigins> {
-  const [configuredAppUrl, configuredApiBase] = await Promise.all([
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
+  const [webOrigin, configuredApiBase] = await Promise.all([
+    resolveBaseUrl(requestUrl ?? undefined),
     readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
   ]);
-
-  let webOrigin: string | null = null;
-  if (
-    requestUrl &&
-    (requestUrl.hostname === 'localhost' || requestUrl.hostname === '127.0.0.1') &&
-    (requestUrl.protocol === 'http:' || requestUrl.protocol === 'https:')
-  ) {
-    webOrigin = requestUrl.origin;
-  }
-
-  if (!webOrigin && configuredAppUrl) {
-    try {
-      const parsed = new URL(configuredAppUrl);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        webOrigin = parsed.origin;
-      }
-    } catch {
-      // Ignore malformed NEXT_PUBLIC_APP_URL
-    }
-  }
-
-  if (
-    !webOrigin &&
-    requestUrl &&
-    (requestUrl.protocol === 'https:' || requestUrl.protocol === 'http:') &&
-    requestUrl.origin !== 'null'
-  ) {
-    webOrigin = requestUrl.origin;
-  }
-
-  if (!webOrigin) {
-    webOrigin = getPublicAppUrl();
-  }
 
   const normalizedWebOrigin = webOrigin.replace(/\/+$/, '');
   const apiBase = (configuredApiBase || getPublicApiBaseUrl()).replace(/\/+$/, '');

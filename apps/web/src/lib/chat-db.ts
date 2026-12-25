@@ -293,34 +293,47 @@ export async function deleteMessage(messageId: string): Promise<void> {
 }
 
 export async function putAttachment(attachment: ChatAttachment): Promise<void> {
-  memoryAttachments.set(attachment.id, attachment);
   const db = await openChatDb();
-  if (!db) return;
+  if (!db) {
+    memoryAttachments.set(attachment.id, attachment);
+    return;
+  }
   try {
     const tx = db.transaction(STORE_ATTACHMENTS, 'readwrite');
     tx.objectStore(STORE_ATTACHMENTS).put(attachment);
     await waitForTransaction(tx);
+    memoryAttachments.delete(attachment.id);
   } catch {
-    // Keep in-memory fallback cleanly
+    // Fallback to in-memory map only if IndexedDB write fails
+    memoryAttachments.set(attachment.id, attachment);
   }
 }
 
 export async function getAttachment(id: string): Promise<ChatAttachment | null> {
-  const mem = memoryAttachments.get(id);
-  if (mem) return mem;
   const db = await openChatDb();
-  if (!db) return null;
+  if (!db) {
+    return memoryAttachments.get(id) ?? null;
+  }
   try {
     const tx = db.transaction(STORE_ATTACHMENTS, 'readonly');
-    const item = (await runIdbRequest(tx.objectStore(STORE_ATTACHMENTS).get(id))) as ChatAttachment | undefined;
-    if (item) {
-      memoryAttachments.set(id, item);
-      return item;
-    }
-    return null;
+    const item = (await runIdbRequest(
+      tx.objectStore(STORE_ATTACHMENTS).get(id),
+    )) as ChatAttachment | undefined;
+    return item ?? memoryAttachments.get(id) ?? null;
   } catch {
-    return null;
+    return memoryAttachments.get(id) ?? null;
   }
+}
+
+export function getMemoryAttachmentCountForTests(): number {
+  return memoryAttachments.size;
+}
+
+export function resetChatDbConnectionForTests(): void {
+  dbPromise = null;
+  memoryThreads.clear();
+  memoryMessages.clear();
+  memoryAttachments.clear();
 }
 
 export async function clearAllChatData(): Promise<void> {

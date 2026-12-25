@@ -747,7 +747,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     frame: string,
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): boolean {
-    if (blocked || cancelled) return false;
+    if (blocked || cancelled || sawDone) return false;
 
     const lines = frame.split(/\r?\n/);
     const dataLines: string[] = [];
@@ -771,11 +771,11 @@ export function createSafeEgressOpenAiSseStream(options: {
       if (!validateAllAccumulatorsAtEnd(controller)) {
         return false;
       }
-      void finalizeReport();
+      sawDone = true;
       if (!cancelled) {
         enqueueText(controller, `${frame}\n\n`);
       }
-      return true;
+      return false;
     }
 
     // Fast-path ONLY for single-data-line plain text deltas after upstream model ID is captured,
@@ -811,11 +811,11 @@ export function createSafeEgressOpenAiSseStream(options: {
             if (!validateAllAccumulatorsAtEnd(controller)) {
               return false;
             }
-            void finalizeReport();
+            sawDone = true;
             if (!cancelled) {
               enqueueText(controller, 'data: [DONE]\n\n');
             }
-            continue;
+            return false;
           }
           try {
             const singleParsed = JSON.parse(singleData) as OpenAiSsePayload;
@@ -852,6 +852,7 @@ export function createSafeEgressOpenAiSseStream(options: {
   }
 
   let finished = false;
+  let sawDone = false;
   // Demand-driven pull() backpressure so slow downstream consumers throttle upstream reads cleanly
   const readable = new ReadableStream<Uint8Array>({
     start() {
@@ -871,11 +872,11 @@ export function createSafeEgressOpenAiSseStream(options: {
           if (done) {
             finished = true;
             buffer += decoder.decode();
-            if (!blocked && !cancelled && buffer.trim().length > 0) {
+            if (!blocked && !cancelled && !sawDone && buffer.trim().length > 0) {
               processSseFrame(buffer.replace(/\r?\n+$/, ''), controller);
               buffer = '';
             }
-            if (!blocked && !cancelled) {
+            if (!blocked && !cancelled && !sawDone) {
               validateAllAccumulatorsAtEnd(controller);
             }
             await finalizeReport();
@@ -892,9 +893,21 @@ export function createSafeEgressOpenAiSseStream(options: {
             return;
           }
 
-          if (blocked || cancelled) {
+          if (blocked || cancelled || sawDone) {
             finished = true;
+            buffer = '';
             await reader.cancel().catch(() => {});
+            await finalizeReport();
+            const activeReader = reader;
+            reader = null;
+            try {
+              activeReader?.releaseLock();
+            } catch {
+              // ignore
+            }
+            if (!cancelled) {
+              controller.close();
+            }
             return;
           }
 
@@ -910,6 +923,7 @@ export function createSafeEgressOpenAiSseStream(options: {
             const ok = processSseFrame(frame, controller);
             if (!ok) {
               finished = true;
+              buffer = '';
               await reader.cancel().catch(() => {});
               await finalizeReport();
               const activeReader = reader;

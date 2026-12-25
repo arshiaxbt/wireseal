@@ -6,6 +6,7 @@ import {
   isInlineModelChain,
   parseInlineModelChain,
   parseModelSlugModifiers,
+  resolveModelOrAlias,
   sha256Hex,
   WIRESEAL_HEADERS,
 } from '@wireseal/shared';
@@ -417,6 +418,26 @@ export const messagesRoute = new Hono<AppEnv>()
       redactedCount: redactSession?.redactedCount ?? 0,
       onlineActive,
     });
+    const disableFallbacksByPref = providerPrefs?.allow_fallbacks === false;
+    const effectiveAllowFallback =
+      !disableFallbacksByPref &&
+      (allowFallback || parsedSlug.modifiers.fallback || Boolean(parsedInline?.modifiers.fallback));
+    const effectiveNeverStop =
+      !disableFallbacksByPref &&
+      (neverStop ||
+        parsedSlug.modifiers.neverStop ||
+        Boolean(parsedInline?.modifiers.neverStop) ||
+        parsedSlug.baseModelId === 'wireseal/never-stop');
+    const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
+    const isAliasOrVirtual =
+      Boolean(parsedInline) ||
+      Boolean(parsedSlug.comboSlug) ||
+      Boolean(getAliasById(parsedSlug.baseModelId));
+    const isPinnedRequest = !isAliasOrVirtual && !effectiveAllowFallback && !effectiveNeverStop;
+    const canonicalPinnedModelId = isPinnedRequest
+      ? (resolveModelOrAlias(parsedSlug.baseModelId)?.model.id ?? parsedSlug.baseModelId)
+      : null;
+
     let edgeCacheUrl: string | null = null;
     if (cacheDecision.active) {
       edgeCacheUrl = await computeEdgeCacheUrl({
@@ -425,6 +446,13 @@ export const messagesRoute = new Hono<AppEnv>()
         canonicalModel: parsedSlug.baseModelId,
         providerPrefs,
         scopeKey: buildPrincipalCacheScopeKey(auth.principal),
+        routingPosture: {
+          allowFallback: effectiveAllowFallback,
+          neverStop: effectiveNeverStop,
+          fast: effectiveFast,
+          ...(parsedInline ? { inlineChain: parsedInline.modelIds } : {}),
+          ...(parsedSlug.comboSlug ? { comboSlug: parsedSlug.comboSlug } : {}),
+        },
         ...(auth.principal.statelessProviderKey
           ? { statelessProviderKey: auth.principal.statelessProviderKey }
           : {}),
@@ -437,6 +465,9 @@ export const messagesRoute = new Hono<AppEnv>()
       const cachedHit =
         rawCachedHit &&
         (() => {
+          if (isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId) {
+            return false;
+          }
           const servedModelObj = getModelById(rawCachedHit.modelServed);
           if (servedModelObj && !isWiresealModelAllowedByPrincipal(auth.principal, servedModelObj)) {
             return false;
@@ -1164,6 +1195,7 @@ export const messagesRoute = new Hono<AppEnv>()
         if (telemetry.aborted) {
           await releaseQuotaLease(c.env, {
             userId: auth.principal.userId,
+            ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
             leaseId: lease.leaseId,
             actualTokens,
           }).catch(() => {});
@@ -1290,6 +1322,7 @@ export const messagesRoute = new Hono<AppEnv>()
       .catch(async () => {
         await releaseQuotaLease(c.env, {
           userId: auth.principal.userId,
+          ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
           leaseId: lease.leaseId,
           actualTokens: 0,
         });

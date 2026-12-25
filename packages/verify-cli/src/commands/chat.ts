@@ -30,6 +30,7 @@ const RECEIPT_TRAILER_PREFIX = ': wireseal-receipt ';
 export interface ChatWebCitation {
   readonly title: string;
   readonly url: string;
+  readonly snippet: string;
   readonly source: string;
 }
 
@@ -168,6 +169,14 @@ function decodeBase64UrlToUtf8(raw: string): string | null {
   }
 }
 
+function deriveCitationSource(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Decodes Wireseal's compact base64url JSON `X-Wireseal-Web-Citations` header (`[{t,u,s}]`)
  * while filtering out unsafe or malformed URLs.
@@ -202,13 +211,15 @@ export function parseWebCitationsHeader(raw: string | null): readonly ChatWebCit
         : typeof rec.title === 'string'
           ? rec.title.trim()
           : '';
-    const source =
+    const snippet =
       typeof rec.s === 'string'
         ? rec.s.trim()
-        : typeof rec.source === 'string'
-          ? rec.source.trim()
+        : typeof rec.snippet === 'string'
+          ? rec.snippet.trim()
           : '';
-    out.push({ title, url: rawUrl, source });
+    const explicitSource = typeof rec.source === 'string' ? rec.source.trim() : '';
+    const source = explicitSource || deriveCitationSource(rawUrl);
+    out.push({ title, url: rawUrl, snippet, source });
   }
   return out;
 }
@@ -313,15 +324,40 @@ function createThinkStreamSplitter(
   };
 }
 
+function isMeaningfulErrorValue(val: unknown): boolean {
+  if (val === null || val === undefined || val === false) return false;
+  if (typeof val === 'string') return val.trim().length > 0;
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === 'object') {
+    return Object.values(val as Record<string, unknown>).some(isMeaningfulErrorValue);
+  }
+  return Boolean(val);
+}
+
 function extractMidStreamError(parsed: Record<string, unknown>): string | null {
-  if (!('error' in parsed) || parsed.error === undefined || parsed.error === null) {
+  let rawErr: unknown = undefined;
+  let isResponseFailed = false;
+
+  if ('error' in parsed && isMeaningfulErrorValue(parsed.error)) {
+    rawErr = parsed.error;
+  } else if (parsed.type === 'response.failed') {
+    isResponseFailed = true;
+    const respObj =
+      parsed.response && typeof parsed.response === 'object' && !Array.isArray(parsed.response)
+        ? (parsed.response as Record<string, unknown>)
+        : undefined;
+    if (respObj && isMeaningfulErrorValue(respObj.error)) {
+      rawErr = respObj.error;
+    }
+  }
+
+  if (rawErr === undefined && !isResponseFailed) {
     return null;
   }
-  const rawErr = parsed.error;
   if (typeof rawErr === 'string' && rawErr.trim()) {
     return rawErr.trim();
   }
-  if (typeof rawErr === 'object' && !Array.isArray(rawErr)) {
+  if (rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr)) {
     const errObj = rawErr as Record<string, unknown>;
     if (typeof errObj.message === 'string' && errObj.message.trim()) {
       return errObj.message.trim();
@@ -329,8 +365,11 @@ function extractMidStreamError(parsed: Record<string, unknown>): string | null {
     if (typeof errObj.code === 'string' && errObj.code.trim()) {
       return `Stream error (${errObj.code.trim()})`;
     }
+    if (typeof errObj.type === 'string' && errObj.type.trim()) {
+      return `Stream error (${errObj.type.trim()})`;
+    }
   }
-  return 'Wireseal mid-stream error';
+  return isResponseFailed ? 'Wireseal response stream failed' : 'Wireseal mid-stream error';
 }
 
 export async function runChat(options: ChatCommandOptions): Promise<ChatResult> {
@@ -768,7 +807,11 @@ export async function streamChatTurn(
     const errMsg = extractMidStreamError(parsed);
     if (errMsg !== null) {
       streamError = errMsg;
-      return true;
+      return false;
+    }
+
+    if (streamError !== null) {
+      return false;
     }
 
     if (parsed.usage && typeof parsed.usage === 'object' && !Array.isArray(parsed.usage)) {
@@ -973,7 +1016,12 @@ export function formatChatCitations(
   for (let i = 0; i < citations.length; i++) {
     const c = citations[i]!;
     const label = c.title || c.url;
-    const sourceSuffix = c.source ? s.dim(` (${c.source})`) : '';
+    const rawSource = c.source?.trim() ?? '';
+    const cleanSource =
+      rawSource && rawSource.length <= 64 && !/\s/.test(rawSource)
+        ? rawSource
+        : deriveCitationSource(c.url);
+    const sourceSuffix = cleanSource ? s.dim(` (${cleanSource})`) : '';
     lines.push(`  ${s.emerald(`[${i + 1}]`)} ${label} — ${c.url}${sourceSuffix}`);
   }
   return lines.join('\n');

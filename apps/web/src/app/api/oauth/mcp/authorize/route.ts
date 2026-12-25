@@ -30,8 +30,8 @@ export async function POST(request: Request) {
   const reqHeaders = await headers();
   const { webOrigin, mcpResource } = await resolveMcpOAuthOrigins(requestUrl);
 
-  // Strict same-origin CSRF check (Origin / Referer)
-  if (!isSameOriginRequest(reqHeaders, [webOrigin, requestUrl.origin])) {
+  // Strict same-origin CSRF check against canonical resolved webOrigin
+  if (!isSameOriginRequest(reqHeaders, [webOrigin])) {
     return NextResponse.json(
       {
         error: 'invalid_request',

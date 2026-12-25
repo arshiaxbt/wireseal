@@ -20,7 +20,7 @@ import {
   type ChatMessage,
   type ChatMessageAttachmentRef,
 } from '@/lib/chat-db';
-import { sanitizeHttpsUrl } from '@/lib/chat-stream';
+import { sanitizeCitationUrl } from '@/lib/chat-stream';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -180,7 +180,17 @@ export const ChatTurn = React.memo(function ChatTurn({
 
   const safeCitations = React.useMemo(() => {
     if (!message.citations || message.citations.length === 0) return [];
-    return message.citations.filter((c) => Boolean(sanitizeHttpsUrl(c.url)));
+    const out: Array<{ readonly title: string; readonly url: string; readonly snippet?: string }> = [];
+    for (const c of message.citations) {
+      const safeUrl = sanitizeCitationUrl(c.url);
+      if (!safeUrl) continue;
+      out.push({
+        title: c.title,
+        url: safeUrl,
+        ...(c.snippet ? { snippet: c.snippet } : {}),
+      });
+    }
+    return out;
   }, [message.citations]);
 
   async function handleInspectClick() {
@@ -307,24 +317,32 @@ export const ChatTurn = React.memo(function ChatTurn({
               } catch {
                 // Fallback
               }
+              const normalizedTitle = citation.title.trim();
+              const showDistinctTitle =
+                normalizedTitle.length > 0 &&
+                normalizedTitle.toLowerCase().replace(/^www\./, '') !== hostname.toLowerCase();
               return (
                 <a
                   key={`${citation.url}-${cIdx}`}
                   href={citation.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title={citation.snippet || citation.title}
+                  title={citation.snippet || normalizedTitle || hostname}
                   className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground"
                 >
                   <span dir="ltr" className="shrink-0 font-mono text-[10px] text-muted-foreground">
                     {hostname}
                   </span>
-                  <span aria-hidden="true" className="opacity-35">
-                    ·
-                  </span>
-                  <span dir="auto" className="truncate">
-                    {citation.title}
-                  </span>
+                  {showDistinctTitle && (
+                    <>
+                      <span aria-hidden="true" className="opacity-35">
+                        ·
+                      </span>
+                      <span dir="auto" className="truncate">
+                        {normalizedTitle}
+                      </span>
+                    </>
+                  )}
                   <ArrowUpRight className="size-3 shrink-0 opacity-65" aria-hidden="true" />
                 </a>
               );

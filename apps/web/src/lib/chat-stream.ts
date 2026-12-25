@@ -83,13 +83,13 @@ function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Validates that a citation or external link strictly uses `https://` with a valid hostname.
- * Rejects `javascript:`, `data:`, `http:`, `file:`, and malformed URLs.
+ * Validates that a remote media download URL strictly uses `https://` with a valid hostname.
+ * Rejects `javascript:`, `data:`, `http:`, `file:`, credentials, and malformed URLs.
  */
 export function sanitizeHttpsUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) return null;
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return null;
@@ -101,7 +101,25 @@ export function sanitizeHttpsUrl(raw: unknown): string | null {
 }
 
 /**
- * Parses `X-Wireseal-Web-Citations` base64url JSON (`[{t,u,s}]`) with strict `https://` URL validation.
+ * Validates that a web citation link uses `https://` or `http://` with a valid hostname
+ * and no embedded credentials. Strictly rejects `javascript:`, `data:`, `vbscript:`, `file:`, etc.
+ */
+export function sanitizeCitationUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname || parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parses `X-Wireseal-Web-Citations` base64url JSON (`[{t,u,s}]`) with strict `http:`/`https:` URL validation.
  */
 export function parseWebCitationsHeader(rawHeader: string | null | undefined): WebCitation[] {
   if (!rawHeader || !rawHeader.trim()) return [];
@@ -115,7 +133,7 @@ export function parseWebCitationsHeader(rawHeader: string | null | undefined): W
     for (const item of parsed) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       const rec = item as Record<string, unknown>;
-      const safeUrl = sanitizeHttpsUrl(rec.u ?? rec.url);
+      const safeUrl = sanitizeCitationUrl(rec.u ?? rec.url);
       if (!safeUrl) continue;
       const dedupeKey = safeUrl.toLowerCase();
       if (seen.has(dedupeKey)) continue;
@@ -782,6 +800,13 @@ export function extractOcrTextFromPayload(payload: unknown): string {
   return '';
 }
 
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (err instanceof DOMException && err.name === 'AbortError') return true;
+  if (err instanceof Error && err.name === 'AbortError') return true;
+  return false;
+}
+
 export async function runWiresealOcr(options: {
   readonly apiBaseUrl: string;
   readonly apiKey: string;
@@ -827,7 +852,14 @@ export async function runWiresealOcr(options: {
     return { text: '', meta, error: extractGatewayErrorMessage(errText, res.status) };
   }
 
-  const json = (await res.json().catch(() => null)) as unknown;
+  let json: unknown = null;
+  try {
+    json = await res.json();
+  } catch (err) {
+    if (isAbortError(err, options.signal)) {
+      throw err;
+    }
+  }
   const extracted = extractOcrTextFromPayload(json);
   return {
     text: extracted || 'No text detected in this image.',
@@ -866,6 +898,7 @@ export async function generateWiresealImage(options: {
       model: 'wireseal/image',
       prompt: options.prompt,
       size: '1024x1024',
+      response_format: 'b64_json',
     }),
     signal: options.signal,
   });
@@ -886,9 +919,18 @@ export async function generateWiresealImage(options: {
     };
   }
 
-  const json = (await res.json().catch(() => null)) as {
+  let json: {
     data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
-  } | null;
+  } | null = null;
+  try {
+    json = (await res.json()) as {
+      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+    };
+  } catch (err) {
+    if (isAbortError(err, options.signal)) {
+      throw err;
+    }
+  }
   const first = Array.isArray(json?.data) ? json.data[0] : undefined;
 
   if (typeof first?.b64_json === 'string' && first.b64_json.trim().length > 0) {
@@ -917,7 +959,10 @@ export async function generateWiresealImage(options: {
           meta,
         };
       }
-    } catch {
+    } catch (err) {
+      if (isAbortError(err, options.signal)) {
+        throw err;
+      }
       // Fall through to error below
     }
   }

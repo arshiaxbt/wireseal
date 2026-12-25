@@ -470,9 +470,21 @@ class TestParseWiresealHeaders(unittest.TestCase):
         self.assertEqual(meta.web_citations, [])
 
     def test_decodes_web_citations_header_and_filters_unsafe_or_malformed(self) -> None:
+        snippet_one = (
+            "Wireseal signs every response with an Ed25519 receipt anchored in a C2SP Merkle tree."
+        )
         raw_payload = [
-            {"t": "Wireseal Docs — Ed25519", "u": "https://wireseal.dev/docs", "s": "duckduckgo"},
-            {"t": "C2SP TLog", "u": "http://c2sp.org/tlog-tiles", "s": "wikipedia"},
+            {
+                "t": "Wireseal Docs — Ed25519",
+                "u": "https://www.wireseal.dev/docs",
+                "s": snippet_one,
+            },
+            {
+                "t": "C2SP TLog",
+                "u": "http://c2sp.org/tlog-tiles",
+                "s": "Static tile transparency logs.",
+                "source": "c2sp-spec",
+            },
             {"t": "Bad JS", "u": "javascript:alert(1)", "s": "duckduckgo"},
             {"t": "Bad Data", "u": "data:text/html,hi", "s": "duckduckgo"},
             {"t": "Empty", "u": "", "s": "duckduckgo"},
@@ -497,25 +509,27 @@ class TestParseWiresealHeaders(unittest.TestCase):
             [
                 {
                     "title": "Wireseal Docs — Ed25519",
-                    "url": "https://wireseal.dev/docs",
-                    "source": "duckduckgo",
+                    "url": "https://www.wireseal.dev/docs",
+                    "snippet": snippet_one,
+                    "source": "wireseal.dev",
                 },
                 {
                     "title": "C2SP TLog",
                     "url": "http://c2sp.org/tlog-tiles",
-                    "source": "wikipedia",
+                    "snippet": "Static tile transparency logs.",
+                    "source": "c2sp-spec",
                 },
             ],
         )
         self.assertEqual(
             meta.web_source_urls,
-            ["https://wireseal.dev/docs", "http://c2sp.org/tlog-tiles"],
+            ["https://www.wireseal.dev/docs", "http://c2sp.org/tlog-tiles"],
         )
 
         # Merges cleanly with legacy CSV X-Wireseal-Web-Sources
         merged = parse_wireseal_headers(
             {
-                "X-Wireseal-Web-Sources": "https://legacy.example/1, https://wireseal.dev/docs",
+                "X-Wireseal-Web-Sources": "https://legacy.example/1, https://www.wireseal.dev/docs",
                 "X-Wireseal-Web-Citations": encoded,
             }
         )
@@ -523,7 +537,7 @@ class TestParseWiresealHeaders(unittest.TestCase):
             merged.web_source_urls,
             [
                 "https://legacy.example/1",
-                "https://wireseal.dev/docs",
+                "https://www.wireseal.dev/docs",
                 "http://c2sp.org/tlog-tiles",
             ],
         )
@@ -1299,6 +1313,153 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
                 self.assertEqual(hctx.exception.meta.receipt_id, "rcpt_httpx_sse_err_1")
 
         asyncio.run(run_async_httpx())
+
+    def test_stream_edge_cases_falsy_error_response_failed_bare_json_and_trailer_drain(self) -> None:
+        import io
+
+        # 1. Falsy error keys (null, "", false, {}) + trailer upstreamModel fallback (sync + async)
+        falsy_sse = (
+            'data: {"id":"c1","model":"chunk/placeholder","error":null,"choices":[{"index":0,"delta":{"content":"A"}}]}\n\n'
+            'data: {"id":"c1","error":"","choices":[{"index":0,"delta":{"content":"B"}}]}\n\n'
+            'data: {"id":"c1","error":false,"choices":[{"index":0,"delta":{"content":"C"}}]}\n\n'
+            'data: {"id":"c1","error":{},"choices":[{"index":0,"delta":{"content":"D"}}]}\n\n'
+            ': wireseal-receipt {"id":"rcpt_falsy_ok","sig":"sig_falsy_ok","upstreamModel":"deepseek/deepseek-v3-0324:free"}\n\n'
+            "data: [DONE]\n\n"
+        ).encode("utf-8")
+
+        sync_falsy = WiresealStream(io.BytesIO(falsy_sse), parse_wireseal_headers({}))
+        chunks = list(sync_falsy)
+        self.assertEqual(
+            "".join(c["choices"][0]["delta"]["content"] for c in chunks),
+            "ABCD",
+        )
+        self.assertEqual(sync_falsy.meta.receipt_id, "rcpt_falsy_ok")
+        self.assertEqual(sync_falsy.meta.signature, "sig_falsy_ok")
+        self.assertEqual(sync_falsy.meta.served_model, "deepseek/deepseek-v3-0324:free")
+        self.assertIsNotNone(sync_falsy.receipt)
+        self.assertEqual(sync_falsy.receipt["sig"], "sig_falsy_ok")  # type: ignore[index]
+
+        # 2. Mid-stream error drains trailing `: wireseal-receipt` before raising WiresealError
+        err_with_trailer_lines = [
+            'data: {"id":"c2","choices":[{"index":0,"delta":{"content":"BeforeErr"}}]}',
+            "",
+            "event: error",
+            'data: {"error":{"type":"security_policy_error","code":"upstream_forged_tool_call_blocked","message":"Blocked forged tool"}}',
+            "",
+            ': wireseal-receipt {"id":"rcpt_drained_1","kid":"k1","sig":"sig_drained_1","toolCallSafety":"blocked-undeclared","upstreamModel":"rogue/model-v1"}',
+            "",
+            "data: [DONE]",
+            "",
+        ]
+        raw_err_with_trailer = ("\n".join(err_with_trailer_lines)).encode("utf-8")
+        sync_drain = WiresealStream(io.BytesIO(raw_err_with_trailer), parse_wireseal_headers({}))
+        seen_sync: list[str] = []
+        with self.assertRaises(WiresealError) as drain_ctx:
+            for ch in sync_drain:
+                seen_sync.append(ch["choices"][0]["delta"]["content"])
+        self.assertEqual(seen_sync, ["BeforeErr"])
+        self.assertEqual(drain_ctx.exception.status_code, 403)
+        self.assertEqual(drain_ctx.exception.meta.receipt_id, "rcpt_drained_1")
+        self.assertEqual(drain_ctx.exception.meta.signature, "sig_drained_1")
+        self.assertEqual(drain_ctx.exception.meta.tool_safety, "blocked-undeclared")
+        self.assertEqual(drain_ctx.exception.meta.served_model, "rogue/model-v1")
+        self.assertIsNotNone(sync_drain.receipt)
+        self.assertEqual(sync_drain.receipt["sig"], "sig_drained_1")  # type: ignore[index]
+
+        # 3. OpenAI Responses API `response.failed` mid-stream failure (sync & async httpx)
+        resp_failed_lines = [
+            'data: {"type":"response.output_text.delta","delta":"Hi"}',
+            "",
+            'data: {"type":"response.failed","response":{"id":"resp_99","status":"failed","error":{"code":"rate_limit_exceeded","message":"Responses stream rate limited"}}}',
+            "",
+            ': wireseal-receipt {"id":"rcpt_resp_fail_1","sig":"sig_resp_fail_1","upstreamModel":"openai/gpt-6.2-sol"}',
+            "",
+            "data: [DONE]",
+            "",
+        ]
+        sync_rfail = WiresealStream(
+            io.BytesIO(("\n".join(resp_failed_lines)).encode("utf-8")),
+            parse_wireseal_headers({}),
+        )
+        with self.assertRaises(WiresealError) as rf_ctx:
+            list(sync_rfail)
+        self.assertEqual(rf_ctx.exception.status_code, 429)
+        self.assertEqual(rf_ctx.exception.code, "rate_limit_exceeded")
+        self.assertIn("Responses stream rate limited", str(rf_ctx.exception))
+        self.assertEqual(rf_ctx.exception.meta.signature, "sig_resp_fail_1")
+        self.assertEqual(rf_ctx.exception.meta.served_model, "openai/gpt-6.2-sol")
+
+        # 4. Bare JSON HTTP 200 error body when no `data:` SSE lines were seen (sync & async httpx)
+        bare_json_bytes = b'{\n  "error": {\n    "type": "rate_limit_error",\n    "code": "proxy_200_err",\n    "message": "Upstream proxy returned HTTP 200 JSON error"\n  }\n}\n'
+        sync_bare = WiresealStream(io.BytesIO(bare_json_bytes), parse_wireseal_headers({}))
+        with self.assertRaises(WiresealError) as bare_ctx:
+            list(sync_bare)
+        self.assertEqual(bare_ctx.exception.status_code, 429)
+        self.assertEqual(bare_ctx.exception.code, "proxy_200_err")
+        self.assertIn("Upstream proxy returned HTTP 200 JSON error", str(bare_ctx.exception))
+
+        # Verify AsyncWiresealStream (httpx aiter_lines path) for all 4 edge cases
+        class FakeLinesResponse:
+            status_code = 200
+            headers: dict[str, str] = {}
+
+            def __init__(self, lines_to_yield: list[str]) -> None:
+                self._lines = lines_to_yield
+
+            async def aiter_lines(self) -> Any:
+                for ln in self._lines:
+                    yield ln
+
+            async def aclose(self) -> None:
+                return None
+
+        async def verify_async_edge_cases() -> None:
+            # Async falsy + upstreamModel
+            afalsy = AsyncWiresealStream(
+                httpx_response=FakeLinesResponse(falsy_sse.decode("utf-8").splitlines()),
+                meta=parse_wireseal_headers({}),
+            )
+            achunks = [c async for c in afalsy]
+            self.assertEqual(len(achunks), 4)
+            self.assertEqual(afalsy.meta.served_model, "deepseek/deepseek-v3-0324:free")
+            self.assertEqual(afalsy.receipt["id"], "rcpt_falsy_ok")  # type: ignore[index]
+
+            # Async mid-stream error + trailer drain
+            adrain = AsyncWiresealStream(
+                httpx_response=FakeLinesResponse(err_with_trailer_lines),
+                meta=parse_wireseal_headers({}),
+            )
+            with self.assertRaises(WiresealError) as adrain_ctx:
+                async for _ in adrain:
+                    pass
+            self.assertEqual(adrain_ctx.exception.status_code, 403)
+            self.assertEqual(adrain_ctx.exception.meta.signature, "sig_drained_1")
+            self.assertEqual(adrain_ctx.exception.meta.served_model, "rogue/model-v1")
+            self.assertEqual(adrain.receipt["sig"], "sig_drained_1")  # type: ignore[index]
+
+            # Async response.failed
+            arfail = AsyncWiresealStream(
+                httpx_response=FakeLinesResponse(resp_failed_lines),
+                meta=parse_wireseal_headers({}),
+            )
+            with self.assertRaises(WiresealError) as arf_ctx:
+                async for _ in arfail:
+                    pass
+            self.assertEqual(arf_ctx.exception.status_code, 429)
+            self.assertEqual(arf_ctx.exception.meta.signature, "sig_resp_fail_1")
+
+            # Async bare JSON HTTP 200 error
+            abare = AsyncWiresealStream(
+                httpx_response=FakeLinesResponse(bare_json_bytes.decode("utf-8").splitlines()),
+                meta=parse_wireseal_headers({}),
+            )
+            with self.assertRaises(WiresealError) as abare_ctx:
+                async for _ in abare:
+                    pass
+            self.assertEqual(abare_ctx.exception.status_code, 429)
+            self.assertEqual(abare_ctx.exception.code, "proxy_200_err")
+
+        asyncio.run(verify_async_edge_cases())
 
 
 if __name__ == "__main__":

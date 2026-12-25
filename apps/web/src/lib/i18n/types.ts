@@ -358,6 +358,10 @@ export interface Messages {
     readonly modelPicker: string;
     readonly searchModels: string;
     readonly virtualRouters: string;
+    readonly routerNeverStopDesc: string;
+    readonly routerAutoCodeDesc: string;
+    readonly routerReasoningDesc: string;
+    readonly routerVisionDesc: string;
     readonly yourCombos: string;
     readonly verifiedModels: string;
     readonly keyActive: string;
@@ -392,6 +396,7 @@ export interface Messages {
     readonly starterImagine: string;
     readonly emptyKeyPrompt: string;
     readonly connectProvidersHint: string;
+    readonly regenerateAttachmentMissing: string;
   };
   readonly wizard: {
     readonly title: string;

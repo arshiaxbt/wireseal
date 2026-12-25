@@ -311,7 +311,7 @@ export const zh: Messages = {
   },
   chat: {
     title: 'Wireseal 对话',
-    subtitle: '浏览器直连流式输出 · 仅本地存储历史 · 每条回复附带 Ed25519 签名回执。',
+    subtitle: '{models} 个免费模型 · 浏览器直连流式输出 · 仅本地存储历史 · 每条回复附带 Ed25519 签名回执。',
     newChat: '新对话',
     threads: '会话列表',
     noThreads: '暂无对话记录。',
@@ -326,6 +326,10 @@ export const zh: Messages = {
     modelPicker: '选择模型',
     searchModels: '搜索模型、路由器或供应商...',
     virtualRouters: '智能路由器',
+    routerNeverStopDesc: '在免卡旗舰免费池间自动故障转移',
+    routerAutoCodeDesc: '精选已验证编程与调试模型',
+    routerReasoningDesc: '深度分步推理模型',
+    routerVisionDesc: '多模态图像与截图分析',
     yourCombos: '你的自定义组合',
     verifiedModels: '已验证免费模型',
     keyActive: '密钥已就绪',
@@ -361,6 +365,7 @@ export const zh: Messages = {
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
     emptyKeyPrompt: '填入 wsl_live_ 密钥即可从浏览器直连 Wireseal 边缘网关。',
     connectProvidersHint: '前往 /keys',
+    regenerateAttachmentMissing: '无法从本地存储读取原始附图，请重新上传图片后再试。',
   },
   wizard: {
     title: '30 秒快速上手向导',

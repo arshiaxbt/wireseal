@@ -197,7 +197,7 @@ export function AppShellFrame({
             aria-hidden="true"
             className={cn(
               'size-3.5 transition-transform duration-200 motion-reduce:transition-none',
-              sidebarExpanded && 'rotate-180',
+              sidebarExpanded ? 'rotate-180 rtl:rotate-0' : 'rtl:rotate-180',
             )}
           />
         </button>

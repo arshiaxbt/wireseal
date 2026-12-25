@@ -264,6 +264,14 @@ function decodeBase64UrlToUtf8(raw: string): string | null {
   }
 }
 
+function deriveCitationSource(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
 export function parseWebCitationsHeader(val: string | null): WiresealWebCitation[] {
   if (!val) return [];
   const decoded = decodeBase64UrlToUtf8(val);
@@ -294,13 +302,15 @@ export function parseWebCitationsHeader(val: string | null): WiresealWebCitation
         : typeof rec.title === 'string'
           ? rec.title.trim()
           : '';
-    const source =
+    const snippet =
       typeof rec.s === 'string'
         ? rec.s.trim()
-        : typeof rec.source === 'string'
-          ? rec.source.trim()
+        : typeof rec.snippet === 'string'
+          ? rec.snippet.trim()
           : '';
-    citations.push({ title, url: rawUrl, source });
+    const explicitSource = typeof rec.source === 'string' ? rec.source.trim() : '';
+    const source = explicitSource || deriveCitationSource(rawUrl);
+    citations.push({ title, url: rawUrl, snippet, source });
   }
   return citations;
 }

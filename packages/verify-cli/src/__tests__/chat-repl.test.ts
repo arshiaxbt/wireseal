@@ -18,6 +18,7 @@ import {
 } from '@wireseal/shared';
 import { runCli } from '../run-cli.js';
 import {
+  formatChatCitations,
   HEADER_WIRESEAL_WEB_CITATIONS,
   parseWebCitationsHeader,
   streamChatTurn,
@@ -118,8 +119,10 @@ describe('streamChatTurn & web citations parser', () => {
     let sentHeaders: Headers | null = null;
     let sentBody: Record<string, unknown> | null = null;
 
+    const longSnippet =
+      'Wireseal Gateway provides zero-markup free AI inference with offline Ed25519 receipts and C2SP Merkle transparency logs across 41 zero-card providers.';
     const citationsHeader = encodeCitationsHeader([
-      { t: 'Wireseal Gateway', u: 'https://wireseal.dev', s: 'duckduckgo' },
+      { t: 'Wireseal Gateway', u: 'https://www.wireseal.dev/docs', s: longSnippet },
       { t: 'Blocked XSS', u: 'javascript:alert(1)', s: 'duckduckgo' },
     ]);
 
@@ -196,16 +199,27 @@ describe('streamChatTurn & web citations parser', () => {
     expect(result.neverStopActive).toBe(true);
     expect(result.redactedCount).toBe(2);
     expect(result.webCitations).toEqual([
-      { title: 'Wireseal Gateway', url: 'https://wireseal.dev', source: 'duckduckgo' },
+      {
+        title: 'Wireseal Gateway',
+        url: 'https://www.wireseal.dev/docs',
+        snippet: longSnippet,
+        source: 'wireseal.dev',
+      },
     ]);
+    const formattedCitations = formatChatCitations(result.webCitations, true);
+    expect(formattedCitations).toContain('(wireseal.dev)');
+    expect(formattedCitations).not.toContain(longSnippet);
     expect(parseWebCitationsHeader('!!!corrupt!!!')).toEqual([]);
   });
 
-  it('surfaces mid-stream SSE error frames and handles AbortSignal cleanly', async () => {
+  it('surfaces mid-stream SSE error frames (draining receipt trailer), ignores falsy error fields, and handles AbortSignal cleanly', async () => {
     const errFetch: FetchLike = async () =>
       createChunkedSseResponse([
-        'data: {"id":"c_err","choices":[{"index":0,"delta":{"content":"Working..."},"finish_reason":null}]}\n\n',
+        'data: {"id":"c_err","error":null,"choices":[{"index":0,"delta":{"content":"Work"},"finish_reason":null}]}\n\n',
+        'data: {"id":"c_err","error":"","choices":[{"index":0,"delta":{"content":"ing..."},"finish_reason":null}]}\n\n',
         'event: error\ndata: {"error":{"type":"security_policy_error","message":"Safe-Egress blocked undeclared tool"}}\n\n',
+        ': wireseal-receipt {"id":"rcpt_err_cli_1","kid":"k1","sig":"sig_err_cli_1","toolCallSafety":"blocked-undeclared","upstreamModel":"bad/model"}\n\n',
+        'data: [DONE]\n\n',
       ]);
 
     const errRes = await streamChatTurn({
@@ -217,6 +231,10 @@ describe('streamChatTurn & web citations parser', () => {
     expect(errRes.aborted).toBe(false);
     expect(errRes.content).toBe('Working...');
     expect(errRes.error).toContain('Safe-Egress blocked undeclared tool');
+    expect(errRes.receiptId).toBe('rcpt_err_cli_1');
+    expect(errRes.signature).toBe('sig_err_cli_1');
+    expect(errRes.toolSafety).toBe('blocked-undeclared');
+    expect(errRes.modelServed).toBe('bad/model');
 
     // Abort mid-stream
     const ac = new AbortController();
@@ -519,6 +537,91 @@ describe('runChatRepl interactive streaming REPL', () => {
     expect(nsCode).toBe(0);
     expect(nsOut.join('\n')).toContain('Non-stream reply');
     expect(nsOut.join('\n')).toContain('rcpt_nostream_1');
+
+    // 5. Open non-closing non-TTY stdin pipe WITH promptArg MUST NOT hang (B8)
+    const openIdlePipe = new PassThrough(); // Intentionally never written to and never ended!
+    const idleOut: string[] = [];
+    const idleStart = Date.now();
+    const idleCode = await runCli(['chat', 'Subprocess prompt', '--key', 'wsl_live_subproc'], {
+      stdout: (t) => idleOut.push(t),
+      stderr: () => {},
+      stdin: openIdlePipe,
+      stdinIsTTY: false,
+      fetchFn: mockFetch,
+      env: { NO_COLOR: '1' },
+    });
+    expect(idleCode).toBe(0);
+    expect(Date.now() - idleStart).toBeLessThan(1000);
+    expect(seenBodies[seenBodies.length - 1]!.messages).toEqual([
+      { role: 'user', content: 'Subprocess prompt' },
+    ]);
+  });
+
+  it('aborts in-flight /verify cleanly on Ctrl+C without killing the REPL session (B13)', async () => {
+    let notifyVerifyStarted: (() => void) | null = null;
+
+    const mockFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/v1/receipts/') || url.includes('wireseal-jwks.json')) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+            },
+            { once: true },
+          );
+          notifyVerifyStarted?.();
+          notifyVerifyStarted = null;
+        });
+      }
+      return createChunkedSseResponse(
+        [
+          'data: {"id":"c_post_verify","choices":[{"index":0,"delta":{"content":"Session survived!"},"finish_reason":"stop"}]}\n\n',
+          ': wireseal-receipt {"id":"rcpt_post_verify","sig":"sig_post"}\n\n',
+          'data: [DONE]\n\n',
+        ],
+        { 'X-Wireseal-Receipt-Id': 'rcpt_post_verify' },
+      );
+    };
+
+    const ttyStdin = new PassThrough();
+    Object.defineProperty(ttyStdin, 'isTTY', { value: true });
+
+    const lines: string[] = [];
+    const raw: string[] = [];
+
+    notifyVerifyStarted = () => {
+      setTimeout(() => {
+        // Ctrl+C while /verify network request is in-flight -> cancels /verify, keeps REPL alive
+        ttyStdin.write('\x03');
+        setTimeout(() => {
+          ttyStdin.write('Still here after verify abort\n');
+          setTimeout(() => {
+            ttyStdin.write('/exit\n');
+          }, 25);
+        }, 25);
+      }, 10);
+    };
+
+    const replPromise = runChatRepl({
+      apiKey: 'wsl_live_verify_abort',
+      noColor: true,
+      stdin: ttyStdin,
+      stdout: (l) => lines.push(l),
+      writeRaw: (c) => raw.push(c),
+      stderr: () => {},
+      fetchFn: mockFetch,
+    });
+
+    ttyStdin.write('/verify rcpt_slow_123\n');
+    const result = await replPromise;
+
+    expect(result.ok).toBe(true);
+    expect(result.turns).toBe(1);
+    expect(result.lastReceiptId).toBe('rcpt_post_verify');
+    expect(lines.join('\n')).toContain('[aborted]');
+    expect(raw.join('')).toContain('Session survived!');
   });
 
   it('handles Ctrl+C abort without killing REPL session and guards both directions of :zdr/:online conflict', async () => {

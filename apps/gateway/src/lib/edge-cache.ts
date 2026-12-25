@@ -191,6 +191,14 @@ export function buildPrincipalCacheScopeKey(
   return parts.join('|');
 }
 
+export interface EdgeCacheRoutingPosture {
+  readonly allowFallback: boolean;
+  readonly neverStop: boolean;
+  readonly fast: boolean;
+  readonly inlineChain?: readonly string[];
+  readonly comboSlug?: string | null;
+}
+
 export async function computeEdgeCacheUrl(options: {
   readonly userId: string;
   readonly endpoint: string;
@@ -198,6 +206,7 @@ export async function computeEdgeCacheUrl(options: {
   readonly normalizedBody: unknown;
   readonly providerPrefs?: unknown;
   readonly scopeKey?: string;
+  readonly routingPosture?: EdgeCacheRoutingPosture;
   readonly statelessProviderKey?: string;
   readonly statelessKeyHash?: string;
 }): Promise<string> {
@@ -205,6 +214,24 @@ export async function computeEdgeCacheUrl(options: {
   const effectiveStatelessKeyHash =
     options.statelessKeyHash?.trim() ||
     (rawStatelessKey ? await sha256Hex(rawStatelessKey) : undefined);
+
+  const normalizedRoutingPosture =
+    options.routingPosture &&
+    (options.routingPosture.allowFallback ||
+      options.routingPosture.neverStop ||
+      options.routingPosture.fast ||
+      (options.routingPosture.inlineChain && options.routingPosture.inlineChain.length > 0) ||
+      Boolean(options.routingPosture.comboSlug))
+      ? {
+          allowFallback: options.routingPosture.allowFallback,
+          neverStop: options.routingPosture.neverStop,
+          fast: options.routingPosture.fast,
+          ...(options.routingPosture.inlineChain && options.routingPosture.inlineChain.length > 0
+            ? { inlineChain: options.routingPosture.inlineChain }
+            : {}),
+          ...(options.routingPosture.comboSlug ? { comboSlug: options.routingPosture.comboSlug } : {}),
+        }
+      : undefined;
 
   const canonical = JSON.stringify(
     canonicalizeForHash({
@@ -214,6 +241,9 @@ export async function computeEdgeCacheUrl(options: {
       normalizedBody: options.normalizedBody,
       ...(options.providerPrefs !== undefined ? { providerPrefs: options.providerPrefs } : {}),
       ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
+      ...(normalizedRoutingPosture !== undefined
+        ? { routingPosture: normalizedRoutingPosture }
+        : {}),
       ...(effectiveStatelessKeyHash ? { statelessKeyHash: effectiveStatelessKeyHash } : {}),
     }),
   );
@@ -298,6 +328,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
   readonly buildCachedCompletion: () => OpenAiChatCompletion | null;
 } {
   const maxBytes = options.maxBytes ?? MAX_STREAM_EDGE_CACHE_BYTES;
+  const maxLineBufferChars = maxBytes * 2;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
@@ -312,6 +343,13 @@ export function createStreamingCompletionCacheAccumulator(options: {
   const contentParts: string[] = [];
   const reasoningParts: string[] = [];
 
+  function disableCaching(): void {
+    eligible = false;
+    contentParts.length = 0;
+    reasoningParts.length = 0;
+    lineBuffer = '';
+  }
+
   function inspectFrame(frame: string): void {
     if (!eligible) return;
     for (const line of frame.split(/\r?\n/)) {
@@ -319,7 +357,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
       if (trimmed.startsWith('event:')) {
         const ev = trimmed.slice(6).trim().toLowerCase();
         if (ev === 'error') {
-          eligible = false;
+          disableCaching();
           return;
         }
         continue;
@@ -339,7 +377,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
         continue;
       }
       if (parsed.error) {
-        eligible = false;
+        disableCaching();
         return;
       }
       if (typeof parsed.id === 'string' && parsed.id) chunkId = parsed.id;
@@ -376,7 +414,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
           ((Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) ||
             Boolean(delta.function_call))
         ) {
-          eligible = false;
+          disableCaching();
           return;
         }
         const chIndex = typeof ch.index === 'number' ? ch.index : idx;
@@ -388,7 +426,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
             ch.finish_reason === 'function_call' ||
             ch.finish_reason === 'content_filter'
           ) {
-            eligible = false;
+            disableCaching();
             return;
           }
           finishReason = ch.finish_reason;
@@ -404,7 +442,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
           if (rChunk) {
             accumulatedBytes += encoder.encode(rChunk).byteLength;
             if (accumulatedBytes > maxBytes) {
-              eligible = false;
+              disableCaching();
               return;
             }
             reasoningParts.push(rChunk);
@@ -412,7 +450,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
           if (typeof delta.content === 'string' && delta.content.length > 0) {
             accumulatedBytes += encoder.encode(delta.content).byteLength;
             if (accumulatedBytes > maxBytes) {
-              eligible = false;
+              disableCaching();
               return;
             }
             contentParts.push(delta.content);
@@ -426,8 +464,20 @@ export function createStreamingCompletionCacheAccumulator(options: {
     transform(chunk, controller) {
       controller.enqueue(chunk);
       if (!eligible) return;
+      if (lineBuffer.length + chunk.byteLength > maxLineBufferChars) {
+        disableCaching();
+        return;
+      }
       lineBuffer += decoder.decode(chunk, { stream: true });
+      if (lineBuffer.length > maxLineBufferChars) {
+        disableCaching();
+        return;
+      }
       for (;;) {
+        if (!eligible) {
+          lineBuffer = '';
+          break;
+        }
         const match = /\r?\n\r?\n/.exec(lineBuffer);
         if (!match || match.index === undefined) break;
         const frame = lineBuffer.slice(0, match.index);
@@ -436,8 +486,15 @@ export function createStreamingCompletionCacheAccumulator(options: {
       }
     },
     flush() {
-      if (!eligible) return;
+      if (!eligible) {
+        lineBuffer = '';
+        return;
+      }
       lineBuffer += decoder.decode();
+      if (lineBuffer.length > maxLineBufferChars) {
+        disableCaching();
+        return;
+      }
       if (lineBuffer.trim()) {
         inspectFrame(lineBuffer);
       }

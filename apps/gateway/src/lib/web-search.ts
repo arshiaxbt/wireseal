@@ -135,6 +135,7 @@ export function extractSearchQueryFromMessages(messages: readonly NormalizedMess
     const cleaned = text
       .replace(/```[\s\S]*?```/g, ' ')
       .replace(/https?:\/\/\S+/g, ' ')
+      .replace(FORGED_NONCE_TOKEN_REGEX, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (cleaned.length > 0) {

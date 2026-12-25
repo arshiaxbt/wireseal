@@ -64,10 +64,20 @@ import {
   type RedactionSession,
 } from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
+import { isNeverStopHeaderEnabled } from '../lib/router.js';
 import { parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
+
+export function normalizeOpenRouterRerankEndpoint(rawBaseUrl?: string): string {
+  const normalized = (rawBaseUrl?.trim() || 'https://openrouter.ai/api/v1')
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/rerank$/i, '')
+    .replace(/\/+$/, '');
+  return `${normalized}/rerank`;
+}
 export const MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB cap for STT uploads
 const MAX_MEDIA_UPLOAD_BYTES = MAX_AUDIO_UPLOAD_BYTES;
 const MAX_MULTIPART_ENVELOPE_OVERHEAD_BYTES = 65_536;
@@ -838,6 +848,10 @@ async function runMediaPipeline(options: {
   const allowFallback =
     parsedSlug.modifiers.fallback ||
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.toLowerCase() === 'true';
+  const neverStop =
+    parsedSlug.modifiers.neverStop ||
+    isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
+  const fast = parsedSlug.modifiers.fast;
 
   // Enforce scoped virtual key BEFORE checking edge cache so disallowed keys never read cache!
   const preResolved = resolveMediaModelOrAlias(parsedSlug.baseModelId);
@@ -926,6 +940,7 @@ async function runMediaPipeline(options: {
     : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
 
   const explicitProviderPref = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || undefined;
+  const isPinnedMediaRequest = Boolean(preResolved && !preResolved.alias && !allowFallback && !neverStop);
   let edgeCacheUrl: string | null = null;
   if (cacheDecision.active && preResolved && expectedModalities.includes(preResolved.model.modality)) {
     edgeCacheUrl = await computeEdgeCacheUrl({
@@ -934,6 +949,11 @@ async function runMediaPipeline(options: {
       canonicalModel: preResolved.model.id,
       ...(explicitProviderPref ? { providerPrefs: { only: [explicitProviderPref] } } : {}),
       scopeKey: buildPrincipalCacheScopeKey(principal),
+      routingPosture: {
+        allowFallback,
+        neverStop,
+        fast,
+      },
       ...(principal.statelessProviderKey
         ? { statelessProviderKey: principal.statelessProviderKey }
         : {}),
@@ -943,6 +963,9 @@ async function runMediaPipeline(options: {
     const cachedHit =
       rawCachedHit &&
       (() => {
+        if (isPinnedMediaRequest && rawCachedHit.modelServed !== preResolved.model.id) {
+          return false;
+        }
         if (explicitProviderPref && rawCachedHit.upstreamProvider !== explicitProviderPref) {
           return false;
         }
@@ -2062,6 +2085,23 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
   const rawModel = formData.get('model');
   const requestedModel =
     typeof rawModel === 'string' && rawModel.trim() ? rawModel.trim() : 'wireseal/stt';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  const rawPromptField = formData.get('prompt');
+  const trimmedPrompt =
+    typeof rawPromptField === 'string' && rawPromptField.trim() ? rawPromptField.trim() : undefined;
+  let effectivePrompt = trimmedPrompt;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactTextInMemory(trimmedPrompt ?? '', parseRedactMode(c.req.raw.headers));
+    effectivePrompt = trimmedPrompt ? redacted.redactedText : undefined;
+    redactSession = redacted.session;
+  }
   const language = typeof formData.get('language') === 'string' ? String(formData.get('language')) : undefined;
   const runtime = c.get('runtime');
 
@@ -2072,6 +2112,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     requestedModel,
     expectedModalities: ['audio-stt'],
     requestBytes: fileBytes,
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
       const audioMimeType = inferAudioMimeType(fileEntry.type, fileEntry.name);
@@ -2079,12 +2120,11 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
 
       if (provider === 'google-ai-studio') {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:generateContent`;
-        const promptHint =
-          typeof formData.get('prompt') === 'string' && String(formData.get('prompt')).trim()
-            ? String(formData.get('prompt')).trim()
-            : language
-              ? `Transcribe the spoken audio verbatim in language "${language}". Return only the transcription text.`
-              : 'Transcribe the spoken audio accurately verbatim. Return only the transcription text.';
+        const promptHint = effectivePrompt
+          ? effectivePrompt
+          : language
+            ? `Transcribe the spoken audio verbatim in language "${language}". Return only the transcription text.`
+            : 'Transcribe the spoken audio accurately verbatim. Return only the transcription text.';
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
           headers: {
@@ -2228,9 +2268,8 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         if (typeof responseFormat === 'string' && responseFormat.trim()) {
           outbound.append('response_format', responseFormat.trim());
         }
-        const promptField = formData.get('prompt');
-        if (typeof promptField === 'string' && promptField.trim()) {
-          outbound.append('prompt', promptField.trim());
+        if (effectivePrompt) {
+          outbound.append('prompt', effectivePrompt);
         }
         const res = await fetchWithTimeout(
           runtime.fetchImpl,
@@ -2336,9 +2375,8 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         if (typeof responseFormat === 'string' && responseFormat.trim()) {
           outbound.append('response_format', responseFormat.trim());
         }
-        const promptField = formData.get('prompt');
-        if (typeof promptField === 'string' && promptField.trim()) {
-          outbound.append('prompt', promptField.trim());
+        if (effectivePrompt) {
+          outbound.append('prompt', effectivePrompt);
         }
         const res = await fetchWithTimeout(
           runtime.fetchImpl,
@@ -2755,10 +2793,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
       }
 
       if (provider === 'openrouter') {
-        const baseUrl = (
-          c.env.OPENROUTER_BASE_URL?.trim() || 'https://openrouter.ai/api/v1'
-        ).replace(/\/+$/, '');
-        const endpoint = `${baseUrl}/rerank`;
+        const endpoint = normalizeOpenRouterRerankEndpoint(c.env.OPENROUTER_BASE_URL);
         const stringDocs = effectiveDocuments.map((doc) =>
           typeof doc === 'string' ? doc : JSON.stringify(doc),
         );

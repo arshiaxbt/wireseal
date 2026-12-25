@@ -11,7 +11,6 @@ import {
   Globe,
   Image as ImageIcon,
   KeyRound,
-  Loader2,
   PanelLeft,
   Search,
   Sparkles,
@@ -28,6 +27,8 @@ import {
   createChatId,
   deleteMessage,
   deleteThread,
+  getAttachment,
+  getThread,
   listMessages,
   listThreads,
   putAttachment,
@@ -36,6 +37,8 @@ import {
   type ChatMessage,
   type ChatMessageAttachmentRef,
   type ChatThread,
+  type ChatTurnReceiptMeta,
+  type WebCitation,
 } from '@/lib/chat-db';
 import {
   DEFAULT_CHAT_MODIFIERS,
@@ -46,16 +49,23 @@ import {
   type ChatRequestMessage,
 } from '@/lib/chat-stream';
 import { formatProviderShort } from '@/lib/catalog-utils';
+import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
 import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
-import { ChatComposer, type PendingImageAttachment } from './chat/chat-composer';
+import {
+  blobToDataUrl,
+  ChatComposer,
+  type PendingImageAttachment,
+} from './chat/chat-composer';
 import { ChatThreadRail } from './chat/chat-thread-rail';
 import { ChatTurn, fetchReceiptWithRetry } from './chat/chat-turn';
 
 const SESSION_KEY_STORAGE = 'wireseal_chat_session_key';
 const DEFAULT_CHAT_MODEL = 'wireseal/never-stop';
+const MODEL_LISTBOX_ID = 'chat-model-listbox';
 
 interface VirtualRouterOption {
   readonly id: string;
@@ -63,28 +73,45 @@ interface VirtualRouterOption {
   readonly desc: string;
 }
 
-const VIRTUAL_ROUTERS: readonly VirtualRouterOption[] = [
-  {
-    id: 'wireseal/never-stop',
-    name: 'wireseal/never-stop',
-    desc: 'Auto-failover across flagship zero-card pools',
-  },
-  {
-    id: 'wireseal/auto-code',
-    name: 'wireseal/auto-code',
-    desc: 'Best verified coding & debugging models',
-  },
-  {
-    id: 'wireseal/reasoning',
-    name: 'wireseal/reasoning',
-    desc: 'Deep step-by-step reasoning models',
-  },
-  {
-    id: 'wireseal/vision',
-    name: 'wireseal/vision',
-    desc: 'Multimodal image & screenshot analysis',
-  },
-];
+export async function reconstructPendingImageFromMessage(
+  userMessage: ChatMessage,
+): Promise<
+  | { readonly ok: true; readonly pendingImage: PendingImageAttachment | null }
+  | { readonly ok: false }
+> {
+  const userAttRef = userMessage.attachments?.find(
+    (att) => att.kind === 'user-vision' || att.kind === 'user-ocr',
+  );
+  if (!userAttRef) {
+    return { ok: true, pendingImage: null };
+  }
+  const stored = await getAttachment(userAttRef.id);
+  if (!stored?.blob) {
+    return { ok: false };
+  }
+  try {
+    const mimeType = stored.mimeType || userAttRef.mimeType || 'image/png';
+    const dataUrl = await blobToDataUrl(stored.blob, mimeType);
+    if (!dataUrl) {
+      return { ok: false };
+    }
+    return {
+      ok: true,
+      pendingImage: {
+        blob: stored.blob,
+        dataUrl,
+        previewUrl: '',
+        mimeType,
+        name: stored.name || userAttRef.name || 'image.png',
+        width: stored.width ?? userAttRef.width ?? 1024,
+        height: stored.height ?? userAttRef.height ?? 1024,
+        mode: userAttRef.kind === 'user-ocr' ? 'ocr' : 'vision',
+      },
+    };
+  } catch {
+    return { ok: false };
+  }
+}
 
 function deriveThreadTitle(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -128,17 +155,23 @@ export function ChatWorkspace() {
   );
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [modelSearch, setModelSearch] = React.useState('');
+  const [highlightedPickerIdx, setHighlightedPickerIdx] = React.useState(0);
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
   const modelPickerRef = React.useRef<HTMLDivElement | null>(null);
+  const modelTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const modelPickerDialogRef = React.useRef<HTMLDivElement | null>(null);
   const modelSearchRef = React.useRef<HTMLInputElement | null>(null);
+  const modelListRef = React.useRef<HTMLDivElement | null>(null);
 
   // API key pill state (RAM-only by default, optional tab-only sessionStorage)
   const [localApiKey, setLocalApiKey] = React.useState<string>('');
   const [rememberInTab, setRememberInTab] = React.useState(false);
   const [keyPopoverOpen, setKeyPopoverOpen] = React.useState(false);
-  const [mintingKey, setMintingKey] = React.useState(false);
-  const [mintKeyError, setMintKeyError] = React.useState<string | null>(null);
+  const [keyError, setKeyError] = React.useState<string | null>(null);
   const keyPopoverRef = React.useRef<HTMLDivElement | null>(null);
+  const keyPopoverDialogRef = React.useRef<HTMLDivElement | null>(null);
+  const keyInputRef = React.useRef<HTMLInputElement | null>(null);
+  const prevLastMintedKeyRef = React.useRef<string | null>(lastMintedKey);
 
   // Composer & stream state
   const [input, setInput] = React.useState('');
@@ -151,11 +184,49 @@ export function ChatWorkspace() {
 
   const abortRef = React.useRef<AbortController | null>(null);
   const scrollEndRef = React.useRef<HTMLDivElement | null>(null);
+  const activeThreadIdRef = React.useRef<string | null>(null);
+  const skipNextThreadLoadIdRef = React.useRef<string | null>(null);
+  const attachmentRef = React.useRef<PendingImageAttachment | null>(null);
+  attachmentRef.current = attachment;
+
+  useDialogFocusTrap(keyPopoverDialogRef, keyPopoverOpen, { initialFocusRef: keyInputRef });
+  useDialogFocusTrap(modelPickerDialogRef, modelPickerOpen, { initialFocusRef: modelSearchRef });
 
   const effectiveApiKey = (localApiKey || lastMintedKey || '').trim();
   const isProviderKeyMistake = isLikelyUpstreamProviderKey(effectiveApiKey);
   const isSignedIn = Boolean(session?.user?.id);
   const isStreaming = streamingMessageId !== null;
+
+  const virtualRouters = React.useMemo<readonly VirtualRouterOption[]>(
+    () => [
+      {
+        id: 'wireseal/never-stop',
+        name: 'wireseal/never-stop',
+        desc: t.chat.routerNeverStopDesc,
+      },
+      {
+        id: 'wireseal/auto-code',
+        name: 'wireseal/auto-code',
+        desc: t.chat.routerAutoCodeDesc,
+      },
+      {
+        id: 'wireseal/reasoning',
+        name: 'wireseal/reasoning',
+        desc: t.chat.routerReasoningDesc,
+      },
+      {
+        id: 'wireseal/vision',
+        name: 'wireseal/vision',
+        desc: t.chat.routerVisionDesc,
+      },
+    ],
+    [
+      t.chat.routerAutoCodeDesc,
+      t.chat.routerNeverStopDesc,
+      t.chat.routerReasoningDesc,
+      t.chat.routerVisionDesc,
+    ],
+  );
 
   // Hydrate threads from IndexedDB & optional tab-only sessionStorage key on mount
   React.useEffect(() => {
@@ -170,20 +241,35 @@ export function ChatWorkspace() {
       if (savedTabKey && savedTabKey.trim()) {
         setLocalApiKey(savedTabKey.trim());
         setRememberInTab(true);
+      } else if (lastMintedKey) {
+        setLocalApiKey(lastMintedKey);
       }
     } catch {
-      // Ignore storage access errors
+      if (lastMintedKey) {
+        setLocalApiKey(lastMintedKey);
+      }
     }
 
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-adopt freshly minted key from GetKeyModal or /keys
+  // Auto-adopt freshly minted key from GetKeyModal or /keys even when keyPopoverOpen is closed
   React.useEffect(() => {
-    if (lastMintedKey && !localApiKey) {
+    if (!lastMintedKey) {
+      prevLastMintedKeyRef.current = null;
+      return;
+    }
+    if (prevLastMintedKeyRef.current !== lastMintedKey) {
+      prevLastMintedKeyRef.current = lastMintedKey;
       setLocalApiKey(lastMintedKey);
+      setKeyError(null);
+      setKeyPopoverOpen(false);
+    } else if (!localApiKey) {
+      setLocalApiKey(lastMintedKey);
+      setKeyError(null);
     }
   }, [lastMintedKey, localApiKey]);
 
@@ -223,15 +309,20 @@ export function ChatWorkspace() {
     };
   }, [isSignedIn]);
 
-  // Load messages when active thread changes
+  // Load messages when active thread changes (skipping redundant reload on brand-new optimistic thread creation)
   React.useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
     if (!activeThreadId) {
       setMessages([]);
       return;
     }
+    if (skipNextThreadLoadIdRef.current === activeThreadId) {
+      skipNextThreadLoadIdRef.current = null;
+      return;
+    }
     let cancelled = false;
     void listMessages(activeThreadId).then((loaded) => {
-      if (cancelled) return;
+      if (cancelled || activeThreadIdRef.current !== activeThreadId) return;
       setMessages(loaded);
     });
     return () => {
@@ -278,20 +369,23 @@ export function ChatWorkspace() {
     scrollEndRef.current?.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth' });
   }, [messages.length, isStreaming]);
 
-  // Abort active stream on unmount
+  // Abort active stream and revoke any pending composer preview ObjectURL on unmount
   React.useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (attachmentRef.current?.previewUrl) {
+        URL.revokeObjectURL(attachmentRef.current.previewUrl);
+      }
     };
   }, []);
 
   const filteredPicker = React.useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
     const routers = q
-      ? VIRTUAL_ROUTERS.filter(
+      ? virtualRouters.filter(
           (r) => r.id.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q),
         )
-      : VIRTUAL_ROUTERS;
+      : virtualRouters;
     const combos = q
       ? userCombos.filter(
           (c) => c.slug.toLowerCase().includes(q) || c.name.toLowerCase().includes(q),
@@ -311,10 +405,32 @@ export function ChatWorkspace() {
         )
       : directory.models;
     return { routers, combos, models };
-  }, [directory.models, modelSearch, userCombos]);
+  }, [directory.models, modelSearch, userCombos, virtualRouters]);
+
+  const pickerFlatIds = React.useMemo(() => {
+    const ids: string[] = [];
+    for (const r of filteredPicker.routers) ids.push(r.id);
+    for (const c of filteredPicker.combos) ids.push(`${COMBO_MODEL_PREFIX}${c.slug}`);
+    for (const m of filteredPicker.models) ids.push(m.model.id);
+    return ids;
+  }, [filteredPicker]);
+
+  React.useEffect(() => {
+    if (!modelPickerOpen) return;
+    const currentIdx = pickerFlatIds.indexOf(selectedModelId);
+    setHighlightedPickerIdx(currentIdx >= 0 ? currentIdx : 0);
+  }, [modelPickerOpen, pickerFlatIds, selectedModelId]);
+
+  React.useEffect(() => {
+    if (!modelPickerOpen) return;
+    const el = modelListRef.current?.querySelector<HTMLElement>(
+      `[data-model-index="${highlightedPickerIdx}"]`,
+    );
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [highlightedPickerIdx, modelPickerOpen]);
 
   const activeModelDisplayName = React.useMemo(() => {
-    const router = VIRTUAL_ROUTERS.find((r) => r.id === selectedModelId);
+    const router = virtualRouters.find((r) => r.id === selectedModelId);
     if (router) return router.name;
     if (selectedModelId.startsWith(COMBO_MODEL_PREFIX)) {
       const slug = selectedModelId.slice(COMBO_MODEL_PREFIX.length);
@@ -323,7 +439,7 @@ export function ChatWorkspace() {
     }
     const found = directory.models.find((m) => m.model.id === selectedModelId);
     return found ? found.model.name : selectedModelId;
-  }, [directory.models, selectedModelId, userCombos]);
+  }, [directory.models, selectedModelId, userCombos, virtualRouters]);
 
   const handleToggleModifier = React.useCallback((key: keyof ChatModifierFlags) => {
     setModifiers((prev) => {
@@ -341,43 +457,49 @@ export function ChatWorkspace() {
     });
   }, []);
 
-  async function handleMintChatKey() {
-    if (mintingKey) return;
-    setMintingKey(true);
-    setMintKeyError(null);
-    try {
-      const res = await fetch('/api/keys', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create',
-          name: 'Web Chat',
-          rateLimitMax: 120,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        plaintextKey?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.plaintextKey) {
-        setMintKeyError(data.error ?? 'Could not mint key. Try /keys.');
-        return;
+  function handleOpenMintKeyModal() {
+    setKeyError(null);
+    setKeyPopoverOpen(false);
+    openKeyModal(selectedModelId.startsWith('wireseal/') ? undefined : selectedModelId);
+  }
+
+  function selectModelFromPicker(modelId: string) {
+    setSelectedModelId(modelId);
+    setModelPickerOpen(false);
+  }
+
+  function handleModelSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (pickerFlatIds.length > 0) {
+        setHighlightedPickerIdx((prev) => (prev + 1) % pickerFlatIds.length);
       }
-      setLocalApiKey(data.plaintextKey);
-      setLastMintedKey(data.plaintextKey);
-      setKeyPopoverOpen(false);
-    } catch {
-      setMintKeyError('Network error while minting chat key.');
-    } finally {
-      setMintingKey(false);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (pickerFlatIds.length > 0) {
+        setHighlightedPickerIdx(
+          (prev) => (prev - 1 + pickerFlatIds.length) % pickerFlatIds.length,
+        );
+      }
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const targetId = pickerFlatIds[highlightedPickerIdx] ?? pickerFlatIds[0];
+      if (targetId) {
+        selectModelFromPicker(targetId);
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setModelPickerOpen(false);
     }
   }
 
   function handleNewChat() {
     abortRef.current?.abort();
+    abortRef.current = null;
     setStreamingMessageId(null);
     setThinkingActiveId(null);
+    activeThreadIdRef.current = null;
     setActiveThreadId(null);
     setMessages([]);
     setInput('');
@@ -385,8 +507,10 @@ export function ChatWorkspace() {
 
   async function handleSelectThread(threadId: string) {
     abortRef.current?.abort();
+    abortRef.current = null;
     setStreamingMessageId(null);
     setThinkingActiveId(null);
+    activeThreadIdRef.current = threadId;
     setActiveThreadId(threadId);
     const matched = threads.find((th) => th.id === threadId);
     if (matched?.modelId) {
@@ -395,9 +519,16 @@ export function ChatWorkspace() {
   }
 
   async function handleDeleteThread(threadId: string) {
+    if (activeThreadIdRef.current === threadId) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setStreamingMessageId(null);
+      setThinkingActiveId(null);
+    }
     await deleteThread(threadId);
     setThreads((prev) => prev.filter((th) => th.id !== threadId));
-    if (activeThreadId === threadId) {
+    if (activeThreadIdRef.current === threadId) {
+      activeThreadIdRef.current = null;
       setActiveThreadId(null);
       setMessages([]);
     }
@@ -405,8 +536,16 @@ export function ChatWorkspace() {
 
   async function handleClearAllThreads() {
     abortRef.current?.abort();
+    abortRef.current = null;
+    setStreamingMessageId(null);
+    setThinkingActiveId(null);
+    if (attachment?.previewUrl) {
+      URL.revokeObjectURL(attachment.previewUrl);
+      setAttachment(null);
+    }
     await clearAllChatData();
     setThreads([]);
+    activeThreadIdRef.current = null;
     setActiveThreadId(null);
     setMessages([]);
   }
@@ -439,19 +578,19 @@ export function ChatWorkspace() {
     }
 
     const now = Date.now();
-    let threadId = options.existingThreadId;
-    if (!threadId) {
-      threadId = createChatId('thr');
-      const newThread: ChatThread = {
+    const isNewThread = !options.existingThreadId;
+    const threadId = options.existingThreadId ?? createChatId('thr');
+    let createdThreadRecord: ChatThread | null = null;
+
+    if (isNewThread) {
+      createdThreadRecord = {
         id: threadId,
         title: deriveThreadTitle(trimmedPrompt || options.pendingImage?.name || 'Image'),
         modelId: selectedModelId,
         createdAt: now,
         updatedAt: now,
       };
-      await putThread(newThread);
-      setThreads((prev) => [newThread, ...prev]);
-      setActiveThreadId(threadId);
+      await putThread(createdThreadRecord);
     } else {
       const existing = threads.find((th) => th.id === threadId);
       if (existing) {
@@ -499,10 +638,10 @@ export function ChatWorkspace() {
       };
       await putMessage(userMsg);
       conversationHistory = [...conversationHistory, userMsg];
-      setMessages(conversationHistory);
     }
 
-    // Create placeholder assistant turn
+    // Create and persist placeholder assistant turn BEFORE calling setActiveThreadId(threadId)
+    // so the activeThreadId useEffect can never race and overwrite optimistic state with []
     const assistantMsgId = createChatId('msg');
     const isImagineCmd = /^\/imagine\s+(.+)/i.exec(trimmedPrompt);
     const isOcrTurn = options.pendingImage?.mode === 'ocr';
@@ -520,17 +659,39 @@ export function ChatWorkspace() {
       modelId: targetModelLabel,
       createdAt: now + 1,
     };
-    setMessages([...conversationHistory, initialAssistantMsg]);
-    setStreamingMessageId(assistantMsgId);
+    await putMessage(initialAssistantMsg);
+
+    if (createdThreadRecord) {
+      const newThread = createdThreadRecord;
+      skipNextThreadLoadIdRef.current = threadId;
+      activeThreadIdRef.current = threadId;
+      setThreads((prev) => [newThread, ...prev.filter((th) => th.id !== threadId)]);
+      setActiveThreadId(threadId);
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
 
+    if (activeThreadIdRef.current === threadId) {
+      setMessages([...conversationHistory, initialAssistantMsg]);
+      setStreamingMessageId(assistantMsgId);
+    }
+
     const updateAssistantMessage = (updater: (prev: ChatMessage) => ChatMessage) => {
+      if (activeThreadIdRef.current !== threadId) return;
       setMessages((prev) =>
         prev.map((m) => (m.id === assistantMsgId ? updater(m) : m)),
       );
     };
+
+    // Track accumulated stream state in closure variables so aborting/switching threads
+    // persists partial responses reliably without reading cleared React `messages` state.
+    let accumulatedContent = '';
+    let accumulatedReasoning = '';
+    let accumulatedCitations: readonly WebCitation[] | undefined;
+    let accumulatedReceiptMeta: ChatTurnReceiptMeta | undefined;
+    let thinkingStartedAtMs: number | null = null;
+    let thinkingEndedAtMs: number | null = null;
 
     try {
       // Branch 1: `/imagine <prompt>` -> POST /v1/images/generations
@@ -573,7 +734,9 @@ export function ChatWorkspace() {
           receiptMeta: imgRes.meta,
           ...(imgRes.error ? { error: imgRes.error } : {}),
         };
-        await putMessage(finalMsg);
+        if (await getThread(threadId)) {
+          await putMessage(finalMsg);
+        }
         updateAssistantMessage(() => finalMsg);
         if (imgRes.meta.receiptId && !firstVerifiedMessageId) {
           setFirstVerifiedMessageId(assistantMsgId);
@@ -599,7 +762,9 @@ export function ChatWorkspace() {
           receiptMeta: ocrRes.meta,
           ...(ocrRes.error ? { error: ocrRes.error } : {}),
         };
-        await putMessage(finalMsg);
+        if (await getThread(threadId)) {
+          await putMessage(finalMsg);
+        }
         updateAssistantMessage(() => finalMsg);
         if (ocrRes.meta.receiptId && !firstVerifiedMessageId) {
           setFirstVerifiedMessageId(assistantMsgId);
@@ -644,6 +809,10 @@ export function ChatWorkspace() {
         modifiers,
         signal: controller.signal,
         onHeaders: ({ meta, citations }) => {
+          accumulatedReceiptMeta = meta;
+          if (citations.length > 0) {
+            accumulatedCitations = citations;
+          }
           updateAssistantMessage((prev) => ({
             ...prev,
             receiptMeta: meta,
@@ -651,20 +820,43 @@ export function ChatWorkspace() {
           }));
         },
         onReasoningDelta: (delta) => {
-          setThinkingActiveId(assistantMsgId);
+          if (thinkingStartedAtMs === null) {
+            thinkingStartedAtMs = performance.now();
+          }
+          accumulatedReasoning += delta;
+          if (abortRef.current === controller) {
+            setThinkingActiveId(assistantMsgId);
+          }
           updateAssistantMessage((prev) => ({
             ...prev,
             reasoning: (prev.reasoning ?? '') + delta,
           }));
         },
         onContentDelta: (delta) => {
-          setThinkingActiveId((prev) => (prev === assistantMsgId ? null : prev));
+          if (thinkingStartedAtMs !== null && thinkingEndedAtMs === null) {
+            thinkingEndedAtMs = performance.now();
+          }
+          accumulatedContent += delta;
+          if (abortRef.current === controller) {
+            setThinkingActiveId((prev) => (prev === assistantMsgId ? null : prev));
+          }
           updateAssistantMessage((prev) => ({
             ...prev,
             content: prev.content + delta,
           }));
         },
         onReceiptTrailer: (trailer) => {
+          if (accumulatedReceiptMeta) {
+            accumulatedReceiptMeta = {
+              ...accumulatedReceiptMeta,
+              receiptId: trailer.id ?? accumulatedReceiptMeta.receiptId,
+              keyId: trailer.kid ?? accumulatedReceiptMeta.keyId,
+              signature: trailer.sig ?? accumulatedReceiptMeta.signature,
+              toolCallSafety: trailer.toolCallSafety ?? accumulatedReceiptMeta.toolCallSafety,
+              silentSwapDetected: trailer.silentSwap ?? accumulatedReceiptMeta.silentSwapDetected,
+              persisted: trailer.persisted ?? accumulatedReceiptMeta.persisted,
+            };
+          }
           updateAssistantMessage((prev) => ({
             ...prev,
             receiptMeta: prev.receiptMeta
@@ -693,41 +885,75 @@ export function ChatWorkspace() {
         receiptMeta: result.meta,
         ...(result.error ? { error: result.error } : {}),
       };
-      await putMessage(finalMsg);
+      if (await getThread(threadId)) {
+        await putMessage(finalMsg);
+      }
       updateAssistantMessage(() => finalMsg);
       if (result.meta.receiptId && !firstVerifiedMessageId) {
         setFirstVerifiedMessageId(assistantMsgId);
       }
     } catch (err) {
       const isAbort =
-        err instanceof DOMException
-          ? err.name === 'AbortError'
-          : err instanceof Error && err.name === 'AbortError';
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError');
 
-      setMessages((prev) => {
-        const current = prev.find((m) => m.id === assistantMsgId);
-        if (!current) return prev;
-        const finalized: ChatMessage = isAbort
-          ? current
-          : {
-              ...current,
-              error: err instanceof Error ? err.message : 'Connection interrupted.',
-            };
-        void putMessage(finalized);
-        return prev.map((m) => (m.id === assistantMsgId ? finalized : m));
-      });
+      const partialThinkingMs =
+        thinkingStartedAtMs !== null
+          ? Math.max(
+              100,
+              Math.round((thinkingEndedAtMs ?? performance.now()) - thinkingStartedAtMs),
+            )
+          : undefined;
+
+      const finalized: ChatMessage = {
+        ...initialAssistantMsg,
+        content: accumulatedContent,
+        ...(accumulatedReasoning ? { reasoning: accumulatedReasoning } : {}),
+        ...(typeof partialThinkingMs === 'number' ? { thinkingDurationMs: partialThinkingMs } : {}),
+        ...(accumulatedCitations && accumulatedCitations.length > 0
+          ? { citations: accumulatedCitations }
+          : {}),
+        ...(accumulatedReceiptMeta ? { receiptMeta: accumulatedReceiptMeta } : {}),
+        ...(!isAbort
+          ? { error: err instanceof Error ? err.message : 'Connection interrupted.' }
+          : {}),
+      };
+
+      const threadStillExists = Boolean(await getThread(threadId));
+      if (isAbort && !finalized.content.trim() && !finalized.reasoning?.trim()) {
+        if (threadStillExists) {
+          await deleteMessage(assistantMsgId);
+        }
+        if (activeThreadIdRef.current === threadId) {
+          setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+        }
+      } else {
+        if (threadStillExists) {
+          await putMessage(finalized);
+        }
+        updateAssistantMessage(() => finalized);
+      }
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
+        setStreamingMessageId(null);
+        setThinkingActiveId(null);
       }
-      setStreamingMessageId(null);
-      setThinkingActiveId(null);
     }
   }
 
   function handleSubmit() {
     const promptToSend = input;
     const imageToSend = attachment;
+    if (!promptToSend.trim() && !imageToSend) return;
+    if (!effectiveApiKey) {
+      setKeyPopoverOpen(true);
+      return;
+    }
+    if (imageToSend?.previewUrl) {
+      URL.revokeObjectURL(imageToSend.previewUrl);
+    }
     setInput('');
     setAttachment(null);
     void runTurn({
@@ -744,13 +970,28 @@ export function ChatWorkspace() {
     const precedingUser = messages[assistantMsgIndex - 1];
     if (!targetAssistant || targetAssistant.role !== 'assistant' || !precedingUser) return;
 
+    if (!effectiveApiKey) {
+      setKeyPopoverOpen(true);
+      return;
+    }
+
+    const reconstructed = await reconstructPendingImageFromMessage(precedingUser);
+    if (!reconstructed.ok) {
+      setKeyError(t.chat.regenerateAttachmentMissing);
+      return;
+    }
+    if (!precedingUser.content.trim() && !reconstructed.pendingImage) {
+      return;
+    }
+
+    setKeyError(null);
     await deleteMessage(targetAssistant.id);
     const trimmedHistory = messages.slice(0, assistantMsgIndex);
     setMessages(trimmedHistory);
 
     void runTurn({
       promptText: precedingUser.content,
-      pendingImage: null,
+      pendingImage: reconstructed.pendingImage,
       existingThreadId: activeThreadId,
       priorMessages: trimmedHistory,
       skipSavingUserMessage: true,
@@ -826,11 +1067,18 @@ export function ChatWorkspace() {
             {/* Searchable Model Picker */}
             <div ref={modelPickerRef} className="relative min-w-0">
               <button
+                ref={modelTriggerRef}
                 type="button"
                 aria-expanded={modelPickerOpen}
-                aria-haspopup="listbox"
+                aria-haspopup="dialog"
                 aria-label={t.chat.modelPicker}
                 onClick={() => setModelPickerOpen((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (!modelPickerOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                    e.preventDefault();
+                    setModelPickerOpen(true);
+                  }
+                }}
                 className="inline-flex h-8 max-w-[210px] cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover sm:max-w-[320px] instrument-press"
               >
                 <span
@@ -851,6 +1099,7 @@ export function ChatWorkspace() {
 
               {modelPickerOpen && (
                 <div
+                  ref={modelPickerDialogRef}
                   role="dialog"
                   aria-label={t.chat.modelPicker}
                   className="panel-enter absolute start-0 top-[calc(100%+6px)] z-50 w-[min(92vw,380px)] overflow-hidden rounded-xl border border-border-strong bg-surface-solid shadow-2xl"
@@ -860,42 +1109,68 @@ export function ChatWorkspace() {
                     <input
                       ref={modelSearchRef}
                       type="text"
+                      role="combobox"
+                      aria-expanded="true"
+                      aria-autocomplete="list"
+                      aria-controls={MODEL_LISTBOX_ID}
+                      aria-activedescendant={
+                        pickerFlatIds[highlightedPickerIdx]
+                          ? `chat-model-opt-${highlightedPickerIdx}`
+                          : undefined
+                      }
                       value={modelSearch}
                       onChange={(e) => setModelSearch(e.target.value)}
+                      onKeyDown={handleModelSearchKeyDown}
                       placeholder={t.chat.searchModels}
                       aria-label={t.chat.searchModels}
                       className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                     />
                   </div>
 
-                  <div role="listbox" className="max-h-80 overflow-y-auto py-1.5 text-xs">
+                  <div
+                    id={MODEL_LISTBOX_ID}
+                    ref={modelListRef}
+                    role="listbox"
+                    aria-label={t.chat.modelPicker}
+                    className="max-h-80 overflow-y-auto py-1.5 text-xs"
+                  >
                     {filteredPicker.routers.length > 0 && (
-                      <div className="pb-1">
-                        <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      <div role="group" aria-label={t.chat.virtualRouters} className="pb-1">
+                        <div
+                          aria-hidden="true"
+                          className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                        >
                           {t.chat.virtualRouters}
                         </div>
-                        {filteredPicker.routers.map((router) => {
+                        {filteredPicker.routers.map((router, rIdx) => {
+                          const flatIdx = rIdx;
                           const active = selectedModelId === router.id;
+                          const highlighted = highlightedPickerIdx === flatIdx;
                           return (
                             <button
                               key={router.id}
+                              id={`chat-model-opt-${flatIdx}`}
+                              data-model-index={flatIdx}
                               type="button"
+                              tabIndex={-1}
                               role="option"
                               aria-selected={active}
-                              onClick={() => {
-                                setSelectedModelId(router.id);
-                                setModelPickerOpen(false);
-                              }}
+                              onMouseEnter={() => setHighlightedPickerIdx(flatIdx)}
+                              onClick={() => selectModelFromPicker(router.id)}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start transition-colors',
-                                active ? 'bg-surface text-foreground' : 'hover:bg-surface-hover',
+                                highlighted
+                                  ? 'bg-surface-hover text-foreground'
+                                  : active
+                                    ? 'bg-surface text-foreground'
+                                    : 'hover:bg-surface-hover',
                               )}
                             >
                               <div className="min-w-0">
                                 <div dir="ltr" className="truncate font-mono text-[11.5px] font-medium text-foreground">
                                   {router.name}
                                 </div>
-                                <div className="truncate text-[10.5px] text-muted-foreground">
+                                <div dir="auto" className="truncate text-[10.5px] text-muted-foreground">
                                   {router.desc}
                                 </div>
                               </div>
@@ -907,30 +1182,44 @@ export function ChatWorkspace() {
                     )}
 
                     {filteredPicker.combos.length > 0 && (
-                      <div className="border-t border-border/70 py-1">
-                        <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      <div
+                        role="group"
+                        aria-label={t.chat.yourCombos}
+                        className="border-t border-border/70 py-1"
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                        >
                           {t.chat.yourCombos}
                         </div>
-                        {filteredPicker.combos.map((combo) => {
+                        {filteredPicker.combos.map((combo, cIdx) => {
+                          const flatIdx = filteredPicker.routers.length + cIdx;
                           const comboId = `${COMBO_MODEL_PREFIX}${combo.slug}`;
                           const active = selectedModelId === comboId;
+                          const highlighted = highlightedPickerIdx === flatIdx;
                           return (
                             <button
                               key={combo.id}
+                              id={`chat-model-opt-${flatIdx}`}
+                              data-model-index={flatIdx}
                               type="button"
+                              tabIndex={-1}
                               role="option"
                               aria-selected={active}
-                              onClick={() => {
-                                setSelectedModelId(comboId);
-                                setModelPickerOpen(false);
-                              }}
+                              onMouseEnter={() => setHighlightedPickerIdx(flatIdx)}
+                              onClick={() => selectModelFromPicker(comboId)}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start transition-colors',
-                                active ? 'bg-surface text-foreground' : 'hover:bg-surface-hover',
+                                highlighted
+                                  ? 'bg-surface-hover text-foreground'
+                                  : active
+                                    ? 'bg-surface text-foreground'
+                                    : 'hover:bg-surface-hover',
                               )}
                             >
                               <div className="min-w-0">
-                                <div className="truncate text-xs font-medium text-foreground">
+                                <div dir="auto" className="truncate text-xs font-medium text-foreground">
                                   {combo.name}
                                 </div>
                                 <div dir="ltr" className="truncate font-mono text-[10.5px] text-muted-foreground">
@@ -945,26 +1234,41 @@ export function ChatWorkspace() {
                     )}
 
                     {filteredPicker.models.length > 0 && (
-                      <div className="border-t border-border/70 py-1">
-                        <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      <div
+                        role="group"
+                        aria-label={t.chat.verifiedModels}
+                        className="border-t border-border/70 py-1"
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                        >
                           {t.chat.verifiedModels} ({filteredPicker.models.length})
                         </div>
-                        {filteredPicker.models.map((entry) => {
+                        {filteredPicker.models.map((entry, mIdx) => {
+                          const flatIdx =
+                            filteredPicker.routers.length + filteredPicker.combos.length + mIdx;
                           const active = selectedModelId === entry.model.id;
+                          const highlighted = highlightedPickerIdx === flatIdx;
                           const hasZdr = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
                           return (
                             <button
                               key={entry.model.id}
+                              id={`chat-model-opt-${flatIdx}`}
+                              data-model-index={flatIdx}
                               type="button"
+                              tabIndex={-1}
                               role="option"
                               aria-selected={active}
-                              onClick={() => {
-                                setSelectedModelId(entry.model.id);
-                                setModelPickerOpen(false);
-                              }}
+                              onMouseEnter={() => setHighlightedPickerIdx(flatIdx)}
+                              onClick={() => selectModelFromPicker(entry.model.id)}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start transition-colors',
-                                active ? 'bg-surface text-foreground' : 'hover:bg-surface-hover',
+                                highlighted
+                                  ? 'bg-surface-hover text-foreground'
+                                  : active
+                                    ? 'bg-surface text-foreground'
+                                    : 'hover:bg-surface-hover',
                               )}
                             >
                               <div className="min-w-0">
@@ -1002,22 +1306,18 @@ export function ChatWorkspace() {
             {!effectiveApiKey && isSignedIn && (
               <button
                 type="button"
-                disabled={mintingKey}
-                onClick={() => void handleMintChatKey()}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11.5px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 instrument-press"
+                onClick={handleOpenMintKeyModal}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11.5px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 instrument-press"
               >
-                {mintingKey ? (
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                ) : (
-                  <KeyRound className="size-3" aria-hidden="true" />
-                )}
-                <span>{mintingKey ? t.chat.mintingKey : t.chat.mintChatKey}</span>
+                <KeyRound className="size-3" aria-hidden="true" />
+                <span>{t.chat.mintChatKey}</span>
               </button>
             )}
 
             <button
               type="button"
               aria-expanded={keyPopoverOpen}
+              aria-haspopup="dialog"
               onClick={() => setKeyPopoverOpen((prev) => !prev)}
               className={cn(
                 'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors instrument-press',
@@ -1044,7 +1344,9 @@ export function ChatWorkspace() {
 
             {keyPopoverOpen && (
               <div
+                ref={keyPopoverDialogRef}
                 role="dialog"
+                aria-modal="true"
                 aria-label={t.chat.keyNeeded}
                 className="panel-enter absolute end-0 top-[calc(100%+6px)] z-50 w-[min(92vw,340px)] space-y-3 rounded-xl border border-border-strong bg-surface-solid p-3.5 shadow-2xl"
               >
@@ -1061,25 +1363,33 @@ export function ChatWorkspace() {
                 </div>
 
                 <input
+                  ref={keyInputRef}
                   type="password"
                   dir="ltr"
                   autoComplete="off"
                   spellCheck={false}
                   value={localApiKey}
-                  onChange={(e) => setLocalApiKey(e.target.value)}
+                  onChange={(e) => {
+                    setLocalApiKey(e.target.value);
+                    if (keyError) setKeyError(null);
+                  }}
                   placeholder={t.chat.keyPlaceholder}
                   aria-label={t.chat.keyNeeded}
                   className="h-9 w-full rounded-lg border border-border-strong bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                 />
 
                 {isProviderKeyMistake && (
-                  <p className="flex items-start gap-1.5 text-[11px] text-degraded">
+                  <p role="alert" className="flex items-start gap-1.5 text-[11px] text-degraded">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                     <span>{t.chat.providerKeyWarning}</span>
                   </p>
                 )}
 
-                {mintKeyError && <p className="text-[11px] text-failed">{mintKeyError}</p>}
+                {keyError && (
+                  <p role="alert" className="text-[11px] text-failed">
+                    {keyError}
+                  </p>
+                )}
 
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
@@ -1098,6 +1408,7 @@ export function ChatWorkspace() {
                       onClick={() => {
                         setLocalApiKey('');
                         setLastMintedKey(null);
+                        setKeyError(null);
                       }}
                       className="cursor-pointer font-medium text-muted-foreground hover:text-failed"
                     >
@@ -1107,40 +1418,60 @@ export function ChatWorkspace() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
-                  {isSignedIn ? (
-                    <button
-                      type="button"
-                      disabled={mintingKey}
-                      onClick={() => void handleMintChatKey()}
-                      className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                    >
-                      {mintingKey ? (
-                        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <KeyRound className="size-3.5" aria-hidden="true" />
-                      )}
-                      <span>{mintingKey ? t.chat.mintingKey : t.chat.mintChatKey}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setKeyPopoverOpen(false);
-                        openKeyModal(
-                          selectedModelId.startsWith('wireseal/') ? undefined : selectedModelId,
-                        );
-                      }}
-                      className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
-                    >
-                      <KeyRound className="size-3.5" aria-hidden="true" />
-                      <span>{t.chat.getFreeKey}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleOpenMintKeyModal}
+                    className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                  >
+                    <KeyRound className="size-3.5" aria-hidden="true" />
+                    <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
+                  </button>
                 </div>
               </div>
             )}
           </div>
         </header>
+
+        {/* Visible Key / Action Alert Strip when popover is closed */}
+        {!keyPopoverOpen && (keyError || isProviderKeyMistake) && (
+          <div
+            role="alert"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5 text-[11.5px] sm:px-5"
+          >
+            <div
+              className={cn(
+                'flex min-w-0 items-center gap-1.5',
+                keyError ? 'text-failed' : 'text-degraded',
+              )}
+            >
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span dir="auto" className="truncate">
+                {keyError ?? t.chat.providerKeyWarning}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isProviderKeyMistake && (
+                <button
+                  type="button"
+                  onClick={() => setKeyPopoverOpen(true)}
+                  className="cursor-pointer rounded-md border border-border-strong px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-hover"
+                >
+                  {t.chat.keyNeeded}
+                </button>
+              )}
+              {keyError && (
+                <button
+                  type="button"
+                  onClick={() => setKeyError(null)}
+                  aria-label={t.common.close}
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Scrollable Conversation Area */}
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -1153,8 +1484,11 @@ export function ChatWorkspace() {
                     {t.chat.title}
                   </h1>
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground sm:text-[13px]">
-                  {t.chat.subtitle} ({modelCount})
+                <p
+                  dir="auto"
+                  className="text-xs leading-relaxed text-muted-foreground sm:text-[13px]"
+                >
+                  {formatMessage(t.chat.subtitle, { models: modelCount })}
                 </p>
               </div>
 
@@ -1163,26 +1497,14 @@ export function ChatWorkspace() {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-s-2 border-verified ps-3.5 text-xs">
                   <span className="text-secondary-foreground">{t.chat.emptyKeyPrompt}</span>
                   <div className="flex items-center gap-2">
-                    {isSignedIn ? (
-                      <button
-                        type="button"
-                        disabled={mintingKey}
-                        onClick={() => void handleMintChatKey()}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                      >
-                        <KeyRound className="size-3" aria-hidden="true" />
-                        <span>{mintingKey ? t.chat.mintingKey : t.chat.mintChatKey}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openKeyModal()}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                      >
-                        <KeyRound className="size-3" aria-hidden="true" />
-                        <span>{t.chat.getFreeKey}</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleOpenMintKeyModal}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                    >
+                      <KeyRound className="size-3" aria-hidden="true" />
+                      <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setKeyPopoverOpen(true)}

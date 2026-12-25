@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { getAuth } from '@/lib/auth';
+import { getAuth, isLocalLoopbackHostname, resolveBaseUrl } from '@/lib/auth';
 import {
   isLocalDemoAllowed,
   listUserCredentials,
@@ -35,33 +35,33 @@ function firstParam(value: string | string[] | undefined): string | null {
   return null;
 }
 
-function buildRequestUrlFromHeaders(
+async function buildCanonicalAuthorizeUrl(
   reqHeaders: Headers,
   pathname: string,
   searchParams: Record<string, string | string[] | undefined>,
-): URL {
-  const candidateHost =
-    reqHeaders.get('host')?.trim() ||
-    reqHeaders.get('x-forwarded-host')?.split(',')[0]?.trim() ||
-    'wireseal.dev';
-  const safeHost = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(candidateHost)
-    ? candidateHost
-    : 'wireseal.dev';
-  const rawProto = reqHeaders.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
-  const isLocalHost = safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1');
-  const proto =
-    rawProto === 'http' || rawProto === 'https'
-      ? rawProto
-      : isLocalHost
-        ? 'http'
-        : 'https';
-
-  let url: URL;
-  try {
-    url = new URL(`${proto}://${safeHost}${pathname}`);
-  } catch {
-    url = new URL(`https://wireseal.dev${pathname}`);
+): Promise<URL> {
+  // Strictly ignore spoofable X-Forwarded-Host / X-Forwarded-Proto headers.
+  const rawHost = reqHeaders.get('host')?.trim() || '';
+  const safeHost = /^(?:[a-z0-9.-]+|\[::1\]|::1)(?::\d{1,5})?$/i.test(rawHost) ? rawHost : '';
+  let candidateUrl: URL | undefined;
+  if (safeHost) {
+    const hostOnly =
+      safeHost === '::1'
+        ? '::1'
+        : safeHost.startsWith('[')
+          ? safeHost.slice(0, safeHost.indexOf(']') + 1)
+          : (safeHost.split(':')[0] ?? '');
+    const proto = isLocalLoopbackHostname(hostOnly) ? 'http' : 'https';
+    const bracketedHost = safeHost === '::1' ? '[::1]' : safeHost;
+    try {
+      candidateUrl = new URL(`${proto}://${bracketedHost}${pathname}`);
+    } catch {
+      candidateUrl = undefined;
+    }
   }
+
+  const canonicalOrigin = await resolveBaseUrl(candidateUrl);
+  const url = new URL(pathname, canonicalOrigin);
   for (const [key, val] of Object.entries(searchParams)) {
     const first = firstParam(val);
     if (first !== null) {
@@ -83,7 +83,7 @@ export default async function McpOAuthAuthorizePage({
     readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
   ]);
 
-  const requestUrl = buildRequestUrlFromHeaders(reqHeaders, '/oauth/authorize', resolvedParams);
+  const requestUrl = await buildCanonicalAuthorizeUrl(reqHeaders, '/oauth/authorize', resolvedParams);
   const currentAuthorizePath = `${requestUrl.pathname}${requestUrl.search}`;
   const isGithubOAuthConfigured = Boolean(githubClientId && githubClientSecret);
 

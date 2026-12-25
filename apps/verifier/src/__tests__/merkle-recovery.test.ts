@@ -13,13 +13,18 @@ import {
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
+import { runBatchCompaction } from '../cron/compactor.js';
 import {
   appendReceiptsBatchToMerkleLog,
   appendReceiptToMerkleLog,
   buildInclusionProofFromTiles,
   DEFAULT_TLOG_ORIGIN,
 } from '../merkle-publisher.js';
-import { createTestD1ReceiptStore, createTestEd25519Fixture } from './test-helpers.js';
+import {
+  createInstrumentedKV,
+  createTestD1ReceiptStore,
+  createTestEd25519Fixture,
+} from './test-helpers.js';
 
 async function makeSignedTestReceipt(
   keyFixture: Awaited<ReturnType<typeof createTestEd25519Fixture>>,
@@ -212,5 +217,81 @@ describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Re
         await verifyInclusionProof(leafHash, checkIdx, 768, proof, res768.rootHash),
       ).toBe(true);
     }
+  });
+
+  it('A8: runBatchCompaction rolls forward orphaned tlog_entries ahead of checkpoint even when unmerklized.length === 0', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const keyFixture = await createTestEd25519Fixture('wireseal-a8-compactor-rollforward');
+    const signingKeys = {
+      privateKey: keyFixture.privateKey,
+      publicKey: keyFixture.publicKey,
+      keyId: keyFixture.keyId,
+      publicJwk: keyFixture.publicJwk,
+      ephemeral: false,
+    };
+
+    const r0 = await makeSignedTestReceipt(keyFixture, 0);
+    const r1 = await makeSignedTestReceipt(keyFixture, 1);
+    await store.putReceipt(r0);
+    await store.putReceipt(r1);
+    const batch1 = await appendReceiptsBatchToMerkleLog({
+      store,
+      receipts: [r0, r1],
+      signingKeys,
+    });
+    expect(batch1.treeSize).toBe(2);
+
+    // Simulate orphaned tlog_entries (indices 2, 3) whose receipts rows were already pruned / absent
+    const r2 = await makeSignedTestReceipt(keyFixture, 2);
+    const r3 = await makeSignedTestReceipt(keyFixture, 3);
+    for (const orphan of [r2, r3]) {
+      const { signature: _sig, merkleIndex: _idx, merkleRoot: _root, ...core } = orphan;
+      const payloadJson = canonicalReceiptPayload(core);
+      const leafHashHex = bytesToHex(await hashLeaf(payloadJson));
+      await store.appendLogEntry({
+        receiptId: orphan.receiptId,
+        leafHashHex,
+        payloadJson,
+        createdAt: orphan.issuedAt,
+      });
+    }
+
+    expect(await store.listUnmerklizedReceipts(50)).toHaveLength(0);
+    expect(await store.getTreeSize()).toBe(4);
+    expect((await store.getCheckpoint(DEFAULT_TLOG_ORIGIN))?.treeSize).toBe(2);
+
+    const kv = createInstrumentedKV();
+    const summary = await runBatchCompaction({
+      env: {
+        TLOG_ORIGIN: DEFAULT_TLOG_ORIGIN,
+        GATEWAY_KV: kv,
+      },
+      store,
+      signingKeys,
+      nowMs: Date.parse('2026-12-25T02:00:00.000Z'),
+    });
+
+    expect(summary.treeSize).toBe(4);
+    expect(summary.checkpointUpdated).toBe(true);
+    expect(summary.receiptsCompacted).toBe(2);
+
+    const cp = await store.getCheckpoint(DEFAULT_TLOG_ORIGIN);
+    expect(cp?.treeSize).toBe(4);
+    const verified = await verifyCheckpoint(cp!.note, keyFixture.publicKey, DEFAULT_TLOG_ORIGIN);
+    expect(verified.valid).toBe(true);
+
+    // Verify all 4 leaves (0..3) have valid C2SP inclusion proofs under the rolled-forward treeSize=4 root!
+    const allFour = [r0, r1, r2, r3];
+    for (let idx = 0; idx < allFour.length; idx++) {
+      const { signature: _s, merkleIndex: _i, merkleRoot: _r, ...core } = allFour[idx]!;
+      const leafHash = await hashLeaf(canonicalReceiptPayload(core));
+      const proof = await buildInclusionProofFromTiles(store, 4, idx);
+      expect(
+        await verifyInclusionProof(leafHash, idx, 4, proof, base64ToBytes(cp!.rootHashBase64)),
+      ).toBe(true);
+    }
+
+    const cnt = await d1.prepare('SELECT COUNT(*) AS cnt FROM tlog_entries').first<{ cnt: number }>();
+    expect(cnt?.cnt).toBe(4);
   });
 });

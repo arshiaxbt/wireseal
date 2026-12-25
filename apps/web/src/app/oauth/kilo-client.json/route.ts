@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { resolveBaseUrl } from '@/lib/auth';
 
 /**
  * OAuth 2.1 Client ID Metadata Document (CIMD) for zero-registration Kilo Gateway OAuth.
- * Dynamically uses the incoming request origin so both `https://wireseal.dev` and staging work.
+ * Resolves origin strictly via `resolveBaseUrl` so forged `Host` headers can never poison cached metadata.
  */
 export async function GET(request: Request) {
-  const origin = new URL(request.url).origin;
+  const origin = await resolveBaseUrl(new URL(request.url));
 
   const metadata = {
     client_id: `${origin}/oauth/kilo-client.json`,

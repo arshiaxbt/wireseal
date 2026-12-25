@@ -44,6 +44,7 @@ export interface WiresealProviderRouting {
 export interface WiresealWebCitation {
   readonly title: string;
   readonly url: string;
+  readonly snippet: string;
   readonly source: string;
   readonly [key: string]: JSONValue;
 }
@@ -377,7 +378,7 @@ export interface WiresealEmbeddingModelSettings extends WiresealModelSettings {
 export type ImageModelV2CallWarning =
   | {
       readonly type: 'unsupported-setting';
-      readonly setting: keyof ImageModelV2CallOptions | (string & {});
+      readonly setting: keyof ImageModelV2CallOptions;
       readonly details?: string;
     }
   | {

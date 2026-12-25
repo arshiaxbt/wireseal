@@ -326,7 +326,8 @@ export const en: Messages = {
   },
   chat: {
     title: 'Wireseal Chat',
-    subtitle: 'Direct browser streaming · Local-only history · Ed25519 signed receipts.',
+    subtitle:
+      '{models} free models · Direct browser streaming · Local-only history · Ed25519 signed receipts.',
     newChat: 'New chat',
     threads: 'Threads',
     noThreads: 'No conversations yet.',
@@ -341,6 +342,10 @@ export const en: Messages = {
     modelPicker: 'Select model',
     searchModels: 'Search models, routers, or providers...',
     virtualRouters: 'Virtual Routers',
+    routerNeverStopDesc: 'Auto-failover across flagship zero-card pools',
+    routerAutoCodeDesc: 'Best verified coding & debugging models',
+    routerReasoningDesc: 'Deep step-by-step reasoning models',
+    routerVisionDesc: 'Multimodal image & screenshot analysis',
     yourCombos: 'Your Combos',
     verifiedModels: 'Verified Free Models',
     keyActive: 'Key active',
@@ -376,6 +381,8 @@ export const en: Messages = {
     starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
     emptyKeyPrompt: 'Connect a wsl_live_ key to stream directly from Wireseal Edge.',
     connectProvidersHint: 'Open /keys',
+    regenerateAttachmentMissing:
+      'Original attached image could not be read from local storage. Send the image again to retry.',
   },
   wizard: {
     title: '30-Second Quick Setup',

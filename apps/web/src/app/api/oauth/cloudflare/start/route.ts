@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { resolveBaseUrl } from '@/lib/auth';
 import {
   isLocalDemoAllowed,
   readRuntimeEnvVar,
@@ -19,23 +20,27 @@ const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account-settings.read offline_a
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
-  const clientId = await readRuntimeEnvVar('CLOUDFLARE_OAUTH_CLIENT_ID');
+  const [baseOrigin, clientId] = await Promise.all([
+    resolveBaseUrl(requestUrl),
+    readRuntimeEnvVar('CLOUDFLARE_OAUTH_CLIENT_ID'),
+  ]);
+  const canonicalUrl = new URL(requestUrl.pathname + requestUrl.search, baseOrigin);
 
   if (!clientId) {
-    return redirectToKeys(requestUrl, {
+    return redirectToKeys(canonicalUrl, {
       oauth_error: 'oauth_not_configured',
       provider: 'cloudflare-workers-ai',
     });
   }
 
   const [actor, databaseUrl, demoAllowed] = await Promise.all([
-    resolveCredentialActor(request.headers, { requestUrl }),
+    resolveCredentialActor(request.headers, { requestUrl: canonicalUrl }),
     readRuntimeEnvVar('DATABASE_URL'),
     isLocalDemoAllowed(request.headers, requestUrl),
   ]);
 
   if (!actor && !databaseUrl && !demoAllowed) {
-    return redirectToKeys(requestUrl, {
+    return redirectToKeys(canonicalUrl, {
       oauth_error: 'session_failed',
       provider: 'cloudflare-workers-ai',
     });
@@ -60,13 +65,13 @@ export async function GET(request: Request) {
   });
 
   if (!sealedCookie) {
-    return redirectToKeys(requestUrl, {
+    return redirectToKeys(canonicalUrl, {
       oauth_error: 'vault_unavailable',
       provider: 'cloudflare-workers-ai',
     });
   }
 
-  const redirectUri = `${requestUrl.origin}/api/oauth/cloudflare/callback`;
+  const redirectUri = `${baseOrigin}/api/oauth/cloudflare/callback`;
 
   const authUrl = new URL(CLOUDFLARE_AUTHORIZE_URL);
   authUrl.searchParams.set('client_id', clientId);
@@ -79,6 +84,6 @@ export async function GET(request: Request) {
 
   const response = NextResponse.redirect(authUrl, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
-  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(requestUrl, sealedCookie));
+  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(canonicalUrl, sealedCookie));
   return response;
 }

@@ -6,7 +6,19 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { isCliMainModule } from '../cli.js';
-import { CLI_VERSION, runCli } from '../index.js';
+import {
+  CLI_VERSION,
+  DEFAULT_STATE_FILE,
+  formatChatCitations,
+  formatChatResult,
+  formatChatTurnFooter,
+  formatLogVerifyResult,
+  formatReceiptResult,
+  HEADER_WIRESEAL_WEB_CITATIONS,
+  parseWebCitationsHeader,
+  runCli,
+  runReceiptVerificationWithRetry,
+} from '../index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../../dist');
@@ -80,6 +92,40 @@ describe('@wireseal/cli wrapper', () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('re-exports all chat and receipt verification helpers matching wireseal-verify (B13 & B4-sdk)', async () => {
+    expect(HEADER_WIRESEAL_WEB_CITATIONS).toBe('X-Wireseal-Web-Citations');
+    expect(typeof DEFAULT_STATE_FILE).toBe('string');
+    expect(typeof formatChatResult).toBe('function');
+    expect(typeof formatChatTurnFooter).toBe('function');
+    expect(typeof formatReceiptResult).toBe('function');
+    expect(typeof formatLogVerifyResult).toBe('function');
+    expect(typeof runReceiptVerificationWithRetry).toBe('function');
+
+    const encoded = Buffer.from(
+      JSON.stringify([
+        {
+          t: 'Wireseal Docs',
+          u: 'https://www.wireseal.dev/docs',
+          s: 'Cryptographically verified free AI gateway.',
+        },
+      ]),
+      'utf8',
+    ).toString('base64url');
+
+    const parsed = parseWebCitationsHeader(encoded);
+    expect(parsed).toEqual([
+      {
+        title: 'Wireseal Docs',
+        url: 'https://www.wireseal.dev/docs',
+        snippet: 'Cryptographically verified free AI gateway.',
+        source: 'wireseal.dev',
+      },
+    ]);
+    const formatted = formatChatCitations(parsed, true);
+    expect(formatted).toContain('Wireseal Docs — https://www.wireseal.dev/docs (wireseal.dev)');
+    expect(formatted).not.toContain('Cryptographically verified free AI gateway.');
   });
 
   it('ships self-contained .d.ts files with zero wireseal-verify workspace imports', () => {

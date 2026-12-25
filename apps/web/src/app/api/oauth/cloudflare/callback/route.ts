@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { resolveBaseUrl } from '@/lib/auth';
 import {
   clearGatewayCredentialCooldown,
   discoverCloudflareAccountId,
@@ -23,7 +24,9 @@ const CLOUDFLARE_OAUTH_SCOPE = 'ai.read ai.write account-settings.read offline_a
 const DEFAULT_TOKEN_TTL_SECONDS = 3600;
 
 export async function GET(request: Request) {
-  const requestUrl = new URL(request.url);
+  const rawRequestUrl = new URL(request.url);
+  const baseOrigin = await resolveBaseUrl(rawRequestUrl);
+  const requestUrl = new URL(rawRequestUrl.pathname + rawRequestUrl.search, baseOrigin);
   const { searchParams } = requestUrl;
 
   if (searchParams.get('error')) {
@@ -49,7 +52,7 @@ export async function GET(request: Request) {
 
   const [currentActor, demoAllowed] = await Promise.all([
     resolveCredentialActor(request.headers, { requestUrl }),
-    isLocalDemoAllowed(request.headers, requestUrl),
+    isLocalDemoAllowed(request.headers, rawRequestUrl),
   ]);
   const isDemo = currentActor ? currentActor.isDemo : demoAllowed;
 

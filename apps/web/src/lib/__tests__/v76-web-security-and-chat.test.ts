@@ -71,6 +71,7 @@ import {
   parseChatSseLine,
   parseWebCitationsHeader,
   parseWiresealReceiptTrailer,
+  sanitizeCitationUrl,
   sanitizeHttpsUrl,
   streamWiresealChat,
 } from '../chat-stream';
@@ -171,28 +172,30 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
       );
     });
 
-    it('prioritizes BETTER_AUTH_URL -> NEXT_PUBLIC_APP_URL -> non-prod loopback -> canonical getPublicAppUrl()', async () => {
+    it('prioritizes non-prod local loopback (wrangler dev / [::1]) -> BETTER_AUTH_URL -> NEXT_PUBLIC_APP_URL -> getPublicAppUrl()', async () => {
       // 1. Spoofed external origin is NEVER trusted even in non-production
       const spoofed = new URL('https://attacker.evil/api/auth/magic-link');
       expect(await resolveBaseUrl(spoofed)).toBe('https://wireseal.dev');
 
-      // 2. Local loopback allowed ONLY in non-production when explicit env vars are unset
+      // 2. Local loopback (IPv4 & IPv6) prioritized in non-production even when BETTER_AUTH_URL / NEXT_PUBLIC_APP_URL are set
       const localUrl = new URL('http://127.0.0.1:3196/api/auth/get-session');
-      expect(await resolveBaseUrl(localUrl)).toBe('http://127.0.0.1:3196');
-
-      // 3. In production, even loopback requestUrl is ignored in favor of canonical URL
-      process.env.ENVIRONMENT = 'production';
-      expect(await resolveBaseUrl(localUrl)).toBe('https://wireseal.dev');
-      delete process.env.ENVIRONMENT;
-
-      // 4. NEXT_PUBLIC_APP_URL overrides loopback requestUrl
+      const ipv6Url = new URL('http://[::1]:3000/api/auth/get-session');
       process.env.NEXT_PUBLIC_APP_URL = 'https://staging.wireseal.dev/';
-      expect(await resolveBaseUrl(localUrl)).toBe('https://staging.wireseal.dev');
-
-      // 5. BETTER_AUTH_URL overrides NEXT_PUBLIC_APP_URL and requestUrl
       process.env.BETTER_AUTH_URL = 'https://wireseal.dev/';
-      expect(await resolveBaseUrl(localUrl)).toBe('https://wireseal.dev');
+      expect(await resolveBaseUrl(localUrl)).toBe('http://127.0.0.1:3196');
+      expect(await resolveBaseUrl(ipv6Url)).toBe('http://[::1]:3000');
+
+      // 3. Non-loopback or omitted requestUrl still prioritizes BETTER_AUTH_URL -> NEXT_PUBLIC_APP_URL -> getPublicAppUrl()
       expect(await resolveBaseUrl(spoofed)).toBe('https://wireseal.dev');
+      delete process.env.BETTER_AUTH_URL;
+      expect(await resolveBaseUrl(spoofed)).toBe('https://staging.wireseal.dev');
+
+      // 4. In production/staging, even loopback requestUrl is ignored in favor of configured/canonical URL
+      process.env.ENVIRONMENT = 'production';
+      expect(await resolveBaseUrl(localUrl)).toBe('https://staging.wireseal.dev');
+      delete process.env.NEXT_PUBLIC_APP_URL;
+      expect(await resolveBaseUrl(localUrl)).toBe('https://wireseal.dev');
+      expect(await resolveBaseUrl(ipv6Url)).toBe('https://wireseal.dev');
     });
 
     it('never adds arbitrary requestUrl.origin to Better Auth trustedOrigins', async () => {
@@ -543,18 +546,19 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
   });
 
   describe('Scope 3: chat-stream.ts (SSE, ThinkTag, Web Citations, Receipt Trailer, OCR) & chat-db.ts', () => {
-    it('parses X-Wireseal-Web-Citations base64url JSON with strict https:// URL filtering', () => {
+    it('parses X-Wireseal-Web-Citations base64url JSON allowing https:// and http:// while blocking unsafe schemes', () => {
       const rawPayload = JSON.stringify([
         { t: 'Wireseal Docs', u: 'https://wireseal.dev/developers', s: 'Gateway specs' },
         { t: 'مستندات فارسی', u: 'https://fa.wikipedia.org/wiki/AI', s: 'توضیح کوتاه' },
         { t: 'XSS Attempt', u: 'javascript:alert(1)', s: 'blocked' },
-        { t: 'Insecure HTTP', u: 'http://example.com/unencrypted', s: 'blocked' },
+        { t: 'Plain HTTP Source', u: 'http://example.com/unencrypted', s: 'allowed citation' },
         { t: 'Data URI', u: 'data:text/html,<h1>x</h1>', s: 'blocked' },
+        { t: 'VBScript URI', u: 'vbscript:msgbox(1)', s: 'blocked' },
         { t: 'Duplicate URL', u: 'https://wireseal.dev/developers', s: 'dup' },
       ]);
 
       const citations = parseWebCitationsHeader(toBase64Url(rawPayload));
-      expect(citations).toHaveLength(2);
+      expect(citations).toHaveLength(3);
       expect(citations[0]).toEqual({
         title: 'Wireseal Docs',
         url: 'https://wireseal.dev/developers',
@@ -565,6 +569,14 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
         url: 'https://fa.wikipedia.org/wiki/AI',
         snippet: 'توضیح کوتاه',
       });
+      expect(citations[2]).toEqual({
+        title: 'Plain HTTP Source',
+        url: 'http://example.com/unencrypted',
+        snippet: 'allowed citation',
+      });
+      expect(sanitizeCitationUrl('http://example.com/doc')).toBe('http://example.com/doc');
+      expect(sanitizeCitationUrl('javascript:alert(1)')).toBeNull();
+      expect(sanitizeHttpsUrl('http://example.com/doc')).toBeNull();
       expect(sanitizeHttpsUrl('javascript:alert(1)')).toBeNull();
       expect(sanitizeHttpsUrl('https://user:pass@example.com')).toBeNull();
     });

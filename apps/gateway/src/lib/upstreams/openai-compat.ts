@@ -464,11 +464,17 @@ export async function peekFirstSseEvent(options: {
   readonly provider: UpstreamProviderId;
   readonly scrubSecrets: (text: string) => string;
   readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
 }): Promise<ReadableStream<Uint8Array>> {
   if (options.signal?.aborted) {
     await options.stream.cancel().catch(() => {});
     throw new ClientAbortedError();
   }
+
+  const effectiveTimeoutMs =
+    options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs)
+      ? Math.max(1, Math.floor(options.timeoutMs))
+      : undefined;
 
   const reader = options.stream.getReader();
   const decoder = new TextDecoder();
@@ -476,6 +482,64 @@ export async function peekFirstSseEvent(options: {
   let bufferedBytes = 0;
   let decoded = '';
   let streamEnded = false;
+  let timedOut = false;
+  let abortedDuringPeek = false;
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+
+  let rejectWaiter: ((err: Error) => void) | null = null;
+  const cancelRacePromise = new Promise<never>((_resolve, reject) => {
+    rejectWaiter = reject;
+  });
+  // Prevent unhandledRejection if cancelRacePromise triggers after peek finishes
+  cancelRacePromise.catch(() => {});
+
+  const cleanupListeners = (): void => {
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+      timeoutHandle = undefined;
+    }
+    if (onAbort && options.signal) {
+      options.signal.removeEventListener('abort', onAbort);
+      onAbort = undefined;
+    }
+  };
+
+  const makeTimeoutError = (): UpstreamHttpError =>
+    new UpstreamHttpError({
+      status: 503,
+      message: `Upstream TTFB timeout (${options.provider}) after ${effectiveTimeoutMs ?? 0}ms`,
+      provider: options.provider,
+      retryAfterSeconds: 30,
+      code: 'upstream_ttfb_timeout',
+    });
+
+  if (effectiveTimeoutMs !== undefined) {
+    timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      void reader.cancel().catch(() => {});
+      rejectWaiter?.(makeTimeoutError());
+    }, effectiveTimeoutMs);
+  }
+
+  if (options.signal) {
+    onAbort = () => {
+      abortedDuringPeek = true;
+      void reader.cancel().catch(() => {});
+      rejectWaiter?.(new ClientAbortedError());
+    };
+    options.signal.addEventListener('abort', onAbort, { once: true });
+    if (options.signal.aborted) {
+      cleanupListeners();
+      await reader.cancel().catch(() => {});
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
+      throw new ClientAbortedError();
+    }
+  }
 
   const inspectSingleSseFrame = (frameText: string): 'comment' | 'valid' => {
     const lines = frameText.split(/\r?\n/);
@@ -560,8 +624,11 @@ export async function peekFirstSseEvent(options: {
     let cursor = 0;
 
     for (;;) {
-      if (options.signal?.aborted) {
+      if (abortedDuringPeek || options.signal?.aborted) {
         throw new ClientAbortedError();
+      }
+      if (timedOut) {
+        throw makeTimeoutError();
       }
 
       // Check any complete `\r?\n\r?\n`-delimited frames accumulated in `decoded` starting from `cursor`
@@ -588,9 +655,12 @@ export async function peekFirstSseEvent(options: {
         break;
       }
 
-      const { done, value } = await reader.read();
-      if (options.signal?.aborted) {
+      const { done, value } = await Promise.race([reader.read(), cancelRacePromise]);
+      if (abortedDuringPeek || options.signal?.aborted) {
         throw new ClientAbortedError();
+      }
+      if (timedOut) {
+        throw makeTimeoutError();
       }
 
       if (done) {
@@ -643,13 +713,34 @@ export async function peekFirstSseEvent(options: {
       }
     }
   } catch (err) {
+    cleanupListeners();
     await reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {
       // ignore
     }
-    throw err;
+    if (abortedDuringPeek || options.signal?.aborted || err instanceof ClientAbortedError) {
+      throw new ClientAbortedError();
+    }
+    if (timedOut) {
+      throw makeTimeoutError();
+    }
+    if (err instanceof UpstreamHttpError) {
+      throw err;
+    }
+    throw new UpstreamHttpError({
+      status: 503,
+      provider: options.provider,
+      message:
+        err instanceof Error
+          ? `Upstream stream read error (${options.provider}): ${options.scrubSecrets(err.message)}`
+          : `Upstream stream read error (${options.provider})`,
+      retryAfterSeconds: 15,
+      code: 'upstream_stream_error',
+    });
+  } finally {
+    cleanupListeners();
   }
 
   let replayIdx = 0;
@@ -1259,6 +1350,7 @@ export async function invokeOpenAiCompat(
     }
   }
 
+  const requestStartedAtMs = Date.now();
   const response = await executeUpstreamPost(payload);
 
   const readErrorPayload = async (
@@ -1355,10 +1447,14 @@ export async function invokeOpenAiCompat(
         provider: options.provider,
       });
     }
+    const elapsedHeaderMs = Date.now() - requestStartedAtMs;
+    const peekFloorMs = Math.min(1_000, Math.max(1, Math.floor(ttfbTimeoutMs / 4)));
+    const remainingTtfbTimeoutMs = Math.max(peekFloorMs, ttfbTimeoutMs - elapsedHeaderMs);
     const peekedStream = await peekFirstSseEvent({
       stream: response.body,
       provider: options.provider,
       scrubSecrets,
+      timeoutMs: remainingTtfbTimeoutMs,
       ...(options.signal ? { signal: options.signal } : {}),
     });
     return {

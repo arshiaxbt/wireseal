@@ -76,13 +76,167 @@ function base64ToUint8Array(b64: string): Uint8Array {
   return out;
 }
 
-function isSafeImageUrl(raw: string): boolean {
+const MAX_SAFE_IMAGE_REDIRECTS = 3;
+
+const BLOCKED_HOSTNAME_SUFFIXES = [
+  '.localhost',
+  '.local',
+  '.internal',
+  '.localdomain',
+  '.home.arpa',
+  '.lan',
+  '.intranet',
+  '.corp',
+  '.home',
+  '.invalid',
+] as const;
+
+function parseIpv4Octets(host: string): readonly [number, number, number, number] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    if (part.length > 1 && part.startsWith('0')) return null;
+    const n = Number.parseInt(part, 10);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    octets.push(n);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+}
+
+function isPublicIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  if (a === 0) return false; // 0.0.0.0/8 ("this network")
+  if (a === 10) return false; // 10.0.0.0/8 (RFC 1918)
+  if (a === 100 && b >= 64 && b <= 127) return false; // 100.64.0.0/10 (CGNAT / cloud metadata)
+  if (a === 127) return false; // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return false; // 169.254.0.0/16 (link-local / cloud IMDS)
+  if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12 (RFC 1918)
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false; // 192.0.0.0/24, 192.0.2.0/24
+  if (a === 192 && b === 88 && c === 99) return false; // 192.88.99.0/24 (6to4 relay)
+  if (a === 192 && b === 168) return false; // 192.168.0.0/16 (RFC 1918)
+  if (a === 198 && (b === 18 || b === 19)) return false; // 198.18.0.0/15 (benchmarking)
+  if (a === 198 && b === 51 && c === 100) return false; // 198.51.100.0/24 (TEST-NET-2)
+  if (a === 203 && b === 0 && c === 113) return false; // 203.0.113.0/24 (TEST-NET-3)
+  if (a >= 224) return false; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
+  return true;
+}
+
+function parseIpv6Words(rawIpv6: string): readonly number[] | null {
+  if (!rawIpv6 || rawIpv6.includes('%')) return null;
+
+  let working = rawIpv6;
+  if (working.includes('.')) {
+    const lastColon = working.lastIndexOf(':');
+    if (lastColon === -1) return null;
+    const ipv4Tail = parseIpv4Octets(working.slice(lastColon + 1));
+    if (!ipv4Tail) return null;
+    const hi = ((ipv4Tail[0] << 8) | ipv4Tail[1]).toString(16);
+    const lo = ((ipv4Tail[2] << 8) | ipv4Tail[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const doubleColonParts = working.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseHexSide = (side: string): number[] | null => {
+    if (side === '') return [];
+    const tokens = side.split(':');
+    const words: number[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{1,4}$/i.test(token)) return null;
+      words.push(Number.parseInt(token, 16));
+    }
+    return words;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const words = parseHexSide(doubleColonParts[0]!);
+    return words && words.length === 8 ? words : null;
+  }
+
+  const left = parseHexSide(doubleColonParts[0]!);
+  const right = parseHexSide(doubleColonParts[1]!);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isPublicIpv6(words: readonly number[]): boolean {
+  const w0 = words[0]!;
+  const w1 = words[1]!;
+
+  // Require IANA Global Unicast 2000::/3 (rejects ::/128, ::1/128, ::ffff:0:0/96 IPv4-mapped,
+  // ::/96 IPv4-compatible, 0064:ff9b::/96 NAT64, fc00::/7 ULA, fe80::/10 link-local, ff00::/8 multicast)
+  if ((w0 & 0xe000) !== 0x2000) return false;
+
+  // Reject 6to4 (2002::/16 — embeds arbitrary IPv4 in w1..w2)
+  if (w0 === 0x2002) return false;
+
+  // Reject special 2001:: sub-allocations (Teredo 2001:0000::/32, Benchmarking 2001:0002::/48,
+  // ORCHID 2001:0010::/28 & 2001:0020::/28, Documentation 2001:0db8::/32)
+  if (w0 === 0x2001) {
+    if (w1 === 0x0000) return false;
+    if (w1 === 0x0002 && words[2] === 0x0000) return false;
+    if ((w1 & 0xfff0) === 0x0010 || (w1 & 0xfff0) === 0x0020) return false;
+    if (w1 === 0x0db8) return false;
+  }
+
+  return true;
+}
+
+export function isSafeImageUrl(raw: string): boolean {
+  if (!raw || /[\u0000-\u0020\u007f]/.test(raw.trim())) return false;
+  let parsed: URL;
   try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    parsed = new URL(raw.trim());
   } catch {
     return false;
   }
+
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username !== '' || parsed.password !== '') return false;
+
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (!rawHost) return false;
+
+  // IPv6 literal `[...]`
+  if (rawHost.startsWith('[') || rawHost.endsWith(']')) {
+    if (!rawHost.startsWith('[') || !rawHost.endsWith(']')) return false;
+    const words = parseIpv6Words(rawHost.slice(1, -1));
+    return words !== null && isPublicIpv6(words);
+  }
+
+  // IPv4 literal (or malformed all-numeric / dotted-numeric host)
+  const ipv4 = parseIpv4Octets(rawHost);
+  if (ipv4 !== null) {
+    return isPublicIpv4(ipv4);
+  }
+  if (/^[\d.]+$/.test(rawHost)) {
+    return false;
+  }
+
+  // Registered domain name checks: reject single-label, localhost, and internal/mDNS suffixes
+  if (rawHost === 'localhost' || !rawHost.includes('.')) {
+    return false;
+  }
+  for (const suffix of BLOCKED_HOSTNAME_SUFFIXES) {
+    if (rawHost.endsWith(suffix)) {
+      return false;
+    }
+  }
+  const labels = rawHost.split('.');
+  if (labels.some((label) => !label || !/^[a-z0-9-]+$/.test(label))) {
+    return false;
+  }
+  const tld = labels[labels.length - 1]!;
+  if (/^\d+$/.test(tld)) {
+    return false;
+  }
+
+  return true;
 }
 
 /**
@@ -115,12 +269,18 @@ export class WiresealImageModel implements ImageModelV2 {
         : DEFAULT_MAX_IMAGES_PER_CALL;
   }
 
-  private async throwResponseError(response: Response): Promise<never> {
+  private async throwResponseError(
+    response: Response,
+    url: string,
+    requestBodyValues: unknown,
+  ): Promise<never> {
     const rawText = await response.text().catch(() => '');
     let message = `Wireseal API error (HTTP ${response.status})`;
+    let parsedData: unknown;
     if (rawText) {
       try {
         const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
+        parsedData = parsed;
         const extracted = parsed?.error?.message ?? parsed?.message;
         if (typeof extracted === 'string' && extracted.trim()) {
           message = extracted.trim();
@@ -131,8 +291,122 @@ export class WiresealImageModel implements ImageModelV2 {
     }
     throw new WiresealProviderError({
       message,
+      url,
+      requestBodyValues,
       statusCode: response.status,
+      responseHeaders: headersToRecord(response.headers),
       responseBody: rawText,
+      ...(parsedData !== undefined ? { data: parsedData } : {}),
+    });
+  }
+
+  private async fetchSafeImageBytes(
+    initialUrl: string,
+    abortSignal: AbortSignal | undefined,
+    parentRequestBody: unknown,
+  ): Promise<Uint8Array> {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop <= MAX_SAFE_IMAGE_REDIRECTS; hop++) {
+      if (!isSafeImageUrl(currentUrl)) {
+        throw new WiresealProviderError({
+          message: `Refused to fetch unsafe image URL returned by gateway: "${currentUrl}"`,
+          url: currentUrl,
+          requestBodyValues: parentRequestBody,
+          statusCode: 502,
+          isRetryable: false,
+          responseBody: JSON.stringify({ url: currentUrl }),
+        });
+      }
+
+      const imgRes = await this.config.fetchImpl(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        ...(abortSignal ? { signal: abortSignal } : {}),
+      });
+
+      if (imgRes.type === 'opaqueredirect') {
+        throw new WiresealProviderError({
+          message: `Refused to follow opaque redirect while fetching image URL: "${currentUrl}"`,
+          url: currentUrl,
+          requestBodyValues: parentRequestBody,
+          statusCode: 502,
+          isRetryable: false,
+          responseBody: '',
+        });
+      }
+
+      if (
+        imgRes.status === 301 ||
+        imgRes.status === 302 ||
+        imgRes.status === 303 ||
+        imgRes.status === 307 ||
+        imgRes.status === 308
+      ) {
+        if (hop === MAX_SAFE_IMAGE_REDIRECTS) {
+          throw new WiresealProviderError({
+            message: `Too many redirects while fetching image URL: "${initialUrl}"`,
+            url: currentUrl,
+            requestBodyValues: parentRequestBody,
+            statusCode: 502,
+            isRetryable: false,
+            responseHeaders: headersToRecord(imgRes.headers),
+            responseBody: '',
+          });
+        }
+        const location = imgRes.headers.get('location')?.trim();
+        if (!location) {
+          throw new WiresealProviderError({
+            message: `Image redirect response (HTTP ${imgRes.status}) missing Location header.`,
+            url: currentUrl,
+            requestBodyValues: parentRequestBody,
+            statusCode: 502,
+            isRetryable: false,
+            responseHeaders: headersToRecord(imgRes.headers),
+            responseBody: '',
+          });
+        }
+        let resolvedNext: string;
+        try {
+          resolvedNext = new URL(location, currentUrl).toString();
+        } catch {
+          throw new WiresealProviderError({
+            message: `Refused to follow malformed image redirect Location: "${location}"`,
+            url: currentUrl,
+            requestBodyValues: parentRequestBody,
+            statusCode: 502,
+            isRetryable: false,
+            responseHeaders: headersToRecord(imgRes.headers),
+            responseBody: '',
+          });
+        }
+        if (!isSafeImageUrl(resolvedNext)) {
+          throw new WiresealProviderError({
+            message: `Refused to follow unsafe image redirect URL: "${resolvedNext}"`,
+            url: resolvedNext,
+            requestBodyValues: parentRequestBody,
+            statusCode: 502,
+            isRetryable: false,
+            responseHeaders: headersToRecord(imgRes.headers),
+            responseBody: '',
+          });
+        }
+        currentUrl = resolvedNext;
+        continue;
+      }
+
+      if (!imgRes.ok) {
+        await this.throwResponseError(imgRes, currentUrl, null);
+      }
+      return new Uint8Array(await imgRes.arrayBuffer());
+    }
+
+    throw new WiresealProviderError({
+      message: `Too many redirects while fetching image URL: "${initialUrl}"`,
+      url: currentUrl,
+      requestBodyValues: parentRequestBody,
+      statusCode: 502,
+      isRetryable: false,
+      responseBody: '',
     });
   }
 
@@ -209,7 +483,8 @@ export class WiresealImageModel implements ImageModelV2 {
       }
     }
 
-    const response = await this.config.fetchImpl(`${this.config.baseURL}/images/generations`, {
+    const url = `${this.config.baseURL}/images/generations`;
+    const response = await this.config.fetchImpl(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -217,7 +492,7 @@ export class WiresealImageModel implements ImageModelV2 {
     });
 
     if (!response.ok) {
-      await this.throwResponseError(response);
+      await this.throwResponseError(response, url, body);
     }
 
     const wiresealMeta = extractWiresealProviderMetadata(response.headers);
@@ -252,7 +527,10 @@ export class WiresealImageModel implements ImageModelV2 {
     if (!Array.isArray(json.data)) {
       throw new WiresealProviderError({
         message: 'Wireseal image generation response is missing a valid "data" array.',
+        url,
+        requestBodyValues: body,
         statusCode: 502,
+        responseHeaders,
         responseBody: JSON.stringify(json),
       });
     }
@@ -285,21 +563,8 @@ export class WiresealImageModel implements ImageModelV2 {
           perImageMeta.push(revised ? { revisedPrompt: revised } : {});
         } else if (typeof item?.url === 'string' && item.url.trim()) {
           const imgUrl = item.url.trim();
-          if (!isSafeImageUrl(imgUrl)) {
-            throw new WiresealProviderError({
-              message: `Refused to fetch unsafe image URL returned by gateway: "${imgUrl}"`,
-              statusCode: 502,
-              responseBody: JSON.stringify(item),
-            });
-          }
-          const imgRes = await this.config.fetchImpl(imgUrl, {
-            method: 'GET',
-            ...(options.abortSignal ? { signal: options.abortSignal } : {}),
-          });
-          if (!imgRes.ok) {
-            await this.throwResponseError(imgRes);
-          }
-          binaryImages.push(new Uint8Array(await imgRes.arrayBuffer()));
+          const bytes = await this.fetchSafeImageBytes(imgUrl, options.abortSignal, body);
+          binaryImages.push(bytes);
           perImageMeta.push(revised ? { revisedPrompt: revised, url: imgUrl } : { url: imgUrl });
         }
       }

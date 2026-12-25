@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { fstatSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { getBooleanFlag, getStringFlag, hasFlag, parseArgs } from './lib/args.js';
 import { resolveSavedApiKey } from './lib/config.js';
@@ -119,6 +120,91 @@ async function readStreamToString(stream: Readable): Promise<string> {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk));
   }
   return Buffer.concat(chunks).toString('utf8');
+}
+
+function isProcessStdinRegularFile(stream: Readable): boolean {
+  if (stream !== process.stdin) return false;
+  try {
+    return fstatSync(0).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads piped stdin when a positional prompt was already supplied (`cat err.log | wireseal chat "explain"`)
+ * without hanging indefinitely when `stdin` is an idle open pipe in non-TTY subprocesses (`execFile` / `spawn` / CI).
+ */
+async function readOptionalPipedStdin(
+  stream: Readable,
+  firstChunkTimeoutMs = 25,
+): Promise<string> {
+  if (stream.destroyed || (stream as { closed?: boolean }).closed) {
+    return '';
+  }
+  if (stream.readableEnded && stream.readableLength === 0) {
+    return '';
+  }
+  if (stream.readableEnded) {
+    return readStreamToString(stream);
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let gotChunk = false;
+    let settled = false;
+
+    const cleanup = (pauseStream: boolean): void => {
+      stream.removeListener('data', onData);
+      stream.removeListener('end', onEnd);
+      stream.removeListener('close', onEnd);
+      stream.removeListener('error', onError);
+      if (pauseStream) {
+        try {
+          stream.pause();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled || gotChunk) return;
+      settled = true;
+      cleanup(true);
+      resolve('');
+    }, firstChunkTimeoutMs);
+
+    const onData = (chunk: Buffer | string): void => {
+      if (!gotChunk) {
+        gotChunk = true;
+        clearTimeout(timer);
+      }
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk));
+    };
+
+    const onEnd = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup(false);
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    };
+
+    const onError = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup(true);
+      reject(err);
+    };
+
+    stream.on('data', onData);
+    stream.once('end', onEnd);
+    stream.once('close', onEnd);
+    stream.once('error', onError);
+    stream.resume();
+  });
 }
 
 export async function runCli(
@@ -262,10 +348,19 @@ export async function runCli(
           return replResult.ok ? 0 : 1;
         }
 
-        // Read piped stdin when provided on a non-TTY stream (`git diff | wireseal chat`)
+        // Read piped stdin when provided on a non-TTY stream (`git diff | wireseal chat`).
+        // When `promptArg` is already given on argv, do not block forever on an idle open pipe
+        // (such as `spawn`/`execFile`/CI runners with default `stdio: 'pipe'`).
         let pipedText = '';
         if (io.stdin && !stdinIsTTY) {
-          pipedText = (await readStreamToString(io.stdin)).trim();
+          const forceFullStdin =
+            !promptArg ||
+            getBooleanFlag(parsed.flags, 'stdin') ||
+            isProcessStdinRegularFile(io.stdin);
+          const rawStdin = forceFullStdin
+            ? await readStreamToString(io.stdin)
+            : await readOptionalPipedStdin(io.stdin);
+          pipedText = rawStdin.trim();
         }
 
         const prompt =

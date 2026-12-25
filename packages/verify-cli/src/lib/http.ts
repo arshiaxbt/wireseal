@@ -42,12 +42,14 @@ export function normalizeApiBaseUrl(rawUrl: string): string {
 export async function fetchJwks(
   apiBaseUrl: string,
   fetchFn: FetchLike = globalThis.fetch,
+  signal?: AbortSignal,
 ): Promise<WiresealPublicJwks> {
   const base = normalizeApiBaseUrl(apiBaseUrl);
   const url = `${base}/.well-known/wireseal-jwks.json`;
   const res = await fetchFn(url, {
     method: 'GET',
     headers: { Accept: 'application/json' },
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
     throw new Error(`Failed to fetch JWKS from ${url}: HTTP ${res.status}`);

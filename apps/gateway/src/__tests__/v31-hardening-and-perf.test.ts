@@ -1041,7 +1041,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
       true,
     );
 
-    // Verify long SSE stream does NOT abort after headers arrive before ttfbTimeoutMs!
+    // Verify long SSE stream does NOT abort mid-generation after first token arrives within ttfbTimeoutMs!
     const sseResult = await invokeOpenAiCompat({
       provider: 'openrouter',
       upstreamModelId: 'google/gemma-4-31b-it:free',
@@ -1058,7 +1058,12 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
         new Response(
           new ReadableStream<Uint8Array>({
             async start(controller) {
-              // Wait 85ms (> 40ms TTFB timeout!) AFTER headers already arrived
+              // Emit first frame promptly within TTFB budget, then pause 85ms (> 40ms TTFB timeout) mid-generation
+              controller.enqueue(
+                new TextEncoder().encode(
+                  'data: {"choices":[{"index":0,"delta":{"content":"first "},"finish_reason":null}]}\n\n',
+                ),
+              );
               await new Promise((r) => setTimeout(r, 85));
               expect(init?.signal?.aborted).toBe(false);
               controller.enqueue(

@@ -1808,6 +1808,7 @@ export async function invokeGoogleGemini(
     ? AbortSignal.any([abortController.signal, options.signal])
     : abortController.signal;
 
+  const requestStartedAtMs = Date.now();
   let response: Response;
   try {
     response = await options.fetchImpl(url, {
@@ -1918,10 +1919,14 @@ export async function invokeGoogleGemini(
       options.apiKey,
       options.userId,
     );
+    const elapsedHeaderMs = Date.now() - requestStartedAtMs;
+    const peekFloorMs = Math.min(1_000, Math.max(1, Math.floor(ttfbTimeoutMs / 4)));
+    const remainingTtfbTimeoutMs = Math.max(peekFloorMs, ttfbTimeoutMs - elapsedHeaderMs);
     const peekedReadable = await peekFirstSseEvent({
       stream: readable,
       provider: 'google-ai-studio',
       scrubSecrets: (text) => scrubSecretFromText(text, options.apiKey),
+      timeoutMs: remainingTtfbTimeoutMs,
       ...(options.signal ? { signal: options.signal } : {}),
     });
     return {

@@ -34,12 +34,18 @@ function log2PowerOfTwo(n: number): number {
 export class TileFetcher {
   private readonly baseUrl: string;
   private readonly fetchFn: FetchLike;
+  private readonly signal: AbortSignal | undefined;
   private readonly cache = new Map<string, Uint8Array<ArrayBuffer>[]>();
   private fetchedTileCount = 0;
 
-  constructor(apiBaseUrl: string, fetchFn: FetchLike = globalThis.fetch) {
+  constructor(
+    apiBaseUrl: string,
+    fetchFn: FetchLike = globalThis.fetch,
+    signal?: AbortSignal,
+  ) {
     this.baseUrl = normalizeApiBaseUrl(apiBaseUrl);
     this.fetchFn = fetchFn;
+    this.signal = signal;
   }
 
   get tilesFetched(): number {
@@ -77,6 +83,7 @@ export class TileFetcher {
     let res = await this.fetchFn(`${this.baseUrl}/v1/transparency/${primaryPath}`, {
       method: 'GET',
       headers: { Accept: 'application/octet-stream' },
+      ...(this.signal ? { signal: this.signal } : {}),
     });
 
     // Per C2SP tlog-tiles, a server may serve the full tile even when a partial tile is requested.
@@ -89,6 +96,7 @@ export class TileFetcher {
       const fallbackRes = await this.fetchFn(`${this.baseUrl}/v1/transparency/${fullPath}`, {
         method: 'GET',
         headers: { Accept: 'application/octet-stream' },
+        ...(this.signal ? { signal: this.signal } : {}),
       });
       if (fallbackRes.ok) {
         res = fallbackRes;
@@ -169,6 +177,7 @@ export class TileFetcher {
       const res = await this.fetchFn(`${this.baseUrl}/v1/transparency/${tilePath}`, {
         method: 'GET',
         headers: { Accept: 'application/octet-stream' },
+        ...(this.signal ? { signal: this.signal } : {}),
       });
       if (!res.ok) {
         return null;

@@ -1405,12 +1405,9 @@ export function createOpenAiToAnthropicSseStream(
             state.id = tc.id;
           }
           if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
-            // Append split name chunks only before block opens / args arrive, and guard against repeated full names
-            if (
-              !state.opened &&
-              state.bufferedArgs.length === 0 &&
-              tc.function.name !== state.name
-            ) {
+            // Append split name chunks only before block opens / args arrive;
+            // duplicate full declared names are already stripped upstream by safe-egress
+            if (!state.opened && state.bufferedArgs.length === 0) {
               state.name += tc.function.name;
             }
           }

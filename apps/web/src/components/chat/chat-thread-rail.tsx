@@ -5,6 +5,7 @@ import * as React from 'react';
 import { HardDrive, MessageSquarePlus, Search, Trash2, X } from 'lucide-react';
 import type { ChatThread } from '@/lib/chat-db';
 import { useI18n } from '@/lib/i18n/context';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
 
 export interface ChatThreadRailProps {
@@ -62,6 +63,9 @@ export function ChatThreadRail({
   const { t } = useI18n();
   const [query, setQuery] = React.useState('');
   const [confirmClear, setConfirmClear] = React.useState(false);
+  const mobileDrawerRef = React.useRef<HTMLDivElement | null>(null);
+
+  useDialogFocusTrap(mobileDrawerRef, openMobile);
 
   React.useEffect(() => {
     if (!confirmClear) return;
@@ -187,7 +191,7 @@ export function ChatThreadRail({
                           onDeleteThread(thread.id);
                         }}
                         aria-label={`${t.chat.deleteThread}: ${thread.title}`}
-                        className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-failed focus-visible:opacity-100 group-hover:opacity-100"
+                        className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-failed focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100 [@media(hover:none)]:opacity-100"
                       >
                         <Trash2 className="size-3" aria-hidden="true" />
                       </button>
@@ -255,7 +259,10 @@ export function ChatThreadRail({
             onClick={onCloseMobile}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
-          <div className="relative z-10 h-full w-[272px] max-w-[85vw] border-e border-border-strong shadow-2xl">
+          <div
+            ref={mobileDrawerRef}
+            className="relative z-10 h-full w-[272px] max-w-[85vw] border-e border-border-strong shadow-2xl"
+          >
             {railBody}
           </div>
         </div>

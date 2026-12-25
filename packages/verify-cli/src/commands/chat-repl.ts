@@ -394,14 +394,41 @@ export async function runChatRepl(options: ChatReplOptions = {}): Promise<ChatRe
                 s.amber('No receipt ID to verify yet. Send a message or run /verify <rcpt_id>.'),
               );
             } else {
-              const verification = await runReceiptVerificationWithRetry({
-                receiptId: targetReceiptId,
-                apiBaseUrl,
-                noColor: options.noColor,
-                fetchFn,
-                retryDelaysMs: options.verifyRetryDelaysMs,
-              });
-              writer.writeLine(formatReceiptResult(verification, options.noColor));
+              const verifyAbort = new AbortController();
+              activeAbortController = verifyAbort;
+              try {
+                const verification = await runReceiptVerificationWithRetry({
+                  receiptId: targetReceiptId,
+                  apiBaseUrl,
+                  noColor: options.noColor,
+                  signal: verifyAbort.signal,
+                  fetchFn,
+                  retryDelaysMs: options.verifyRetryDelaysMs,
+                });
+                if (verifyAbort.signal.aborted) {
+                  writer.writeLine(s.amber('[aborted]'));
+                } else {
+                  writer.writeLine(formatReceiptResult(verification, options.noColor));
+                }
+              } catch (err) {
+                if (
+                  verifyAbort.signal.aborted ||
+                  (err &&
+                    typeof err === 'object' &&
+                    'name' in err &&
+                    (err as { name?: unknown }).name === 'AbortError')
+                ) {
+                  writer.writeLine(s.amber('[aborted]'));
+                } else {
+                  writer.writeError(
+                    `${s.failBadge('ERROR')} Receipt verification failed: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
+              } finally {
+                if (activeAbortController === verifyAbort) {
+                  activeAbortController = null;
+                }
+              }
             }
             break;
           }

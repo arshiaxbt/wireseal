@@ -27,13 +27,25 @@ export interface PendingImageAttachment {
 
 const MAX_IMAGE_DIM = 2048;
 
-async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image'));
-    reader.readAsDataURL(blob);
-  });
+export async function blobToDataUrl(blob: Blob, fallbackMimeType = 'image/png'): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(reader.error ?? new Error('Failed to read image'));
+      reader.readAsDataURL(blob);
+    });
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const mime = blob.type || fallbackMimeType;
+  if (typeof Buffer !== 'undefined') {
+    return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return `data:${mime};base64,${globalThis.btoa(binary)}`;
 }
 
 /**
@@ -159,7 +171,15 @@ export function ChatComposer({
   const { t } = useI18n();
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const mountedRef = React.useRef(true);
   const [dragActive, setDragActive] = React.useState(false);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Auto-resize textarea cleanly up to 200px
   React.useEffect(() => {
@@ -174,6 +194,10 @@ export function ChatComposer({
       if (!file || !file.type.startsWith('image/')) return;
       try {
         const processed = await processImageFile(file);
+        if (!mountedRef.current) {
+          URL.revokeObjectURL(processed.previewUrl);
+          return;
+        }
         if (attachment?.previewUrl) {
           URL.revokeObjectURL(attachment.previewUrl);
         }

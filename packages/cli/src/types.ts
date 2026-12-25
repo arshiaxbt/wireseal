@@ -182,6 +182,7 @@ export interface UsageResult {
 export interface ChatWebCitation {
   readonly title: string;
   readonly url: string;
+  readonly snippet: string;
   readonly source: string;
 }
 
@@ -446,6 +447,7 @@ export interface ReceiptCommandOptions {
   readonly apiBaseUrl?: string;
   readonly json?: boolean;
   readonly noColor?: boolean;
+  readonly signal?: AbortSignal;
   readonly fetchFn?: FetchLike;
 }
 

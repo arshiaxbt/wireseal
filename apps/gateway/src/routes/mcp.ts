@@ -34,7 +34,6 @@ import {
   resolveReceiptStore,
   safeWaitUntil,
   type AppEnv,
-  type GatewayBindings,
 } from '../env.js';
 import {
   authenticateRequest,
@@ -108,16 +107,66 @@ import {
   isOnlineEnabled,
   type WebSearchGroundingOutcome,
 } from '../lib/web-search.js';
+import {
+  buildMcpServerIcons,
+  DEFAULT_GATEWAY_ORIGIN,
+  DEFAULT_WEB_ORIGIN,
+  getRequestOrigin,
+  MCP_SERVER_CARD_SCHEMA_URL,
+  resolveWebOriginForOAuth,
+  type McpServerCardOriginOptions,
+} from '../lib/origin.js';
 import { mediaRoute } from './media.js';
+import { buildDocsMcpServerCard } from './docs-mcp.js';
+
+export { resolveWebOriginForOAuth };
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_SERVER_NAME = 'wireseal-gateway';
+export const MCP_SERVER_CARD_NAME = 'dev.wireseal/gateway';
+export const MCP_SERVER_TITLE = 'Wireseal Verified Free AI Gateway';
 export const MCP_SERVER_VERSION = '5.1.0';
 
-const DEFAULT_WEB_ORIGIN = 'https://wireseal.dev';
-const DEFAULT_STAGING_WEB_ORIGIN = 'https://staging.wireseal.dev';
-const DEFAULT_GATEWAY_ORIGIN = 'https://api.wireseal.dev';
+export const MCP_SERVER_ICONS = [
+  {
+    src: 'https://wireseal.dev/icon.svg',
+    mimeType: 'image/svg+xml',
+    sizes: ['any'],
+  },
+  {
+    src: 'https://wireseal.dev/apple-touch-icon.png',
+    mimeType: 'image/png',
+    sizes: ['180x180'],
+  },
+] as const;
+
+export const MCP_SERVER_INSTRUCTIONS =
+  'Wireseal is a verified free AI gateway with Ed25519 receipts. Call wireseal_list_live_models first (zero-auth) for live models and aliases, or wireseal_verify_receipt to verify any rcpt_ ID. With Bearer wsl_live_ or OAuth auth, use wireseal_check_pool_health for quotas, wireseal_delegate_subtask for chat/coding, or wireseal_decide, wireseal_ocr, wireseal_embed, and wireseal_image.';
+
 const MCP_OAUTH_SCOPES = ['mcp:read', 'mcp:inference'] as const;
+
+const MCP_TOOL_ERROR_OUTPUT_PROPERTIES = {
+  error: {
+    type: 'string',
+    description: 'Human-readable error message populated when isError is true.',
+  },
+  code: {
+    type: 'string',
+    description: 'Machine-readable Wireseal error code populated when isError is true.',
+  },
+  status: {
+    type: 'integer',
+    description: 'HTTP-equivalent status code populated when isError is true.',
+  },
+  upstream_status: {
+    type: 'integer',
+    description: 'Upstream provider HTTP status code populated on upstream failures.',
+  },
+  retry_after: {
+    type: 'number',
+    description: 'Recommended retry delay in seconds when rate-limited or cooling down.',
+  },
+} as const;
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 const MAX_MCP_BATCH_SIZE = 50;
@@ -247,7 +296,7 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'wireseal_list_live_models',
     description:
-      'List live Wireseal free models, semantic aliases (including wireseal/auto-code), live availability, quantization, p50 TTFT, and p50 tokens/sec. Authenticated callers default to usable-only models ready right now with active Free Cloud pools + connected provider keys (pass include_unconnected: true to list the full live catalog).',
+      'Use first to discover live free AI models, semantic aliases (including wireseal/auto-code), and connected custom combos before routing inference. Returns structured fields including generatedAt, catalogFilter, totalLiveModels, modelCount, models (id, category, zdr, contextLength, p50TtftMs, p50TokPerSec, providers), and aliases. Authenticated callers default to usable-only models; pass include_unconnected: true for the full catalog.',
     annotations: {
       title: 'List Live Verified Models',
       readOnlyHint: true,
@@ -280,11 +329,121 @@ export const MCP_TOOL_DEFINITIONS = [
       },
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        generatedAt: {
+          type: 'string',
+          description: 'ISO-8601 timestamp when the live catalog snapshot was assembled.',
+        },
+        catalogFilter: {
+          type: 'string',
+          enum: ['usable_only', 'all'],
+          description: 'Active visibility filter applied to the returned model list.',
+        },
+        totalLiveModels: {
+          type: 'integer',
+          description: 'Total live models matching category and ZDR filters before connected-key filtering.',
+        },
+        connectedProviders: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Provider IDs connected for the authenticated caller.',
+        },
+        filters: {
+          type: 'object',
+          properties: {
+            category: { type: ['string', 'null'] },
+            zdr_only: { type: 'boolean' },
+            connected_only: { type: 'boolean' },
+            include_unconnected: { type: 'boolean' },
+          },
+          required: ['category', 'zdr_only', 'connected_only', 'include_unconnected'],
+        },
+        modelCount: {
+          type: 'integer',
+          description: 'Number of models returned in the models array.',
+        },
+        hint: {
+          type: 'string',
+          description: 'Actionable setup hint returned when zero models match the active filters.',
+        },
+        models: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              category: { type: 'string' },
+              liveAvailable: { type: 'boolean' },
+              zdr: { type: 'boolean' },
+              contextLength: { type: 'integer' },
+              supportsTools: { type: 'boolean' },
+              supportsVision: { type: 'boolean' },
+              p50TtftMs: { type: ['number', 'null'] },
+              p50TokPerSec: { type: ['number', 'null'] },
+              typicalTokPerSec: { type: 'number' },
+              quantization: { type: ['string', 'null'] },
+              providers: { type: 'array', items: { type: 'string' } },
+              accessible: { type: 'boolean' },
+            },
+            required: [
+              'id',
+              'name',
+              'category',
+              'liveAvailable',
+              'zdr',
+              'contextLength',
+              'supportsTools',
+              'supportsVision',
+              'providers',
+            ],
+          },
+        },
+        aliases: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              targetModelId: { type: 'string' },
+              category: { type: 'string' },
+              description: { type: 'string' },
+            },
+            required: ['id', 'targetModelId', 'category', 'description'],
+          },
+        },
+        combos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              slug: { type: 'string' },
+              name: { type: 'string' },
+              zdrOnly: { type: 'boolean' },
+              steps: { type: 'array', items: { type: 'object' } },
+            },
+            required: ['id', 'slug', 'name', 'zdrOnly', 'steps'],
+          },
+        },
+      },
+      required: [
+        'generatedAt',
+        'catalogFilter',
+        'totalLiveModels',
+        'filters',
+        'modelCount',
+        'models',
+        'aliases',
+      ],
+    },
   },
   {
     name: 'wireseal_verify_receipt',
     description:
-      'Cryptographically verify a Wireseal receipt ID (rcpt_...) against active Ed25519 JWKS, model-match rules, and C2SP Merkle inclusion proof when merklized.',
+      'Use after inference or during audits to cryptographically verify any Wireseal receipt ID (rcpt_...) against active Ed25519 JWKS, model-match rules, and C2SP Merkle inclusion proofs when merklized. Returns structured fields including ok, receipt_id, signature_valid, model_match_valid, silent_swap_detected, key_id, merkle (checked, checkpoint_valid, inclusion_valid, index, tree_size), receipt, and errors.',
     annotations: {
       title: 'Verify Ed25519 Receipt',
       readOnlyHint: true,
@@ -303,11 +462,45 @@ export const MCP_TOOL_DEFINITIONS = [
       required: ['receipt_id'],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        ok: { type: 'boolean', description: 'True when all cryptographic and model-match checks succeeded.' },
+        receipt_id: { type: 'string' },
+        signature_valid: { type: 'boolean' },
+        model_match_valid: { type: 'boolean' },
+        silent_swap_detected: { type: 'boolean' },
+        key_id: { type: 'string' },
+        merkle: {
+          type: 'object',
+          properties: {
+            checked: { type: 'boolean' },
+            checkpoint_valid: { type: ['boolean', 'null'] },
+            inclusion_valid: { type: ['boolean', 'null'] },
+            index: { type: ['integer', 'null'] },
+            tree_size: { type: ['integer', 'null'] },
+            root_hash_base64: { type: ['string', 'null'] },
+          },
+          required: ['checked', 'checkpoint_valid', 'inclusion_valid'],
+        },
+        receipt: { type: 'object' },
+        errors: { type: 'array', items: { type: 'string' } },
+      },
+      required: [
+        'ok',
+        'receipt_id',
+        'signature_valid',
+        'model_match_valid',
+        'silent_swap_detected',
+        'merkle',
+        'errors',
+      ],
+    },
   },
   {
     name: 'wireseal_check_pool_health',
     description:
-      'Inspect authenticated Wireseal pool health: connected providers, active 429 cooldowns, daily request and token totals, estimated USD saved, failover counts, custom combos, and credential expiry alerts.',
+      'Use with a personal Wireseal API key to inspect your live account pool health, quotas, active 429 cooldowns, custom routing combos, and credential expiry warnings before running workloads. Returns structured fields including user_id, day, connected_providers, active_cooldowns, requests_today, total_tokens_today, estimated_usd_saved_today, failovers_dodged_today, by_provider_today, custom_combos, and token_expiry_alerts.',
     annotations: {
       title: 'Check Connected Pool Health',
       readOnlyHint: true,
@@ -320,11 +513,85 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {},
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        user_id: { type: 'string' },
+        day: { type: 'string', description: 'UTC day bucket (YYYY-MM-DD).' },
+        connected_providers: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              provider: { type: 'string' },
+              name: { type: 'string' },
+              keyCount: { type: 'integer' },
+              keyLabels: { type: 'array', items: { type: 'string' } },
+              zdr: { type: 'boolean' },
+            },
+            required: ['provider', 'name', 'keyCount', 'keyLabels', 'zdr'],
+          },
+        },
+        active_cooldowns: { type: 'array', items: { type: 'object' } },
+        requests_today: { type: 'integer' },
+        prompt_tokens_today: { type: 'integer' },
+        completion_tokens_today: { type: 'integer' },
+        total_tokens_today: { type: 'integer' },
+        estimated_usd_saved_today: { type: 'number' },
+        failovers_dodged_today: { type: 'integer' },
+        by_provider_today: { type: 'object' },
+        custom_combos_count: { type: 'integer' },
+        custom_combos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              slug: { type: 'string' },
+              name: { type: 'string' },
+              zdr_only: { type: 'boolean' },
+              steps_count: { type: 'integer' },
+            },
+            required: ['id', 'slug', 'name', 'zdr_only', 'steps_count'],
+          },
+        },
+        token_expiry_alerts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              provider: { type: 'string' },
+              keyLabel: { type: 'string' },
+              expiresAt: { type: 'string' },
+              daysRemaining: { type: 'integer' },
+              severity: { type: 'string', enum: ['expired', 'expiring_soon'] },
+            },
+            required: ['provider', 'keyLabel', 'expiresAt', 'daysRemaining', 'severity'],
+          },
+        },
+      },
+      required: [
+        'user_id',
+        'day',
+        'connected_providers',
+        'active_cooldowns',
+        'requests_today',
+        'prompt_tokens_today',
+        'completion_tokens_today',
+        'total_tokens_today',
+        'estimated_usd_saved_today',
+        'failovers_dodged_today',
+        'by_provider_today',
+        'custom_combos_count',
+        'custom_combos',
+        'token_expiry_alerts',
+      ],
+    },
   },
   {
     name: 'wireseal_delegate_subtask',
     description:
-      'Run a coding or reasoning inference subtask through Wireseal using your connected provider credentials. Defaults to wireseal/auto-code and returns the response with a signed Ed25519 receipt ID.',
+      'Use when delegating a coding, reasoning, or chat inference subtask through your authenticated Wireseal account (defaults to wireseal/auto-code with optional :zdr, :redact, :compact, :online, :cache, or :never-stop modifiers). Returns structured fields including content, model_served, provider, receipt_id, zdr_enforced, route_tier, ttft_ms, failover_count, and never_stop_active.',
     annotations: {
       title: 'Delegate Subtask to Free Model',
       readOnlyHint: true,
@@ -394,11 +661,38 @@ export const MCP_TOOL_DEFINITIONS = [
       required: ['prompt'],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: 'Assistant text response for the delegated subtask.' },
+        model_served: { type: 'string', description: 'Exact canonical model ID served by upstream.' },
+        provider: { type: 'string', description: 'Upstream provider ID that served the request.' },
+        receipt_id: {
+          type: ['string', 'null'],
+          description: 'Signed Ed25519 Wireseal receipt ID (rcpt_...) verifiable with wireseal_verify_receipt.',
+        },
+        zdr_enforced: { type: 'boolean' },
+        cache_status: { type: 'string' },
+        route_tier: { type: ['string', 'null'] },
+        route_reason: { type: ['string', 'null'] },
+        combo_slug: { type: ['string', 'null'] },
+        ttft_ms: { type: 'number' },
+        never_stop_active: { type: 'boolean' },
+        failover_count: { type: 'integer' },
+        failover_reason: { type: ['string', 'null'] },
+        queued_ms: { type: 'number' },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        { required: ['content', 'model_served', 'provider', 'receipt_id', 'zdr_enforced'] },
+        { required: ['error'] },
+      ],
+    },
   },
   {
     name: 'wireseal_decide',
     description:
-      'Run calibrated yes/no, multiple-choice, or rubric probability scoring via /v1/decisions across free decision models with Ed25519 receipts.',
+      'Use when an agent needs calibrated yes/no, multiple-choice, or rubric probability scoring over a structured state via /v1/decisions with zero-cost routing and Ed25519 receipts. Returns structured fields including data (calibrated scores and answers), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
       title: 'Calibrated Decision Scoring',
       readOnlyHint: true,
@@ -422,11 +716,38 @@ export const MCP_TOOL_DEFINITIONS = [
       required: ['state', 'questions'],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        data: { description: 'Calibrated decision scoring payload returned by /v1/decisions.' },
+        model_served: { type: ['string', 'null'] },
+        provider: { type: ['string', 'null'] },
+        receipt_id: { type: ['string', 'null'] },
+        zdr_enforced: { type: 'boolean' },
+        redacted_count: { type: 'integer' },
+        cache_status: { type: ['string', 'null'] },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        {
+          required: [
+            'data',
+            'model_served',
+            'provider',
+            'receipt_id',
+            'zdr_enforced',
+            'redacted_count',
+            'cache_status',
+          ],
+        },
+        { required: ['error'] },
+      ],
+    },
   },
   {
     name: 'wireseal_ocr',
     description:
-      'Extract text and tables from a public HTTPS image URL or base64 data URI via /v1/ocr with Ed25519 receipts.',
+      'Use when extracting text, markdown, or structured tables from a public HTTPS image URL or base64 data URI via /v1/ocr with optional ZDR enforcement and PII redaction. Returns structured fields including data (extracted OCR document payload), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
       title: 'Document & Image OCR',
       readOnlyHint: true,
@@ -446,11 +767,38 @@ export const MCP_TOOL_DEFINITIONS = [
       required: ['image_url'],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        data: { description: 'Extracted OCR text, tables, and metadata returned by /v1/ocr.' },
+        model_served: { type: ['string', 'null'] },
+        provider: { type: ['string', 'null'] },
+        receipt_id: { type: ['string', 'null'] },
+        zdr_enforced: { type: 'boolean' },
+        redacted_count: { type: 'integer' },
+        cache_status: { type: ['string', 'null'] },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        {
+          required: [
+            'data',
+            'model_served',
+            'provider',
+            'receipt_id',
+            'zdr_enforced',
+            'redacted_count',
+            'cache_status',
+          ],
+        },
+        { required: ['error'] },
+      ],
+    },
   },
   {
     name: 'wireseal_embed',
     description:
-      'Generate dense vector embeddings via /v1/embeddings across free embedding models with Ed25519 receipts.',
+      'Use when generating dense vector embeddings for semantic search, retrieval, or clustering from a string or batch of strings via /v1/embeddings with optional dimensions, ZDR, and edge caching. Returns structured fields including data (embedding vectors and token usage), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
       title: 'Generate Text Embeddings',
       readOnlyHint: true,
@@ -473,11 +821,38 @@ export const MCP_TOOL_DEFINITIONS = [
       required: ['input'],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        data: { description: 'OpenAI-compatible embedding vectors and usage returned by /v1/embeddings.' },
+        model_served: { type: ['string', 'null'] },
+        provider: { type: ['string', 'null'] },
+        receipt_id: { type: ['string', 'null'] },
+        zdr_enforced: { type: 'boolean' },
+        redacted_count: { type: 'integer' },
+        cache_status: { type: ['string', 'null'] },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        {
+          required: [
+            'data',
+            'model_served',
+            'provider',
+            'receipt_id',
+            'zdr_enforced',
+            'redacted_count',
+            'cache_status',
+          ],
+        },
+        { required: ['error'] },
+      ],
+    },
   },
   {
     name: 'wireseal_image',
     description:
-      'Generate an image via /v1/images/generations across zero-card free image models with Ed25519 receipts.',
+      'Use when generating an image from a text prompt via /v1/images/generations across zero-card free image models with optional size selection and ZDR routing. Returns structured fields including data (generated image payload or base64 output), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
       title: 'Generate Free AI Image',
       readOnlyHint: true,
@@ -496,60 +871,147 @@ export const MCP_TOOL_DEFINITIONS = [
       required: ['prompt'],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        data: { description: 'Generated image objects or base64 payload returned by /v1/images/generations.' },
+        model_served: { type: ['string', 'null'] },
+        provider: { type: ['string', 'null'] },
+        receipt_id: { type: ['string', 'null'] },
+        zdr_enforced: { type: 'boolean' },
+        redacted_count: { type: 'integer' },
+        cache_status: { type: ['string', 'null'] },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        {
+          required: [
+            'data',
+            'model_served',
+            'provider',
+            'receipt_id',
+            'zdr_enforced',
+            'redacted_count',
+            'cache_status',
+          ],
+        },
+        { required: ['error'] },
+      ],
+    },
   },
 ] as const;
 
+export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) {
+  const origin = options?.origin ?? DEFAULT_GATEWAY_ORIGIN;
+  const webOrigin = options?.webOrigin ?? DEFAULT_WEB_ORIGIN;
+  return {
+    $schema: MCP_SERVER_CARD_SCHEMA_URL,
+    name: MCP_SERVER_CARD_NAME,
+    title: MCP_SERVER_TITLE,
+    description:
+      'Verified zero-cost AI gateway with Ed25519 cryptographic receipts, C2SP Merkle transparency proofs, Zero-Data-Retention routing, and multi-provider failover across OpenAI, Anthropic, Responses, Decisions, and MCP protocols.',
+    version: MCP_SERVER_VERSION,
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    websiteUrl: webOrigin,
+    documentationUrl: `${webOrigin}/guides`,
+    icons: buildMcpServerIcons(webOrigin),
+    serverInfo: {
+      name: MCP_SERVER_CARD_NAME,
+      title: MCP_SERVER_TITLE,
+      version: MCP_SERVER_VERSION,
+    },
+    instructions: MCP_SERVER_INSTRUCTIONS,
+    transport: {
+      type: 'streamable-http',
+      endpoint: `${origin}/mcp`,
+    },
+    remotes: [
+      {
+        type: 'streamable-http',
+        url: `${origin}/mcp`,
+      },
+    ],
+    capabilities: {
+      tools: { listChanged: false },
+    },
+    authentication: {
+      schemes: ['bearer', 'oauth2'],
+      optionalForDiscovery: true,
+      protectedResourceMetadata: `${origin}/.well-known/oauth-protected-resource`,
+      authorizationServerMetadata: `${webOrigin}/.well-known/oauth-authorization-server`,
+    },
+    tools: MCP_TOOL_DEFINITIONS.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      outputSchema: t.outputSchema,
+      annotations: t.annotations,
+    })),
+  };
+}
+
+function handleMcpServerCard(c: Context<AppEnv>): Response {
+  const origin = getRequestOrigin(c);
+  const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+  return new Response(JSON.stringify(buildGatewayMcpServerCard({ origin, webOrigin })), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/mcp-server-card+json; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
+}
+
+function handleWellKnownMcpJson(c: Context<AppEnv>): Response {
+  const origin = getRequestOrigin(c);
+  const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+  const gatewayCard = buildGatewayMcpServerCard({ origin, webOrigin });
+  const docsCard = buildDocsMcpServerCard({ origin, webOrigin });
+  return new Response(
+    JSON.stringify({
+      ...gatewayCard,
+      servers: [
+        {
+          name: gatewayCard.name,
+          title: gatewayCard.title,
+          description: gatewayCard.description,
+          version: gatewayCard.version,
+          url: gatewayCard.transport.endpoint,
+          serverCardUrl: `${origin}/mcp/server-card`,
+          websiteUrl: gatewayCard.websiteUrl,
+          documentationUrl: gatewayCard.documentationUrl,
+          icons: gatewayCard.icons,
+          transport: gatewayCard.transport,
+          remotes: gatewayCard.remotes,
+          authentication: gatewayCard.authentication,
+        },
+        {
+          name: docsCard.name,
+          title: docsCard.title,
+          description: docsCard.description,
+          version: docsCard.version,
+          url: docsCard.transport.endpoint,
+          serverCardUrl: `${origin}/docs/mcp/server-card`,
+          websiteUrl: docsCard.websiteUrl,
+          documentationUrl: docsCard.documentationUrl,
+          icons: docsCard.icons,
+          transport: docsCard.transport,
+          remotes: docsCard.remotes,
+          authentication: docsCard.authentication,
+        },
+      ],
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+      },
+    },
+  );
+}
+
 type JsonRpcId = string | number | null | undefined;
-
-function getRequestOrigin(c: Context<AppEnv>): string {
-  try {
-    return new URL(c.req.url).origin;
-  } catch {
-    return DEFAULT_GATEWAY_ORIGIN;
-  }
-}
-
-export function resolveWebOriginForOAuth(requestOrigin: string, env: GatewayBindings): string {
-  const configured = env.WEB_APP_URL?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // Fall through to host-based derivation
-    }
-  }
-
-  try {
-    const parsed = new URL(requestOrigin);
-    const host = parsed.hostname.toLowerCase();
-    if (host === 'api.wireseal.dev') {
-      return DEFAULT_WEB_ORIGIN;
-    }
-    if (host.startsWith('wireseal-gateway-staging.')) {
-      return `${parsed.protocol}//wireseal-web-staging.${host.slice('wireseal-gateway-staging.'.length)}${parsed.port ? `:${parsed.port}` : ''}`;
-    }
-    if (host.startsWith('api-staging.')) {
-      return `https://staging.${host.slice('api-staging.'.length)}`;
-    }
-    if (host.startsWith('staging-api.')) {
-      return `https://staging.${host.slice('staging-api.'.length)}`;
-    }
-    if (host.startsWith('api.staging.')) {
-      return `https://${host.slice('api.'.length)}`;
-    }
-    if (host.includes('staging')) {
-      return DEFAULT_STAGING_WEB_ORIGIN;
-    }
-  } catch {
-    // Fall through to environment / default check
-  }
-
-  if (env.ENVIRONMENT?.trim().toLowerCase() === 'staging') {
-    return DEFAULT_STAGING_WEB_ORIGIN;
-  }
-
-  return DEFAULT_WEB_ORIGIN;
-}
 
 function buildMcpWwwAuthenticateHeader(c: Context<AppEnv>): string {
   const origin = getRequestOrigin(c);
@@ -675,7 +1137,7 @@ function mcpToolErrorResult(
           text: message,
         },
       ],
-      ...(details ? { structuredContent: { error: message, ...details } } : {}),
+      structuredContent: { error: message, ...(details ?? {}) },
     },
     200,
   );
@@ -1028,6 +1490,18 @@ async function handleListLiveModelsTool(
   );
 }
 
+function buildVerifyReceiptFailurePayload(receiptId: string, errorMessage: string) {
+  return {
+    ok: false,
+    receipt_id: receiptId,
+    signature_valid: false,
+    model_match_valid: false,
+    silent_swap_detected: false,
+    merkle: { checked: false, checkpoint_valid: null, inclusion_valid: null },
+    errors: [errorMessage],
+  };
+}
+
 async function handleVerifyReceiptTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
@@ -1042,15 +1516,10 @@ async function handleVerifyReceiptTool(
     return jsonRpcResult(
       id,
       mcpToolPayload(
-        {
-          ok: false,
-          receipt_id: receiptId,
-          signature_valid: false,
-          model_match_valid: false,
-          silent_swap_detected: false,
-          merkle: { checked: false, checkpoint_valid: null, inclusion_valid: null },
-          errors: ['Invalid Wireseal receipt ID format (expected rcpt_...).'],
-        },
+        buildVerifyReceiptFailurePayload(
+          receiptId,
+          'Invalid Wireseal receipt ID format (expected rcpt_...).',
+        ),
         true,
       ),
     );
@@ -1059,9 +1528,16 @@ async function handleVerifyReceiptTool(
   const runtime = c.get('runtime');
   const store = resolveReceiptStore(c.env, runtime.receiptStore);
   if (!store) {
-    return mcpToolErrorResult(id, 'Receipt store is not configured on gateway.', {
-      code: 'receipt_store_unavailable',
-    });
+    return jsonRpcResult(
+      id,
+      mcpToolPayload(
+        buildVerifyReceiptFailurePayload(
+          receiptId,
+          'Receipt store is not configured on gateway.',
+        ),
+        true,
+      ),
+    );
   }
 
   const receipt = await store.getReceipt(receiptId);
@@ -1069,15 +1545,10 @@ async function handleVerifyReceiptTool(
     return jsonRpcResult(
       id,
       mcpToolPayload(
-        {
-          ok: false,
-          receipt_id: receiptId,
-          signature_valid: false,
-          model_match_valid: false,
-          silent_swap_detected: false,
-          merkle: { checked: false, checkpoint_valid: null, inclusion_valid: null },
-          errors: [`Receipt "${receiptId}" was not found or has expired.`],
-        },
+        buildVerifyReceiptFailurePayload(
+          receiptId,
+          `Receipt "${receiptId}" was not found or has expired.`,
+        ),
         true,
       ),
     );
@@ -1089,10 +1560,15 @@ async function handleVerifyReceiptTool(
   try {
     jwks = await getGatewayJwks(c.env);
   } catch (err) {
-    return mcpToolErrorResult(
+    return jsonRpcResult(
       id,
-      err instanceof Error ? err.message : 'Signing JWKS unavailable.',
-      { code: 'signing_key_unavailable' },
+      mcpToolPayload(
+        buildVerifyReceiptFailurePayload(
+          receiptId,
+          err instanceof Error ? err.message : 'Signing JWKS unavailable.',
+        ),
+        true,
+      ),
     );
   }
 
@@ -2081,7 +2557,11 @@ async function dispatchMcpMediaTool(options: {
     } catch {
       // keep fallback
     }
-    return mcpToolErrorResult(id, errMessage, { code: errCode, status: mediaRes.status });
+    return mcpToolErrorResult(id, errMessage, {
+      code: errCode,
+      status: mediaRes.status,
+      ...(receiptId ? { receipt_id: receiptId } : {}),
+    });
   }
 
   let data: unknown;
@@ -2133,6 +2613,8 @@ async function dispatchSingleJsonRpc(
 
   switch (method) {
     case 'initialize': {
+      const origin = getRequestOrigin(c);
+      const webOrigin = resolveWebOriginForOAuth(origin, c.env);
       return jsonRpcResult(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
@@ -2140,8 +2622,12 @@ async function dispatchSingleJsonRpc(
         },
         serverInfo: {
           name: MCP_SERVER_NAME,
+          title: MCP_SERVER_TITLE,
           version: MCP_SERVER_VERSION,
+          websiteUrl: webOrigin,
+          icons: buildMcpServerIcons(webOrigin),
         },
+        instructions: MCP_SERVER_INSTRUCTIONS,
       });
     }
 
@@ -2262,6 +2748,9 @@ async function dispatchSingleJsonRpc(
 export const mcpRoute = new Hono<AppEnv>()
   .get('/.well-known/oauth-protected-resource', handleOAuthProtectedResourceMetadata)
   .get('/.well-known/oauth-protected-resource/mcp', handleOAuthProtectedResourceMetadata)
+  .get('/mcp/server-card', handleMcpServerCard)
+  .get('/.well-known/mcp/server-card.json', handleMcpServerCard)
+  .get('/.well-known/mcp.json', handleWellKnownMcpJson)
   .get('/mcp', (c) => {
     if (prefersEventStream(c.req.header('accept'))) {
       return new Response(
@@ -2290,14 +2779,19 @@ export const mcpRoute = new Hono<AppEnv>()
       {
         ok: true,
         name: MCP_SERVER_NAME,
+        title: MCP_SERVER_TITLE,
         version: MCP_SERVER_VERSION,
         protocolVersion: MCP_PROTOCOL_VERSION,
         transport: 'streamable-http',
         endpoint: '/mcp',
+        serverCard: `${origin}/mcp/server-card`,
         oauthProtectedResource: `${origin}/.well-known/oauth-protected-resource`,
+        instructions: MCP_SERVER_INSTRUCTIONS,
         tools: MCP_TOOL_DEFINITIONS.map((t) => ({
           name: t.name,
           description: t.description,
+          inputSchema: t.inputSchema,
+          outputSchema: t.outputSchema,
           annotations: t.annotations,
         })),
       },

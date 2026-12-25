@@ -1,0 +1,1631 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { Hono, type Context } from 'hono';
+import { z } from 'zod';
+import type { AppEnv } from '../env.js';
+import { readBoundedRequestText } from '../lib/body-limit.js';
+import {
+  buildMcpServerIcons,
+  DEFAULT_GATEWAY_ORIGIN,
+  DEFAULT_WEB_ORIGIN,
+  getRequestOrigin,
+  MCP_SERVER_CARD_SCHEMA_URL,
+  resolveWebOriginForOAuth,
+  type McpServerCardOriginOptions,
+} from '../lib/origin.js';
+
+export const DOCS_MCP_PROTOCOL_VERSION = '2025-03-26';
+export const DOCS_MCP_SERVER_NAME = 'dev.wireseal/docs';
+export const DOCS_MCP_SERVER_TITLE = 'Wireseal Documentation MCP';
+export const DOCS_MCP_SERVER_VERSION = '5.1.0';
+
+export const DOCS_MCP_SERVER_ICONS = [
+  {
+    src: 'https://wireseal.dev/icon.svg',
+    mimeType: 'image/svg+xml',
+    sizes: ['any'],
+  },
+  {
+    src: 'https://wireseal.dev/apple-touch-icon.png',
+    mimeType: 'image/png',
+    sizes: ['180x180'],
+  },
+] as const;
+
+export const DOCS_MCP_INSTRUCTIONS =
+  'Read-only zero-auth Wireseal documentation MCP server. Start with search_docs to query guides, modifiers (:zdr, :redact, :cache, :online, :never-stop), auth, and CLI verification. Call get_docs_page for full topic guides (overview, authentication, models, modifiers, mcp, verification, self-hosting, rate-limits, ide-setup) or get_endpoint for exact REST/MCP schemas and curl examples.';
+
+const MAX_DOCS_MCP_BATCH_SIZE = 50;
+
+export const DOCS_TOPICS = [
+  'overview',
+  'authentication',
+  'models',
+  'modifiers',
+  'mcp',
+  'verification',
+  'self-hosting',
+  'rate-limits',
+  'ide-setup',
+] as const;
+
+export type DocsTopicSlug = (typeof DOCS_TOPICS)[number];
+
+export const DOCUMENTED_ENDPOINTS = [
+  '/v1/models',
+  '/v1/chat/completions',
+  '/v1/messages',
+  '/v1/responses',
+  '/v1/decisions',
+  '/v1/account/quotas',
+  '/v1/transparency/checkpoint',
+  '/mcp',
+] as const;
+
+export type DocumentedEndpointPath = (typeof DOCUMENTED_ENDPOINTS)[number];
+
+interface DocsPageRecord {
+  readonly slug: DocsTopicSlug;
+  readonly title: string;
+  readonly category: 'core' | 'routing' | 'security' | 'integration' | 'operations';
+  readonly url: string;
+  readonly summary: string;
+  readonly keywords: readonly string[];
+  readonly related_endpoints: readonly string[];
+  readonly markdown: string;
+}
+
+interface EndpointDocRecord {
+  readonly endpoint: DocumentedEndpointPath;
+  readonly method: string;
+  readonly url: string;
+  readonly summary: string;
+  readonly keywords: readonly string[];
+  readonly auth: {
+    readonly required: boolean;
+    readonly schemes: readonly string[];
+    readonly notes: string;
+  };
+  readonly request_headers: readonly {
+    readonly name: string;
+    readonly required: boolean;
+    readonly description: string;
+  }[];
+  readonly response_headers: readonly {
+    readonly name: string;
+    readonly description: string;
+  }[];
+  readonly request_schema: Record<string, unknown>;
+  readonly response_schema: Record<string, unknown>;
+  readonly curl_example: string;
+}
+
+const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
+  overview: {
+    slug: 'overview',
+    title: 'Wireseal Overview & Architecture',
+    category: 'core',
+    url: 'https://wireseal.dev/guides',
+    summary:
+      'Open-source zero-cost AI gateway uniting OpenAI, Anthropic, Responses, Decisions, Multimodal, and MCP APIs with Ed25519 cryptographic receipts and C2SP Merkle transparency logs.',
+    keywords: [
+      'overview',
+      'architecture',
+      'wireseal',
+      'gateway',
+      'free',
+      'byok',
+      'ed25519',
+      'receipts',
+      'merkle',
+      'openai',
+      'anthropic',
+      'mcp',
+    ],
+    related_endpoints: [
+      '/v1/models',
+      '/v1/chat/completions',
+      '/v1/messages',
+      '/v1/responses',
+      '/mcp',
+    ],
+    markdown: [
+      '# Wireseal Verified Free AI Gateway',
+      '',
+      'Wireseal (`https://api.wireseal.dev`) is an AGPL-3.0-only open-source AI gateway that unifies recurring zero-card free-tier AI providers behind OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), Calibrated Decisions (`/v1/decisions`), Multimodal (`/v1/embeddings`, `/v1/ocr`, `/v1/images/generations`), and Streamable HTTP MCP (`/mcp`) interfaces.',
+      '',
+      '## Core Guarantees',
+      '- **Zero-Operator-AI-Spend & 0% BYOK Markup**: Requests execute strictly with your connected free-tier provider credentials or verified zero-signup community pools.',
+      '- **Ed25519 Cryptographic Receipts**: Every completion emits signed headers (`X-Wireseal-Receipt-Id`, `X-Wireseal-Signature`, `X-Wireseal-Key-Id`, `X-Wireseal-Model-Served`) verifiable offline against `/.well-known/wireseal-jwks.json`.',
+      '- **C2SP Merkle Transparency Log**: Persisted receipts are compacted into append-only C2SP tlog-tiles with signed checkpoints at `/v1/transparency/checkpoint`.',
+      '- **Fail-Closed Privacy & Safety**: Opt into `:zdr` for Zero-Data-Retention-only routing, `:redact` for in-RAM secret/PII scrubbing, and automatic undeclared tool-call firewalling.',
+    ].join('\n'),
+  },
+  authentication: {
+    slug: 'authentication',
+    title: 'Authentication: API Keys, OAuth 2.1 & Stateless BYOK',
+    category: 'security',
+    url: 'https://wireseal.dev/connect',
+    summary:
+      'Authenticate with personal wsl_live_ Bearer keys, RFC 9728 OAuth 2.1 tokens for MCP clients, or stateless X-Provider-Key headers. Discovery endpoints work with zero authentication.',
+    keywords: [
+      'auth',
+      'authentication',
+      'api key',
+      'wsl_live_',
+      'bearer',
+      'oauth',
+      'oauth2',
+      'rfc 9728',
+      'www-authenticate',
+      'x-api-key',
+      'x-provider-key',
+      'byok',
+      'scopes',
+    ],
+    related_endpoints: ['/v1/models', '/v1/chat/completions', '/v1/account/quotas', '/mcp'],
+    markdown: [
+      '# Authentication Flows',
+      '',
+      '## 1. Personal Wireseal API Keys (`wsl_live_...`)',
+      '- Pass `Authorization: Bearer wsl_live_...` (OpenAI, Responses, Decisions, MCP) or `x-api-key: wsl_live_...` (Anthropic `/v1/messages`).',
+      '- Keys support optional per-key model allowlists, ZDR-only enforcement, and RPM/RPD/TPD rate limits.',
+      '',
+      '## 2. OAuth 2.1 + RFC 9728 Discovery (MCP Clients)',
+      '- Protected `401` responses include `WWW-Authenticate: Bearer realm="wireseal", resource_metadata="https://api.wireseal.dev/.well-known/oauth-protected-resource"`.',
+      '- Authorization server metadata is published at `https://wireseal.dev/.well-known/oauth-authorization-server` with `mcp:read` and `mcp:inference` scopes.',
+      '',
+      '## 3. Zero-Auth Discovery Endpoints',
+      '- `GET /v1/models`, `GET /v1/observatory`, `GET /.well-known/wireseal-jwks.json`, `GET /v1/transparency/checkpoint`, `GET /mcp/server-card`, `POST /docs/mcp`, and anonymous `POST /mcp` (`initialize`, `tools/list`, `wireseal_list_live_models`, `wireseal_verify_receipt`) require no credentials.',
+      '',
+      '## 4. Stateless BYOK Header',
+      '- Supply `X-Provider-Key` (and optional `X-Wireseal-Provider`) to route directly with an ephemeral provider credential without storing keys in your account vault.',
+    ].join('\n'),
+  },
+  models: {
+    slug: 'models',
+    title: 'Live Model Catalog, Semantic Aliases & Custom Combos',
+    category: 'routing',
+    url: 'https://wireseal.dev/models',
+    summary:
+      'Discover live available models via GET /v1/models or wireseal_list_live_models, route with semantic aliases like wireseal/auto-code and wireseal/fast, or chain models inline.',
+    keywords: [
+      'models',
+      'catalog',
+      'aliases',
+      'wireseal/auto-code',
+      'wireseal/fast',
+      'wireseal/reasoning',
+      'wireseal/vision',
+      'wireseal/never-stop',
+      'wireseal/decision',
+      'usable-only',
+      'include_unconnected',
+      'combos',
+      'inline chain',
+    ],
+    related_endpoints: ['/v1/models', '/v1/chat/completions', '/v1/messages', '/v1/responses'],
+    markdown: [
+      '# Live Model Catalog & Routing Aliases',
+      '',
+      '## Usable-Only Default for Authenticated Callers',
+      '- Unauthenticated `GET /v1/models` returns the full live-available catalog across healthy providers.',
+      '- Authenticated `GET /v1/models` and `wireseal_list_live_models` default to **usable-only** models ready immediately with your connected provider keys and active Free Cloud pools.',
+      '- Pass `?include_unconnected=true` (REST) or `include_unconnected: true` (MCP) to inspect the entire live catalog.',
+      '',
+      '## Semantic Aliases',
+      '- `wireseal/auto-code`: Complexity-aware coding router with automatic cross-provider failover.',
+      '- `wireseal/reasoning`: High-capability reasoning tier.',
+      '- `wireseal/fast`: Low-TTFT interactive tier.',
+      '- `wireseal/vision`: Multimodal vision-capable tier.',
+      '- `wireseal/never-stop`: Maximum continuity cross-provider failover pool.',
+      '- `wireseal/decision`, `wireseal/ocr`, `wireseal/embed`, `wireseal/image`: Specialized task aliases.',
+      '',
+      '## Inline Chains & Custom Combos',
+      '- Separate multiple model IDs with commas (`modelA,modelB`) for ordered inline failover, or reference saved dashboard presets via `wireseal/combo/<slug>`.',
+    ].join('\n'),
+  },
+  modifiers: {
+    slug: 'modifiers',
+    title: 'Model Routing Modifiers (:zdr, :redact, :cache, :online, :never-stop)',
+    category: 'routing',
+    url: 'https://wireseal.dev/guides#modifiers',
+    summary:
+      'Append colon modifiers to any model slug or send equivalent X-Wireseal-* headers to enforce Zero-Data-Retention, PII redaction, edge caching, web grounding, compaction, or failover.',
+    keywords: [
+      'modifiers',
+      ':zdr',
+      ':redact',
+      ':cache',
+      ':online',
+      ':never-stop',
+      ':compact',
+      ':fast',
+      ':fallback',
+      'zero data retention',
+      'pii',
+      'scrubbing',
+      'edge cache',
+      'web search',
+      'failover',
+    ],
+    related_endpoints: ['/v1/chat/completions', '/v1/messages', '/v1/responses', '/v1/decisions'],
+    markdown: [
+      '# Model Routing Modifiers',
+      '',
+      'Append one or more modifiers directly to the `model` string (for example `wireseal/auto-code:zdr:redact`) or set the corresponding `X-Wireseal-*` request header:',
+      '',
+      '- **`:zdr`** (`X-Wireseal-Zdr-Only: true`): Fail-closed Zero-Data-Retention routing. Rejects non-ZDR providers instead of silently downgrading privacy.',
+      '- **`:redact`** (`X-Wireseal-Redact: true`): Reversible in-RAM scrubbing of API keys, tokens, emails, and PII prior to upstream egress; unmasked cleanly in the response.',
+      '- **`:cache`** (`X-Wireseal-Cache: true`): Exact-match edge caching scoped per principal and routing posture for deterministic low-latency repeat queries.',
+      '- **`:online`** (`X-Wireseal-Online: true`): Live zero-key web search grounding injected into prompt context. Fail-closed conflict with `:zdr` unless explicitly overridden.',
+      '- **`:never-stop`** (`X-Wireseal-Never-Stop: true`): Cross-provider peer failover for pinned models when primary routes hit `429` rate limits or transient `5xx` outages.',
+      '- **`:compact`** (`X-Wireseal-Compact: true`): Deterministic prompt context compaction for long conversation threads.',
+      '- **`:fast`** / **`:fallback`**: Latency-prioritized route ordering or controlled alias fallback.',
+    ].join('\n'),
+  },
+  mcp: {
+    slug: 'mcp',
+    title: 'Model Context Protocol (MCP) Gateway & Docs Server',
+    category: 'integration',
+    url: 'https://wireseal.dev/connect#mcp',
+    summary:
+      'Connect AI coding assistants via Streamable HTTP MCP at https://api.wireseal.dev/mcp (product tools with OAuth 2.1 / Bearer auth) and https://api.wireseal.dev/docs/mcp (zero-auth docs).',
+    keywords: [
+      'mcp',
+      'model context protocol',
+      'streamable-http',
+      'server-card',
+      'tools',
+      'initialize',
+      'structuredContent',
+      'outputSchema',
+      'docs/mcp',
+      'wireseal_list_live_models',
+      'wireseal_delegate_subtask',
+      'wireseal_verify_receipt',
+      'wireseal_check_pool_health',
+    ],
+    related_endpoints: ['/mcp', '/v1/models', '/v1/chat/completions'],
+    markdown: [
+      '# Wireseal MCP Servers (Streamable HTTP)',
+      '',
+      '## 1. Product Gateway MCP (`https://api.wireseal.dev/mcp`)',
+      '- Protocol version: `2025-03-26`, transport: `streamable-http`.',
+      '- Discovery metadata: `GET /mcp/server-card`, `GET /.well-known/mcp/server-card.json`, `GET /.well-known/mcp.json`, and `GET /.well-known/oauth-protected-resource`.',
+      '- Zero-auth tools: `wireseal_list_live_models`, `wireseal_verify_receipt`.',
+      '- Authenticated tools (Bearer `wsl_live_...` or OAuth 2.1): `wireseal_check_pool_health`, `wireseal_delegate_subtask`, `wireseal_decide`, `wireseal_ocr`, `wireseal_embed`, `wireseal_image`.',
+      '- Every tool declares JSON Schema `inputSchema`, `outputSchema`, official MCP annotations, and returns both text `content` and machine-typed `structuredContent`.',
+      '',
+      '## 2. Read-Only Documentation MCP (`https://api.wireseal.dev/docs/mcp`)',
+      '- Zero-auth Streamable HTTP server card at `GET /docs/mcp/server-card`.',
+      '- Tools: `search_docs`, `get_docs_page`, and `get_endpoint`.',
+    ].join('\n'),
+  },
+  verification: {
+    slug: 'verification',
+    title: 'Cryptographic Receipt Verification & wireseal-verify CLI',
+    category: 'security',
+    url: 'https://wireseal.dev/verify',
+    summary:
+      'Verify Ed25519 receipt signatures, detect silent upstream model swaps, and audit C2SP Merkle inclusion proofs via wireseal-verify CLI or the wireseal_verify_receipt MCP tool.',
+    keywords: [
+      'verification',
+      'verify',
+      'wireseal-verify',
+      'cli',
+      'receipt',
+      'rcpt_',
+      'ed25519',
+      'jwks',
+      'merkle',
+      'c2sp',
+      'tlog',
+      'checkpoint',
+      'silent swap',
+      'audit',
+    ],
+    related_endpoints: ['/v1/transparency/checkpoint', '/mcp'],
+    markdown: [
+      '# Cryptographic Receipt Verification',
+      '',
+      '## Persist & Inspect Receipts',
+      '- Wireseal signs every inference response statelessly by default (`X-Wireseal-Receipt-Id`, `X-Wireseal-Signature`, `X-Wireseal-Key-Id`).',
+      '- Send `X-Wireseal-Persist-Receipt: true` on inference calls to store the receipt for retrieval at `GET /v1/receipts/<rcpt_id>` and compaction into the C2SP Merkle transparency log.',
+      '',
+      '## CLI Verification (`wireseal-verify`)',
+      '```bash',
+      'npx wireseal-verify rcpt_01JXYZ... --gateway https://api.wireseal.dev',
+      '```',
+      '',
+      '## What Gets Verified',
+      '1. **Ed25519 Signature**: Checked against active public keys at `GET /.well-known/wireseal-jwks.json`.',
+      '2. **Model-Match Integrity**: Compares `modelRequested`, `modelServed`, `upstreamModelRequested`, and `upstreamModelReturned` to flag silent upstream model substitutions.',
+      '3. **C2SP Merkle Inclusion Proof**: When compacted (`merkleIndex` present), fetches `GET /v1/transparency/checkpoint` and `GET /v1/transparency/tile/...` to verify inclusion against the signed tree root.',
+    ].join('\n'),
+  },
+  'self-hosting': {
+    slug: 'self-hosting',
+    title: 'Self-Hosting Wireseal Gateway (Cloudflare Workers, Node & Bun)',
+    category: 'operations',
+    url: 'https://wireseal.dev/guides#self-hosting',
+    summary:
+      'Deploy your own AGPL-3.0-only Wireseal gateway on Cloudflare Workers or run the standalone Node.js / Bun server with pinned or ephemeral Ed25519 signing keys.',
+    keywords: [
+      'self-hosting',
+      'selfhost',
+      'docker',
+      'cloudflare workers',
+      'wrangler',
+      'node',
+      'bun',
+      'standalone',
+      'agpl',
+      'ed25519',
+      'environment variables',
+    ],
+    related_endpoints: ['/v1/models', '/v1/transparency/checkpoint'],
+    markdown: [
+      '# Self-Hosting Wireseal Gateway',
+      '',
+      '## Standalone Node.js / Bun Runtime',
+      '```bash',
+      'pnpm --filter @wireseal/gateway build:standalone',
+      'PORT=8787 RECEIPT_STORE_DRIVER=memory pnpm --filter @wireseal/gateway start:standalone',
+      '```',
+      '',
+      '## Production Signing & Storage',
+      '- Set `WIRESEAL_ED25519_PRIVATE_KEY` (base64 PKCS#8) and `WIRESEAL_ED25519_KEY_ID` to pin a persistent signing identity across restarts.',
+      '- On Cloudflare Workers, configure `GATEWAY_KV`, `QUOTA_DO`, `RECEIPTS_D1` / `RECEIPTS_R2`, and `WIRESEAL_BYOK_MASTER_KEY` in `wrangler.jsonc`.',
+      '- Verify health via `GET /health` and public JWKS via `GET /.well-known/wireseal-jwks.json`.',
+    ].join('\n'),
+  },
+  'rate-limits': {
+    slug: 'rate-limits',
+    title: 'Rate Limits, Cooldowns, Quotas & Idempotency',
+    category: 'operations',
+    url: 'https://wireseal.dev/guides#rate-limits',
+    summary:
+      'Understand IETF RateLimit-* headers, per-provider 429 cooldown isolation, live account quota visibility via /v1/account/quotas, and Idempotency-Key support on POST routes.',
+    keywords: [
+      'rate-limits',
+      'rate limit',
+      'quotas',
+      '429',
+      'cooldown',
+      'retry-after',
+      'ratelimit-policy',
+      'ratelimit-remaining',
+      'idempotency',
+      'idempotency-key',
+      'rpm',
+      'rpd',
+      'tpd',
+    ],
+    related_endpoints: ['/v1/account/quotas', '/v1/chat/completions', '/mcp'],
+    markdown: [
+      '# Rate Limits, Cooldowns & Idempotency',
+      '',
+      '## Standard Rate Limit Headers',
+      '- API endpoints emit `RateLimit-Policy`, `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` (plus `Retry-After` on HTTP `429`).',
+      '',
+      '## Upstream 429 Cooldown Isolation',
+      '- When an upstream provider returns `429`, Wireseal tracks per-key cooldowns in the Durable Object coordinator and automatically routes subsequent requests to healthy sibling providers.',
+      '- Inspect your live daily request/token usage, cooldowns, and provider-reported rate limits at `GET /v1/account/quotas` or via `wireseal_check_pool_health`.',
+      '',
+      '## Idempotency-Key Header',
+      '- Send `Idempotency-Key: <up to 128 printable ASCII chars>` on `POST` routes; Wireseal validates and echoes the sanitized `Idempotency-Key` response header for client retry correlation.',
+    ].join('\n'),
+  },
+  'ide-setup': {
+    slug: 'ide-setup',
+    title: 'IDE & Agent Setup (Cursor, Claude Code, Codex, Cline, OpenCode)',
+    category: 'integration',
+    url: 'https://wireseal.dev/connect',
+    summary:
+      'Configure OpenAI-compatible, Anthropic-compatible, and MCP clients including Cursor, Claude Code, Codex CLI, Windsurf, Cline, and Vercel AI SDK with Wireseal.',
+    keywords: [
+      'ide-setup',
+      'ide',
+      'cursor',
+      'claude code',
+      'codex',
+      'cline',
+      'windsurf',
+      'opencode',
+      'ai sdk',
+      'openai sdk',
+      'anthropic sdk',
+      'base url',
+    ],
+    related_endpoints: ['/v1/chat/completions', '/v1/messages', '/v1/responses', '/mcp'],
+    markdown: [
+      '# IDE & Coding Agent Setup',
+      '',
+      '## OpenAI-Compatible Clients (Cursor, Cline, Codex, OpenCode)',
+      '- Base URL: `https://api.wireseal.dev/v1`',
+      '- API Key: `wsl_live_...`',
+      '- Default coding model: `wireseal/auto-code` (or append `:zdr` / `:never-stop`).',
+      '',
+      '## Claude Code (Anthropic Messages Protocol)',
+      '```bash',
+      'export ANTHROPIC_BASE_URL="https://api.wireseal.dev"',
+      'export ANTHROPIC_API_KEY="wsl_live_..."',
+      '```',
+      '',
+      '## MCP-Native Clients (Claude Desktop, Cursor, Windsurf, VS Code)',
+      '- Product Gateway MCP URL: `https://api.wireseal.dev/mcp` (Streamable HTTP, OAuth 2.1 or `Authorization: Bearer wsl_live_...`).',
+      '- Zero-Auth Docs MCP URL: `https://api.wireseal.dev/docs/mcp` (Streamable HTTP, no credentials required).',
+    ].join('\n'),
+  },
+};
+
+const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>> = {
+  '/v1/models': {
+    endpoint: '/v1/models',
+    method: 'GET',
+    url: 'https://api.wireseal.dev/v1/models',
+    summary:
+      'List live available Wireseal models and semantic aliases. Unauthenticated calls return the public live catalog; authenticated calls default to usable-only models unless include_unconnected=true is passed.',
+    keywords: ['models', 'list', 'catalog', 'usable-only', 'category', 'zdr_only', 'aliases'],
+    auth: {
+      required: false,
+      schemes: ['none', 'bearer', 'x-api-key'],
+      notes:
+        'Optional. Supply Authorization: Bearer wsl_live_... to filter to models usable with your connected provider keys (or pass connected_only=true, which requires auth).',
+    },
+    request_headers: [
+      {
+        name: 'Authorization',
+        required: false,
+        description: 'Optional Bearer wsl_live_... key for personalized usable-only catalog filtering.',
+      },
+    ],
+    response_headers: [
+      { name: 'Content-Type', description: 'application/json; charset=utf-8' },
+      { name: 'Vary', description: 'Authorization, x-api-key, X-Provider-Key' },
+      { name: 'RateLimit-Limit', description: 'Effective RPM limit for the caller.' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', enum: ['reasoning', 'coding', 'vision', 'fast'] },
+        zdr_only: { type: 'boolean' },
+        include_unconnected: { type: 'boolean' },
+        connected_only: { type: 'boolean' },
+      },
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        object: { type: 'string', const: 'list' },
+        data: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              object: { type: 'string' },
+              owned_by: { type: 'string' },
+              category: { type: 'string' },
+              zdr: { type: 'boolean' },
+              context_length: { type: 'integer' },
+            },
+          },
+        },
+      },
+      required: ['object', 'data'],
+    },
+    curl_example: 'curl -sS "https://api.wireseal.dev/v1/models?category=coding"',
+  },
+  '/v1/chat/completions': {
+    endpoint: '/v1/chat/completions',
+    method: 'POST',
+    url: 'https://api.wireseal.dev/v1/chat/completions',
+    summary:
+      'OpenAI-compatible Chat Completions endpoint with streaming SSE, tool calling, structured outputs, model modifiers (:zdr, :redact, :cache, :online, :never-stop), and Ed25519 cryptographic receipts.',
+    keywords: ['chat', 'completions', 'openai', 'streaming', 'sse', 'tools', 'modifiers', 'receipt'],
+    auth: {
+      required: true,
+      schemes: ['bearer'],
+      notes: 'Requires Authorization: Bearer wsl_live_... (or optional stateless X-Provider-Key).',
+    },
+    request_headers: [
+      { name: 'Authorization', required: true, description: 'Bearer wsl_live_... API key.' },
+      { name: 'Content-Type', required: true, description: 'application/json' },
+      {
+        name: 'X-Wireseal-Zdr-Only',
+        required: false,
+        description: 'Set to true to enforce fail-closed Zero-Data-Retention routing.',
+      },
+      {
+        name: 'X-Wireseal-Persist-Receipt',
+        required: false,
+        description: 'Set to true to persist the Ed25519 receipt for /v1/receipts/:id and Merkle compaction.',
+      },
+      {
+        name: 'Idempotency-Key',
+        required: false,
+        description: 'Optional client correlation key (max 128 printable ASCII chars), echoed on response.',
+      },
+    ],
+    response_headers: [
+      { name: 'X-Wireseal-Receipt-Id', description: 'Unique rcpt_... receipt identifier.' },
+      { name: 'X-Wireseal-Signature', description: 'Base64url Ed25519 signature over canonical receipt payload.' },
+      { name: 'X-Wireseal-Key-Id', description: 'JWKS key ID used to sign the receipt.' },
+      { name: 'X-Wireseal-Model-Served', description: 'Exact canonical model ID that executed inference.' },
+      { name: 'X-Wireseal-Upstream-Provider', description: 'Upstream provider that served the request.' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string', description: 'Model ID, alias (e.g. wireseal/auto-code), or modifier slug.' },
+        messages: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              role: { type: 'string', enum: ['system', 'user', 'assistant', 'tool'] },
+              content: { type: 'string' },
+            },
+            required: ['role', 'content'],
+          },
+        },
+        stream: { type: 'boolean' },
+        max_tokens: { type: 'integer' },
+        temperature: { type: 'number' },
+      },
+      required: ['model', 'messages'],
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        object: { type: 'string', const: 'chat.completion' },
+        model: { type: 'string' },
+        choices: { type: 'array', items: { type: 'object' } },
+        usage: { type: 'object' },
+      },
+      required: ['id', 'object', 'model', 'choices'],
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/v1/chat/completions -H "Authorization: Bearer $WIRESEAL_API_KEY" -H "Content-Type: application/json" -H "X-Wireseal-Persist-Receipt: true" -d \'{"model":"wireseal/auto-code:zdr","messages":[{"role":"user","content":"Write a TypeScript binary search."}]}\'',
+  },
+  '/v1/messages': {
+    endpoint: '/v1/messages',
+    method: 'POST',
+    url: 'https://api.wireseal.dev/v1/messages',
+    summary:
+      'Anthropic Messages API compatible endpoint (supporting Claude Code and Anthropic SDKs) with streaming SSE translation, tool_use/tool_result blocks, thinking blocks, and Ed25519 receipts.',
+    keywords: ['messages', 'anthropic', 'claude', 'claude code', 'x-api-key', 'anthropic-version'],
+    auth: {
+      required: true,
+      schemes: ['x-api-key', 'bearer'],
+      notes: 'Requires x-api-key: wsl_live_... or Authorization: Bearer wsl_live_...',
+    },
+    request_headers: [
+      { name: 'x-api-key', required: true, description: 'Wireseal API key (wsl_live_...).' },
+      { name: 'anthropic-version', required: true, description: 'Anthropic API version (e.g. 2023-06-01).' },
+      { name: 'Content-Type', required: true, description: 'application/json' },
+      { name: 'Idempotency-Key', required: false, description: 'Optional client correlation key (<= 128 printable ASCII).' },
+    ],
+    response_headers: [
+      { name: 'X-Wireseal-Receipt-Id', description: 'Unique rcpt_... receipt identifier.' },
+      { name: 'X-Wireseal-Signature', description: 'Ed25519 receipt signature.' },
+      { name: 'X-Wireseal-Model-Served', description: 'Exact canonical model ID served.' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string' },
+        max_tokens: { type: 'integer' },
+        system: { type: 'string' },
+        messages: { type: 'array', items: { type: 'object' } },
+        stream: { type: 'boolean' },
+      },
+      required: ['model', 'max_tokens', 'messages'],
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        type: { type: 'string', const: 'message' },
+        role: { type: 'string', const: 'assistant' },
+        model: { type: 'string' },
+        content: { type: 'array', items: { type: 'object' } },
+        stop_reason: { type: ['string', 'null'] },
+        usage: { type: 'object' },
+      },
+      required: ['id', 'type', 'role', 'content'],
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/v1/messages -H "x-api-key: $WIRESEAL_API_KEY" -H "anthropic-version: 2023-06-01" -H "Content-Type: application/json" -d \'{"model":"wireseal/auto-code","max_tokens":512,"messages":[{"role":"user","content":"Explain Ed25519 signatures briefly."}]}\'',
+  },
+  '/v1/responses': {
+    endpoint: '/v1/responses',
+    method: 'POST',
+    url: 'https://api.wireseal.dev/v1/responses',
+    summary:
+      'OpenAI Responses API endpoint supporting string or structured item input, reasoning effort, function tools, streaming SSE events, and signed Ed25519 receipts.',
+    keywords: ['responses', 'openai responses', 'codex', 'input', 'reasoning', 'function_call'],
+    auth: {
+      required: true,
+      schemes: ['bearer'],
+      notes: 'Requires Authorization: Bearer wsl_live_...',
+    },
+    request_headers: [
+      { name: 'Authorization', required: true, description: 'Bearer wsl_live_... API key.' },
+      { name: 'Content-Type', required: true, description: 'application/json' },
+      { name: 'Idempotency-Key', required: false, description: 'Optional client correlation key (<= 128 printable ASCII).' },
+    ],
+    response_headers: [
+      { name: 'X-Wireseal-Receipt-Id', description: 'Unique rcpt_... receipt identifier.' },
+      { name: 'X-Wireseal-Signature', description: 'Ed25519 receipt signature.' },
+      { name: 'X-Wireseal-Model-Served', description: 'Exact canonical model ID served.' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string' },
+        input: { description: 'Prompt string or array of structured input items.' },
+        instructions: { type: 'string' },
+        stream: { type: 'boolean' },
+        max_output_tokens: { type: 'integer' },
+      },
+      required: ['model', 'input'],
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        object: { type: 'string', const: 'response' },
+        status: { type: 'string' },
+        model: { type: 'string' },
+        output: { type: 'array', items: { type: 'object' } },
+        output_text: { type: 'string' },
+      },
+      required: ['id', 'object', 'status', 'output'],
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/v1/responses -H "Authorization: Bearer $WIRESEAL_API_KEY" -H "Content-Type: application/json" -d \'{"model":"wireseal/reasoning","input":"Summarize C2SP tlog-tiles in 3 bullets."}\'',
+  },
+  '/v1/decisions': {
+    endpoint: '/v1/decisions',
+    method: 'POST',
+    url: 'https://api.wireseal.dev/v1/decisions',
+    summary:
+      'Calibrated yes/no, multiple-choice, and rubric probability scoring endpoint across free decision models with optional :zdr, :redact, and :cache modifiers plus Ed25519 receipts.',
+    keywords: ['decisions', 'calibrated', 'rubric', 'classification', 'probability', 'scoring', 'system one'],
+    auth: {
+      required: true,
+      schemes: ['bearer'],
+      notes: 'Requires Authorization: Bearer wsl_live_... (authenticated before body validation).',
+    },
+    request_headers: [
+      { name: 'Authorization', required: true, description: 'Bearer wsl_live_... API key.' },
+      { name: 'Content-Type', required: true, description: 'application/json' },
+      { name: 'X-Wireseal-Zdr-Only', required: false, description: 'Require Zero-Data-Retention decision routes.' },
+    ],
+    response_headers: [
+      { name: 'X-Wireseal-Receipt-Id', description: 'Unique rcpt_... receipt identifier.' },
+      { name: 'X-Wireseal-Model-Served', description: 'Canonical decision model ID served.' },
+      { name: 'X-Wireseal-Cache', description: 'HIT or MISS when :cache is enabled.' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string', default: 'wireseal/decision' },
+        state: { description: 'Structured JSON object or text payload to evaluate.' },
+        questions: {
+          type: 'object',
+          description: 'Non-empty map of question IDs to decision question definitions.',
+        },
+      },
+      required: ['state', 'questions'],
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        model: { type: 'string' },
+        decisions: { type: 'object' },
+      },
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/v1/decisions -H "Authorization: Bearer $WIRESEAL_API_KEY" -H "Content-Type: application/json" -d \'{"model":"wireseal/decision","state":"PR modifies auth middleware without tests","questions":{"needs_review":{"type":"boolean","question":"Does this PR require security review?"}}}\'',
+  },
+  '/v1/account/quotas': {
+    endpoint: '/v1/account/quotas',
+    method: 'GET',
+    url: 'https://api.wireseal.dev/v1/account/quotas',
+    summary:
+      'Inspect your live authenticated daily request/token usage, connected provider rate-limit snapshots, active 429 cooldown windows, failover counters, and pool preferences.',
+    keywords: ['account', 'quotas', 'usage', 'cooldowns', 'rate limits', 'telemetry', 'providers'],
+    auth: {
+      required: true,
+      schemes: ['bearer'],
+      notes: 'Requires personal Wireseal API key (Authorization: Bearer wsl_live_...). Playground tokens are rejected with 401.',
+    },
+    request_headers: [
+      { name: 'Authorization', required: true, description: 'Bearer wsl_live_... personal API key.' },
+    ],
+    response_headers: [
+      { name: 'Content-Type', description: 'application/json; charset=utf-8' },
+      { name: 'Cache-Control', description: 'private, no-store' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        day: { type: 'string', description: 'Optional today UTC date (YYYY-MM-DD).' },
+      },
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        day: { type: 'string' },
+        requests_today: { type: 'integer' },
+        total_tokens_today: { type: 'integer' },
+        active_cooldowns: { type: 'array', items: { type: 'object' } },
+        providers: { type: 'array', items: { type: 'object' } },
+      },
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/v1/account/quotas -H "Authorization: Bearer $WIRESEAL_API_KEY"',
+  },
+  '/v1/transparency/checkpoint': {
+    endpoint: '/v1/transparency/checkpoint',
+    method: 'GET',
+    url: 'https://api.wireseal.dev/v1/transparency/checkpoint',
+    summary:
+      'Fetch the latest Ed25519-signed C2SP Merkle transparency log checkpoint in canonical text/plain note format (default) or JSON (?format=json) for offline inclusion proof verification.',
+    keywords: ['transparency', 'checkpoint', 'merkle', 'c2sp', 'tlog', 'tiles', 'verify', 'audit'],
+    auth: {
+      required: false,
+      schemes: ['none'],
+      notes: 'Public zero-auth transparency endpoint.',
+    },
+    request_headers: [
+      {
+        name: 'Accept',
+        required: false,
+        description: 'Defaults to text/plain signed note; send application/json or ?format=json for JSON metadata.',
+      },
+    ],
+    response_headers: [
+      { name: 'Content-Type', description: 'text/plain; charset=utf-8 or application/json; charset=utf-8' },
+      { name: 'Cache-Control', description: 'public, max-age=30, s-maxage=30' },
+      { name: 'Vary', description: 'Accept' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', enum: ['text', 'json'] },
+        origin: { type: 'string', description: 'Optional transparency log origin string.' },
+      },
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        origin: { type: 'string' },
+        treeSize: { type: 'integer' },
+        rootHash: { type: 'string' },
+        note: { type: 'string' },
+      },
+    },
+    curl_example: 'curl -sS "https://api.wireseal.dev/v1/transparency/checkpoint?format=json"',
+  },
+  '/mcp': {
+    endpoint: '/mcp',
+    method: 'POST',
+    url: 'https://api.wireseal.dev/mcp',
+    summary:
+      'Wireseal Streamable HTTP Model Context Protocol server (protocol 2025-03-26) exposing zero-auth model discovery & receipt verification plus authenticated pool health, subtask delegation, decisions, OCR, embeddings, and image generation.',
+    keywords: ['mcp', 'json-rpc', 'streamable-http', 'tools/list', 'tools/call', 'initialize', 'oauth'],
+    auth: {
+      required: false,
+      schemes: ['bearer', 'oauth2'],
+      notes:
+        'Optional for initialize, ping, tools/list, wireseal_list_live_models, and wireseal_verify_receipt. Required (Bearer wsl_live_... or OAuth 2.1) for account/inference tools; 401 returns RFC 9728 WWW-Authenticate discovery.',
+    },
+    request_headers: [
+      { name: 'Content-Type', required: true, description: 'application/json' },
+      {
+        name: 'Authorization',
+        required: false,
+        description: 'Optional Bearer wsl_live_... key or OAuth 2.1 access token.',
+      },
+    ],
+    response_headers: [
+      { name: 'Content-Type', description: 'application/json; charset=utf-8' },
+      {
+        name: 'WWW-Authenticate',
+        description: 'Emitted on HTTP 401 with RFC 9728 resource_metadata URL.',
+      },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        jsonrpc: { type: 'string', const: '2.0' },
+        id: { type: ['string', 'number', 'null'] },
+        method: { type: 'string', enum: ['initialize', 'ping', 'tools/list', 'tools/call'] },
+        params: { type: 'object' },
+      },
+      required: ['jsonrpc', 'method'],
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        jsonrpc: { type: 'string', const: '2.0' },
+        id: { type: ['string', 'number', 'null'] },
+        result: { type: 'object' },
+      },
+      required: ['jsonrpc', 'id', 'result'],
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/mcp -H "Content-Type: application/json" -d \'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\'',
+  },
+};
+
+export const DOCS_MCP_TOOL_DEFINITIONS = [
+  {
+    name: 'search_docs',
+    description:
+      'Use to search Wireseal API documentation, setup guides, model routing modifiers (:zdr, :redact, :cache, :online, :never-stop), OAuth/API-key authentication flows, and wireseal-verify CLI commands by keyword. Returns structured fields including query, total_matches, and ranked results (slug, title, category, url, score, snippet, matched_terms).',
+    annotations: {
+      title: 'Search Wireseal Docs',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description:
+            'Keyword or phrase to search across Wireseal guides and endpoints (e.g. ":zdr", "wireseal-verify", "cursor setup", "rate limits").',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'Maximum number of ranked documentation matches to return (default: 5).',
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Normalized search query string.' },
+        total_matches: { type: 'integer', description: 'Total matching guides/endpoints found.' },
+        results: {
+          type: 'array',
+          description: 'Ranked list of matching documentation entries.',
+          items: {
+            type: 'object',
+            properties: {
+              slug: { type: 'string' },
+              title: { type: 'string' },
+              category: { type: 'string' },
+              url: { type: 'string' },
+              score: { type: 'number' },
+              snippet: { type: 'string' },
+              matched_terms: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['slug', 'title', 'category', 'url', 'score', 'snippet', 'matched_terms'],
+          },
+        },
+      },
+      required: ['query', 'total_matches', 'results'],
+    },
+  },
+  {
+    name: 'get_docs_page',
+    description:
+      'Use to fetch the full, authoritative Wireseal documentation guide for a specific topic slug (overview, authentication, models, modifiers, mcp, verification, self-hosting, rate-limits, or ide-setup). Returns structured fields including slug, title, category, url, summary, markdown, related_endpoints, and available_topics.',
+    annotations: {
+      title: 'Get Wireseal Documentation Page',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic: {
+          type: 'string',
+          enum: [...DOCS_TOPICS],
+          description: 'Documentation topic slug to retrieve.',
+        },
+      },
+      required: ['topic'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string' },
+        title: { type: 'string' },
+        category: { type: 'string' },
+        url: { type: 'string' },
+        summary: { type: 'string' },
+        markdown: { type: 'string' },
+        related_endpoints: { type: 'array', items: { type: 'string' } },
+        available_topics: { type: 'array', items: { type: 'string' } },
+      },
+      required: [
+        'slug',
+        'title',
+        'category',
+        'url',
+        'summary',
+        'markdown',
+        'related_endpoints',
+        'available_topics',
+      ],
+    },
+  },
+  {
+    name: 'get_endpoint',
+    description:
+      'Use when integrating with or debugging a Wireseal REST or MCP endpoint to inspect its HTTP method, authentication schemes, required and optional headers, request/response JSON schemas, and a copy-paste curl example. Supports /v1/models, /v1/chat/completions, /v1/messages, /v1/responses, /v1/decisions, /v1/account/quotas, /v1/transparency/checkpoint, and /mcp.',
+    annotations: {
+      title: 'Get Wireseal Endpoint Spec',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        endpoint: {
+          type: 'string',
+          enum: [...DOCUMENTED_ENDPOINTS],
+          description: 'Exact Wireseal REST or MCP endpoint path.',
+        },
+      },
+      required: ['endpoint'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        endpoint: { type: 'string' },
+        method: { type: 'string' },
+        url: { type: 'string' },
+        summary: { type: 'string' },
+        auth: {
+          type: 'object',
+          properties: {
+            required: { type: 'boolean' },
+            schemes: { type: 'array', items: { type: 'string' } },
+            notes: { type: 'string' },
+          },
+          required: ['required', 'schemes', 'notes'],
+        },
+        request_headers: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              required: { type: 'boolean' },
+              description: { type: 'string' },
+            },
+            required: ['name', 'required', 'description'],
+          },
+        },
+        response_headers: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              description: { type: 'string' },
+            },
+            required: ['name', 'description'],
+          },
+        },
+        request_schema: { type: 'object' },
+        response_schema: { type: 'object' },
+        curl_example: { type: 'string' },
+        supported_endpoints: { type: 'array', items: { type: 'string' } },
+      },
+      required: [
+        'endpoint',
+        'method',
+        'url',
+        'summary',
+        'auth',
+        'request_headers',
+        'response_headers',
+        'request_schema',
+        'response_schema',
+        'curl_example',
+        'supported_endpoints',
+      ],
+    },
+  },
+] as const;
+
+export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
+  const origin = options?.origin ?? DEFAULT_GATEWAY_ORIGIN;
+  const webOrigin = options?.webOrigin ?? DEFAULT_WEB_ORIGIN;
+  return {
+    $schema: MCP_SERVER_CARD_SCHEMA_URL,
+    name: DOCS_MCP_SERVER_NAME,
+    title: DOCS_MCP_SERVER_TITLE,
+    description:
+      'Zero-auth read-only Model Context Protocol server for searching Wireseal API documentation, model routing modifiers, authentication flows, cryptographic receipt verification, and exact REST/MCP endpoint schemas.',
+    version: DOCS_MCP_SERVER_VERSION,
+    protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
+    websiteUrl: webOrigin,
+    documentationUrl: `${webOrigin}/guides`,
+    icons: buildMcpServerIcons(webOrigin),
+    serverInfo: {
+      name: DOCS_MCP_SERVER_NAME,
+      title: DOCS_MCP_SERVER_TITLE,
+      version: DOCS_MCP_SERVER_VERSION,
+    },
+    instructions: DOCS_MCP_INSTRUCTIONS,
+    transport: {
+      type: 'streamable-http',
+      endpoint: `${origin}/docs/mcp`,
+    },
+    remotes: [
+      {
+        type: 'streamable-http',
+        url: `${origin}/docs/mcp`,
+      },
+    ],
+    capabilities: {
+      tools: { listChanged: false },
+    },
+    authentication: {
+      schemes: ['none'],
+      optionalForDiscovery: true,
+    },
+    tools: DOCS_MCP_TOOL_DEFINITIONS.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      outputSchema: t.outputSchema,
+      annotations: t.annotations,
+    })),
+  };
+}
+
+const JsonRpcRequestSchema = z.object({
+  jsonrpc: z.literal('2.0'),
+  id: z.union([z.string(), z.number(), z.null()]).optional(),
+  method: z.string().min(1),
+  params: z.unknown().optional(),
+});
+
+const ToolsCallParamsSchema = z.object({
+  name: z.string().min(1),
+  arguments: z.record(z.string(), z.unknown()).optional().default({}),
+});
+
+const SearchDocsArgsSchema = z.object({
+  query: z.string().trim().min(1).max(256),
+  limit: z.number().int().min(1).max(10).optional().default(5),
+});
+
+const GetDocsPageArgsSchema = z.object({
+  topic: z.enum(DOCS_TOPICS),
+});
+
+const GetEndpointArgsSchema = z.object({
+  endpoint: z.enum(DOCUMENTED_ENDPOINTS),
+});
+
+type JsonRpcId = string | number | null | undefined;
+
+function prefersEventStream(acceptHeader: string | undefined): boolean {
+  if (!acceptHeader) return false;
+  const lower = acceptHeader.toLowerCase();
+  if (!lower.includes('text/event-stream')) return false;
+  let sseQuality = -1;
+  let sseIndex = -1;
+  let jsonQuality = -1;
+  let jsonIndex = -1;
+  const parts = lower.split(',');
+  for (let i = 0; i < parts.length; i++) {
+    const rawPart = parts[i]!.trim();
+    if (!rawPart) continue;
+    const [mediaTypeRaw, ...params] = rawPart.split(';').map((s) => s.trim());
+    const mediaType = mediaTypeRaw ?? '';
+    let q = 1;
+    for (const p of params) {
+      if (p.startsWith('q=')) {
+        const parsedQ = Number.parseFloat(p.slice(2));
+        if (Number.isFinite(parsedQ)) q = parsedQ;
+      }
+    }
+    if (mediaType === 'text/event-stream' && q > sseQuality) {
+      sseQuality = q;
+      sseIndex = i;
+    } else if (mediaType === 'application/json' && q > jsonQuality) {
+      jsonQuality = q;
+      jsonIndex = i;
+    }
+  }
+  if (sseQuality <= 0) return false;
+  if (jsonQuality < 0) return true;
+  if (jsonQuality > sseQuality) return false;
+  if (jsonQuality === sseQuality && jsonIndex < sseIndex) return false;
+  return true;
+}
+
+function jsonRpcResult(id: JsonRpcId, result: unknown): Response {
+  return new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: id ?? null,
+      result,
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
+}
+
+function jsonRpcError(
+  id: JsonRpcId,
+  code: number,
+  message: string,
+  status: 200 | 400 | 413 = 200,
+  data?: unknown,
+): Response {
+  return new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: id ?? null,
+      error: {
+        code,
+        message,
+        ...(data !== undefined ? { data } : {}),
+      },
+    }),
+    {
+      status,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
+}
+
+function docsToolPayload(payload: Record<string, unknown>, isError = false) {
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: JSON.stringify(payload, null, 2),
+      },
+    ],
+    structuredContent: payload,
+    isError,
+  };
+}
+
+function runDocsSearch(query: string, limit: number) {
+  const normalizedQuery = query.trim().toLowerCase();
+  const terms = Array.from(
+    new Set(
+      normalizedQuery
+        .split(/[\s,]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0),
+    ),
+  );
+
+  interface SearchResultEntry {
+    readonly slug: string;
+    readonly title: string;
+    readonly category: string;
+    readonly url: string;
+    readonly score: number;
+    readonly snippet: string;
+    readonly matched_terms: readonly string[];
+  }
+
+  const scored: SearchResultEntry[] = [];
+
+  for (const page of Object.values(DOCS_PAGES)) {
+    const titleLower = page.title.toLowerCase();
+    const summaryLower = page.summary.toLowerCase();
+    const markdownLower = page.markdown.toLowerCase();
+    const slugLower = page.slug.toLowerCase();
+    const keywordSet = page.keywords.map((k) => k.toLowerCase());
+
+    let score = 0;
+    const matched = new Set<string>();
+
+    if (slugLower === normalizedQuery || keywordSet.includes(normalizedQuery)) {
+      score += 20;
+      matched.add(normalizedQuery);
+    }
+    if (titleLower.includes(normalizedQuery)) {
+      score += 12;
+      matched.add(normalizedQuery);
+    }
+    if (markdownLower.includes(normalizedQuery)) {
+      score += 6;
+      matched.add(normalizedQuery);
+    }
+
+    for (const term of terms) {
+      let termHit = false;
+      if (slugLower.includes(term)) {
+        score += 8;
+        termHit = true;
+      }
+      if (keywordSet.some((k) => k === term || k.includes(term))) {
+        score += 7;
+        termHit = true;
+      }
+      if (titleLower.includes(term)) {
+        score += 5;
+        termHit = true;
+      }
+      if (summaryLower.includes(term)) {
+        score += 3;
+        termHit = true;
+      }
+      if (markdownLower.includes(term)) {
+        score += 2;
+        termHit = true;
+      }
+      if (termHit) matched.add(term);
+    }
+
+    if (score > 0) {
+      scored.push({
+        slug: page.slug,
+        title: page.title,
+        category: page.category,
+        url: page.url,
+        score,
+        snippet: page.summary,
+        matched_terms: Array.from(matched),
+      });
+    }
+  }
+
+  for (const ep of Object.values(ENDPOINT_DOCS)) {
+    const epLower = ep.endpoint.toLowerCase();
+    const summaryLower = ep.summary.toLowerCase();
+    const keywordSet = ep.keywords.map((k) => k.toLowerCase());
+    let score = 0;
+    const matched = new Set<string>();
+
+    if (epLower === normalizedQuery || epLower.includes(normalizedQuery)) {
+      score += 18;
+      matched.add(normalizedQuery);
+    }
+    for (const term of terms) {
+      let termHit = false;
+      if (epLower.includes(term)) {
+        score += 8;
+        termHit = true;
+      }
+      if (keywordSet.some((k) => k === term || k.includes(term))) {
+        score += 5;
+        termHit = true;
+      }
+      if (summaryLower.includes(term)) {
+        score += 2;
+        termHit = true;
+      }
+      if (termHit) matched.add(term);
+    }
+
+    if (score > 0) {
+      scored.push({
+        slug: `endpoint:${ep.endpoint}`,
+        title: `${ep.method} ${ep.endpoint}`,
+        category: 'endpoint',
+        url: ep.url,
+        score,
+        snippet: ep.summary,
+        matched_terms: Array.from(matched),
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug));
+
+  return {
+    query: query.trim(),
+    total_matches: scored.length,
+    results: scored.slice(0, limit),
+  };
+}
+
+function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, rawItem: unknown): Response {
+  const parsed = JsonRpcRequestSchema.safeParse(rawItem);
+  if (!parsed.success) {
+    return jsonRpcError(
+      null,
+      -32600,
+      'Invalid Request: expected JSON-RPC 2.0 object with method.',
+      400,
+    );
+  }
+
+  const { id, method, params } = parsed.data;
+
+  if (id === undefined || method === 'notifications/initialized') {
+    return new Response(null, { status: 202 });
+  }
+
+  switch (method) {
+    case 'initialize': {
+      const origin = getRequestOrigin(c);
+      const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+      return jsonRpcResult(id, {
+        protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
+        capabilities: {
+          tools: { listChanged: false },
+        },
+        serverInfo: {
+          name: DOCS_MCP_SERVER_NAME,
+          title: DOCS_MCP_SERVER_TITLE,
+          version: DOCS_MCP_SERVER_VERSION,
+          websiteUrl: webOrigin,
+          icons: buildMcpServerIcons(webOrigin),
+        },
+        instructions: DOCS_MCP_INSTRUCTIONS,
+      });
+    }
+
+    case 'ping': {
+      return jsonRpcResult(id, {});
+    }
+
+    case 'tools/list': {
+      return jsonRpcResult(id, {
+        tools: DOCS_MCP_TOOL_DEFINITIONS,
+      });
+    }
+
+    case 'tools/call': {
+      const toolParams = ToolsCallParamsSchema.safeParse(params);
+      if (!toolParams.success) {
+        return jsonRpcError(
+          id,
+          -32602,
+          'Invalid params: expected { name: string, arguments?: object }.',
+          200,
+        );
+      }
+
+      const { name, arguments: toolArgs } = toolParams.data;
+      switch (name) {
+        case 'search_docs': {
+          const args = SearchDocsArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return jsonRpcError(
+              id,
+              -32602,
+              `Invalid arguments: ${args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+              200,
+            );
+          }
+          return jsonRpcResult(
+            id,
+            docsToolPayload(runDocsSearch(args.data.query, args.data.limit)),
+          );
+        }
+
+        case 'get_docs_page': {
+          const args = GetDocsPageArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return jsonRpcError(
+              id,
+              -32602,
+              `Invalid topic. Expected one of: ${DOCS_TOPICS.join(', ')}.`,
+              200,
+            );
+          }
+          const page = DOCS_PAGES[args.data.topic];
+          return jsonRpcResult(
+            id,
+            docsToolPayload({
+              slug: page.slug,
+              title: page.title,
+              category: page.category,
+              url: page.url,
+              summary: page.summary,
+              markdown: page.markdown,
+              related_endpoints: [...page.related_endpoints],
+              available_topics: [...DOCS_TOPICS],
+            }),
+          );
+        }
+
+        case 'get_endpoint': {
+          const args = GetEndpointArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return jsonRpcError(
+              id,
+              -32602,
+              `Invalid endpoint. Expected one of: ${DOCUMENTED_ENDPOINTS.join(', ')}.`,
+              200,
+            );
+          }
+          const ep = ENDPOINT_DOCS[args.data.endpoint];
+          return jsonRpcResult(
+            id,
+            docsToolPayload({
+              endpoint: ep.endpoint,
+              method: ep.method,
+              url: ep.url,
+              summary: ep.summary,
+              auth: {
+                required: ep.auth.required,
+                schemes: [...ep.auth.schemes],
+                notes: ep.auth.notes,
+              },
+              request_headers: ep.request_headers.map((h) => ({ ...h })),
+              response_headers: ep.response_headers.map((h) => ({ ...h })),
+              request_schema: ep.request_schema,
+              response_schema: ep.response_schema,
+              curl_example: ep.curl_example,
+              supported_endpoints: [...DOCUMENTED_ENDPOINTS],
+            }),
+          );
+        }
+
+        default:
+          return jsonRpcError(id, -32602, `Unknown Docs MCP tool "${name}".`, 200);
+      }
+    }
+
+    default:
+      return jsonRpcError(id, -32601, `Method "${method}" not found.`, 200);
+  }
+}
+
+function handleDocsMcpServerCard(c: Context<AppEnv>): Response {
+  const origin = getRequestOrigin(c);
+  const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+  return new Response(JSON.stringify(buildDocsMcpServerCard({ origin, webOrigin })), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/mcp-server-card+json; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
+}
+
+export const docsMcpRoute = new Hono<AppEnv>()
+  .get('/docs/mcp/server-card', handleDocsMcpServerCard)
+  .get('/docs/mcp', (c) => {
+    if (prefersEventStream(c.req.header('accept'))) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32000,
+            message:
+              'Method Not Allowed: stateless Docs MCP server does not support GET SSE streams. Use POST /docs/mcp.',
+          },
+        }),
+        {
+          status: 405,
+          headers: {
+            Allow: 'POST, DELETE, OPTIONS',
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        },
+      );
+    }
+
+    const origin = getRequestOrigin(c);
+    return c.json(
+      {
+        ok: true,
+        name: DOCS_MCP_SERVER_NAME,
+        title: DOCS_MCP_SERVER_TITLE,
+        version: DOCS_MCP_SERVER_VERSION,
+        protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
+        transport: 'streamable-http',
+        endpoint: '/docs/mcp',
+        serverCard: `${origin}/docs/mcp/server-card`,
+        authentication: {
+          schemes: ['none'],
+          optionalForDiscovery: true,
+        },
+        instructions: DOCS_MCP_INSTRUCTIONS,
+        tools: DOCS_MCP_TOOL_DEFINITIONS.map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema,
+          outputSchema: t.outputSchema,
+          annotations: t.annotations,
+        })),
+      },
+      200,
+      {
+        'Cache-Control': 'public, max-age=300',
+      },
+    );
+  })
+  .delete('/docs/mcp', () => {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    });
+  })
+  .post('/docs/mcp', async (c) => {
+    const bodyResult = await readBoundedRequestText(c);
+    if (!bodyResult.ok) {
+      if (bodyResult.reason === 'too_large') {
+        return jsonRpcError(
+          null,
+          -32600,
+          'Request body exceeds maximum 8 MiB limit.',
+          413,
+          { code: 'payload_too_large' },
+        );
+      }
+      return jsonRpcError(null, -32700, 'Parse error: failed to read request body.', 400);
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(bodyResult.text);
+    } catch {
+      return jsonRpcError(null, -32700, 'Parse error: request body must be valid JSON.', 400);
+    }
+
+    if (Array.isArray(rawJson)) {
+      if (rawJson.length === 0) {
+        return jsonRpcError(null, -32600, 'Invalid Request: batch array must not be empty.', 400);
+      }
+      if (rawJson.length > MAX_DOCS_MCP_BATCH_SIZE) {
+        return jsonRpcError(
+          null,
+          -32600,
+          `Invalid Request: batch size exceeds maximum of ${MAX_DOCS_MCP_BATCH_SIZE}.`,
+          400,
+        );
+      }
+      const batchResponses: unknown[] = [];
+      for (const item of rawJson) {
+        const res = dispatchSingleDocsJsonRpc(c, item);
+        if (res.status === 202) continue;
+        batchResponses.push(await res.json());
+      }
+      if (batchResponses.length === 0) {
+        return new Response(null, { status: 202 });
+      }
+      return new Response(JSON.stringify(batchResponses), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    return dispatchSingleDocsJsonRpc(c, rawJson);
+  });

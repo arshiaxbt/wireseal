@@ -13,8 +13,10 @@ import {
   type UserCombosResolver,
   type UserCredentialsListResolver,
 } from './env.js';
+import { DEFAULT_WEB_ORIGIN, getRequestOrigin } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
+import { docsMcpRoute } from './routes/docs-mcp.js';
 import { healthRoute } from './routes/health.js';
 import { jwksRoute } from './routes/jwks.js';
 import { mcpRoute } from './routes/mcp.js';
@@ -40,6 +42,7 @@ export interface CreateGatewayAppOptions {
 const EXPOSED_CORS_HEADERS = [
   ...new Set([
     ...Object.values(WIRESEAL_HEADERS),
+    'Idempotency-Key',
     'Retry-After',
     'WWW-Authenticate',
     'RateLimit-Policy',
@@ -52,6 +55,7 @@ const DEFAULT_ALLOWED_CORS_HEADERS = [
   'Authorization',
   'Content-Type',
   'Accept',
+  'Idempotency-Key',
   'x-api-key',
   'anthropic-version',
   'anthropic-beta',
@@ -79,6 +83,45 @@ const DEFAULT_ALLOWED_CORS_HEADERS = [
   'X-Kado-Web-Search',
 ];
 
+const GATEWAY_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Cross-Origin-Resource-Policy': 'cross-origin',
+};
+
+function buildSecurityTxtBody(origin: string): string {
+  const canonicalLines = [
+    `Canonical: ${origin}/.well-known/security.txt`,
+    ...(origin !== DEFAULT_WEB_ORIGIN
+      ? [`Canonical: ${DEFAULT_WEB_ORIGIN}/.well-known/security.txt`]
+      : []),
+  ];
+  return [
+    'Contact: mailto:support@wireseal.dev',
+    'Contact: https://github.com/arshiaxbt/wireseal/security/advisories/new',
+    'Expires: 2027-12-25T00:00:00.000Z',
+    'Preferred-Languages: en, fa',
+    ...canonicalLines,
+    'Policy: https://wireseal.dev/security',
+    'Acknowledgments: https://github.com/arshiaxbt/wireseal/security/advisories',
+    '',
+  ].join('\n');
+}
+
+const PRINTABLE_ASCII_RE = /^[\x20-\x7E]{1,128}$/;
+
+function sanitizeIdempotencyKey(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 128) return null;
+  if (!PRINTABLE_ASCII_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   const runtimeDeps: GatewayRuntimeDeps = {
     fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
@@ -100,9 +143,28 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
 
   app.use('*', async (c, next) => {
     await next();
-    const isApiSurface = c.req.path.startsWith('/v1/') || c.req.path === '/mcp';
+    const isApiSurface =
+      c.req.path.startsWith('/v1/') || c.req.path === '/mcp' || c.req.path === '/docs/mcp';
+    const sanitizedIdempotencyKey =
+      c.req.method === 'POST' ? sanitizeIdempotencyKey(c.req.header('Idempotency-Key')) : null;
     const applyStandardHeaders = (headers: Headers) => {
       headers.set('X-Robots-Tag', 'noindex, nofollow');
+      for (const [headerName, headerValue] of Object.entries(GATEWAY_SECURITY_HEADERS)) {
+        headers.set(headerName, headerValue);
+      }
+      if (c.res.status === 401) {
+        const existingWwwAuth = headers.get('WWW-Authenticate');
+        if (!existingWwwAuth || !existingWwwAuth.includes('resource_metadata=')) {
+          const origin = getRequestOrigin(c);
+          headers.set(
+            'WWW-Authenticate',
+            `Bearer realm="wireseal", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+          );
+        }
+      }
+      if (sanitizedIdempotencyKey && !headers.has('Idempotency-Key')) {
+        headers.set('Idempotency-Key', sanitizedIdempotencyKey);
+      }
       if (isApiSurface) {
         const fallbackResetSec = String(
           Math.max(1, Math.ceil((60_000 - (runtimeDeps.now() % 60_000)) / 1000)),
@@ -149,10 +211,17 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
             .map((h) => h.trim().toLowerCase())
             .filter(Boolean),
         );
+        const extraAllowed: string[] = [];
         if (!lowerSet.has(WIRESEAL_HEADERS.NEVER_STOP.toLowerCase())) {
+          extraAllowed.push(WIRESEAL_HEADERS.NEVER_STOP);
+        }
+        if (!lowerSet.has('idempotency-key')) {
+          extraAllowed.push('Idempotency-Key');
+        }
+        if (extraAllowed.length > 0) {
           c.res.headers.set(
             'Access-Control-Allow-Headers',
-            `${existing}, ${WIRESEAL_HEADERS.NEVER_STOP}`,
+            `${existing}, ${extraAllowed.join(', ')}`,
           );
         }
       }
@@ -197,7 +266,10 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
             messages: '/v1/messages',
             decisions: '/v1/decisions',
             mcp: '/mcp',
+            docs_mcp: '/docs/mcp',
+            mcp_server_card: '/mcp/server-card',
             jwks: '/.well-known/wireseal-jwks.json',
+            security_txt: '/.well-known/security.txt',
           },
         },
         200,
@@ -217,6 +289,16 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         'Cache-Control': 'public, max-age=3600',
       }),
     )
+    .get('/.well-known/security.txt', (c) => {
+      const origin = getRequestOrigin(c);
+      return new Response(buildSecurityTxtBody(origin), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    })
     .get('/.well-known/glama.json', (c) =>
       c.json(GLAMA_CLAIM_PAYLOAD, 200, {
         'Cache-Control': 'public, max-age=3600',
@@ -237,6 +319,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', jwksRoute)
     .route('/', transparencyRoute)
     .route('/', mcpRoute)
+    .route('/', docsMcpRoute)
     .route('/', mediaRoute);
 
   app.notFound((c) => {
@@ -251,7 +334,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
         },
         404,
-        { 'X-Robots-Tag': 'noindex, nofollow' },
+        { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
       );
     }
     return c.json(
@@ -263,7 +346,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         },
       },
       404,
-      { 'X-Robots-Tag': 'noindex, nofollow' },
+      { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
     );
   });
 
@@ -306,7 +389,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
         },
         500,
-        { 'X-Robots-Tag': 'noindex, nofollow' },
+        { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
       );
     }
     return c.json(
@@ -318,7 +401,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         },
       },
       500,
-      { 'X-Robots-Tag': 'noindex, nofollow' },
+      { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
     );
   });
 

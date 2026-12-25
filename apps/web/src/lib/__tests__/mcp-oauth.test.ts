@@ -331,7 +331,7 @@ describe('MCP OAuth 2.1 Core Engine', () => {
       }
     });
 
-    it('fetches public HTTPS CIMD with redirect:error, verifies client_id & redirect_uri, and enforces 64KB cap', async () => {
+    it('fetches public HTTPS CIMD with redirect:manual (blocking 3xx safely on Workers), verifies client_id & redirect_uri, and enforces 64KB cap', async () => {
       const cimdUrl = 'https://chatgpt.com/.well-known/oauth-client.json';
       let observedRedirectMode: RequestRedirect | undefined;
 
@@ -353,12 +353,28 @@ describe('MCP OAuth 2.1 Core Engine', () => {
         'https://chatgpt.com/connector_platform_oauth_redirect',
         { fetchImpl: mockFetch },
       );
-      expect(observedRedirectMode).toBe('error');
+      expect(observedRedirectMode).toBe('manual');
       expect(resolved.ok).toBe(true);
       if (resolved.ok) {
         expect(resolved.client.source).toBe('cimd');
         expect(resolved.client.clientName).toBe('ChatGPT Connectors');
         expect(resolved.client.verifiedDomain).toBe('chatgpt.com');
+      }
+
+      // Explicitly reject 302 redirects without following (SSRF protection under redirect:'manual')
+      const redirectFetch: typeof fetch = async () =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: 'http://169.254.169.254/latest/meta-data/' },
+        });
+      const redirectRes = await resolveMcpClient(
+        cimdUrl,
+        'https://chatgpt.com/connector_platform_oauth_redirect',
+        { fetchImpl: redirectFetch },
+      );
+      expect(redirectRes.ok).toBe(false);
+      if (!redirectRes.ok) {
+        expect(redirectRes.error_description).toContain('redirect');
       }
 
       // Reject mismatched meta.client_id

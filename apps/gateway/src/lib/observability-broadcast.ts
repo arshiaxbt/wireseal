@@ -593,13 +593,14 @@ export async function broadcastObservabilityEvent(options: {
           headers['X-Wireseal-Webhook-Signature'] = `sha256=${sig}`;
         }
 
-        await fetchImpl(payload.url, {
+        const broadcastRes = await fetchImpl(payload.url, {
           method: 'POST',
           headers,
           body: payload.body,
-          redirect: 'error',
+          redirect: 'manual',
           signal: AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
         });
+        await broadcastRes.body?.cancel().catch(() => {});
       }),
     );
   } catch {

@@ -1000,7 +1000,7 @@ export async function resolveMcpClient(
           Accept: 'application/json',
           'User-Agent': 'Wireseal-MCP-OAuth/1.0 (+https://wireseal.dev)',
         },
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(CIMD_TIMEOUT_MS),
       });
     } catch {
@@ -1008,6 +1008,15 @@ export async function resolveMcpClient(
         ok: false,
         error: 'invalid_client',
         error_description: 'Failed to fetch Client ID Metadata Document (timeout, network error, or disallowed redirect).',
+      };
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        error: 'invalid_client',
+        error_description: 'Failed to fetch Client ID Metadata Document (disallowed redirect).',
       };
     }
 

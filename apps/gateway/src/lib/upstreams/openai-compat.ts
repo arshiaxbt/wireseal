@@ -1291,15 +1291,29 @@ export async function invokeOpenAiCompat(
       : abortController.signal;
 
     try {
-      return await options.fetchImpl(endpoint, {
+      const res = await options.fetchImpl(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify(bodyPayload),
-        redirect: 'error',
+        redirect: 'manual',
         signal: combinedSignal,
       });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel().catch(() => {});
+        throw new UpstreamHttpError({
+          status: 502,
+          message: `Upstream ${options.provider} redirect blocked (HTTP ${res.status})`,
+          provider: options.provider,
+          retryAfterSeconds: 15,
+          code: 'upstream_redirect_blocked',
+        });
+      }
+      return res;
     } catch (err) {
       clearTimeout(timeoutHandle);
+      if (err instanceof UpstreamHttpError) {
+        throw err;
+      }
       if (options.signal?.aborted) {
         throw new ClientAbortedError();
       }

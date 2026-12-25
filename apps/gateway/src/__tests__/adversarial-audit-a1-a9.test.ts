@@ -28,7 +28,7 @@ import { redactNormalizedChatRequest } from '../lib/redact-shield.js';
 import { executeRoutedInference, type RoutePlan } from '../lib/router.js';
 import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
 import { invokeGoogleGemini } from '../lib/upstreams/google-gemini.js';
-import { peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
+import { invokeOpenAiCompat, peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
 import { ClientAbortedError, UpstreamHttpError } from '../lib/upstreams/types.js';
 import { extractSearchQueryFromMessages } from '../lib/web-search.js';
 import { normalizeOpenRouterRerankEndpoint } from '../routes/media.js';
@@ -1126,6 +1126,88 @@ describe('Adversarial Cross-Review Regression Suite (A1–A9)', () => {
       // Kilo Gateway: pricing absent -> fall back to :free suffix
       expect(scanner.isKiloFreeRow({ id: 'kilo/no-pricing-obj:free' })).toBe(true);
       expect(scanner.isKiloFreeRow({ id: 'kilo/no-pricing-obj' })).toBe(false);
+    });
+  });
+
+  // ==========================================================================
+  // Cloudflare Workers workerd compatibility: never use redirect:'error' in fetch()
+  // ==========================================================================
+  describe('Cloudflare Workers workerd fetch redirect compatibility', () => {
+    it('blocks 302 redirects explicitly under redirect:manual in invokeOpenAiCompat and invokeGoogleGemini', async () => {
+      let seenOpenAiRedirect: string | undefined;
+      await expect(
+        invokeOpenAiCompat({
+          provider: 'openrouter',
+          upstreamModelId: 'z-ai/glm-5.3:free',
+          servedModelId: 'z-ai/glm-5.3:free',
+          request: {
+            model: 'z-ai/glm-5.3:free',
+            stream: false,
+            messages: [{ role: 'user', content: 'hi' }],
+          },
+          apiKey: 'sk-or-test-key',
+          nowMs: Date.now(),
+          fetchImpl: async (_url, init) => {
+            seenOpenAiRedirect = init?.redirect;
+            return new Response(null, {
+              status: 302,
+              headers: { Location: 'http://169.254.169.254/latest/meta-data/' },
+            });
+          },
+        }),
+      ).rejects.toMatchObject({ status: 502, code: 'upstream_redirect_blocked' });
+      expect(seenOpenAiRedirect).toBe('manual');
+
+      let seenGeminiRedirect: string | undefined;
+      await expect(
+        invokeGoogleGemini({
+          upstreamModelId: 'gemini-3.5-flash',
+          servedModelId: 'google/gemini-3.5-flash',
+          request: {
+            model: 'google/gemini-3.5-flash',
+            stream: false,
+            messages: [{ role: 'user', content: 'hi' }],
+          },
+          apiKey: 'AIzaSyTestKey1234567890',
+          nowMs: Date.now(),
+          fetchImpl: async (_url, init) => {
+            seenGeminiRedirect = init?.redirect;
+            return new Response(null, {
+              status: 302,
+              headers: { Location: 'http://127.0.0.1:8080/internal' },
+            });
+          },
+        }),
+      ).rejects.toMatchObject({ status: 502, code: 'upstream_redirect_blocked' });
+      expect(seenGeminiRedirect).toBe('manual');
+    });
+
+    it('ensures zero Worker source files use redirect:"error" (which throws TypeError in workerd without fetch_redirect_error)', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const repoRoot = path.resolve(import.meta.dirname, '../../../..');
+      const roots = [
+        path.join(repoRoot, 'apps/gateway/src'),
+        path.join(repoRoot, 'apps/verifier/src'),
+        path.join(repoRoot, 'apps/web/src'),
+      ];
+      const offenders: string[] = [];
+      const walk = (dir: string): void => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name === '__tests__') continue;
+            walk(full);
+          } else if (entry.isFile() && /\.(ts|tsx|mjs|js)$/.test(entry.name)) {
+            const text = fs.readFileSync(full, 'utf8');
+            if (/redirect\s*:\s*['"]error['"]/.test(text)) {
+              offenders.push(path.relative(repoRoot, full));
+            }
+          }
+        }
+      };
+      for (const r of roots) walk(r);
+      expect(offenders).toEqual([]);
     });
   });
 });

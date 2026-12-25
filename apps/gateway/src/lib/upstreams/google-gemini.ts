@@ -1818,11 +1818,24 @@ export async function invokeGoogleGemini(
         'x-goog-api-key': options.apiKey.trim(),
       },
       body: JSON.stringify(geminiBody),
-      redirect: 'error',
+      redirect: 'manual',
       signal: combinedSignal,
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new UpstreamHttpError({
+        status: 502,
+        message: `Google Gemini redirect blocked (HTTP ${response.status})`,
+        provider: 'google-ai-studio',
+        retryAfterSeconds: 15,
+        code: 'upstream_redirect_blocked',
+      });
+    }
   } catch (err) {
     clearTimeout(timeoutHandle);
+    if (err instanceof UpstreamHttpError) {
+      throw err;
+    }
     if (options.signal?.aborted) {
       throw new ClientAbortedError();
     }

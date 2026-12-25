@@ -401,7 +401,12 @@ async function fetchWithTimeout(
   }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, redirect: 'error', signal: controller.signal });
+    const res = await fetchImpl(url, { ...init, redirect: 'manual', signal: controller.signal });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`Upstream redirect blocked (HTTP ${res.status})`);
+    }
+    return res;
   } finally {
     clearTimeout(timer);
     if (parentSignal) {

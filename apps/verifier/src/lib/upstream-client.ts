@@ -279,9 +279,13 @@ async function invokeGoogleAiStudio(
         'cache-control': 'no-store',
       },
       body: wireBody,
-      redirect: 'error',
+      redirect: 'manual',
       signal: controller.signal,
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`Google AI Studio redirect blocked (HTTP ${response.status})`);
+    }
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const rawResponseBody = await response.text();
     if (!response.ok) {
@@ -459,9 +463,13 @@ async function invokeOpenAiCompatible(
       method: 'POST',
       headers,
       body: wireBody,
-      redirect: 'error',
+      redirect: 'manual',
       signal: controller.signal,
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`Upstream ${request.provider} redirect blocked (HTTP ${response.status})`);
+    }
     const latencyMs = Math.max(0, Date.now() - startedAt);
     const rawResponseBody = await response.text();
     if (!response.ok) {

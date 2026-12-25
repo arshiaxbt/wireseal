@@ -135,6 +135,7 @@ export interface ChatComposerProps {
   readonly onChange: (next: string) => void;
   readonly modifiers: ChatModifierFlags;
   readonly onToggleModifier: (key: keyof ChatModifierFlags) => void;
+  readonly isVirtualRouter?: boolean;
   readonly zdrOnlineNotice: boolean;
   readonly activeModelCooldownLabel?: string | null;
   readonly attachment: PendingImageAttachment | null;
@@ -161,6 +162,7 @@ export function ChatComposer({
   onChange,
   modifiers,
   onToggleModifier,
+  isVirtualRouter = false,
   zdrOnlineNotice,
   activeModelCooldownLabel,
   attachment,
@@ -252,6 +254,9 @@ export function ChatComposer({
   }
 
   const canSend = !disabled && (value.trim().length > 0 || attachment !== null);
+  const visibleModifiers = isVirtualRouter
+    ? MODIFIER_ITEMS.filter((item) => item.key !== 'neverStop')
+    : MODIFIER_ITEMS;
 
   return (
     <div className="shrink-0 border-t border-border bg-background/95 px-3 py-3 backdrop-blur-md sm:px-6">
@@ -259,16 +264,20 @@ export function ChatComposer({
         {/* Modifier Pills Row */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            {MODIFIER_ITEMS.map((item) => {
+            {visibleModifiers.map((item) => {
               const active = modifiers[item.key];
+              const isFallback = item.key === 'neverStop';
               return (
                 <button
                   key={item.key}
                   type="button"
+                  data-chat-modifier={item.key}
                   aria-pressed={active}
+                  title={isFallback ? t.chat.fallbackTooltip : undefined}
                   onClick={() => onToggleModifier(item.key)}
                   className={cn(
-                    'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-mono text-[10.5px] font-medium transition-colors instrument-press',
+                    'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[10.5px] font-medium transition-colors instrument-press',
+                    isFallback ? 'font-sans' : 'font-mono',
                     active
                       ? 'border-verified-border bg-verified-bg text-verified'
                       : 'border-border bg-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
@@ -281,7 +290,9 @@ export function ChatComposer({
                       active ? 'bg-verified' : 'bg-border-strong',
                     )}
                   />
-                  <span dir="ltr">{item.label}</span>
+                  <span dir={isFallback ? 'auto' : 'ltr'}>
+                    {isFallback ? t.chat.fallbackToggle : item.label}
+                  </span>
                 </button>
               );
             })}

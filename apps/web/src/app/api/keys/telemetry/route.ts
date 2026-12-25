@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
+import type { ProviderRateLimitSnapshot } from '@wireseal/shared/provider-quotas';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
@@ -101,6 +102,7 @@ export interface AccountTelemetryPayload {
     readonly cooldownUntilMs: number;
     readonly remainingSeconds: number;
   }>;
+  readonly upstreamRateLimits?: readonly ProviderRateLimitSnapshot[];
   readonly dailySeries: readonly DailyUsagePoint[];
   readonly hourlySeries?: readonly HourlyUsagePoint[];
   readonly byApiKey: readonly ApiKeyUsageRow[];
@@ -164,6 +166,7 @@ function emptyTelemetry(userId: string, daysRequested: number): AccountTelemetry
     estimatedUsdSavedToday: 0,
     byProvider: {},
     activeCooldowns: [],
+    upstreamRateLimits: [],
     dailySeries: [],
     ...(daysRequested === 1 ? { hourlySeries: [] } : {}),
     byApiKey: [],
@@ -276,6 +279,9 @@ export async function GET(request: Request) {
       activeCooldowns: Array.isArray(data.activeCooldowns)
         ? data.activeCooldowns
         : baseWithoutHourly.activeCooldowns,
+      upstreamRateLimits: Array.isArray(data.upstreamRateLimits)
+        ? data.upstreamRateLimits
+        : baseWithoutHourly.upstreamRateLimits,
       dailySeries: Array.isArray(data.dailySeries)
         ? data.dailySeries
         : baseWithoutHourly.dailySeries,

@@ -693,7 +693,7 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
       expect(capturedHeaders[WIRESEAL_HEADERS.SESSION_ID]).toBe('webchat_thr_abc123');
       expect(capturedHeaders[WIRESEAL_HEADERS.ONLINE]).toBe('true');
       expect(capturedHeaders[WIRESEAL_HEADERS.REDACT]).toBe('true');
-      expect(capturedHeaders[WIRESEAL_HEADERS.NEVER_STOP]).toBe('true');
+      expect(capturedHeaders[WIRESEAL_HEADERS.NEVER_STOP]).toBeUndefined();
 
       expect(result.reasoning).toBe('checking rfc');
       expect(result.content).toBe('Here is the summary.');

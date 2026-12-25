@@ -1,0 +1,646 @@
+'use client';
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import * as React from 'react';
+import type { CredentialBalancesPayload, ProviderBalanceSummary } from '@/app/api/credentials/balances/route';
+import {
+  createEmptyAccountQuotaSnapshot,
+  type AccountQuotaSnapshot,
+  type ActiveCooldownEntry,
+} from '@/lib/model-quota';
+
+const BALANCES_TTL_MS = 120_000;
+
+export interface LocalCooldownOverlay {
+  readonly provider: string;
+  readonly keyLabel?: string | null;
+  readonly reason: string;
+  readonly cooldownUntilMs: number;
+}
+
+interface QuotaStoreState {
+  snapshot: AccountQuotaSnapshot;
+  loading: boolean;
+  hydrated: boolean;
+  cachedBalancesAt: number;
+  cachedBalances: Readonly<Record<string, ProviderBalanceSummary>> | null;
+  customAuthHeaders: Record<string, string> | undefined;
+}
+
+let store: QuotaStoreState = {
+  snapshot: createEmptyAccountQuotaSnapshot(0),
+  loading: false,
+  hydrated: false,
+  cachedBalancesAt: 0,
+  cachedBalances: null,
+  customAuthHeaders: undefined,
+};
+
+let quotaEpoch = 0;
+let balanceEpoch = 0;
+let inFlightQuotaFetch: Promise<void> | null = null;
+let inFlightQuotaEpoch = -1;
+let inFlightBalanceFetch: Promise<void> | null = null;
+let inFlightBalanceEpoch = -1;
+let lastObservedSessionUserId: string | null | undefined = undefined;
+
+const activeAuthHeaderOverrides = new Map<symbol, Record<string, string>>();
+const listeners = new Set<() => void>();
+
+function emitChange(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+export function normalizeAuthHeadersRecord(headers?: HeadersInit): Record<string, string> {
+  if (!headers) return {};
+  const out: Record<string, string> = {};
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    headers.forEach((value, key) => {
+      if (key && value) out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(headers)) {
+    for (const pair of headers) {
+      if (Array.isArray(pair) && pair.length >= 2 && pair[0] && pair[1]) {
+        out[String(pair[0])] = String(pair[1]);
+      }
+    }
+    return out;
+  }
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v === 'string' && v.length > 0) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function computeMergedAuthHeaders(): Record<string, string> | undefined {
+  if (activeAuthHeaderOverrides.size === 0) return undefined;
+  const merged: Record<string, string> = {};
+  for (const rec of activeAuthHeaderOverrides.values()) {
+    Object.assign(merged, rec);
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+/**
+ * Registers custom auth headers (e.g. `x-wireseal-demo-session: 1` from `PoolResetHud`)
+ * inside `useEffect` and returns an unmount cleanup callback that removes them immediately.
+ * Never mutates singleton state during React render.
+ */
+export function registerAccountQuotaAuthHeaders(headers?: HeadersInit): () => void {
+  const normalized = normalizeAuthHeadersRecord(headers);
+  if (Object.keys(normalized).length === 0) {
+    return () => {};
+  }
+  const token = Symbol('quota-auth-headers');
+  activeAuthHeaderOverrides.set(token, normalized);
+  store = {
+    ...store,
+    customAuthHeaders: computeMergedAuthHeaders(),
+  };
+  return () => {
+    if (activeAuthHeaderOverrides.delete(token)) {
+      store = {
+        ...store,
+        customAuthHeaders: computeMergedAuthHeaders(),
+      };
+    }
+  };
+}
+
+/**
+ * Merges local `/chat` telemetry or 429 error cooldown overlays into `activeCooldowns`
+ * while preserving exact `keyLabel` slots and never fabricating duplicate `'primary'` slots
+ * on multi-key providers when an active cooldown for that provider already exists.
+ */
+export function mergeActiveCooldownOverlays(
+  baseCooldowns: readonly ActiveCooldownEntry[],
+  overlays: readonly LocalCooldownOverlay[] | undefined,
+  refNowMs: number,
+): readonly ActiveCooldownEntry[] {
+  if (!overlays || overlays.length === 0) return baseCooldowns;
+
+  const merged: ActiveCooldownEntry[] = [...baseCooldowns];
+  for (const ov of overlays) {
+    if (!(ov.cooldownUntilMs > refNowMs)) continue;
+    const remSec = Math.max(1, Math.ceil((ov.cooldownUntilMs - refNowMs) / 1000));
+    const explicitLabel =
+      typeof ov.keyLabel === 'string' && ov.keyLabel.trim().length > 0
+        ? ov.keyLabel.trim()
+        : null;
+
+    if (explicitLabel !== null) {
+      const normSlot = explicitLabel.toLowerCase();
+      const existingIdx = merged.findIndex(
+        (item) =>
+          item.provider === ov.provider &&
+          ((item.keyLabel || 'primary').trim().toLowerCase() || 'primary') === normSlot,
+      );
+      if (existingIdx >= 0) {
+        if (ov.cooldownUntilMs > merged[existingIdx]!.cooldownUntilMs) {
+          merged[existingIdx] = {
+            provider: ov.provider,
+            keyLabel: explicitLabel,
+            reason: ov.reason,
+            cooldownUntilMs: ov.cooldownUntilMs,
+            remainingSeconds: remSec,
+          };
+        }
+      } else {
+        merged.push({
+          provider: ov.provider,
+          keyLabel: explicitLabel,
+          reason: ov.reason,
+          cooldownUntilMs: ov.cooldownUntilMs,
+          remainingSeconds: remSec,
+        });
+      }
+    } else {
+      // Keyless 429 error context: only apply if no active cooldown on this provider already covers it,
+      // and never fabricate a second distinct key slot on multi-key providers.
+      const activeIndices: number[] = [];
+      for (let i = 0; i < merged.length; i++) {
+        if (merged[i]!.provider === ov.provider && merged[i]!.cooldownUntilMs > refNowMs) {
+          activeIndices.push(i);
+        }
+      }
+      if (activeIndices.length === 0) {
+        merged.push({
+          provider: ov.provider,
+          keyLabel: 'primary',
+          reason: ov.reason,
+          cooldownUntilMs: ov.cooldownUntilMs,
+          remainingSeconds: remSec,
+        });
+      } else {
+        const alreadyCovered = activeIndices.some(
+          (idx) => merged[idx]!.cooldownUntilMs >= ov.cooldownUntilMs,
+        );
+        if (!alreadyCovered) {
+          const firstIdx = activeIndices[0]!;
+          merged[firstIdx] = {
+            ...merged[firstIdx]!,
+            reason: ov.reason || merged[firstIdx]!.reason,
+            cooldownUntilMs: ov.cooldownUntilMs,
+            remainingSeconds: remSec,
+          };
+        }
+      }
+    }
+  }
+  return merged;
+}
+
+export async function fetchBalancesLazily(
+  force = false,
+  perCallHeaders?: HeadersInit,
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!store.snapshot.signedIn) return;
+  const hasAnyConnectedKey = Object.values(store.snapshot.credentialCounts).some((c) => c > 0);
+  if (!hasAnyConnectedKey) return;
+
+  const now = Date.now();
+  if (
+    !force &&
+    store.cachedBalances !== null &&
+    store.cachedBalancesAt > 0 &&
+    now - store.cachedBalancesAt < BALANCES_TTL_MS
+  ) {
+    return;
+  }
+
+  if (!force && inFlightBalanceFetch && inFlightBalanceEpoch === balanceEpoch) {
+    return inFlightBalanceFetch;
+  }
+
+  if (force && inFlightBalanceFetch) {
+    balanceEpoch += 1;
+    inFlightBalanceFetch = null;
+  }
+
+  const myBalanceEpoch = balanceEpoch;
+  const myQuotaEpoch = quotaEpoch;
+  const effectiveHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...(store.customAuthHeaders ?? {}),
+    ...normalizeAuthHeadersRecord(perCallHeaders),
+  };
+
+  let currentPromise: Promise<void> | null = null;
+  const promise = (async () => {
+    try {
+      const res = await fetch('/api/credentials/balances', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: effectiveHeaders,
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as CredentialBalancesPayload;
+      if (myBalanceEpoch !== balanceEpoch || myQuotaEpoch > quotaEpoch || !store.snapshot.signedIn) {
+        return;
+      }
+      const nextBalances: Record<string, ProviderBalanceSummary> = {};
+      if (json?.balances && typeof json.balances === 'object') {
+        for (const [k, v] of Object.entries(json.balances)) {
+          if (v) nextBalances[k] = v;
+        }
+      }
+      store = {
+        ...store,
+        cachedBalancesAt: Date.now(),
+        cachedBalances: nextBalances,
+        snapshot: store.snapshot.signedIn
+          ? {
+              ...store.snapshot,
+              balances: nextBalances,
+            }
+          : store.snapshot,
+      };
+      emitChange();
+    } catch {
+      // Non-fatal lazy background balance upgrade
+    } finally {
+      if (inFlightBalanceFetch === currentPromise && myBalanceEpoch === balanceEpoch) {
+        inFlightBalanceFetch = null;
+      }
+    }
+  })();
+
+  currentPromise = promise;
+  inFlightBalanceFetch = promise;
+  inFlightBalanceEpoch = myBalanceEpoch;
+  return promise;
+}
+
+async function performQuotaFetch(options?: {
+  readonly force?: boolean;
+  readonly forceBalances?: boolean;
+  readonly authHeaders?: HeadersInit;
+}): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!options?.force && inFlightQuotaFetch && inFlightQuotaEpoch === quotaEpoch) {
+    await inFlightQuotaFetch;
+    if (options?.forceBalances) {
+      await fetchBalancesLazily(true, options.authHeaders);
+    }
+    return;
+  }
+
+  const myQuotaEpoch = quotaEpoch;
+  const effectiveHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...(store.customAuthHeaders ?? {}),
+    ...normalizeAuthHeadersRecord(options?.authHeaders),
+  };
+
+  store = { ...store, loading: true };
+  emitChange();
+
+  let currentPromise: Promise<void> | null = null;
+  const promise = (async () => {
+    try {
+      const res = await fetch('/api/account/model-quotas', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: effectiveHeaders,
+        cache: 'no-store',
+      });
+      if (myQuotaEpoch !== quotaEpoch) {
+        return;
+      }
+      if (res.ok) {
+        const payload = (await res.json()) as AccountQuotaSnapshot;
+        if (myQuotaEpoch !== quotaEpoch) {
+          return;
+        }
+        const signedIn = Boolean(payload?.signedIn);
+        const preservedBalances = signedIn && store.cachedBalances ? store.cachedBalances : {};
+        store = {
+          ...store,
+          loading: false,
+          hydrated: true,
+          ...(signedIn ? {} : { cachedBalances: null, cachedBalancesAt: 0 }),
+          snapshot: {
+            ...createEmptyAccountQuotaSnapshot(Date.now()),
+            ...payload,
+            balances: {
+              ...preservedBalances,
+              ...(payload?.balances ?? {}),
+            },
+          },
+        };
+      } else {
+        store = {
+          ...store,
+          loading: false,
+          hydrated: true,
+        };
+      }
+    } catch {
+      if (myQuotaEpoch === quotaEpoch) {
+        store = {
+          ...store,
+          loading: false,
+          hydrated: true,
+        };
+      }
+    } finally {
+      if (myQuotaEpoch === quotaEpoch) {
+        if (inFlightQuotaFetch === currentPromise) {
+          inFlightQuotaFetch = null;
+        }
+        emitChange();
+      }
+    }
+
+    if (myQuotaEpoch === quotaEpoch && store.snapshot.signedIn) {
+      void fetchBalancesLazily(Boolean(options?.forceBalances), options?.authHeaders);
+    }
+  })();
+
+  currentPromise = promise;
+  inFlightQuotaFetch = promise;
+  inFlightQuotaEpoch = myQuotaEpoch;
+  return promise;
+}
+
+export interface InvalidateAccountQuotasOptions {
+  readonly includeBalances?: boolean;
+  readonly force?: boolean;
+  readonly authHeaders?: HeadersInit;
+}
+
+/**
+ * Triggers an immediate cross-page refresh of `/api/account/model-quotas` across
+ * all mounted `/chat`, `/models`, and `/keys` consumers under a fresh monotonic epoch.
+ */
+export function invalidateAccountQuotas(options?: InvalidateAccountQuotasOptions): Promise<void> {
+  quotaEpoch += 1;
+  inFlightQuotaFetch = null;
+  if (options?.includeBalances) {
+    balanceEpoch += 1;
+    inFlightBalanceFetch = null;
+    store = {
+      ...store,
+      cachedBalances: null,
+      cachedBalancesAt: 0,
+    };
+  }
+  return performQuotaFetch({
+    force: options?.force ?? true,
+    forceBalances: Boolean(options?.includeBalances),
+    authHeaders: options?.authHeaders,
+  });
+}
+
+/**
+ * Immediately invalidates any in-flight quota/balance requests by bumping both request epochs,
+ * clears all cached quota/balance/header state back to the default signed-out snapshot,
+ * and notifies all mounted subscribers.
+ */
+export function resetAccountQuotas(): void {
+  quotaEpoch += 1;
+  balanceEpoch += 1;
+  inFlightQuotaFetch = null;
+  inFlightBalanceFetch = null;
+  activeAuthHeaderOverrides.clear();
+  lastObservedSessionUserId = null;
+  store = {
+    snapshot: createEmptyAccountQuotaSnapshot(0),
+    loading: false,
+    hydrated: false,
+    cachedBalancesAt: 0,
+    cachedBalances: null,
+    customAuthHeaders: undefined,
+  };
+  emitChange();
+}
+
+/**
+ * Synchronizes Better Auth / demo session identity transitions (`signed-out -> signed-in`,
+ * `userId` swap, or `signed-in -> signed-out`) with the singleton quota store.
+ */
+export function syncAccountQuotaSessionUser(
+  userId: string | null | undefined,
+  options?: { readonly isPending?: boolean; readonly authHeaders?: HeadersInit },
+): void {
+  if (options?.isPending) return;
+  const normalized = userId && userId.trim().length > 0 ? userId.trim() : null;
+
+  if (lastObservedSessionUserId === undefined) {
+    lastObservedSessionUserId = normalized;
+    if (normalized !== null && store.hydrated && !store.snapshot.signedIn) {
+      void invalidateAccountQuotas({
+        includeBalances: true,
+        force: true,
+        authHeaders: options?.authHeaders,
+      });
+    }
+    return;
+  }
+
+  if (lastObservedSessionUserId === normalized) {
+    return;
+  }
+
+  const prev = lastObservedSessionUserId;
+  lastObservedSessionUserId = normalized;
+
+  if (normalized === null) {
+    resetAccountQuotas();
+    return;
+  }
+
+  if (prev !== null && prev !== normalized) {
+    // User swap (User A -> User B): wipe User A immediately before fetching User B
+    resetAccountQuotas();
+    lastObservedSessionUserId = normalized;
+  }
+
+  void invalidateAccountQuotas({
+    includeBalances: true,
+    force: true,
+    authHeaders: options?.authHeaders,
+  });
+}
+
+export function getAccountQuotasStoreStateForTests(): {
+  readonly snapshot: AccountQuotaSnapshot;
+  readonly loading: boolean;
+  readonly hydrated: boolean;
+  readonly cachedBalances: Readonly<Record<string, ProviderBalanceSummary>> | null;
+  readonly cachedBalancesAt: number;
+  readonly customAuthHeaders: Record<string, string> | undefined;
+  readonly quotaEpoch: number;
+  readonly balanceEpoch: number;
+} {
+  return {
+    snapshot: store.snapshot,
+    loading: store.loading,
+    hydrated: store.hydrated,
+    cachedBalances: store.cachedBalances,
+    cachedBalancesAt: store.cachedBalancesAt,
+    customAuthHeaders: store.customAuthHeaders,
+    quotaEpoch,
+    balanceEpoch,
+  };
+}
+
+export function resetAccountQuotasStoreForTests(): void {
+  quotaEpoch = 0;
+  balanceEpoch = 0;
+  inFlightQuotaFetch = null;
+  inFlightQuotaEpoch = -1;
+  inFlightBalanceFetch = null;
+  inFlightBalanceEpoch = -1;
+  lastObservedSessionUserId = undefined;
+  activeAuthHeaderOverrides.clear();
+  store = {
+    snapshot: createEmptyAccountQuotaSnapshot(0),
+    loading: false,
+    hydrated: false,
+    cachedBalancesAt: 0,
+    cachedBalances: null,
+    customAuthHeaders: undefined,
+  };
+  listeners.clear();
+}
+
+export function hasActiveTickingCooldown(snapshot: AccountQuotaSnapshot, refNowMs: number): boolean {
+  if (snapshot.activeCooldowns.some((c) => c.cooldownUntilMs > refNowMs)) {
+    return true;
+  }
+  return snapshot.upstreamRateLimits.some(
+    (r) =>
+      r.remainingRequests === 0 &&
+      r.resetAtMs !== null &&
+      r.resetAtMs > refNowMs &&
+      r.resetAtMs - refNowMs <= 120_000,
+  );
+}
+
+export interface UseAccountQuotasOptions {
+  readonly offlineProviders?: readonly string[];
+  readonly authHeaders?: HeadersInit;
+  readonly extraActiveCooldowns?: readonly LocalCooldownOverlay[];
+}
+
+export function useAccountQuotas(options?: UseAccountQuotasOptions): {
+  readonly snapshot: AccountQuotaSnapshot;
+  readonly loading: boolean;
+  readonly nowMs: number;
+  readonly refresh: (opts?: { readonly includeBalances?: boolean }) => Promise<void>;
+} {
+  const [, forceRender] = React.useReducer((x: number) => x + 1, 0);
+  const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
+
+  const normalizedAuthHeaders = React.useMemo(
+    () => normalizeAuthHeadersRecord(options?.authHeaders),
+    [options?.authHeaders],
+  );
+  const authHeadersKey = React.useMemo(
+    () =>
+      Object.keys(normalizedAuthHeaders)
+        .sort()
+        .map((k) => `${k}:${normalizedAuthHeaders[k]}`)
+        .join('\n'),
+    [normalizedAuthHeaders],
+  );
+
+  // Register custom auth headers strictly inside useEffect (never mutating during render)
+  // so unmounting PoolResetHud immediately cleans up x-wireseal-demo-session: 1.
+  React.useEffect(() => {
+    if (!authHeadersKey) return;
+    return registerAccountQuotaAuthHeaders(normalizedAuthHeaders);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authHeadersKey]);
+
+  React.useEffect(() => {
+    const listener = () => {
+      setNowMs(Date.now());
+      forceRender();
+    };
+    listeners.add(listener);
+    if (!store.hydrated && !inFlightQuotaFetch) {
+      void performQuotaFetch();
+    }
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+
+  const offlineProviders = options?.offlineProviders;
+  const extraActiveCooldowns = options?.extraActiveCooldowns;
+  const mergedSnapshot = React.useMemo<AccountQuotaSnapshot>(() => {
+    const hasOffline = Boolean(offlineProviders && offlineProviders.length > 0);
+    const hasExtraCooldowns = Boolean(extraActiveCooldowns && extraActiveCooldowns.length > 0);
+    if (!hasOffline && !hasExtraCooldowns) {
+      return store.snapshot;
+    }
+    const mergedCooldowns = hasExtraCooldowns
+      ? mergeActiveCooldownOverlays(store.snapshot.activeCooldowns, extraActiveCooldowns, nowMs)
+      : store.snapshot.activeCooldowns;
+    return {
+      ...store.snapshot,
+      ...(hasOffline && offlineProviders ? { offlineProviders } : {}),
+      ...(hasExtraCooldowns ? { activeCooldowns: mergedCooldowns } : {}),
+    };
+  }, [extraActiveCooldowns, nowMs, offlineProviders, store.snapshot]);
+
+  const shouldTick = hasActiveTickingCooldown(mergedSnapshot, nowMs);
+
+  React.useEffect(() => {
+    if (!shouldTick || typeof document === 'undefined') return;
+
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    const start = () => {
+      if (document.hidden || intervalId !== null) return;
+      intervalId = setInterval(() => {
+        if (!document.hidden) {
+          setNowMs(Date.now());
+        }
+      }, 1_000);
+    };
+    const stop = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) stop();
+      else {
+        setNowMs(Date.now());
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [shouldTick]);
+
+  const refresh = React.useCallback(async (opts?: { readonly includeBalances?: boolean }) => {
+    await invalidateAccountQuotas({
+      includeBalances: Boolean(opts?.includeBalances),
+      force: true,
+    });
+  }, []);
+
+  return {
+    snapshot: mergedSnapshot,
+    loading: store.loading,
+    nowMs,
+    refresh,
+  };
+}

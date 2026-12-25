@@ -52,6 +52,15 @@ import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
 import { cn, formatContextLength, formatModelMaker, isRetiredProvider } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
+import { useAccountQuotas } from '@/hooks/use-account-quotas';
+import {
+  computeMediaModelQuotaStatus,
+  computeModelQuotaStatus,
+  formatCompactCount,
+  formatModelQuotaBadge,
+  type QuotaCopyLabels,
+  type RouteQuotaDetail,
+} from '@/lib/model-quota';
 
 const LazyCompareDrawer = dynamic(
   () => import('./compare-drawer').then((mod) => ({ default: mod.CompareDrawer })),
@@ -122,6 +131,101 @@ export function BeamSplitModels() {
   const { locale, t } = useI18n();
   const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
   const reduceMotion = useReducedMotion();
+  const { snapshot: quotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
+    offlineProviders: directory.offlineProviders,
+  });
+
+  const quotaLabels = React.useMemo<QuotaCopyLabels>(
+    () => ({
+      freeCloud: t.chat.freeCloud,
+      quotaReady: t.chat.quotaReady,
+      quotaExhausted: t.chat.quotaExhausted,
+      quotaNeedsSetup: t.chat.quotaNeedsSetup,
+      quotaNoZdr: t.chat.quotaNoZdr,
+    }),
+    [
+      t.chat.freeCloud,
+      t.chat.quotaExhausted,
+      t.chat.quotaNeedsSetup,
+      t.chat.quotaNoZdr,
+      t.chat.quotaReady,
+    ],
+  );
+
+  const renderRouteQuotaLine = (route: RouteQuotaDetail) => {
+    const methodLabel =
+      route.accessMethod === 'zero-signup-cloud'
+        ? t.chat.freeCloud
+        : route.accessMethod === 'oauth'
+          ? 'OAuth'
+          : route.accessMethod === 'byok'
+            ? 'BYOK'
+            : null;
+    const quotaText =
+      route.state === 'cooldown'
+        ? `429 · ${route.cooldownSeconds ?? 1}s`
+        : route.state === 'exhausted'
+          ? `0/${route.limit ?? 0}`
+          : route.source === 'free-cloud'
+            ? t.chat.freeCloud
+            : route.remaining === null
+              ? route.balanceLabel ?? t.chat.quotaReady
+              : route.unit === 'req' && route.limit !== null
+                ? `${route.remaining}/${route.limit}`
+                : `${formatCompactCount(route.remaining)} ${route.unit}`;
+    return (
+      <div
+        key={`${route.provider}:${route.upstreamModelId}`}
+        className="flex items-center justify-between gap-2 text-[11px]"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              route.state === 'ready'
+                ? 'bg-verified'
+                : route.state === 'low' || route.state === 'cooldown'
+                  ? 'bg-degraded'
+                  : route.state === 'exhausted'
+                    ? 'bg-failed'
+                    : 'bg-border-strong',
+            )}
+          />
+          <span dir="ltr" className="truncate font-medium text-foreground">
+            {formatProviderShort(route.provider)}
+          </span>
+          {methodLabel && (
+            <span className="shrink-0 rounded border border-border px-1 py-px font-mono text-[9.5px] text-muted-foreground">
+              {methodLabel}
+            </span>
+          )}
+        </div>
+        {route.accessMethod === 'unconnected' ? (
+          <Link
+            href={`/keys?provider=${encodeURIComponent(route.provider)}`}
+            className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
+          >
+            {t.common.getKey}
+          </Link>
+        ) : (
+          <span
+            dir="auto"
+            className={cn(
+              'shrink-0 font-mono text-[10.5px] tabular-nums',
+              route.state === 'exhausted'
+                ? 'text-failed'
+                : route.state === 'cooldown' || route.state === 'low'
+                  ? 'text-degraded'
+                  : 'text-verified',
+            )}
+          >
+            {quotaText}
+          </span>
+        )}
+      </div>
+    );
+  };
 
   const allModels = React.useMemo(
     () => directory.models.filter((entry) => entry.liveAvailable !== false),
@@ -1079,6 +1183,11 @@ export function BeamSplitModels() {
     const uniquePools = Array.from(
       new Set(effectiveRoutes.map((r) => formatProviderShort(r.provider))),
     );
+    const modelQuota = computeModelQuotaStatus(model, quotaSnapshot, {
+      zdrOnly,
+      nowMs: quotaNowMs,
+    });
+    const modelQuotaLabel = formatModelQuotaBadge(modelQuota, quotaLabels, { compact: true });
     const checkState = liveChecks[model.id];
     const isSweeping = sweepingId === model.id;
     const isCodeOpen = codeOpenFor === model.id;
@@ -1186,7 +1295,36 @@ export function BeamSplitModels() {
               dir="ltr"
               className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums sm:gap-5 sm:text-xs"
             >
-              <span className="hidden w-16 text-right text-muted-foreground md:inline">
+              <span
+                dir="auto"
+                data-model-quota-state={modelQuota.state}
+                className={cn(
+                  'hidden items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-medium sm:inline-flex',
+                  modelQuota.state === 'ready'
+                    ? 'border-verified-border/65 bg-verified-bg/40 text-verified'
+                    : modelQuota.state === 'low' || modelQuota.state === 'cooldown'
+                      ? 'border-degraded/45 bg-degraded/10 text-degraded'
+                      : modelQuota.state === 'exhausted'
+                        ? 'border-failed/40 bg-failed/10 text-failed'
+                        : 'border-border bg-transparent text-muted-foreground',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    modelQuota.state === 'ready'
+                      ? 'bg-verified'
+                      : modelQuota.state === 'low' || modelQuota.state === 'cooldown'
+                        ? 'bg-degraded'
+                        : modelQuota.state === 'exhausted'
+                          ? 'bg-failed'
+                          : 'bg-border-strong',
+                  )}
+                />
+                <span>{modelQuotaLabel}</span>
+              </span>
+              <span className="hidden w-16 text-right text-muted-foreground lg:inline">
                 {uniquePools.length}{' '}
                 {uniquePools.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
@@ -1462,6 +1600,14 @@ export function BeamSplitModels() {
                     <div className="font-medium text-foreground">
                       {uniquePools.join('  →  ')}
                     </div>
+                    {modelQuota.routes.length > 0 && (
+                      <div
+                        data-model-route-quotas={model.id}
+                        className="space-y-1 border-t border-border/50 pt-1.5"
+                      >
+                        {modelQuota.routes.map(renderRouteQuotaLine)}
+                      </div>
+                    )}
                     <button
                       type="button"
                       dir="ltr"
@@ -1722,6 +1868,11 @@ export function BeamSplitModels() {
     const uniqueProviders = [
       ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
+    const mediaQuota = computeMediaModelQuotaStatus(media, quotaSnapshot, {
+      zdrOnly,
+      nowMs: quotaNowMs,
+    });
+    const mediaQuotaLabel = formatModelQuotaBadge(mediaQuota, quotaLabels, { compact: true });
     const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey) : '';
 
     return (
@@ -1800,7 +1951,36 @@ export function BeamSplitModels() {
               dir="ltr"
               className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums sm:gap-5 sm:text-xs"
             >
-              <span className="hidden w-16 text-right md:inline">
+              <span
+                dir="auto"
+                data-model-quota-state={mediaQuota.state}
+                className={cn(
+                  'hidden items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-medium sm:inline-flex',
+                  mediaQuota.state === 'ready'
+                    ? 'border-verified-border/65 bg-verified-bg/40 text-verified'
+                    : mediaQuota.state === 'low' || mediaQuota.state === 'cooldown'
+                      ? 'border-degraded/45 bg-degraded/10 text-degraded'
+                      : mediaQuota.state === 'exhausted'
+                        ? 'border-failed/40 bg-failed/10 text-failed'
+                        : 'border-border bg-transparent text-muted-foreground',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    mediaQuota.state === 'ready'
+                      ? 'bg-verified'
+                      : mediaQuota.state === 'low' || mediaQuota.state === 'cooldown'
+                        ? 'bg-degraded'
+                        : mediaQuota.state === 'exhausted'
+                          ? 'bg-failed'
+                          : 'bg-border-strong',
+                  )}
+                />
+                <span>{mediaQuotaLabel}</span>
+              </span>
+              <span className="hidden w-16 text-right lg:inline">
                 {uniqueProviders.length}{' '}
                 {uniqueProviders.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
@@ -1959,6 +2139,14 @@ export function BeamSplitModels() {
                     <div className="text-xs font-medium text-foreground">
                       {uniqueProviders.join(' → ')}
                     </div>
+                    {mediaQuota.routes.length > 0 && (
+                      <div
+                        data-model-route-quotas={media.id}
+                        className="space-y-1 border-t border-border/50 pt-1.5"
+                      >
+                        {mediaQuota.routes.map(renderRouteQuotaLine)}
+                      </div>
+                    )}
                     <button
                       type="button"
                       dir="ltr"

@@ -397,6 +397,23 @@ export interface Messages {
     readonly emptyKeyPrompt: string;
     readonly connectProvidersHint: string;
     readonly regenerateAttachmentMissing: string;
+    readonly quotaTitle: string;
+    readonly quotaReady: string;
+    readonly quotaLow: string;
+    readonly quotaExhausted: string;
+    readonly quotaNeedsSetup: string;
+    readonly quotaNoZdr: string;
+    readonly quotaChecking: string;
+    readonly quotaOffline: string;
+    readonly freeCloud: string;
+    readonly quotaSourceLive: string;
+    readonly quotaSourceEst: string;
+    readonly quotaUsedToday: string;
+    readonly resetsLabel: string;
+    readonly notConnected: string;
+    readonly fallbackToggle: string;
+    readonly fallbackTooltip: string;
+    readonly retryWithNeverStop: string;
   };
   readonly wizard: {
     readonly title: string;

@@ -61,6 +61,11 @@ import { BrandIcon, getModelBrandKey, type BrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
+import {
+  invalidateAccountQuotas,
+  resetAccountQuotas,
+  syncAccountQuotaSessionUser,
+} from '@/hooks/use-account-quotas';
 import { EnvImportModal } from './keys-console/env-import-modal';
 import { KeyEditModal } from './keys-console/key-edit-modal';
 import { ObservabilityPanel } from './keys-console/observability-panel';
@@ -1001,6 +1006,15 @@ export function KeysConsole({
     return demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : {};
   }, [demoSignedIn, session?.user]);
 
+  const effectiveQuotaUserId =
+    session?.user?.id ?? (demoSignedIn ? '__wireseal_demo__' : null);
+  React.useEffect(() => {
+    syncAccountQuotaSessionUser(effectiveQuotaUserId, {
+      isPending: sessionPending && !demoSignedIn,
+      authHeaders: demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : undefined,
+    });
+  }, [demoSignedIn, effectiveQuotaUserId, session?.user, sessionPending]);
+
   const loadConsoleData = React.useCallback(async () => {
     if (!isAuthenticated) return;
     setLoadingKeys(true);
@@ -1094,8 +1108,16 @@ export function KeysConsole({
   }, [comboParam, focusedProviderParam, tabParam]);
 
   React.useEffect(() => {
-    if (localDemoAllowed && !session?.user && connectedParam) {
+    const useDemo = Boolean(localDemoAllowed && !session?.user && connectedParam);
+    if (useDemo) {
       setDemoSignedIn(true);
+    }
+    if (connectedParam) {
+      void invalidateAccountQuotas({
+        includeBalances: true,
+        force: true,
+        ...(useDemo ? { authHeaders: { 'x-wireseal-demo-session': '1' } } : {}),
+      });
     }
   }, [connectedParam, localDemoAllowed, session?.user]);
 
@@ -1450,6 +1472,7 @@ export function KeysConsole({
         receipt: data.receipt,
       });
       await loadConsoleData();
+      invalidateAccountQuotas();
       setUsageRefreshSignal((n) => n + 1);
     } catch {
       setPingState({
@@ -1570,6 +1593,7 @@ export function KeysConsole({
         },
       }));
       await loadConsoleData();
+      invalidateAccountQuotas({ includeBalances: true });
       if (provider === 'openrouter') {
         void loadBalances();
       }
@@ -1595,6 +1619,7 @@ export function KeysConsole({
       return next;
     });
     await loadConsoleData();
+    invalidateAccountQuotas({ includeBalances: true });
   }
 
   async function handleToggleZeroSignupPool(providerId: UpstreamProviderId, enable: boolean) {
@@ -1617,6 +1642,7 @@ export function KeysConsole({
             ? [...data.disabledZeroSignupPools]
             : nextDisabled,
         );
+        invalidateAccountQuotas();
         setProviderFeedback((prev) => ({
           ...prev,
           [providerId]: {
@@ -1790,6 +1816,7 @@ export function KeysConsole({
         }),
       });
       await loadConsoleData();
+      invalidateAccountQuotas({ includeBalances: true });
       if (savedProvider === 'openrouter') {
         void loadBalances();
       }
@@ -1881,6 +1908,7 @@ export function KeysConsole({
       }).catch(() => {});
     }
     setDemoSignedIn(false);
+    resetAccountQuotas();
     setKeys([]);
     setHasLoadedKeys(false);
     setCreateBarOpen(false);
@@ -2499,7 +2527,14 @@ export function KeysConsole({
               <div className="border-t border-border pt-4">
                 <button
                   type="button"
-                  onClick={() => setDemoSignedIn(true)}
+                  onClick={() => {
+                    setDemoSignedIn(true);
+                    void invalidateAccountQuotas({
+                      includeBalances: true,
+                      force: true,
+                      authHeaders: { 'x-wireseal-demo-session': '1' },
+                    });
+                  }}
                   className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                 >
                   <KeyRound className="size-3.5" aria-hidden="true" />
@@ -3772,7 +3807,10 @@ export function KeysConsole({
                     telemetry={telemetry}
                     telemetryAvailable={Boolean(telemetry?.available)}
                     authHeaders={authHeaders}
-                    onCooldownsCleared={() => loadConsoleData()}
+                    onCooldownsCleared={() => {
+                      invalidateAccountQuotas();
+                      void loadConsoleData();
+                    }}
                   />
 
                   {/* Quick Paste Any Key Bar + Vault | Stateless Segmented Toggle */}
@@ -5245,6 +5283,7 @@ export function KeysConsole({
         onImported={async () => {
           await loadConsoleData();
           await loadBalances();
+          invalidateAccountQuotas({ includeBalances: true });
         }}
       />
 

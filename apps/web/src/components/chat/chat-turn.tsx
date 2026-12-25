@@ -127,6 +127,7 @@ export interface ChatTurnProps {
   readonly githubRepoUrl: string;
   readonly onInspectReceipt: (modelId: string, receiptId: string) => Promise<void>;
   readonly onRegenerate?: () => void;
+  readonly onRetryWithNeverStop?: () => void;
   readonly onRetryNeverStop?: () => void;
 }
 
@@ -157,6 +158,7 @@ export const ChatTurn = React.memo(function ChatTurn({
   githubRepoUrl,
   onInspectReceipt,
   onRegenerate,
+  onRetryWithNeverStop,
   onRetryNeverStop,
 }: ChatTurnProps) {
   const { t } = useI18n();
@@ -383,15 +385,24 @@ export const ChatTurn = React.memo(function ChatTurn({
         const keysHref = primaryTargetProvider
           ? `/keys?provider=${encodeURIComponent(primaryTargetProvider)}`
           : '/keys';
+        const retryHandler = onRetryWithNeverStop ?? onRetryNeverStop;
         const showNeverStopRetry = Boolean(
-          onRetryNeverStop &&
+          retryHandler &&
             (errCtx?.suggestedModifiers?.includes(':never-stop') ||
               exhausted.length > 0 ||
+              required.length > 0 ||
+              errCtx?.code === 'user_credential_required' ||
               errCtx?.code === 'provider_cooldown_exhausted' ||
               errCtx?.code === 'upstream_rate_limited' ||
               errCtx?.code === 'upstream_balance_exhausted' ||
-              message.error!.includes('429') ||
-              message.error!.includes('402')),
+              errCtx?.code === 'user_rpd_exceeded' ||
+              errCtx?.code === 'global_rpd_exceeded' ||
+              errCtx?.code === 'user_tpd_exceeded' ||
+              errCtx?.code === 'global_tpd_exceeded' ||
+              errCtx?.code === 'user_rpm_exceeded' ||
+              /\b(401|402|429|503)\b|rate[- ]?limit|quota|cooldown|exhausted|credential|unauthorized|unavailable/i.test(
+                message.error!,
+              )),
         );
         const showAddKeyLink =
           errCtx?.code === 'user_credential_required' ||
@@ -444,14 +455,15 @@ export const ChatTurn = React.memo(function ChatTurn({
 
               {(showNeverStopRetry || showAddKeyLink) && (
                 <div className="flex flex-wrap items-center gap-3 pt-0.5">
-                  {showNeverStopRetry && onRetryNeverStop && (
+                  {showNeverStopRetry && retryHandler && (
                     <button
                       type="button"
-                      onClick={onRetryNeverStop}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 font-mono text-[11px] font-medium text-verified hover:opacity-90 instrument-press"
+                      data-retry-never-stop="true"
+                      onClick={retryHandler}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[11px] font-medium text-verified hover:opacity-90 instrument-press"
                     >
-                      <RefreshCw className="size-3" aria-hidden="true" />
-                      <span>Retry with :never-stop</span>
+                      <RefreshCw className="size-3 shrink-0" aria-hidden="true" />
+                      <span dir="auto">{t.chat.retryWithNeverStop}</span>
                     </button>
                   )}
                   {showAddKeyLink && (

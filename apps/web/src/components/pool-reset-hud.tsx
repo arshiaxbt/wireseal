@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,7 +11,20 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
+  type UpstreamProviderId,
+} from '@wireseal/shared/models';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
+import { invalidateAccountQuotas, useAccountQuotas } from '@/hooks/use-account-quotas';
+import {
+  computeProviderQuotaStatus,
+  formatCompactCount,
+  type AccountQuotaSnapshot,
+  type ProviderQuotaStatus,
+  type StoredCredentialMode,
+} from '@/lib/model-quota';
 import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, isRetiredProvider } from '@/lib/utils';
@@ -20,8 +34,123 @@ export interface PoolHudCredentialItem {
   readonly id: string;
   readonly provider: string;
   readonly keyLabel: string;
+  readonly credentialType?: string;
   readonly keyHint: string;
   readonly expiresAt: string | null;
+}
+
+const REFRESHABLE_OAUTH_PROVIDERS = new Set<string>([
+  'kilo-gateway',
+  'cloudflare-workers-ai',
+  'kado',
+]);
+
+export function buildPoolHudProviderQuotas(options: {
+  readonly credentials: readonly PoolHudCredentialItem[];
+  readonly quotaSnapshot: AccountQuotaSnapshot;
+  readonly telemetry: Pick<
+    AccountTelemetryPayload,
+    'byProvider' | 'activeCooldowns' | 'upstreamRateLimits'
+  > | null;
+  readonly telemetryAvailable: boolean;
+  readonly evalNowMs: number;
+}): readonly ProviderQuotaStatus[] {
+  const { credentials, quotaSnapshot, telemetry, telemetryAvailable, evalNowMs } = options;
+  const seen = new Set<UpstreamProviderId>();
+  const validIds = new Set<string>(UPSTREAM_PROVIDER_IDS);
+
+  const localCounts: Record<string, number> = {};
+  const localModes: Record<string, StoredCredentialMode> = {};
+  const seenCredProviders = new Set<string>();
+
+  for (const cred of credentials) {
+    if (!validIds.has(cred.provider) || isRetiredProvider(cred.provider)) continue;
+    seenCredProviders.add(cred.provider);
+
+    const isOAuth =
+      typeof cred.credentialType === 'string'
+        ? cred.credentialType === 'oauth' || cred.credentialType.startsWith('oauth-')
+        : cred.keyHint.startsWith('oauth:');
+    const isZeroSignupCloud = cred.credentialType === 'zero-signup-cloud';
+    const isRefreshableOAuth = isOAuth && REFRESHABLE_OAUTH_PROVIDERS.has(cred.provider);
+
+    if (cred.expiresAt && !isRefreshableOAuth) {
+      const expMs = Date.parse(cred.expiresAt);
+      if (Number.isFinite(expMs) && expMs <= evalNowMs) {
+        continue;
+      }
+    }
+
+    seen.add(cred.provider as UpstreamProviderId);
+    localCounts[cred.provider] = (localCounts[cred.provider] ?? 0) + 1;
+    const nextMode: StoredCredentialMode = isOAuth
+      ? 'oauth'
+      : isZeroSignupCloud
+        ? 'zero-signup-cloud'
+        : 'byok';
+    const prevMode = localModes[cred.provider];
+    if (
+      !prevMode ||
+      nextMode === 'oauth' ||
+      (nextMode === 'byok' && prevMode === 'zero-signup-cloud')
+    ) {
+      localModes[cred.provider] = nextMode;
+    }
+  }
+
+  const disabledSet = new Set<string>(quotaSnapshot.disabledZeroSignupProviders);
+  for (const cloudId of ZERO_SIGNUP_CLOUD_PROVIDER_IDS) {
+    if (!disabledSet.has(cloudId)) {
+      seen.add(cloudId);
+    }
+  }
+
+  const mergedCredentialCounts: Record<string, number> = {
+    ...quotaSnapshot.credentialCounts,
+  };
+  const mergedCredentialModes: Record<string, StoredCredentialMode> = {
+    ...quotaSnapshot.credentialModes,
+  };
+
+  for (const pid of seenCredProviders) {
+    const validCount = localCounts[pid] ?? 0;
+    if (validCount === 0) {
+      mergedCredentialCounts[pid] = 0;
+      delete mergedCredentialModes[pid];
+    } else {
+      mergedCredentialCounts[pid] = Math.max(mergedCredentialCounts[pid] ?? 0, validCount);
+      if (localModes[pid]) {
+        mergedCredentialModes[pid] = localModes[pid]!;
+      }
+    }
+  }
+
+  const mergedSnap: AccountQuotaSnapshot = {
+    ...quotaSnapshot,
+    credentialCounts: mergedCredentialCounts,
+    credentialModes: mergedCredentialModes,
+    ...(telemetry
+      ? {
+          byProvider: {
+            ...quotaSnapshot.byProvider,
+            ...telemetry.byProvider,
+          },
+          activeCooldowns: telemetryAvailable
+            ? telemetry.activeCooldowns
+            : telemetry.activeCooldowns.length > 0
+              ? telemetry.activeCooldowns
+              : quotaSnapshot.activeCooldowns,
+          upstreamRateLimits:
+            telemetryAvailable && telemetry.upstreamRateLimits !== undefined
+              ? telemetry.upstreamRateLimits
+              : telemetry.upstreamRateLimits && telemetry.upstreamRateLimits.length > 0
+                ? telemetry.upstreamRateLimits
+                : quotaSnapshot.upstreamRateLimits,
+        }
+      : {}),
+  };
+
+  return Array.from(seen).map((pid) => computeProviderQuotaStatus(pid, mergedSnap, evalNowMs));
 }
 
 export interface PoolResetHudProps {
@@ -192,9 +321,24 @@ export function PoolResetHud({
 }: PoolResetHudProps) {
   const { t, locale } = useI18n();
   const s = POOL_HUD_STRINGS[locale];
+  const { snapshot: quotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
+    authHeaders: React.useMemo(() => authHeaders(), [authHeaders]),
+  });
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [testingAll, setTestingAll] = React.useState(false);
   const [probeResults, setProbeResults] = React.useState<Record<string, KeyProbeOutcome>>({});
+
+  const activeProviderQuotas = React.useMemo(
+    () =>
+      buildPoolHudProviderQuotas({
+        credentials,
+        quotaSnapshot,
+        telemetry,
+        telemetryAvailable,
+        evalNowMs: Math.max(nowMs, quotaNowMs),
+      }),
+    [credentials, nowMs, quotaNowMs, quotaSnapshot, telemetry, telemetryAvailable],
+  );
 
   // Single lightweight 1-second clock, automatically paused when tab is hidden
   React.useEffect(() => {
@@ -357,6 +501,7 @@ export function PoolResetHud({
         return;
       }
       setCooldownMenuOpen(false);
+      invalidateAccountQuotas();
       await onCooldownsCleared?.();
     } catch {
       setCooldownError(s.networkError);
@@ -519,6 +664,70 @@ export function PoolResetHud({
           </button>
         </div>
       </div>
+
+      {/* Compact Active Pool Remaining-Quota Chips */}
+      {activeProviderQuotas.length > 0 && (
+        <div
+          data-pool-quota-chips="true"
+          className="mt-2.5 flex flex-wrap items-center gap-1.5"
+        >
+          {activeProviderQuotas.map((pq) => {
+            const isNeedsSetup = pq.state === 'needs-setup' || pq.accessMethod === 'unconnected';
+            const label =
+              pq.state === 'cooldown'
+                ? `429 · ${pq.cooldownSeconds ?? 1}s`
+                : pq.state === 'exhausted'
+                  ? t.chat.quotaExhausted
+                  : isNeedsSetup
+                    ? t.chat.notConnected
+                    : pq.source === 'free-cloud'
+                      ? t.chat.freeCloud
+                      : pq.remaining === null
+                        ? pq.balanceLabel ?? t.chat.quotaReady
+                        : pq.unit === 'req' && pq.limit !== null
+                          ? `${pq.remaining}/${pq.limit}`
+                          : `${formatCompactCount(pq.remaining)} ${pq.unit}`;
+            return (
+              <Link
+                key={pq.provider}
+                href={`/keys?provider=${encodeURIComponent(pq.provider)}`}
+                data-pool-chip-state={isNeedsSetup ? 'needs-setup' : pq.state}
+                title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-border-strong',
+                  pq.state === 'exhausted'
+                    ? 'border-failed/40 bg-failed/10 text-failed'
+                    : pq.state === 'cooldown' || pq.state === 'low'
+                      ? 'border-degraded/40 bg-degraded/10 text-degraded'
+                      : isNeedsSetup
+                        ? 'border-degraded/35 bg-surface text-muted-foreground hover:text-foreground'
+                        : 'border-border bg-surface text-secondary-foreground hover:text-foreground',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    pq.state === 'exhausted'
+                      ? 'bg-failed'
+                      : pq.state === 'cooldown' || pq.state === 'low'
+                        ? 'bg-degraded'
+                        : isNeedsSetup
+                          ? 'bg-border-strong'
+                          : 'bg-verified',
+                  )}
+                />
+                <span dir="ltr" className="font-medium text-foreground">
+                  {formatProviderShort(pq.provider)}
+                </span>
+                <span dir="auto" className="tabular-nums opacity-85">
+                  {label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
 
       {/* Hairline Per-Key Probe Results */}
       {probeEntries.length > 0 && (

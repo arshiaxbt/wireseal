@@ -18,12 +18,39 @@ export interface ChatModifierFlags {
 }
 
 export const DEFAULT_CHAT_MODIFIERS: ChatModifierFlags = {
-  neverStop: true,
+  neverStop: false,
   zdr: false,
   redact: false,
   online: false,
   cache: false,
 };
+
+/**
+ * Returns `true` when `modelId` is a built-in Wireseal virtual auto-router
+ * (`wireseal/never-stop`, `wireseal/auto-code`, `wireseal/reasoning`, `wireseal/vision`, etc.),
+ * excluding user-defined `wireseal/combo/*` presets.
+ */
+export function isVirtualRouterModel(modelId: string): boolean {
+  const base = modelId.trim().split(':')[0]?.trim() ?? '';
+  return base.startsWith('wireseal/') && !base.startsWith('wireseal/combo/');
+}
+
+/**
+ * Builds the effective `model` slug sent by `/chat`:
+ * - Virtual routers (`wireseal/never-stop`, `wireseal/auto-code`, `wireseal/reasoning`, `wireseal/vision`)
+ *   never get redundant `:never-stop` appended.
+ * - Concrete models with `modifiers.neverStop === false` never get `:never-stop` (strict Zero-Silent-Swap).
+ */
+export function buildChatModelSlug(modelId: string, modifiers: ChatModifierFlags): string {
+  const trimmed = modelId.trim();
+  if (!trimmed) return 'wireseal/never-stop';
+  const stripped = trimmed.replace(/:never-stop(?=:|$)/gi, '');
+  const base = stripped.split(':')[0]?.trim() ?? '';
+  if (isVirtualRouterModel(base) || !modifiers.neverStop) {
+    return stripped;
+  }
+  return `${stripped}:never-stop`;
+}
 
 export interface WiresealReceiptTrailer {
   readonly id?: string;
@@ -317,6 +344,7 @@ export function buildWiresealChatHeaders(options: {
   readonly apiKey: string;
   readonly threadId: string;
   readonly modifiers: ChatModifierFlags;
+  readonly model?: string;
 }): Record<string, string> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${options.apiKey.trim()}`,
@@ -325,7 +353,13 @@ export function buildWiresealChatHeaders(options: {
     [WIRESEAL_HEADERS.SESSION_ID]: `webchat_${options.threadId}`,
   };
 
-  if (options.modifiers.neverStop) {
+  const virtualRouter = options.model ? isVirtualRouterModel(options.model) : false;
+  if (virtualRouter) {
+    const baseModel = options.model!.trim().split(':')[0]?.trim();
+    if (baseModel && baseModel !== 'wireseal/never-stop') {
+      headers[WIRESEAL_HEADERS.ALLOW_FALLBACK] = 'true';
+    }
+  } else if (options.modifiers.neverStop) {
     headers[WIRESEAL_HEADERS.NEVER_STOP] = 'true';
     headers[WIRESEAL_HEADERS.ALLOW_FALLBACK] = 'true';
   }
@@ -571,10 +605,12 @@ export function extractGatewayErrorMessage(rawText: string, status: number): str
 export async function streamWiresealChat(options: StreamChatOptions): Promise<StreamChatResult> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
+  const effectiveModel = buildChatModelSlug(options.model, options.modifiers);
   const headers = buildWiresealChatHeaders({
     apiKey: options.apiKey,
     threadId: options.threadId,
     modifiers: options.modifiers,
+    model: effectiveModel,
   });
 
   const startedAt = performance.now();
@@ -582,7 +618,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
     method: 'POST',
     headers,
     body: JSON.stringify({
-      model: options.model,
+      model: effectiveModel,
       messages: options.messages,
       stream: true,
     }),

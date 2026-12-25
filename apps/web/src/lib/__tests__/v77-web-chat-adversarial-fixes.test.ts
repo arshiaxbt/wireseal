@@ -84,7 +84,7 @@ describe('V7.7 Adversarial Cross-Review Fixes (B1, B3, B4-web, B5, B6, B7, B10, 
       expect(workspaceSrc).not.toContain("fetch('/api/keys'");
       expect(workspaceSrc).toContain('function handleOpenMintKeyModal()');
       expect(workspaceSrc).toContain(
-        "openKeyModal(selectedModelId.startsWith('wireseal/') ? undefined : selectedModelId)",
+        'openKeyModal(isVirtualRouterModel(selectedModelId) ? undefined : selectedModelId)',
       );
       // Visible alert banner rendered outside keyPopoverOpen when popover is closed
       expect(workspaceSrc).toContain('!keyPopoverOpen && (keyError || isProviderKeyMistake)');

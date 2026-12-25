@@ -113,6 +113,7 @@ export const zh: Messages = {
     decisionAndMultimodalMatches: '决策与多模态 ({count})',
     neverStop: '永不停机',
     neverStopHint: '遇到 402/429 限额时自动切换至 3 个同级备用模型',
+    filterReadyNow: '立即可用',
   },
   keys: {
     title: 'API 密钥',
@@ -384,6 +385,10 @@ export const zh: Messages = {
     fallbackTooltip:
       '关闭 = 严格仅使用所选模型。开启 = 遇到限流时自动回退至同级免费模型 (:never-stop)。',
     retryWithNeverStop: '改用 wireseal/never-stop 重试',
+    pickerUsable: '可用',
+    pickerAll: '全部',
+    pickerShowLockedMatches: '显示 {count} 个待连接模型',
+    pickerNoUsableZdr: '尚未连接任何 ZDR 密钥。',
   },
   wizard: {
     title: '30 秒快速上手向导',

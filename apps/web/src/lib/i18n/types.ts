@@ -150,6 +150,7 @@ export interface Messages {
     readonly decisionAndMultimodalMatches: string;
     readonly neverStop: string;
     readonly neverStopHint: string;
+    readonly filterReadyNow: string;
   };
   readonly keys: {
     readonly title: string;
@@ -414,6 +415,10 @@ export interface Messages {
     readonly fallbackToggle: string;
     readonly fallbackTooltip: string;
     readonly retryWithNeverStop: string;
+    readonly pickerUsable: string;
+    readonly pickerAll: string;
+    readonly pickerShowLockedMatches: string;
+    readonly pickerNoUsableZdr: string;
   };
   readonly wizard: {
     readonly title: string;

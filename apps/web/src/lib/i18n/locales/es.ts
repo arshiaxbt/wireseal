@@ -114,6 +114,7 @@ export const es: Messages = {
     decisionAndMultimodalMatches: 'Decisión y Multimodal ({count})',
     neverStop: 'Sin pausas',
     neverStopHint: 'Cambio automático a 3 modelos equivalentes ante límites 402/429',
+    filterReadyNow: 'Listos ahora',
   },
   keys: {
     title: 'Claves API',
@@ -400,6 +401,10 @@ export const es: Messages = {
     fallbackTooltip:
       'Desactivado = solo este modelo exacto. Activado = si alcanza el límite, usa un modelo gratuito similar (:never-stop).',
     retryWithNeverStop: 'Probar con wireseal/never-stop',
+    pickerUsable: 'Disponibles',
+    pickerAll: 'Todos',
+    pickerShowLockedMatches: 'Mostrar {count} por conectar',
+    pickerNoUsableZdr: 'Aún no hay claves ZDR conectadas.',
   },
   wizard: {
     title: 'Configuración Rápida (30s)',

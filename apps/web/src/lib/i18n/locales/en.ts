@@ -113,6 +113,7 @@ export const en: Messages = {
     decisionAndMultimodalMatches: 'Decision & Multimodal ({count})',
     neverStop: 'Never-Stop',
     neverStopHint: 'Auto-failover to 3 peer models on 402/429 limits',
+    filterReadyNow: 'Ready now',
   },
   keys: {
     title: 'API Keys',
@@ -401,6 +402,10 @@ export const en: Messages = {
     fallbackTooltip:
       'Off = strict exact model only. On = if this model hits a rate limit, fall back to a similar free model (:never-stop).',
     retryWithNeverStop: 'Try with wireseal/never-stop',
+    pickerUsable: 'Usable',
+    pickerAll: 'All',
+    pickerShowLockedMatches: 'Show {count} locked',
+    pickerNoUsableZdr: 'No ZDR keys connected yet.',
   },
   wizard: {
     title: '30-Second Quick Setup',

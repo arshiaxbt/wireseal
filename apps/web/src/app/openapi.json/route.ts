@@ -509,7 +509,24 @@ export async function GET() {
       '/v1/models': {
         get: {
           summary: `List all ${ALL_MODELS.length + MEDIA_MODELS.length} live-verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision) across ${PROVIDER_LIST.length} zero-card providers`,
+          description: `Returns the OpenAI-compatible live model list enriched with x_verification and x_privacy. Unauthenticated requests return the full live catalog across ${PROVIDER_LIST.length} zero-card providers. Authenticated requests (Authorization: Bearer wsl_live_...) automatically return only models immediately usable on the caller's enabled Free Cloud pools and connected OAuth/BYOK credentials (respecting scoped key allowlists and ZDR-only key policies); pass include_unconnected=true (or connected_only=false) to retrieve the full live catalog.`,
           parameters: [
+            {
+              name: 'include_unconnected',
+              in: 'query',
+              required: false,
+              schema: { type: 'boolean', default: false },
+              description:
+                'When authenticated with Bearer wsl_live_..., set include_unconnected=true to return the full live catalog instead of filtering to models usable on your connected pools.',
+            },
+            {
+              name: 'connected_only',
+              in: 'query',
+              required: false,
+              schema: { type: 'boolean' },
+              description:
+                'Explicitly control connected-pool filtering on authenticated requests (defaults to true when Bearer wsl_live_... is sent; pass connected_only=false to retrieve the full live catalog).',
+            },
             {
               name: 'include_media',
               in: 'query',

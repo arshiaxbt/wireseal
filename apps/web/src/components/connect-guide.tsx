@@ -157,6 +157,7 @@ interface ConnectLocalCopy {
   readonly connectFreeOneClick: string;
   readonly connectInKeys: (provider: string) => string;
   readonly openAiSignedNote: string;
+  readonly modelsReadyNote: string;
   readonly responseHeaders: string;
   readonly optionalPlaceholder: string;
   readonly promptPlaceholder: string;
@@ -194,6 +195,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     connectFreeOneClick: 'Connect free in 1 click',
     connectInKeys: (provider) => `Connect ${provider} in Keys`,
     openAiSignedNote: 'OpenAI & Anthropic compatible · Ed25519 signed.',
+    modelsReadyNote: '/v1/models auto-exposes only models ready on your connected pools.',
     responseHeaders: 'Response headers',
     optionalPlaceholder: 'Optional',
     promptPlaceholder: 'Say hello...',
@@ -229,6 +231,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     connectFreeOneClick: 'اتصال رایگان ۱ کلیکی',
     connectInKeys: (provider) => `اتصال ${provider} در کلیدها`,
     openAiSignedNote: 'سازگار با OpenAI و Anthropic · امضای Ed25519.',
+    modelsReadyNote: 'مسیر ‎/v1/models‎ به‌طور خودکار فقط مدل‌های آماده روی استخرهای متصل شما را نمایش می‌دهد.',
     responseHeaders: 'هدرهای پاسخ',
     optionalPlaceholder: 'اختیاری',
     promptPlaceholder: 'سلام بنویسید...',
@@ -264,6 +267,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     connectFreeOneClick: '一键免费连接',
     connectInKeys: (provider) => `在密钥页连接 ${provider}`,
     openAiSignedNote: '兼容 OpenAI 与 Anthropic · Ed25519 签名。',
+    modelsReadyNote: '/v1/models 默认仅返回你已连接池中立即可用的模型。',
     responseHeaders: '响应头',
     optionalPlaceholder: '可选',
     promptPlaceholder: '输入测试消息...',
@@ -299,6 +303,7 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     connectFreeOneClick: 'Conectar gratis en 1 clic',
     connectInKeys: (provider) => `Conectar ${provider} en Claves`,
     openAiSignedNote: 'Compatible con OpenAI y Anthropic · Firma Ed25519.',
+    modelsReadyNote: '/v1/models expone automáticamente solo los modelos listos en tus pools conectados.',
     responseHeaders: 'Cabeceras de respuesta',
     optionalPlaceholder: 'Opcional',
     promptPlaceholder: 'Di hola...',
@@ -577,8 +582,8 @@ function buildCodeSnippet(options: {
       }
       if (apiKey !== 'wsl_live_YOUR_API_KEY') flags.push(`--key "${apiKey}"`);
       const flagsSuffix = flags.length > 0 ? ` ${flags.join(' ')}` : '';
-      return `# Auto-detects Cursor, Claude Code, Cline, and .env
-# Never-Stop defaults to wireseal/never-stop; enforces ZDR inside git repos
+      return `# Auto-detects Cursor, Claude Code, Cline, OpenCode, and .env
+# /v1/models auto-exposes only models ready on your connected pools
 npx --package=wireseal-verify wireseal init${flagsSuffix}`;
     }
 
@@ -2092,7 +2097,12 @@ export function ConnectGuide() {
                 );
               })()}
             </span>
-          ) : null}
+          ) : (
+            <span />
+          )}
+          <span dir="auto" className="text-[11px] text-muted-foreground">
+            {copy.modelsReadyNote}
+          </span>
         </div>
       </section>
 

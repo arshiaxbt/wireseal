@@ -535,6 +535,7 @@ export interface UseAccountQuotasOptions {
 export function useAccountQuotas(options?: UseAccountQuotasOptions): {
   readonly snapshot: AccountQuotaSnapshot;
   readonly loading: boolean;
+  readonly hydrated: boolean;
   readonly nowMs: number;
   readonly refresh: (opts?: { readonly includeBalances?: boolean }) => Promise<void>;
 } {
@@ -640,6 +641,7 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
   return {
     snapshot: mergedSnapshot,
     loading: store.loading,
+    hydrated: store.hydrated,
     nowMs,
     refresh,
   };

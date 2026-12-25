@@ -550,11 +550,23 @@ export function computeProviderQuotaStatus(
   };
 }
 
-interface GenericModelRouteLike {
+export interface GenericModelRouteLike {
   readonly provider: UpstreamProviderId;
   readonly upstreamModelId: string;
   readonly privacyPolicy: PrivacyPolicy;
   readonly priority: number;
+}
+
+export interface QuotaRoutableModel {
+  readonly id: string;
+  readonly resetSchedule: QuotaResetSchedule;
+  readonly routes: readonly GenericModelRouteLike[];
+}
+
+export interface UsableModelEvalOptions {
+  readonly zdrOnly?: boolean;
+  readonly zdrStrict?: boolean;
+  readonly nowMs?: number;
 }
 
 function aggregateRoutesForModel(
@@ -750,29 +762,99 @@ function aggregateRoutesForModel(
 export function computeModelQuotaStatus(
   model: Pick<WiresealModel, 'id' | 'resetSchedule' | 'routes'>,
   snapshot: AccountQuotaSnapshot,
-  options?: { readonly zdrOnly?: boolean; readonly nowMs?: number },
+  options?: UsableModelEvalOptions,
 ): ModelQuotaStatus {
+  const zdrOnly = Boolean(options?.zdrOnly ?? options?.zdrStrict);
   return aggregateRoutesForModel(
     model.id,
     model.resetSchedule,
     model.routes,
     snapshot,
-    options,
+    { zdrOnly, nowMs: options?.nowMs },
   );
 }
 
 export function computeMediaModelQuotaStatus(
   media: Pick<WiresealMediaModel, 'id' | 'resetSchedule' | 'routes'>,
   snapshot: AccountQuotaSnapshot,
-  options?: { readonly zdrOnly?: boolean; readonly nowMs?: number },
+  options?: UsableModelEvalOptions,
 ): ModelQuotaStatus {
+  const zdrOnly = Boolean(options?.zdrOnly ?? options?.zdrStrict);
   return aggregateRoutesForModel(
     media.id,
     media.resetSchedule,
     media.routes,
     snapshot,
-    options,
+    { zdrOnly, nowMs: options?.nowMs },
   );
+}
+
+/**
+ * Returns true when a computed model or virtual-router quota status represents a model
+ * the user actually has provider access to (via enabled Free Cloud pools or connected
+ * OAuth/BYOK credentials, including active cooldowns or daily-exhausted connected pools),
+ * and false when setup is required, ZDR blocks all connected routes, or all routes are offline.
+ */
+export function isQuotaStatusUsable(status: {
+  readonly state: QuotaState | 'no-zdr-route' | 'offline';
+  readonly zdrBlocked?: boolean;
+  readonly allOffline?: boolean;
+}): boolean {
+  if (status.allOffline || status.zdrBlocked) return false;
+  return (
+    status.state === 'ready' ||
+    status.state === 'low' ||
+    status.state === 'cooldown' ||
+    status.state === 'exhausted'
+  );
+}
+
+/**
+ * Pure predicate checking whether an LLM or Multimodal/Decision model is usable for the
+ * current account quota snapshot (respecting Free Cloud opt-outs, connected OAuth/BYOK,
+ * offline providers, and strict `:zdr` routing).
+ */
+export function isModelUsableForAccount(
+  model: QuotaRoutableModel,
+  snapshot: AccountQuotaSnapshot,
+  options?: UsableModelEvalOptions,
+): boolean {
+  const zdrOnly = Boolean(options?.zdrOnly ?? options?.zdrStrict);
+  const status = aggregateRoutesForModel(
+    model.id,
+    model.resetSchedule,
+    model.routes,
+    snapshot,
+    { zdrOnly, nowMs: options?.nowMs },
+  );
+  return isQuotaStatusUsable(status);
+}
+
+/**
+ * Filters a list of LLM or Multimodal/Decision models down to those usable for the
+ * current account quota snapshot.
+ */
+export function filterUsableModels<T extends QuotaRoutableModel>(
+  models: readonly T[],
+  snapshot: AccountQuotaSnapshot,
+  options?: UsableModelEvalOptions,
+): T[] {
+  return models.filter((model) => isModelUsableForAccount(model, snapshot, options));
+}
+
+export function isVirtualRouterUsableForAccount(
+  routerId: string,
+  liveModels: readonly WiresealModel[],
+  snapshot: AccountQuotaSnapshot,
+  options?: UsableModelEvalOptions,
+): boolean {
+  if (liveModels.length === 0) return false;
+  const zdrOnly = Boolean(options?.zdrOnly ?? options?.zdrStrict);
+  const status = computeVirtualRouterQuotaStatus(routerId, liveModels, snapshot, {
+    zdrOnly,
+    nowMs: options?.nowMs,
+  });
+  return isQuotaStatusUsable(status);
 }
 
 function selectCandidateModelsForRouter(
@@ -811,12 +893,14 @@ export function computeVirtualRouterQuotaStatus(
   routerId: string,
   liveModels: readonly WiresealModel[],
   snapshot: AccountQuotaSnapshot,
-  options?: { readonly zdrOnly?: boolean; readonly nowMs?: number },
+  options?: UsableModelEvalOptions,
 ): VirtualRouterQuotaStatus {
   const nowMs = options?.nowMs ?? Date.now();
-  const zdrOnly = Boolean(options?.zdrOnly);
+  const zdrOnly = Boolean(options?.zdrOnly ?? options?.zdrStrict);
   const candidates = selectCandidateModelsForRouter(routerId, liveModels);
-  const statuses = candidates.map((m) => computeModelQuotaStatus(m, snapshot, options));
+  const statuses = candidates.map((m) =>
+    computeModelQuotaStatus(m, snapshot, { zdrOnly, nowMs }),
+  );
 
   const readyOrLow = statuses.filter((s) => s.state === 'ready' || s.state === 'low');
   const lowOnly = statuses.filter((s) => s.state === 'low');

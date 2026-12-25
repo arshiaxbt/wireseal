@@ -27,10 +27,8 @@ import {
 import {
   getNeverStopChainForModel,
   PROVIDER_METADATA,
-  UPSTREAM_PROVIDER_IDS,
-  type ModelCategory,
   type UpstreamProviderId,
-  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
+  type WiresealModel,
 } from '@wireseal/shared/models';
 import {
   MEDIA_MODELS,
@@ -50,14 +48,21 @@ import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta 
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
-import { cn, formatContextLength, formatModelMaker, isRetiredProvider } from '@/lib/utils';
+import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
-import { useAccountQuotas } from '@/hooks/use-account-quotas';
+import { useSession } from '@/lib/auth-client';
+import {
+  syncAccountQuotaSessionUser,
+  useAccountQuotas,
+} from '@/hooks/use-account-quotas';
 import {
   computeMediaModelQuotaStatus,
   computeModelQuotaStatus,
   formatCompactCount,
   formatModelQuotaBadge,
+  isQuotaStatusUsable,
+  type AccountQuotaSnapshot,
+  type ModelQuotaStatus,
   type QuotaCopyLabels,
   type RouteQuotaDetail,
 } from '@/lib/model-quota';
@@ -89,7 +94,6 @@ import {
   ONE_CLICK_OAUTH_PROVIDERS,
   SECONDARY_MODEL_IDS,
   VALID_TAB_PARAMS,
-  VALID_UPSTREAM_PROVIDER_SET,
   ZERO_SIGNUP_PROVIDERS,
   buildMediaSnippet,
   buildUniversalSnippet,
@@ -103,16 +107,119 @@ import {
   splitBrandPrefix,
 } from './beam-split-models/catalog-helpers';
 
-interface CredentialApiSummary {
-  readonly provider?: unknown;
-  readonly expiresAt?: unknown;
-}
-
 interface LiveCheckState {
   readonly status: 'checking' | 'verified' | 'error';
   readonly durationMs?: number;
   readonly receipt?: WiresealReceipt;
   readonly error?: string;
+}
+
+export interface ModelsAccountAccessState<
+  TModelEntry extends { readonly model: WiresealModel } = EnrichedModelEntry,
+> {
+  readonly llmQuotaById: ReadonlyMap<string, ModelQuotaStatus>;
+  readonly mediaQuotaById: ReadonlyMap<string, ModelQuotaStatus>;
+  readonly readyNowModelIdSet: ReadonlySet<string>;
+  readonly unlockedLlmModels: readonly TModelEntry[];
+  readonly unlockedMediaModels: readonly WiresealMediaModel[];
+  readonly unlockedModelIdSet: ReadonlySet<string>;
+  readonly connectedSourceCount: number;
+}
+
+export function computeModelsAccountAccess<
+  TModelEntry extends { readonly model: WiresealModel } = EnrichedModelEntry,
+>(params: {
+  readonly allModels: readonly TModelEntry[];
+  readonly liveMediaModels: readonly WiresealMediaModel[];
+  readonly quotaSnapshot: AccountQuotaSnapshot;
+  readonly quotaHydrated: boolean;
+  readonly zdrOnly: boolean;
+  readonly quotaNowMs: number;
+}): ModelsAccountAccessState<TModelEntry> {
+  const {
+    allModels,
+    liveMediaModels,
+    quotaSnapshot,
+    quotaHydrated,
+    zdrOnly,
+    quotaNowMs,
+  } = params;
+  const llmMap = new Map<string, ModelQuotaStatus>();
+  const mediaMap = new Map<string, ModelQuotaStatus>();
+  const readyNowIds = new Set<string>();
+  const usableLlms: TModelEntry[] = [];
+  const usableMedia: WiresealMediaModel[] = [];
+  const usableIds = new Set<string>();
+  const activeProviders = new Set<UpstreamProviderId>();
+  const isSignedInVaultReady = quotaHydrated && quotaSnapshot.signedIn;
+
+  for (const entry of allModels) {
+    const status = computeModelQuotaStatus(entry.model, quotaSnapshot, {
+      zdrOnly,
+      nowMs: quotaNowMs,
+    });
+    llmMap.set(entry.model.id, status);
+    if (isQuotaStatusUsable(status)) {
+      readyNowIds.add(entry.model.id);
+    }
+
+    if (isSignedInVaultReady) {
+      const vaultStatus = zdrOnly
+        ? computeModelQuotaStatus(entry.model, quotaSnapshot, {
+            zdrOnly: false,
+            nowMs: quotaNowMs,
+          })
+        : status;
+      if (isQuotaStatusUsable(vaultStatus)) {
+        usableLlms.push(entry);
+        usableIds.add(entry.model.id);
+        for (const r of vaultStatus.routes) {
+          if (r.accessMethod !== 'unconnected') {
+            activeProviders.add(r.provider);
+          }
+        }
+      }
+    }
+  }
+
+  for (const media of liveMediaModels) {
+    const status = computeMediaModelQuotaStatus(media, quotaSnapshot, {
+      zdrOnly,
+      nowMs: quotaNowMs,
+    });
+    mediaMap.set(media.id, status);
+    if (isQuotaStatusUsable(status)) {
+      readyNowIds.add(media.id);
+    }
+
+    if (isSignedInVaultReady) {
+      const vaultStatus = zdrOnly
+        ? computeMediaModelQuotaStatus(media, quotaSnapshot, {
+            zdrOnly: false,
+            nowMs: quotaNowMs,
+          })
+        : status;
+      if (isQuotaStatusUsable(vaultStatus)) {
+        usableMedia.push(media);
+        usableIds.add(media.id);
+        for (const r of vaultStatus.routes) {
+          if (r.accessMethod !== 'unconnected') {
+            activeProviders.add(r.provider);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    llmQuotaById: llmMap,
+    mediaQuotaById: mediaMap,
+    readyNowModelIdSet: readyNowIds,
+    unlockedLlmModels: usableLlms,
+    unlockedMediaModels: usableMedia,
+    unlockedModelIdSet: usableIds,
+    connectedSourceCount: activeProviders.size,
+  };
 }
 
 export function BeamSplitModels() {
@@ -131,7 +238,20 @@ export function BeamSplitModels() {
   const { locale, t } = useI18n();
   const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
   const reduceMotion = useReducedMotion();
-  const { snapshot: quotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
+  const { data: session, isPending: sessionPending } = useSession();
+
+  React.useEffect(() => {
+    if (!sessionPending) {
+      syncAccountQuotaSessionUser(session?.user?.id ?? null);
+    }
+  }, [sessionPending, session?.user?.id]);
+
+  const {
+    snapshot: quotaSnapshot,
+    loading: quotaLoading,
+    hydrated: quotaHydrated,
+    nowMs: quotaNowMs,
+  } = useAccountQuotas({
     offlineProviders: directory.offlineProviders,
   });
 
@@ -253,6 +373,7 @@ export function BeamSplitModels() {
   }, [allModels]);
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
+  const [readyNowOnly, setReadyNowOnly] = React.useState(false);
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -275,10 +396,6 @@ export function BeamSplitModels() {
   const [chainOpen, setChainOpen] = React.useState(false);
   const [chainEverOpened, setChainEverOpened] = React.useState(false);
   const [chainSeedIds, setChainSeedIds] = React.useState<string[]>([]);
-  const [connectedProviders, setConnectedProviders] = React.useState<
-    ReadonlySet<UpstreamProviderId>
-  >(() => new Set());
-  const [credsLoading, setCredsLoading] = React.useState(true);
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const urlHydratedRef = React.useRef(false);
@@ -349,81 +466,6 @@ export function BeamSplitModels() {
     const targetTab = tabs[nextIndex];
     targetTab?.focus();
     targetTab?.click();
-  }, []);
-
-  // Silently fetch connected credentials on mount (401/offline = logged out, zero console errors)
-  React.useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    async function loadConnectedProviders() {
-      try {
-        const res = await fetch('/api/credentials?optional=1', {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!active || !res.ok) return;
-        const data = (await res.json()) as {
-          readonly authenticated?: boolean;
-          readonly credentials?: unknown;
-        };
-        if (!active || !Array.isArray(data?.credentials)) return;
-
-        const nowMs = Date.now();
-        const nextSet = new Set<UpstreamProviderId>();
-        for (const item of data.credentials as readonly CredentialApiSummary[]) {
-          if (!item || typeof item.provider !== 'string') continue;
-          const provider = item.provider;
-          if (!VALID_UPSTREAM_PROVIDER_SET.has(provider) || isRetiredProvider(provider)) {
-            continue;
-          }
-          if (typeof item.expiresAt === 'string' && item.expiresAt.length > 0) {
-            const expMs = Date.parse(item.expiresAt);
-            if (Number.isFinite(expMs) && expMs <= nowMs) continue;
-          }
-          nextSet.add(provider as UpstreamProviderId);
-        }
-
-        if (data.authenticated) {
-          const disabledSet = new Set<UpstreamProviderId>();
-          try {
-            const prefsRes = await fetch('/api/account/pool-preferences', {
-              credentials: 'include',
-              signal: controller.signal,
-            });
-            if (prefsRes.ok) {
-              const prefsJson = (await prefsRes.json()) as {
-                readonly disabledZeroSignupPools?: readonly UpstreamProviderId[];
-              };
-              for (const id of prefsJson.disabledZeroSignupPools ?? []) {
-                disabledSet.add(id);
-              }
-            }
-          } catch {
-            // Non-fatal: assume default-on zero-signup pools
-          }
-          for (const poolId of ZERO_SIGNUP_CLOUD_PROVIDER_IDS) {
-            if (!disabledSet.has(poolId)) {
-              nextSet.add(poolId);
-            }
-          }
-        }
-
-        if (active) {
-          setConnectedProviders(nextSet);
-        }
-      } catch {
-        // Treat network errors, aborts, or auth failures silently as logged-out
-      } finally {
-        if (active) setCredsLoading(false);
-      }
-    }
-
-    void loadConnectedProviders();
-    return () => {
-      active = false;
-      controller.abort();
-    };
   }, []);
 
   React.useEffect(() => {
@@ -580,30 +622,26 @@ export function BeamSplitModels() {
     }
   }, [activeModelId, pinnedIds, category]);
 
-  const unlockedLlmModels = React.useMemo(() => {
-    if (connectedProviders.size === 0) return [];
-    return allModels.filter((entry) =>
-      entry.model.routes.some(
-        (r) => connectedProviders.has(r.provider) && !offlineProviderSet.has(r.provider),
-      ),
-    );
-  }, [allModels, connectedProviders, offlineProviderSet]);
-
-  const unlockedMediaModels = React.useMemo(() => {
-    if (connectedProviders.size === 0) return [];
-    return liveMediaModels.filter((m) =>
-      m.routes.some(
-        (r) => connectedProviders.has(r.provider) && !offlineProviderSet.has(r.provider),
-      ),
-    );
-  }, [connectedProviders, liveMediaModels, offlineProviderSet]);
-
-  const unlockedModelIdSet = React.useMemo(() => {
-    const ids = new Set<string>();
-    for (const entry of unlockedLlmModels) ids.add(entry.model.id);
-    for (const media of unlockedMediaModels) ids.add(media.id);
-    return ids;
-  }, [unlockedLlmModels, unlockedMediaModels]);
+  const {
+    llmQuotaById,
+    mediaQuotaById,
+    readyNowModelIdSet,
+    unlockedLlmModels,
+    unlockedMediaModels,
+    unlockedModelIdSet,
+    connectedSourceCount,
+  } = React.useMemo(
+    () =>
+      computeModelsAccountAccess({
+        allModels,
+        liveMediaModels,
+        quotaSnapshot,
+        quotaHydrated,
+        zdrOnly,
+        quotaNowMs,
+      }),
+    [allModels, liveMediaModels, quotaHydrated, quotaNowMs, quotaSnapshot, zdrOnly],
+  );
 
   const unlockedTotalCount = unlockedLlmModels.length + unlockedMediaModels.length;
   const isMyAccessView = category === 'my-access';
@@ -613,9 +651,14 @@ export function BeamSplitModels() {
     const q = deferredSearchQuery.trim().toLowerCase();
     return liveMediaModels.filter((m) => {
       if (m.tabGroup !== category) return false;
+      if (readyNowOnly && !readyNowModelIdSet.has(m.id)) {
+        return false;
+      }
       if (
         zdrOnly &&
-        !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+        !m.routes.some(
+          (r) => (r.privacyPolicy ?? PROVIDER_METADATA[r.provider]?.privacyPolicy) === 'zdr',
+        )
       ) {
         return false;
       }
@@ -640,7 +683,15 @@ export function BeamSplitModels() {
       }
       return true;
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, deferredSearchQuery, zdrOnly, accessFilter, liveMediaModels]);
+  }, [
+    category,
+    deferredSearchQuery,
+    readyNowOnly,
+    readyNowModelIdSet,
+    zdrOnly,
+    accessFilter,
+    liveMediaModels,
+  ]);
 
   // Inline cross-tab search across ALL Decision & Multimodal models when searching on LLM/All tabs
   const inlineMediaMatches = React.useMemo(() => {
@@ -648,9 +699,14 @@ export function BeamSplitModels() {
     const q = deferredSearchQuery.trim().toLowerCase();
     if (!q) return [];
     return liveMediaModels.filter((m) => {
+      if (readyNowOnly && !readyNowModelIdSet.has(m.id)) {
+        return false;
+      }
       if (
         zdrOnly &&
-        !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+        !m.routes.some(
+          (r) => (r.privacyPolicy ?? PROVIDER_METADATA[r.provider]?.privacyPolicy) === 'zdr',
+        )
       ) {
         return false;
       }
@@ -673,18 +729,31 @@ export function BeamSplitModels() {
         )
       );
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, deferredSearchQuery, zdrOnly, accessFilter, liveMediaModels]);
+  }, [
+    category,
+    deferredSearchQuery,
+    readyNowOnly,
+    readyNowModelIdSet,
+    zdrOnly,
+    accessFilter,
+    liveMediaModels,
+  ]);
 
   const filteredUnlockedLlms = React.useMemo(() => {
     if (!isMyAccessView || unlockedLlmModels.length === 0) return [];
     const q = deferredSearchQuery.trim().toLowerCase();
     return unlockedLlmModels
       .filter((entry) => {
-        if (
-          zdrOnly &&
-          !entry.model.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
-        ) {
-          return false;
+        if (zdrOnly) {
+          const zdrStatus =
+            llmQuotaById.get(entry.model.id) ??
+            computeModelQuotaStatus(entry.model, quotaSnapshot, {
+              zdrOnly: true,
+              nowMs: quotaNowMs,
+            });
+          if (!isQuotaStatusUsable(zdrStatus)) {
+            return false;
+          }
         }
         if (!matchesAccessFilter(entry.model.routes, accessFilter)) {
           return false;
@@ -708,18 +777,32 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [isMyAccessView, unlockedLlmModels, deferredSearchQuery, zdrOnly, accessFilter]);
+  }, [
+    isMyAccessView,
+    unlockedLlmModels,
+    deferredSearchQuery,
+    zdrOnly,
+    llmQuotaById,
+    quotaSnapshot,
+    quotaNowMs,
+    accessFilter,
+  ]);
 
   const filteredUnlockedMedia = React.useMemo(() => {
     if (!isMyAccessView || unlockedMediaModels.length === 0) return [];
     const q = deferredSearchQuery.trim().toLowerCase();
     return unlockedMediaModels
       .filter((m) => {
-        if (
-          zdrOnly &&
-          !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
-        ) {
-          return false;
+        if (zdrOnly) {
+          const zdrStatus =
+            mediaQuotaById.get(m.id) ??
+            computeMediaModelQuotaStatus(m, quotaSnapshot, {
+              zdrOnly: true,
+              nowMs: quotaNowMs,
+            });
+          if (!isQuotaStatusUsable(zdrStatus)) {
+            return false;
+          }
         }
         if (!matchesAccessFilter(m.routes, accessFilter)) {
           return false;
@@ -744,7 +827,16 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [isMyAccessView, unlockedMediaModels, deferredSearchQuery, zdrOnly, accessFilter]);
+  }, [
+    isMyAccessView,
+    unlockedMediaModels,
+    deferredSearchQuery,
+    zdrOnly,
+    mediaQuotaById,
+    quotaSnapshot,
+    quotaNowMs,
+    accessFilter,
+  ]);
 
   const myAccessLlmGroups = React.useMemo(
     () => groupModelsByBrand(filteredUnlockedLlms),
@@ -778,9 +870,15 @@ export function BeamSplitModels() {
           return false;
         }
 
+        if (readyNowOnly && !readyNowModelIdSet.has(entry.model.id)) {
+          return false;
+        }
+
         if (
           zdrOnly &&
-          !entry.model.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
+          !entry.model.routes.some(
+            (r) => (r.privacyPolicy ?? PROVIDER_METADATA[r.provider]?.privacyPolicy) === 'zdr',
+          )
         ) {
           return false;
         }
@@ -808,10 +906,22 @@ export function BeamSplitModels() {
         return true;
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
-  }, [allModels, category, deferredSearchQuery, zdrOnly, accessFilter]);
+  }, [
+    allModels,
+    category,
+    deferredSearchQuery,
+    readyNowOnly,
+    readyNowModelIdSet,
+    zdrOnly,
+    accessFilter,
+  ]);
 
   const isDefaultUnfilteredView =
-    category === 'all' && !zdrOnly && accessFilter === null && deferredSearchQuery.trim() === '';
+    category === 'all' &&
+    !readyNowOnly &&
+    !zdrOnly &&
+    accessFilter === null &&
+    deferredSearchQuery.trim() === '';
   const isSortedFlatView = sortKey !== null;
 
   const featuredModels = React.useMemo(
@@ -1168,7 +1278,13 @@ export function BeamSplitModels() {
   const renderModelRow = (entry: EnrichedModelEntry, showBrandIcon: boolean) => {
     const { model } = entry;
     const isOpen = expandedId === model.id;
-    const isUnlocked = unlockedModelIdSet.has(model.id);
+    const modelQuota =
+      llmQuotaById.get(model.id) ??
+      computeModelQuotaStatus(model, quotaSnapshot, {
+        zdrOnly,
+        nowMs: quotaNowMs,
+      });
+    const isUnlocked = unlockedModelIdSet.has(model.id) && isQuotaStatusUsable(modelQuota);
     const isPinned = pinnedIds.includes(model.id);
     const pinDisabled = !isPinned && pinnedIds.length >= MAX_PINNED;
     const nameParts = splitBrandPrefix(model.name);
@@ -1183,10 +1299,6 @@ export function BeamSplitModels() {
     const uniquePools = Array.from(
       new Set(effectiveRoutes.map((r) => formatProviderShort(r.provider))),
     );
-    const modelQuota = computeModelQuotaStatus(model, quotaSnapshot, {
-      zdrOnly,
-      nowMs: quotaNowMs,
-    });
     const modelQuotaLabel = formatModelQuotaBadge(modelQuota, quotaLabels, { compact: true });
     const checkState = liveChecks[model.id];
     const isSweeping = sweepingId === model.id;
@@ -1855,7 +1967,13 @@ export function BeamSplitModels() {
     showCategoryTag = showBrandIcon,
   ) => {
     const isOpen = expandedId === media.id;
-    const isUnlocked = unlockedModelIdSet.has(media.id);
+    const mediaQuota =
+      mediaQuotaById.get(media.id) ??
+      computeMediaModelQuotaStatus(media, quotaSnapshot, {
+        zdrOnly,
+        nowMs: quotaNowMs,
+      });
+    const isUnlocked = unlockedModelIdSet.has(media.id) && isQuotaStatusUsable(mediaQuota);
     const showCode = codeOpenFor === media.id;
     const { rest } = splitBrandPrefix(media.name);
     const displayName = showBrandIcon ? media.name : rest;
@@ -1868,10 +1986,6 @@ export function BeamSplitModels() {
     const uniqueProviders = [
       ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
-    const mediaQuota = computeMediaModelQuotaStatus(media, quotaSnapshot, {
-      zdrOnly,
-      nowMs: quotaNowMs,
-    });
     const mediaQuotaLabel = formatModelQuotaBadge(mediaQuota, quotaLabels, { compact: true });
     const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey) : '';
 
@@ -2491,6 +2605,37 @@ export function BeamSplitModels() {
               aria-label={ui.filterAccessGroupLabel}
               className="flex flex-wrap items-center gap-1.5"
             >
+              {!isMyAccessView && (
+                <>
+                  <button
+                    type="button"
+                    data-filter-ready-now="true"
+                    aria-pressed={readyNowOnly}
+                    onClick={() => setReadyNowOnly((prev) => !prev)}
+                    className={cn(
+                      'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
+                      readyNowOnly
+                        ? 'border-verified/60 bg-verified/12 text-verified'
+                        : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        readyNowOnly ? 'bg-verified' : 'bg-verified/70',
+                      )}
+                    />
+                    <span>{t.home.filterReadyNow}</span>
+                  </button>
+
+                  <span
+                    aria-hidden="true"
+                    className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-border sm:inline-block"
+                  />
+                </>
+              )}
+
               {(
                 [
                   {
@@ -2614,7 +2759,7 @@ export function BeamSplitModels() {
             }
           >
         {isMyAccessView ? (
-          credsLoading ? (
+          (!quotaHydrated && quotaLoading) || (unlockedTotalCount === 0 && quotaLoading) ? (
             <div className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin text-verified" aria-hidden="true" />
               <span>{t.common.loading}</span>
@@ -2681,9 +2826,9 @@ export function BeamSplitModels() {
                     </span>
                     {ui.stripAcross}
                     <span className="font-mono font-semibold text-foreground tabular-nums">
-                      {connectedProviders.size}
+                      {connectedSourceCount}
                     </span>
-                    {connectedProviders.size === 1
+                    {connectedSourceCount === 1
                       ? ui.stripSourceSingular
                       : ui.stripSourcePlural}
                   </span>
@@ -2704,6 +2849,7 @@ export function BeamSplitModels() {
                   <button
                     type="button"
                     onClick={() => {
+                      setReadyNowOnly(false);
                       setZdrOnly(false);
                       setAccessFilter(null);
                       setSearchQuery('');
@@ -2925,6 +3071,7 @@ export function BeamSplitModels() {
                 type="button"
                 onClick={() => {
                   setCategory('all');
+                  setReadyNowOnly(false);
                   setZdrOnly(false);
                   setAccessFilter(null);
                   setSearchQuery('');
@@ -3118,6 +3265,7 @@ export function BeamSplitModels() {
               type="button"
               onClick={() => {
                 setCategory('all');
+                setReadyNowOnly(false);
                 setZdrOnly(false);
                 setAccessFilter(null);
                 setSearchQuery('');

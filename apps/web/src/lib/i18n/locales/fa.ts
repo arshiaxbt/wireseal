@@ -113,6 +113,7 @@ export const fa: Messages = {
     decisionAndMultimodalMatches: 'تصمیم‌گیری و چندرسانه‌ای ({count})',
     neverStop: 'بدون توقف',
     neverStopHint: 'جایگزینی خودکار با ۳ مدل هم‌رده هنگام خطای ۴۰۲ یا ۴۲۹',
+    filterReadyNow: 'آماده الان',
   },
   keys: {
     title: 'کلیدهای API',
@@ -399,6 +400,10 @@ export const fa: Messages = {
     fallbackTooltip:
       'خاموش = فقط همین مدل دقیق. روشن = در صورت پر شدن محدودیت، جایگزینی با مدل رایگان هم‌رده (:never-stop).',
     retryWithNeverStop: 'تلاش با wireseal/never-stop',
+    pickerUsable: 'قابل استفاده',
+    pickerAll: 'همه',
+    pickerShowLockedMatches: 'نمایش {count} مدل نیازمند اتصال',
+    pickerNoUsableZdr: 'هنوز کلید ZDR وصل نشده است.',
   },
   wizard: {
     title: 'راه‌اندازی سریع در ۳۰ ثانیه',

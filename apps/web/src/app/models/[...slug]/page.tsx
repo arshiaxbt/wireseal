@@ -35,6 +35,7 @@ import {
 import {
   getModelPageHref,
   isCanonicalSlugSegments,
+  modelIdToSlugSegments,
   resolveModelFromSlugSegments,
   type ResolvedCatalogModel,
 } from '@/lib/model-slugs';
@@ -54,6 +55,20 @@ import { ModelDetailSnippets } from '@/components/model-detail-snippets';
 import { ModelLiveAvailability } from '@/components/model-live-availability';
 
 export const revalidate = 300;
+
+export function generateStaticParams(): Array<{ slug: string[] }> {
+  const seen = new Set<string>();
+  const params: Array<{ slug: string[] }> = [];
+  for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+    const slug = modelIdToSlugSegments(model.id);
+    if (slug.length === 0) continue;
+    const key = slug.join('/');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    params.push({ slug });
+  }
+  return params;
+}
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';

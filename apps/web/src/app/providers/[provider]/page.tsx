@@ -50,6 +50,10 @@ import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 
 export const revalidate = 300;
 
+export function generateStaticParams(): Array<{ provider: string }> {
+  return UPSTREAM_PROVIDER_IDS.map((provider) => ({ provider }));
+}
+
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';
 

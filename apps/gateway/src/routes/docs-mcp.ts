@@ -32,7 +32,7 @@ export const DOCS_MCP_SERVER_ICONS = [
 ] as const;
 
 export const DOCS_MCP_INSTRUCTIONS =
-  'Read-only zero-auth Wireseal documentation MCP server. Start with search_docs to query guides, modifiers (:zdr, :redact, :cache, :online, :never-stop), auth, and CLI verification. Call get_docs_page for full topic guides (overview, authentication, models, modifiers, mcp, verification, self-hosting, rate-limits, ide-setup) or get_endpoint for exact REST/MCP schemas and curl examples.';
+  'Read-only zero-auth Wireseal documentation MCP server. Start with search_docs to query guides, modifiers (:zdr, :redact, :cache, :online, :never-stop), zero-spend sandbox (/v1/sandbox), auth, and CLI verification. Call get_docs_page or read resources/list (wireseal://docs/<topic>) for full guides, or get_endpoint for exact REST/MCP schemas and curl examples.';
 
 const MAX_DOCS_MCP_BATCH_SIZE = 50;
 
@@ -41,6 +41,7 @@ export const DOCS_TOPICS = [
   'authentication',
   'models',
   'modifiers',
+  'sandbox',
   'mcp',
   'verification',
   'self-hosting',
@@ -56,6 +57,7 @@ export const DOCUMENTED_ENDPOINTS = [
   '/v1/messages',
   '/v1/responses',
   '/v1/decisions',
+  '/v1/sandbox/chat/completions',
   '/v1/account/quotas',
   '/v1/transparency/checkpoint',
   '/mcp',
@@ -263,6 +265,43 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '- **`:fast`** / **`:fallback`**: Latency-prioritized route ordering or controlled alias fallback.',
     ].join('\n'),
   },
+  sandbox: {
+    slug: 'sandbox',
+    title: 'Zero-Spend Sandbox & Test Environment (/v1/sandbox)',
+    category: 'integration',
+    url: 'https://wireseal.dev/developers#sandbox',
+    summary:
+      'Test OpenAI, Anthropic, and Responses integrations, SSE streaming trailers, :redact secret scrubbing, and Ed25519 receipt verification deterministically with zero auth, zero upstream quotas, and zero production side effects.',
+    keywords: [
+      'sandbox',
+      'test',
+      'testing',
+      'wsl_test_sandbox',
+      'dry-run',
+      'deterministic',
+      'zero-spend',
+      'staging',
+      'mock',
+      'ed25519',
+    ],
+    related_endpoints: ['/v1/sandbox/chat/completions', '/v1/chat/completions', '/v1/messages'],
+    markdown: [
+      '# Wireseal Zero-Spend Sandbox Environment',
+      '',
+      'Wireseal provides a dedicated, deterministic sandbox environment at `https://api.wireseal.dev/v1/sandbox` so agents and CI pipelines can exercise the API safely without credentials, credit cards, upstream quota consumption, or production state changes.',
+      '',
+      '## Sandbox Endpoints',
+      '- `GET /v1/sandbox` — Sandbox environment descriptor and `wsl_test_sandbox` test key.',
+      '- `GET /v1/sandbox/models` — Deterministic sandbox model catalog (`wireseal/sandbox-echo`, `wireseal/never-stop`, `wireseal/auto-code`).',
+      '- `POST /v1/sandbox/chat/completions` — OpenAI Chat Completions sandbox (JSON + SSE streaming + `:redact` preview + real Ed25519 signed receipts).',
+      '- `POST /v1/sandbox/messages` — Anthropic Messages API sandbox.',
+      '- `POST /v1/sandbox/responses` — OpenAI Responses API sandbox.',
+      '',
+      '## Headers & Isolation',
+      '- Every sandbox response emits `X-Wireseal-Sandbox: true` and real Ed25519 signature headers (`X-Wireseal-Receipt-Id`, `X-Wireseal-Signature`) verifiable offline against `/.well-known/wireseal-jwks.json`.',
+      '- No production accounts, virtual keys, or upstream free-tier provider limits are touched.',
+    ].join('\n'),
+  },
   mcp: {
     slug: 'mcp',
     title: 'Model Context Protocol (MCP) Gateway & Docs Server',
@@ -276,6 +315,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       'streamable-http',
       'server-card',
       'tools',
+      'resources',
       'initialize',
       'structuredContent',
       'outputSchema',
@@ -284,21 +324,23 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       'wireseal_delegate_subtask',
       'wireseal_verify_receipt',
       'wireseal_check_pool_health',
+      'wireseal_list_recent_receipts',
+      'wireseal_transcribe_audio',
     ],
-    related_endpoints: ['/mcp', '/v1/models', '/v1/chat/completions'],
+    related_endpoints: ['/mcp', '/v1/models', '/v1/chat/completions', '/v1/sandbox/chat/completions'],
     markdown: [
       '# Wireseal MCP Servers (Streamable HTTP)',
       '',
       '## 1. Product Gateway MCP (`https://api.wireseal.dev/mcp`)',
       '- Protocol version: `2025-03-26`, transport: `streamable-http`.',
       '- Discovery metadata: `GET /mcp/server-card`, `GET /.well-known/mcp/server-card.json`, `GET /.well-known/mcp.json`, and `GET /.well-known/oauth-protected-resource`.',
-      '- Zero-auth tools: `wireseal_list_live_models`, `wireseal_verify_receipt`.',
-      '- Authenticated tools (Bearer `wsl_live_...` or OAuth 2.1): `wireseal_check_pool_health`, `wireseal_delegate_subtask`, `wireseal_decide`, `wireseal_ocr`, `wireseal_embed`, `wireseal_image`.',
+      '- Zero-auth tools & resources: `wireseal_list_live_models`, `wireseal_verify_receipt`, and `resources/list` (`wireseal://catalog/models`, `wireseal://transparency/checkpoint`, `wireseal://sandbox/guide`).',
+      '- Authenticated tools (Bearer `wsl_live_...` or OAuth 2.1): `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`.',
       '- Every tool declares JSON Schema `inputSchema`, `outputSchema`, official MCP annotations, and returns both text `content` and machine-typed `structuredContent`.',
       '',
       '## 2. Read-Only Documentation MCP (`https://api.wireseal.dev/docs/mcp`)',
       '- Zero-auth Streamable HTTP server card at `GET /docs/mcp/server-card`.',
-      '- Tools: `search_docs`, `get_docs_page`, and `get_endpoint`.',
+      '- Tools: `search_docs`, `get_docs_page`, and `get_endpoint`. Resources: `wireseal://docs/<topic>`.',
     ].join('\n'),
   },
   verification: {
@@ -733,6 +775,69 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
     curl_example:
       'curl -sS https://api.wireseal.dev/v1/decisions -H "Authorization: Bearer $WIRESEAL_API_KEY" -H "Content-Type: application/json" -d \'{"model":"wireseal/decision","state":"PR modifies auth middleware without tests","questions":{"needs_review":{"type":"boolean","question":"Does this PR require security review?"}}}\'',
   },
+  '/v1/sandbox/chat/completions': {
+    endpoint: '/v1/sandbox/chat/completions',
+    method: 'POST',
+    url: 'https://api.wireseal.dev/v1/sandbox/chat/completions',
+    summary:
+      'Deterministic zero-spend OpenAI-compatible sandbox chat completion endpoint requiring no credentials or upstream quota, supporting JSON, SSE streaming, :redact testing, and real Ed25519 receipt signing.',
+    keywords: ['sandbox', 'test', 'chat', 'completions', 'zero-spend', 'wsl_test_sandbox', 'ed25519'],
+    auth: {
+      required: false,
+      schemes: ['none', 'bearer'],
+      notes: 'Zero auth required. Optionally pass Authorization: Bearer wsl_test_sandbox.',
+    },
+    request_headers: [
+      { name: 'Content-Type', required: true, description: 'application/json' },
+      {
+        name: 'Authorization',
+        required: false,
+        description: 'Optional Bearer wsl_test_sandbox test key.',
+      },
+      {
+        name: 'X-Wireseal-Zdr-Only',
+        required: false,
+        description: 'Optional boolean flag echoed in X-Wireseal-Zdr-Enforced.',
+      },
+    ],
+    response_headers: [
+      { name: 'X-Wireseal-Sandbox', description: 'Always true on sandbox responses.' },
+      { name: 'X-Wireseal-Receipt-Id', description: 'Signed rcpt_... receipt identifier.' },
+      { name: 'X-Wireseal-Signature', description: 'Ed25519 receipt signature over canonical payload.' },
+    ],
+    request_schema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string', default: 'wireseal/sandbox-echo' },
+        messages: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              role: { type: 'string', enum: ['system', 'user', 'assistant', 'tool'] },
+              content: { type: 'string' },
+            },
+            required: ['role', 'content'],
+          },
+        },
+        stream: { type: 'boolean', default: false },
+      },
+      required: ['messages'],
+    },
+    response_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        object: { type: 'string', const: 'chat.completion' },
+        sandbox: { type: 'boolean', const: true },
+        model: { type: 'string' },
+        choices: { type: 'array', items: { type: 'object' } },
+      },
+      required: ['id', 'object', 'model', 'choices'],
+    },
+    curl_example:
+      'curl -sS https://api.wireseal.dev/v1/sandbox/chat/completions -H "Authorization: Bearer wsl_test_sandbox" -H "Content-Type: application/json" -d \'{"model":"wireseal/sandbox-echo:zdr","messages":[{"role":"user","content":"Verify Wireseal sandbox"}]}\'',
+  },
   '/v1/account/quotas': {
     endpoint: '/v1/account/quotas',
     method: 'GET',
@@ -1054,6 +1159,14 @@ export const DOCS_MCP_TOOL_DEFINITIONS = [
   },
 ] as const;
 
+export const DOCS_MCP_RESOURCE_DEFINITIONS = DOCS_TOPICS.map((slug) => ({
+  uri: `wireseal://docs/${slug}`,
+  name: `docs-${slug}`,
+  title: DOCS_PAGES[slug].title,
+  description: DOCS_PAGES[slug].summary,
+  mimeType: 'text/markdown',
+}));
+
 export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
   const origin = options?.origin ?? DEFAULT_GATEWAY_ORIGIN;
   const webOrigin = options?.webOrigin ?? DEFAULT_WEB_ORIGIN;
@@ -1062,7 +1175,7 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
     name: DOCS_MCP_SERVER_NAME,
     title: DOCS_MCP_SERVER_TITLE,
     description:
-      'Zero-auth read-only Model Context Protocol server for searching Wireseal API documentation, model routing modifiers, authentication flows, cryptographic receipt verification, and exact REST/MCP endpoint schemas.',
+      'Zero-auth read-only Model Context Protocol server for searching Wireseal API documentation, model routing modifiers, sandbox guides, authentication flows, cryptographic receipt verification, and exact REST/MCP endpoint schemas.',
     version: DOCS_MCP_SERVER_VERSION,
     protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
     websiteUrl: webOrigin,
@@ -1086,7 +1199,9 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
     ],
     capabilities: {
       tools: { listChanged: false },
+      resources: { subscribe: false, listChanged: false },
     },
+    resources: DOCS_MCP_RESOURCE_DEFINITIONS,
     authentication: {
       schemes: ['none'],
       optionalForDiscovery: true,
@@ -1380,6 +1495,7 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, rawItem: unknown): Respon
         protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
+          resources: { subscribe: false, listChanged: false },
         },
         serverInfo: {
           name: DOCS_MCP_SERVER_NAME,
@@ -1394,6 +1510,36 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, rawItem: unknown): Respon
 
     case 'ping': {
       return jsonRpcResult(id, {});
+    }
+
+    case 'resources/list': {
+      return jsonRpcResult(id, {
+        resources: DOCS_MCP_RESOURCE_DEFINITIONS,
+      });
+    }
+
+    case 'resources/read': {
+      const uri =
+        params && typeof params === 'object' && 'uri' in params && typeof (params as { uri?: unknown }).uri === 'string'
+          ? (params as { uri: string }).uri.trim()
+          : '';
+      if (!uri.startsWith('wireseal://docs/')) {
+        return jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri });
+      }
+      const slug = uri.slice('wireseal://docs/'.length) as DocsTopicSlug;
+      const page = Object.prototype.hasOwnProperty.call(DOCS_PAGES, slug) ? DOCS_PAGES[slug] : null;
+      if (!page) {
+        return jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri });
+      }
+      return jsonRpcResult(id, {
+        contents: [
+          {
+            uri,
+            mimeType: 'text/markdown',
+            text: page.markdown,
+          },
+        ],
+      });
     }
 
     case 'tools/list': {

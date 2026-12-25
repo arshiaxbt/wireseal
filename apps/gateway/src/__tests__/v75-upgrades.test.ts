@@ -256,15 +256,17 @@ describe('v7.5 Gateway Upgrades', () => {
     expect(restored).toEqual(input);
   });
 
-  it('registers all 8 MCP tools including decide, ocr, embed, and image', () => {
+  it('registers all 10 verb_noun MCP tools including decision, ocr, embeddings, image, audio transcription, and receipt history', () => {
     const names = MCP_TOOL_DEFINITIONS.map((t) => t.name);
     expect(names).toContain('wireseal_list_live_models');
     expect(names).toContain('wireseal_verify_receipt');
     expect(names).toContain('wireseal_check_pool_health');
+    expect(names).toContain('wireseal_list_recent_receipts');
     expect(names).toContain('wireseal_delegate_subtask');
-    expect(names).toContain('wireseal_decide');
-    expect(names).toContain('wireseal_ocr');
-    expect(names).toContain('wireseal_embed');
-    expect(names).toContain('wireseal_image');
+    expect(names).toContain('wireseal_score_decision');
+    expect(names).toContain('wireseal_extract_ocr');
+    expect(names).toContain('wireseal_create_embeddings');
+    expect(names).toContain('wireseal_generate_image');
+    expect(names).toContain('wireseal_transcribe_audio');
   });
 });

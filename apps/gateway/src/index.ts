@@ -25,6 +25,7 @@ import { messagesRoute } from './routes/messages.js';
 import { modelsRoute } from './routes/models.js';
 import { openaiResponsesRoute } from './routes/openai-responses.js';
 import { receiptsRoute } from './routes/receipts.js';
+import { sandboxRoute } from './routes/sandbox.js';
 import { statusRoute } from './routes/status.js';
 import { transparencyRoute } from './routes/transparency.js';
 
@@ -42,6 +43,7 @@ export interface CreateGatewayAppOptions {
 const EXPOSED_CORS_HEADERS = [
   ...new Set([
     ...Object.values(WIRESEAL_HEADERS),
+    'X-Wireseal-Sandbox',
     'Idempotency-Key',
     'Retry-After',
     'WWW-Authenticate',
@@ -80,6 +82,7 @@ const DEFAULT_ALLOWED_CORS_HEADERS = [
   'X-Wireseal-Provider',
   'X-Wireseal-Provider-Auth',
   'X-Wireseal-Live-Proof',
+  'X-Wireseal-Sandbox',
   'X-Kado-Web-Search',
 ];
 
@@ -265,6 +268,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
             responses: '/v1/responses',
             messages: '/v1/messages',
             decisions: '/v1/decisions',
+            sandbox: '/v1/sandbox',
+            sandbox_models: '/v1/sandbox/models',
+            sandbox_chat_completions: '/v1/sandbox/chat/completions',
+            sandbox_messages: '/v1/sandbox/messages',
+            sandbox_responses: '/v1/sandbox/responses',
             mcp: '/mcp',
             docs_mcp: '/docs/mcp',
             mcp_server_card: '/mcp/server-card',
@@ -315,6 +323,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', openaiResponsesRoute)
     .route('/', messagesRoute)
     .route('/', receiptsRoute)
+    .route('/', sandboxRoute)
     .route('/', statusRoute)
     .route('/', jwksRoute)
     .route('/', transparencyRoute)

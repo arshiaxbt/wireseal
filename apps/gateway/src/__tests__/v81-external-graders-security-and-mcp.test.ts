@@ -1098,10 +1098,10 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     );
     const verifySchema = schemaByTool.get('wireseal_verify_receipt')!;
     const delegateSchema = schemaByTool.get('wireseal_delegate_subtask')!;
-    const decideSchema = schemaByTool.get('wireseal_decide')!;
-    const ocrSchema = schemaByTool.get('wireseal_ocr')!;
-    const embedSchema = schemaByTool.get('wireseal_embed')!;
-    const imageSchema = schemaByTool.get('wireseal_image')!;
+    const decideSchema = schemaByTool.get('wireseal_score_decision')!;
+    const ocrSchema = schemaByTool.get('wireseal_extract_ocr')!;
+    const embedSchema = schemaByTool.get('wireseal_create_embeddings')!;
+    const imageSchema = schemaByTool.get('wireseal_generate_image')!;
 
     // Meta-check: prove validateJsonSchema strictly rejects non-conforming error shapes
     expect(validateJsonSchema(delegateSchema, {}).valid).toBe(false);
@@ -1455,25 +1455,25 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(conflictJson.result.structuredContent.code).toBe('zdr_online_conflict');
     expect(validateJsonSchema(delegateSchema, conflictJson.result.structuredContent).errors).toEqual([]);
 
-    // 4. Media tools error paths (wireseal_decide, wireseal_ocr, wireseal_embed, wireseal_image) validate strictly
+    // 4. Media tools error paths (strict verb_noun names + legacy aliases) validate strictly
     const mediaErrorCalls: Array<{ name: string; schema: JsonSchemaNode; args: Record<string, unknown> }> = [
       {
-        name: 'wireseal_decide',
+        name: 'wireseal_score_decision',
         schema: decideSchema,
-        args: { model: 'nonexistent/decision-model', state: 'x', questions: { q: { type: 'boolean', question: 'ok?' } } },
+        args: { model: 'nonexistent/decision-model', state: { text: 'x' }, questions: { q: { type: 'boolean', question: 'ok?' } } },
       },
       {
-        name: 'wireseal_ocr',
+        name: 'wireseal_extract_ocr',
         schema: ocrSchema,
         args: { model: 'nonexistent/ocr-model', image_url: 'https://example.com/test.png' },
       },
       {
-        name: 'wireseal_embed',
+        name: 'wireseal_create_embeddings',
         schema: embedSchema,
         args: { model: 'nonexistent/embed-model', input: 'hello world' },
       },
       {
-        name: 'wireseal_image',
+        name: 'wireseal_generate_image',
         schema: imageSchema,
         args: { model: 'nonexistent/image-model', prompt: 'a minimalist logo' },
       },

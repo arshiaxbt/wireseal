@@ -1122,7 +1122,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(getJson.oauthProtectedResource).toBe(
         'http://api.wireseal.dev/.well-known/oauth-protected-resource',
       );
-      expect(getJson.tools).toHaveLength(8);
+      expect(getJson.tools).toHaveLength(10);
       expect(getJson.tools.every((t) => typeof t.annotations?.title === 'string')).toBe(true);
 
       // 2. initialize + notifications/initialized + ping + tools/list
@@ -1169,11 +1169,13 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'wireseal_list_live_models',
         'wireseal_verify_receipt',
         'wireseal_check_pool_health',
+        'wireseal_list_recent_receipts',
         'wireseal_delegate_subtask',
-        'wireseal_decide',
-        'wireseal_ocr',
-        'wireseal_embed',
-        'wireseal_image',
+        'wireseal_score_decision',
+        'wireseal_extract_ocr',
+        'wireseal_create_embeddings',
+        'wireseal_generate_image',
+        'wireseal_transcribe_audio',
       ]);
 
       // 3. Public tool: wireseal_list_live_models
@@ -1477,20 +1479,20 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       );
       expect(genericNotifRes.status).toBe(202);
 
-      // 4. HTTP 200 for JSON-RPC -32601 (resources/list, prompts/list) and -32602 (invalid params)
-      const resourcesRes = await app.request(
+      // 4. HTTP 200 for JSON-RPC -32601 (prompts/list) and -32602 (invalid params)
+      const promptsRes = await app.request(
         'http://api.wireseal.dev/mcp',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'resources/list' }),
+          body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'prompts/list' }),
         },
         env,
       );
-      expect(resourcesRes.status).toBe(200);
-      const resourcesJson = (await resourcesRes.json()) as { id: number; error: { code: number } };
-      expect(resourcesJson.id).toBe(10);
-      expect(resourcesJson.error.code).toBe(-32601);
+      expect(promptsRes.status).toBe(200);
+      const promptsJson = (await promptsRes.json()) as { id: number; error: { code: number } };
+      expect(promptsJson.id).toBe(10);
+      expect(promptsJson.error.code).toBe(-32601);
 
       const badParamsRes = await app.request(
         'http://api.wireseal.dev/mcp',
@@ -1727,6 +1729,13 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           idempotentHint: true,
           openWorldHint: false,
         },
+        wireseal_list_recent_receipts: {
+          title: 'List Recent Receipts & Usage History',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
         wireseal_delegate_subtask: {
           title: 'Delegate Subtask to Free Model',
           readOnlyHint: true,
@@ -1734,32 +1743,39 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           idempotentHint: false,
           openWorldHint: true,
         },
-        wireseal_decide: {
+        wireseal_score_decision: {
           title: 'Calibrated Decision Scoring',
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
           openWorldHint: true,
         },
-        wireseal_ocr: {
+        wireseal_extract_ocr: {
           title: 'Document & Image OCR',
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
           openWorldHint: true,
         },
-        wireseal_embed: {
+        wireseal_create_embeddings: {
           title: 'Generate Text Embeddings',
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
           openWorldHint: true,
         },
-        wireseal_image: {
+        wireseal_generate_image: {
           title: 'Generate Free AI Image',
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: false,
+          openWorldHint: true,
+        },
+        wireseal_transcribe_audio: {
+          title: 'Transcribe Speech & Audio',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
           openWorldHint: true,
         },
       };
@@ -1784,7 +1800,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           }>;
         };
       };
-      expect(listJson.result.tools).toHaveLength(8);
+      expect(listJson.result.tools).toHaveLength(10);
       for (const tool of listJson.result.tools) {
         expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
       }

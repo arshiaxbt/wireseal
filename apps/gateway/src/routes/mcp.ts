@@ -116,6 +116,7 @@ import {
   resolveWebOriginForOAuth,
   type McpServerCardOriginOptions,
 } from '../lib/origin.js';
+import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
 import { mediaRoute } from './media.js';
 import { buildDocsMcpServerCard } from './docs-mcp.js';
 
@@ -141,7 +142,7 @@ export const MCP_SERVER_ICONS = [
 ] as const;
 
 export const MCP_SERVER_INSTRUCTIONS =
-  'Wireseal is a verified free AI gateway with Ed25519 receipts. Call wireseal_list_live_models first (zero-auth) for live models and aliases, or wireseal_verify_receipt to verify any rcpt_ ID. With Bearer wsl_live_ or OAuth auth, use wireseal_check_pool_health for quotas, wireseal_delegate_subtask for chat/coding, or wireseal_decide, wireseal_ocr, wireseal_embed, and wireseal_image.';
+  'Wireseal is a verified free AI gateway with Ed25519 receipts and a /v1/sandbox test API. Call wireseal_list_live_models (zero-auth) or wireseal_verify_receipt, and read resources/list for catalog and checkpoint data. With Bearer wsl_live_ or OAuth, use wireseal_check_pool_health, wireseal_list_recent_receipts, wireseal_delegate_subtask, or multimodal tools.';
 
 const MCP_OAUTH_SCOPES = ['mcp:read', 'mcp:inference'] as const;
 
@@ -276,14 +277,19 @@ const OcrArgsSchema = z.object({
   redact: z.boolean().optional().default(false),
 });
 
-const EmbedArgsSchema = z.object({
-  input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(128)]),
-  model: z.string().min(1).max(512).optional().default('wireseal/embed'),
-  dimensions: z.number().int().positive().max(4096).optional(),
-  zdr_only: z.boolean().optional().default(false),
-  redact: z.boolean().optional().default(false),
-  cache: z.boolean().optional().default(false),
-});
+const EmbedArgsSchema = z
+  .object({
+    input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(128)]).optional(),
+    inputs: z.array(z.string().min(1)).min(1).max(128).optional(),
+    model: z.string().min(1).max(512).optional().default('wireseal/embed'),
+    dimensions: z.number().int().positive().max(4096).optional(),
+    zdr_only: z.boolean().optional().default(false),
+    redact: z.boolean().optional().default(false),
+    cache: z.boolean().optional().default(false),
+  })
+  .refine((v) => v.input !== undefined || (v.inputs !== undefined && v.inputs.length > 0), {
+    message: 'Either input or inputs is required.',
+  });
 
 const ImageArgsSchema = z.object({
   prompt: z.string().min(1).max(4000),
@@ -291,6 +297,58 @@ const ImageArgsSchema = z.object({
   size: z.string().max(32).optional(),
   zdr_only: z.boolean().optional().default(false),
 });
+
+const ListRecentReceiptsArgsSchema = z.object({
+  days: z.number().int().min(1).max(30).optional().default(7),
+  limit: z.number().int().min(1).max(50).optional().default(20),
+  receipts_only: z.boolean().optional().default(false),
+});
+
+const TranscribeAudioArgsSchema = z
+  .object({
+    audio_url: z.string().min(1).max(4096).optional(),
+    audio_base64: z.string().min(1).max(20_000_000).optional(),
+    mime_type: z.string().min(1).max(128).optional(),
+    filename: z.string().min(1).max(128).optional(),
+    model: z.string().min(1).max(512).optional().default('wireseal/stt'),
+    language: z.string().min(2).max(16).optional(),
+    prompt: z.string().max(2000).optional(),
+    zdr_only: z.boolean().optional().default(false),
+    redact: z.boolean().optional().default(false),
+  })
+  .refine((v) => Boolean(v.audio_url?.trim()) || Boolean(v.audio_base64?.trim()), {
+    message: 'Provide either audio_url (public HTTPS URL) or audio_base64.',
+  });
+
+const MAX_MCP_AUDIO_BYTES = 15 * 1024 * 1024;
+const MCP_AUDIO_FETCH_TIMEOUT_MS = 15_000;
+
+export const MCP_RESOURCE_DEFINITIONS = [
+  {
+    uri: 'wireseal://catalog/models',
+    name: 'live-model-catalog',
+    title: 'Wireseal Live Verified Model Catalog',
+    description:
+      'JSON snapshot of currently live verified zero-card AI models, context lengths, ZDR availability, semantic aliases, and upstream providers.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'wireseal://transparency/checkpoint',
+    name: 'c2sp-merkle-checkpoint',
+    title: 'C2SP RFC 6962 Merkle Transparency Checkpoint',
+    description:
+      'Latest Ed25519-signed C2SP transparency log checkpoint note for offline Merkle inclusion proof verification.',
+    mimeType: 'text/plain',
+  },
+  {
+    uri: 'wireseal://sandbox/guide',
+    name: 'sandbox-guide',
+    title: 'Wireseal Zero-Spend Sandbox Guide',
+    description:
+      'Markdown guide and copy-paste curl examples for the zero-auth, zero-spend deterministic sandbox environment (/v1/sandbox/*).',
+    mimeType: 'text/markdown',
+  },
+] as const;
 
 export const MCP_TOOL_DEFINITIONS = [
   {
@@ -589,6 +647,101 @@ export const MCP_TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'wireseal_list_recent_receipts',
+    description:
+      'Use with a personal Wireseal API key to enumerate recent request telemetry entries and signed Ed25519 receipt IDs (rcpt_...) over the last 1 to 30 days, along with aggregated window totals. Returns structured fields including user_id, days, total_matching, totals_in_window, and receipts (receipt_id, timestamp, model_requested, model_served, provider, status, latency_ms, prompt_tokens, completion_tokens, verify_url).',
+    annotations: {
+      title: 'List Recent Receipts & Usage History',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        days: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 30,
+          description: 'Number of recent days of usage and receipt history to query (1 to 30, default 7).',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 50,
+          description: 'Maximum number of recent entries to return (1 to 50, default 20).',
+        },
+        receipts_only: {
+          type: 'boolean',
+          description: 'When true, include only entries that carry a signed rcpt_... receipt identifier.',
+        },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        user_id: { type: 'string', description: 'Authenticated Wireseal user ID.' },
+        days: { type: 'integer', description: 'Lookback window in days applied to the query.' },
+        total_matching: { type: 'integer', description: 'Total matching recent entries before limit truncation.' },
+        totals_in_window: {
+          type: 'object',
+          description: 'Aggregated request, token, error, failover, and savings totals for the window.',
+          properties: {
+            requests: { type: 'integer' },
+            prompt_tokens: { type: 'integer' },
+            completion_tokens: { type: 'integer' },
+            cached_tokens: { type: 'integer' },
+            cache_hits: { type: 'integer' },
+            errors: { type: 'integer' },
+            failovers: { type: 'integer' },
+            avg_latency_ms: { type: 'number' },
+            estimated_usd_saved: { type: 'number' },
+          },
+          required: ['requests', 'prompt_tokens', 'completion_tokens', 'errors', 'failovers'],
+        },
+        receipts: {
+          type: 'array',
+          description: 'Ordered list of recent request and receipt entries (newest first).',
+          items: {
+            type: 'object',
+            properties: {
+              receipt_id: { type: ['string', 'null'] },
+              timestamp: { type: 'string' },
+              model_requested: { type: 'string' },
+              model_served: { type: 'string' },
+              provider: { type: 'string' },
+              status: { type: 'integer' },
+              latency_ms: { type: 'number' },
+              prompt_tokens: { type: 'integer' },
+              completion_tokens: { type: 'integer' },
+              cached_tokens: { type: 'integer' },
+              cache_hit: { type: 'boolean' },
+              failovers: { type: 'integer' },
+              redacted_count: { type: 'integer' },
+              verify_url: { type: ['string', 'null'] },
+            },
+            required: [
+              'receipt_id',
+              'timestamp',
+              'model_requested',
+              'model_served',
+              'provider',
+              'status',
+              'latency_ms',
+            ],
+          },
+        },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        { required: ['user_id', 'days', 'total_matching', 'totals_in_window', 'receipts'] },
+        { required: ['error'] },
+      ],
+    },
+  },
+  {
     name: 'wireseal_delegate_subtask',
     description:
       'Use when delegating a coding, reasoning, or chat inference subtask through your authenticated Wireseal account (defaults to wireseal/auto-code with optional :zdr, :redact, :compact, :online, :cache, or :never-stop modifiers). Returns structured fields including content, model_served, provider, receipt_id, zdr_enforced, route_tier, ttft_ms, failover_count, and never_stop_active.',
@@ -643,11 +796,30 @@ export const MCP_TOOL_DEFINITIONS = [
           type: 'object',
           description: 'Granular provider routing preferences (order, ignore, only, sort, allow_fallbacks).',
           properties: {
-            order: { type: 'array', items: { type: 'string' } },
-            ignore: { type: 'array', items: { type: 'string' } },
-            only: { type: 'array', items: { type: 'string' } },
-            sort: { type: 'string', enum: ['latency', 'throughput', 'zdr'] },
-            allow_fallbacks: { type: 'boolean' },
+            order: {
+              type: 'array',
+              items: { type: 'string', description: 'Canonical upstream provider ID.' },
+              description: 'Preferred upstream providers tried in order.',
+            },
+            ignore: {
+              type: 'array',
+              items: { type: 'string', description: 'Canonical upstream provider ID.' },
+              description: 'Upstream providers to exclude from route selection.',
+            },
+            only: {
+              type: 'array',
+              items: { type: 'string', description: 'Canonical upstream provider ID.' },
+              description: 'Allowlist of upstream providers eligible to serve this request.',
+            },
+            sort: {
+              type: 'string',
+              enum: ['latency', 'throughput', 'zdr'],
+              description: 'Preferred route ranking criterion.',
+            },
+            allow_fallbacks: {
+              type: 'boolean',
+              description: 'Whether cross-provider fallbacks are permitted if the first route fails.',
+            },
           },
           additionalProperties: false,
         },
@@ -690,7 +862,7 @@ export const MCP_TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'wireseal_decide',
+    name: 'wireseal_score_decision',
     description:
       'Use when an agent needs calibrated yes/no, multiple-choice, or rubric probability scoring over a structured state via /v1/decisions with zero-cost routing and Ed25519 receipts. Returns structured fields including data (calibrated scores and answers), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
@@ -703,12 +875,17 @@ export const MCP_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: {
-        state: { description: 'Structured context or text state to evaluate.' },
+        state: {
+          type: 'object',
+          description: 'Structured JSON context object to evaluate (plain text strings are also accepted at runtime).',
+          additionalProperties: true,
+        },
         questions: {
           type: 'object',
           description: 'Map of question IDs to decision question schemas.',
+          additionalProperties: true,
         },
-        model: { type: 'string', description: 'Decision model or wireseal/decision.' },
+        model: { type: 'string', description: 'Decision model ID or wireseal/decision.' },
         zdr_only: { type: 'boolean', description: 'Require Zero-Data-Retention providers.' },
         redact: { type: 'boolean', description: 'Scrub secrets/PII in RAM before egress.' },
         cache: { type: 'boolean', description: 'Enable $0 edge cache.' },
@@ -745,7 +922,7 @@ export const MCP_TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'wireseal_ocr',
+    name: 'wireseal_extract_ocr',
     description:
       'Use when extracting text, markdown, or structured tables from a public HTTPS image URL or base64 data URI via /v1/ocr with optional ZDR enforcement and PII redaction. Returns structured fields including data (extracted OCR document payload), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
@@ -760,7 +937,7 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {
         image_url: { type: 'string', description: 'Public HTTPS image URL or data: URI.' },
         prompt: { type: 'string', description: 'Optional extraction instruction.' },
-        model: { type: 'string', description: 'OCR model or wireseal/ocr.' },
+        model: { type: 'string', description: 'OCR model ID or wireseal/ocr.' },
         zdr_only: { type: 'boolean', description: 'Require ZDR providers.' },
         redact: { type: 'boolean', description: 'Scrub secrets/PII from prompt & output.' },
       },
@@ -796,7 +973,7 @@ export const MCP_TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'wireseal_embed',
+    name: 'wireseal_create_embeddings',
     description:
       'Use when generating dense vector embeddings for semantic search, retrieval, or clustering from a string or batch of strings via /v1/embeddings with optional dimensions, ZDR, and edge caching. Returns structured fields including data (embedding vectors and token usage), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
@@ -810,10 +987,21 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         input: {
-          description: 'String or array of strings to embed.',
+          type: 'string',
+          description: 'Primary text string to embed (arrays of strings are also accepted at runtime, or pass inputs for batches).',
         },
-        model: { type: 'string', description: 'Embedding model or wireseal/embed.' },
-        dimensions: { type: 'integer', minimum: 1, maximum: 4096 },
+        inputs: {
+          type: 'array',
+          items: { type: 'string', description: 'Single text document to embed.' },
+          description: 'Optional batch of 1 to 128 text strings to embed in one call.',
+        },
+        model: { type: 'string', description: 'Embedding model ID or wireseal/embed.' },
+        dimensions: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 4096,
+          description: 'Optional target output embedding vector dimensionality (1 to 4096).',
+        },
         zdr_only: { type: 'boolean', description: 'Require ZDR providers.' },
         redact: { type: 'boolean', description: 'Scrub secrets/PII before embedding.' },
         cache: { type: 'boolean', description: 'Enable $0 edge cache.' },
@@ -850,7 +1038,7 @@ export const MCP_TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'wireseal_image',
+    name: 'wireseal_generate_image',
     description:
       'Use when generating an image from a text prompt via /v1/images/generations across zero-card free image models with optional size selection and ZDR routing. Returns structured fields including data (generated image payload or base64 output), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
@@ -864,7 +1052,7 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'Image generation prompt.' },
-        model: { type: 'string', description: 'Image model or wireseal/image.' },
+        model: { type: 'string', description: 'Image model ID or wireseal/image.' },
         size: { type: 'string', description: 'Optional size (e.g. 1024x1024).' },
         zdr_only: { type: 'boolean', description: 'Require ZDR providers.' },
       },
@@ -875,6 +1063,87 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         data: { description: 'Generated image objects or base64 payload returned by /v1/images/generations.' },
+        model_served: { type: ['string', 'null'] },
+        provider: { type: ['string', 'null'] },
+        receipt_id: { type: ['string', 'null'] },
+        zdr_enforced: { type: 'boolean' },
+        redacted_count: { type: 'integer' },
+        cache_status: { type: ['string', 'null'] },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        {
+          required: [
+            'data',
+            'model_served',
+            'provider',
+            'receipt_id',
+            'zdr_enforced',
+            'redacted_count',
+            'cache_status',
+          ],
+        },
+        { required: ['error'] },
+      ],
+    },
+  },
+  {
+    name: 'wireseal_transcribe_audio',
+    description:
+      'Use when transcribing speech or audio recordings (MP3, WAV, M4A, OGG, FLAC, WebM) into text via /v1/audio/transcriptions across zero-card Whisper and Gemini STT models with optional language hint, ZDR routing, and PII redaction. Returns structured fields including data (transcript text), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
+    annotations: {
+      title: 'Transcribe Speech & Audio',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        audio_url: {
+          type: 'string',
+          description: 'Public HTTPS URL of the audio file to transcribe (max 15 MiB). Provide either audio_url or audio_base64.',
+        },
+        audio_base64: {
+          type: 'string',
+          description: 'Base64-encoded audio binary or data:audio/...;base64,... URI. Provide either audio_url or audio_base64.',
+        },
+        mime_type: {
+          type: 'string',
+          description: 'Optional MIME type for audio_base64 input (e.g. audio/mpeg, audio/wav, audio/ogg).',
+        },
+        filename: {
+          type: 'string',
+          description: 'Optional filename hint for the uploaded audio (e.g. recording.mp3).',
+        },
+        model: {
+          type: 'string',
+          description: 'Speech-to-text model ID or wireseal/stt (default: wireseal/stt).',
+        },
+        language: {
+          type: 'string',
+          description: 'Optional ISO-639-1 language code hint (e.g. en, fa, es).',
+        },
+        prompt: {
+          type: 'string',
+          description: 'Optional domain vocabulary or transcription style guidance prompt.',
+        },
+        zdr_only: {
+          type: 'boolean',
+          description: 'Require Zero-Data-Retention STT providers.',
+        },
+        redact: {
+          type: 'boolean',
+          description: 'Scrub secrets/PII from prompt and transcript.',
+        },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        data: { description: 'Transcription payload returned by /v1/audio/transcriptions.' },
         model_served: { type: ['string', 'null'] },
         provider: { type: ['string', 'null'] },
         receipt_id: { type: ['string', 'null'] },
@@ -933,7 +1202,9 @@ export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) 
     ],
     capabilities: {
       tools: { listChanged: false },
+      resources: { subscribe: false, listChanged: false },
     },
+    resources: MCP_RESOURCE_DEFINITIONS.map((r) => ({ ...r })),
     authentication: {
       schemes: ['bearer', 'oauth2'],
       optionalForDiscovery: true,
@@ -2459,6 +2730,397 @@ async function handleDelegateSubtaskTool(
   );
 }
 
+async function handleListRecentReceiptsTool(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  rawArgs: Record<string, unknown>,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
+): Promise<Response> {
+  const authCheck = await requireAuthenticatedApiKey(c, id, preAuthenticatedPrincipal);
+  if (!authCheck.ok) {
+    return authCheck.response;
+  }
+  const parsed = ListRecentReceiptsArgsSchema.safeParse(rawArgs);
+  if (!parsed.success) {
+    return jsonRpcError(
+      id,
+      -32602,
+      `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+      200,
+    );
+  }
+  const { days, limit, receipts_only } = parsed.data;
+  const runtime = c.get('runtime');
+  const nowMs = runtime.now();
+  const telemetry = await getUserDailyTelemetry(c.env, {
+    userId: authCheck.principal.userId,
+    days,
+    nowMs,
+  });
+
+  const filtered = receipts_only
+    ? telemetry.recentLogs.filter((entry) => Boolean(entry.receiptId))
+    : telemetry.recentLogs;
+
+  const receipts = filtered.slice(0, limit).map((entry) => ({
+    receipt_id: entry.receiptId,
+    timestamp: new Date(entry.timestampMs).toISOString(),
+    model_requested: entry.modelRequested,
+    model_served: entry.modelServed,
+    provider: entry.provider,
+    status: entry.status,
+    latency_ms: entry.latencyMs,
+    prompt_tokens: entry.promptTokens,
+    completion_tokens: entry.completionTokens,
+    cached_tokens: entry.cachedTokens,
+    cache_hit: entry.cacheHit,
+    failovers: entry.failovers,
+    redacted_count: entry.redactedCount,
+    verify_url: entry.receiptId
+      ? `https://wireseal.dev/verify?receipt=${encodeURIComponent(entry.receiptId)}`
+      : null,
+  }));
+
+  return jsonRpcResult(
+    id,
+    mcpToolPayload({
+      user_id: authCheck.principal.userId,
+      days: telemetry.daysRequested,
+      total_matching: filtered.length,
+      totals_in_window: {
+        requests: telemetry.totalsInWindow.requests,
+        prompt_tokens: telemetry.totalsInWindow.promptTokens,
+        completion_tokens: telemetry.totalsInWindow.completionTokens,
+        cached_tokens: telemetry.totalsInWindow.cachedTokens,
+        cache_hits: telemetry.totalsInWindow.cacheHits,
+        errors: telemetry.totalsInWindow.errors,
+        failovers: telemetry.totalsInWindow.failovers,
+        avg_latency_ms: telemetry.totalsInWindow.avgLatencyMs,
+        estimated_usd_saved: telemetry.totalsInWindow.estimatedUsdSaved,
+      },
+      receipts,
+    }),
+  );
+}
+
+async function handleTranscribeAudioTool(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  rawArgs: Record<string, unknown>,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
+): Promise<Response> {
+  const authCheck = await requireAuthenticatedApiKey(c, id, preAuthenticatedPrincipal);
+  if (!authCheck.ok) {
+    return authCheck.response;
+  }
+  if (!hasInferenceScope(authCheck.principal)) {
+    return mcpToolErrorResult(
+      id,
+      'This OAuth token is restricted to read-only scope (mcp:read) and cannot invoke inference tools.',
+      { code: 'insufficient_scope', status: 403 },
+    );
+  }
+  const parsed = TranscribeAudioArgsSchema.safeParse(rawArgs);
+  if (!parsed.success) {
+    return jsonRpcError(
+      id,
+      -32602,
+      `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+      200,
+    );
+  }
+
+  const args = parsed.data;
+  const runtime = c.get('runtime');
+  let audioBytes: Uint8Array;
+  let mimeType = args.mime_type?.trim() || 'audio/mpeg';
+  const filename = args.filename?.trim() || 'audio.mp3';
+
+  if (args.audio_base64?.trim()) {
+    let rawB64 = args.audio_base64.trim();
+    const dataUriMatch = /^data:([^;,]+);base64,(.+)$/i.exec(rawB64);
+    if (dataUriMatch) {
+      mimeType = args.mime_type?.trim() || dataUriMatch[1] || mimeType;
+      rawB64 = dataUriMatch[2] || '';
+    }
+    try {
+      const binaryStr = atob(rawB64.replace(/\s+/g, ''));
+      if (binaryStr.length > MAX_MCP_AUDIO_BYTES) {
+        return mcpToolErrorResult(id, 'Decoded audio exceeds 15 MiB limit.', {
+          code: 'payload_too_large',
+          status: 413,
+        });
+      }
+      audioBytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        audioBytes[i] = binaryStr.charCodeAt(i);
+      }
+    } catch {
+      return mcpToolErrorResult(id, 'Invalid base64 audio payload.', {
+        code: 'invalid_base64',
+        status: 400,
+      });
+    }
+  } else {
+    const audioUrl = args.audio_url!.trim();
+    try {
+      assertSafeMediaInputUrl(audioUrl);
+    } catch (err) {
+      return mcpToolErrorResult(
+        id,
+        err instanceof Error ? err.message : 'Disallowed audio_url.',
+        { code: 'ssrf_blocked', status: 400 },
+      );
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MCP_AUDIO_FETCH_TIMEOUT_MS);
+    try {
+      // Workers runtime invariant: use manual redirect mode and reject 3xx explicitly
+      const fetched = await runtime.fetchImpl(audioUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if (fetched.status >= 300 && fetched.status < 400) {
+        return mcpToolErrorResult(id, 'HTTP redirects are blocked for audio_url downloads.', {
+          code: 'redirect_blocked',
+          status: 400,
+        });
+      }
+      if (!fetched.ok) {
+        return mcpToolErrorResult(
+          id,
+          `Failed to download audio_url (HTTP ${fetched.status}).`,
+          { code: 'audio_download_failed', status: 502, upstream_status: fetched.status },
+        );
+      }
+      const declaredLen = Number.parseInt(fetched.headers.get('content-length') ?? '', 10);
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_MCP_AUDIO_BYTES) {
+        return mcpToolErrorResult(id, 'Remote audio file exceeds 15 MiB limit.', {
+          code: 'payload_too_large',
+          status: 413,
+        });
+      }
+      const fetchedCt = fetched.headers.get('content-type')?.split(';')[0]?.trim();
+      if (!args.mime_type && fetchedCt && fetchedCt.startsWith('audio/')) {
+        mimeType = fetchedCt;
+      }
+      const buf = new Uint8Array(await fetched.arrayBuffer());
+      if (buf.byteLength === 0 || buf.byteLength > MAX_MCP_AUDIO_BYTES) {
+        return mcpToolErrorResult(
+          id,
+          buf.byteLength === 0 ? 'Downloaded audio file is empty.' : 'Remote audio file exceeds 15 MiB limit.',
+          { code: buf.byteLength === 0 ? 'empty_audio' : 'payload_too_large', status: buf.byteLength === 0 ? 400 : 413 },
+        );
+      }
+      audioBytes = buf;
+    } catch (err) {
+      return mcpToolErrorResult(
+        id,
+        `Audio download failed: ${err instanceof Error ? err.message : String(err)}`,
+        { code: 'audio_download_failed', status: 502 },
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const formData = new FormData();
+  const safeBytes = new Uint8Array(audioBytes.byteLength);
+  safeBytes.set(audioBytes);
+  formData.append('file', new Blob([safeBytes], { type: mimeType }), filename);
+  formData.append('model', args.model);
+  if (args.language) formData.append('language', args.language);
+  if (args.prompt) formData.append('prompt', args.prompt);
+
+  const forwardedHeaders = new Headers();
+  const passthroughHeaderNames = [
+    'authorization',
+    'x-api-key',
+    WIRESEAL_HEADERS.PROVIDER_KEY,
+    'x-wireseal-provider-auth',
+    WIRESEAL_HEADERS.ZDR_ONLY,
+    'x-wireseal-zdr',
+    'x-wireseal-provider',
+    WIRESEAL_HEADERS.PROVIDER_ORDER,
+    WIRESEAL_HEADERS.PROVIDER_ONLY,
+    WIRESEAL_HEADERS.PROVIDER_IGNORE,
+    WIRESEAL_HEADERS.SORT,
+    WIRESEAL_HEADERS.REDACT,
+    WIRESEAL_HEADERS.REDACT_MODE,
+  ];
+  for (const name of passthroughHeaderNames) {
+    const val = c.req.header(name);
+    if (val) forwardedHeaders.set(name, val);
+  }
+  if (args.zdr_only || authCheck.principal.zdrOnly) {
+    forwardedHeaders.set(WIRESEAL_HEADERS.ZDR_ONLY, 'true');
+  }
+  if (args.redact) forwardedHeaders.set(WIRESEAL_HEADERS.REDACT, 'true');
+  forwardedHeaders.set(WIRESEAL_HEADERS.PERSIST_RECEIPT, 'true');
+  forwardedHeaders.set('x-wireseal-sync-receipt', 'true');
+
+  const subApp = new Hono<AppEnv>();
+  subApp.use('*', async (subC, next) => {
+    subC.set('runtime', runtime);
+    await next();
+  });
+  subApp.route('/', mediaRoute);
+
+  const origin = getRequestOrigin(c);
+  const internalReq = new Request(`${origin}/v1/audio/transcriptions`, {
+    method: 'POST',
+    headers: forwardedHeaders,
+    body: formData,
+  });
+  let execCtx: unknown;
+  try {
+    execCtx = c.executionCtx;
+  } catch {
+    execCtx = undefined;
+  }
+  const mediaRes = await subApp.fetch(
+    internalReq,
+    c.env,
+    execCtx as Parameters<typeof subApp.fetch>[2],
+  );
+  const contentType = mediaRes.headers.get('content-type') || '';
+  const receiptId = mediaRes.headers.get(WIRESEAL_HEADERS.RECEIPT_ID);
+  const modelServed = mediaRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED);
+  const provider = mediaRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER);
+
+  if (!mediaRes.ok) {
+    let errMessage = `Audio transcription failed (HTTP ${mediaRes.status}).`;
+    let errCode = 'media_tool_error';
+    try {
+      const errJson = (await mediaRes.json()) as { error?: { message?: string; code?: string } };
+      if (errJson.error?.message) errMessage = errJson.error.message;
+      if (errJson.error?.code) errCode = errJson.error.code;
+    } catch {
+      // keep fallback
+    }
+    return mcpToolErrorResult(id, errMessage, {
+      code: errCode,
+      status: mediaRes.status,
+      ...(receiptId ? { receipt_id: receiptId } : {}),
+    });
+  }
+
+  const data = contentType.includes('json') ? await mediaRes.json() : { text: await mediaRes.text() };
+  return jsonRpcResult(
+    id,
+    mcpToolPayload({
+      data,
+      model_served: modelServed,
+      provider,
+      receipt_id: receiptId,
+      zdr_enforced: mediaRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED) === 'true',
+      redacted_count: Number(mediaRes.headers.get(WIRESEAL_HEADERS.REDACTED_COUNT) ?? '0') || 0,
+      cache_status: mediaRes.headers.get(WIRESEAL_HEADERS.CACHE) ?? null,
+    }),
+  );
+}
+
+async function handleReadMcpResource(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  rawParams: unknown,
+): Promise<Response> {
+  const uri =
+    rawParams && typeof rawParams === 'object' && 'uri' in rawParams && typeof (rawParams as { uri?: unknown }).uri === 'string'
+      ? (rawParams as { uri: string }).uri.trim()
+      : '';
+  if (!uri) {
+    return jsonRpcError(id, -32602, 'Invalid params: expected { uri: string }.', 200);
+  }
+  const origin = getRequestOrigin(c);
+
+  if (uri === 'wireseal://catalog/models') {
+    const runtime = c.get('runtime');
+    const nowMs = runtime.now();
+    const payload = {
+      generatedAt: new Date(nowMs).toISOString(),
+      modelCount: ALL_MODELS.length,
+      models: ALL_MODELS.map((m) => ({
+        id: m.id,
+        name: m.name,
+        category: m.category,
+        zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
+        contextLength: m.contextLength,
+        providers: m.routes.map((r) => r.provider),
+      })),
+      aliases: SEMANTIC_ALIASES.map((a) => ({
+        id: a.id,
+        targetModelId: a.targetModelId,
+        description: a.description,
+      })),
+    };
+    return jsonRpcResult(id, {
+      contents: [
+        {
+          uri,
+          mimeType: 'application/json',
+          text: JSON.stringify(payload, null, 2),
+        },
+      ],
+    });
+  }
+
+  if (uri === 'wireseal://transparency/checkpoint') {
+    const runtime = c.get('runtime');
+    const store = resolveReceiptStore(c.env, runtime.receiptStore);
+    const checkpointOrigin =
+      c.env.TLOG_ORIGIN?.trim() || c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
+    const checkpoint = store ? await store.getCheckpoint(checkpointOrigin) : null;
+    const note =
+      checkpoint?.note ??
+      `${checkpointOrigin}\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n`;
+    return jsonRpcResult(id, {
+      contents: [
+        {
+          uri,
+          mimeType: 'text/plain',
+          text: note,
+        },
+      ],
+    });
+  }
+
+  if (uri === 'wireseal://sandbox/guide') {
+    const guide = [
+      '# Wireseal Zero-Spend Sandbox Environment',
+      '',
+      `Base URL: \`${origin}/v1/sandbox\` (no API key or credit card required; optional test key \`wsl_test_sandbox\`).`,
+      '',
+      '## Endpoints',
+      `- \`GET ${origin}/v1/sandbox\` — Sandbox metadata and isolation guarantees`,
+      `- \`GET ${origin}/v1/sandbox/models\` — Deterministic sandbox model catalog`,
+      `- \`POST ${origin}/v1/sandbox/chat/completions\` — OpenAI Chat Completions (JSON & SSE + signed Ed25519 receipts + \`:redact\` preview)`,
+      `- \`POST ${origin}/v1/sandbox/messages\` — Anthropic Messages API sandbox`,
+      `- \`POST ${origin}/v1/sandbox/responses\` — OpenAI Responses API sandbox`,
+      '',
+      '## Example',
+      '```bash',
+      `curl -sS ${origin}/v1/sandbox/chat/completions \\`,
+      '  -H "Authorization: Bearer wsl_test_sandbox" \\',
+      '  -H "Content-Type: application/json" \\',
+      '  -d \'{"model":"wireseal/sandbox-echo:zdr","messages":[{"role":"user","content":"Hello sandbox"}]}\'',
+      '```',
+    ].join('\n');
+    return jsonRpcResult(id, {
+      contents: [
+        {
+          uri,
+          mimeType: 'text/markdown',
+          text: guide,
+        },
+      ],
+    });
+  }
+
+  return jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri });
+}
+
 async function dispatchMcpMediaTool(options: {
   readonly c: Context<AppEnv>;
   readonly id: JsonRpcId;
@@ -2619,6 +3281,7 @@ async function dispatchSingleJsonRpc(
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
+          resources: { subscribe: false, listChanged: false },
         },
         serverInfo: {
           name: MCP_SERVER_NAME,
@@ -2633,6 +3296,16 @@ async function dispatchSingleJsonRpc(
 
     case 'ping': {
       return jsonRpcResult(id, {});
+    }
+
+    case 'resources/list': {
+      return jsonRpcResult(id, {
+        resources: MCP_RESOURCE_DEFINITIONS,
+      });
+    }
+
+    case 'resources/read': {
+      return handleReadMcpResource(c, id, params);
     }
 
     case 'tools/list': {
@@ -2660,8 +3333,11 @@ async function dispatchSingleJsonRpc(
           return handleVerifyReceiptTool(c, id, toolArgs);
         case 'wireseal_check_pool_health':
           return handleCheckPoolHealthTool(c, id, preAuthenticatedPrincipal);
+        case 'wireseal_list_recent_receipts':
+          return handleListRecentReceiptsTool(c, id, toolArgs, preAuthenticatedPrincipal);
         case 'wireseal_delegate_subtask':
           return handleDelegateSubtaskTool(c, id, toolArgs, preAuthenticatedPrincipal);
+        case 'wireseal_score_decision':
         case 'wireseal_decide': {
           const p = DecideArgsSchema.safeParse(toolArgs);
           if (!p.success) {
@@ -2678,6 +3354,7 @@ async function dispatchSingleJsonRpc(
             preAuthenticatedPrincipal,
           });
         }
+        case 'wireseal_extract_ocr':
         case 'wireseal_ocr': {
           const p = OcrArgsSchema.safeParse(toolArgs);
           if (!p.success) {
@@ -2697,18 +3374,20 @@ async function dispatchSingleJsonRpc(
             preAuthenticatedPrincipal,
           });
         }
+        case 'wireseal_create_embeddings':
         case 'wireseal_embed': {
           const p = EmbedArgsSchema.safeParse(toolArgs);
           if (!p.success) {
             return jsonRpcError(id, -32602, p.error.issues.map((i) => i.message).join('; '), 200);
           }
+          const resolvedInput = p.data.inputs ?? p.data.input!;
           return dispatchMcpMediaTool({
             c,
             id,
             path: '/v1/embeddings',
             body: {
               model: p.data.model,
-              input: p.data.input,
+              input: resolvedInput,
               ...(p.data.dimensions !== undefined ? { dimensions: p.data.dimensions } : {}),
             },
             zdrOnly: p.data.zdr_only,
@@ -2717,6 +3396,7 @@ async function dispatchSingleJsonRpc(
             preAuthenticatedPrincipal,
           });
         }
+        case 'wireseal_generate_image':
         case 'wireseal_image': {
           const p = ImageArgsSchema.safeParse(toolArgs);
           if (!p.success) {
@@ -2735,6 +3415,8 @@ async function dispatchSingleJsonRpc(
             preAuthenticatedPrincipal,
           });
         }
+        case 'wireseal_transcribe_audio':
+          return handleTranscribeAudioTool(c, id, toolArgs, preAuthenticatedPrincipal);
         default:
           return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 200);
       }

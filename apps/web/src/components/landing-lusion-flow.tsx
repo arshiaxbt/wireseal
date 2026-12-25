@@ -40,238 +40,85 @@ const ORBITAL_MODALITIES: readonly OrbitalModality[] = [
   { ring: 5, label: { en: 'RAG', fa: 'جستجوی معنایی', zh: '向量检索', es: 'RAG' }, tone: 'emerald', href: '/models?tab=rag-ocr' },
 ] as const;
 
-interface OverviewStrings {
-  readonly heading: string;
-  readonly subheading: string;
-  readonly colCapability: string;
-  readonly colWireseal: string;
-  readonly colOpenRouter: string;
-  readonly colLiteLLM: string;
-  readonly rows: readonly {
-    readonly feature: string;
-    readonly wireseal: string;
-    readonly openrouter: string;
-    readonly litellm: string;
-  }[];
+interface FooterStrings {
   readonly colPlatform: string;
   readonly colFlagship: string;
   readonly colGuides: string;
   readonly colResources: string;
+  readonly guideFreeApi: string;
+  readonly guideProviders: string;
+  readonly guideCompare: string;
+  readonly guideDevelopers: string;
   readonly pricingLabel: string;
 }
 
-const OVERVIEW_COPY: Readonly<Record<Locale, OverviewStrings>> = {
+const FOOTER_COPY: Readonly<Record<Locale, FooterStrings>> = {
   en: {
-    heading: 'One endpoint for free AI providers',
-    subheading: 'Zero-card free pools · 0% BYOK markup · Ed25519 receipts',
-    colCapability: 'Capability',
-    colWireseal: 'Wireseal',
-    colOpenRouter: 'OpenRouter',
-    colLiteLLM: 'LiteLLM',
-    rows: [
-      {
-        feature: 'BYOK markup',
-        wireseal: '0% (Dec 2026 policy; $0.00)',
-        openrouter: '5% BYOK fee above 1M req/mo (Dec 2026)',
-        litellm: 'Self-hosted / paid enterprise',
-      },
-      {
-        feature: 'Zero-card free providers',
-        wireseal: 'Recurring zero-card pools + auto-failover',
-        openrouter: '1 aggregator (capped free routes)',
-        litellm: 'DIY provider credentials',
-      },
-      {
-        feature: 'Model proof',
-        wireseal: 'Ed25519 receipts + Merkle log',
-        openrouter: 'None',
-        litellm: 'None',
-      },
-      {
-        feature: 'Secret shield (:redact)',
-        wireseal: 'Built-in RAM-only redaction',
-        openrouter: 'None',
-        litellm: 'Paid / custom guardrails',
-      },
-      {
-        feature: 'Live web search (:online)',
-        wireseal: 'Included ($0.00 modifier)',
-        openrouter: '$4 / 1,000 results',
-        litellm: 'External tool integration',
-      },
-    ],
     colPlatform: 'Platform',
-    colFlagship: 'Flagship Models',
+    colFlagship: 'Live Models',
     colGuides: 'Guides & Compare',
     colResources: 'Resources',
+    guideFreeApi: 'Free AI API',
+    guideProviders: 'Zero-Card Providers',
+    guideCompare: 'Compare Gateways',
+    guideDevelopers: 'Developer Portal',
     pricingLabel: 'Pricing (0% Fee)',
   },
   fa: {
-    heading: 'یک اندپوینت واحد برای ارائه‌دهندگان رایگان هوش مصنوعی',
-    subheading: 'منابع بدون کارت بانکی · ۰٪ کارمزد BYOK · رسیدهای رمزنگاری Ed25519',
-    colCapability: 'قابلیت',
-    colWireseal: 'Wireseal',
-    colOpenRouter: 'OpenRouter',
-    colLiteLLM: 'LiteLLM',
-    rows: [
-      {
-        feature: 'کارمزد BYOK',
-        wireseal: '۰٪ (سیاست دسامبر ۲۰۲۶؛ رایگان)',
-        openrouter: '۵٪ کارمزد BYOK بالای ۱M درخواست/ماه (دسامبر ۲۰۲۶)',
-        litellm: 'نیاز به میزبانی شخصی / سازمانی',
-      },
-      {
-        feature: 'منابع رایگان بدون کارت',
-        wireseal: 'چندین منبع رایگان + سوئیچ خودکار',
-        openrouter: 'یک تجمیع‌کننده (سهمیه محدود)',
-        litellm: 'تنظیم دستی تک‌تک ارائه‌دهندگان',
-      },
-      {
-        feature: 'اثبات اصالت مدل',
-        wireseal: 'رسید Ed25519 + لاگ شفافیت مرکل',
-        openrouter: 'ندارد',
-        litellm: 'ندارد',
-      },
-      {
-        feature: 'سپر محرمانگی (:redact)',
-        wireseal: 'حذف خودکار کلیدها در حافظه RAM',
-        openrouter: 'ندارد',
-        litellm: 'نیازمند ماژول پولی / دستی',
-      },
-      {
-        feature: 'جستجوی زنده وب (:online)',
-        wireseal: 'رایگان (داخلی)',
-        openrouter: '۴ دلار به ازای ۱۰۰۰ جستجو',
-        litellm: 'نیازمند ابزار جداگانه',
-      },
-    ],
     colPlatform: 'پلتفرم',
-    colFlagship: 'مدل‌های پرچم‌دار',
+    colFlagship: 'مدل‌های فعال',
     colGuides: 'راهنماها و مقایسه',
-    colResources: 'منابع توسعه‌دهندگان',
+    colResources: 'منابع و قوانین',
+    guideFreeApi: 'راهنمای API رایگان',
+    guideProviders: 'ارائه‌دهندگان بدون کارت',
+    guideCompare: 'مقایسه درگاه‌ها',
+    guideDevelopers: 'پورتال توسعه‌دهندگان',
     pricingLabel: 'تعرفه (۰٪ کارمزد)',
   },
   zh: {
-    heading: '一个端点，统一免卡免费 AI 提供商',
-    subheading: '免卡免费配额池 · 0% BYOK 加价 · Ed25519 加密回执',
-    colCapability: '能力',
-    colWireseal: 'Wireseal',
-    colOpenRouter: 'OpenRouter',
-    colLiteLLM: 'LiteLLM',
-    rows: [
-      {
-        feature: 'BYOK 加价',
-        wireseal: '0%（2026 年 12 月政策；$0.00）',
-        openrouter: '超过 100 万次/月收 5% BYOK 费（2026 年 12 月）',
-        litellm: '自托管 / 付费企业版',
-      },
-      {
-        feature: '免卡免费提供商',
-        wireseal: '多池聚合 + 自动故障转移',
-        openrouter: '单一聚合器（限额较紧）',
-        litellm: '自行配置各提供商密钥',
-      },
-      {
-        feature: '模型真实性证明',
-        wireseal: 'Ed25519 回执 + Merkle 透明日志',
-        openrouter: '无',
-        litellm: '无',
-      },
-      {
-        feature: '密钥脱敏 (:redact)',
-        wireseal: '内置纯内存可逆脱敏',
-        openrouter: '无',
-        litellm: '付费 / 自定义护栏',
-      },
-      {
-        feature: '实时联网搜索 (:online)',
-        wireseal: '免费内置 ($0.00)',
-        openrouter: '$4 / 1,000 次结果',
-        litellm: '需外部工具集成',
-      },
-    ],
     colPlatform: '平台',
-    colFlagship: '旗舰模型',
+    colFlagship: '在线模型',
     colGuides: '指南与对比',
     colResources: '开发者资源',
+    guideFreeApi: '免费 AI API',
+    guideProviders: '免卡提供商',
+    guideCompare: '网关对比',
+    guideDevelopers: '开发者文档',
     pricingLabel: '定价（0% 加价）',
   },
   es: {
-    heading: 'Un solo endpoint para proveedores de IA gratis',
-    subheading: 'Pools gratis sin tarjeta · 0% margen BYOK · Recibos Ed25519',
-    colCapability: 'Capacidad',
-    colWireseal: 'Wireseal',
-    colOpenRouter: 'OpenRouter',
-    colLiteLLM: 'LiteLLM',
-    rows: [
-      {
-        feature: 'Comisión BYOK',
-        wireseal: '0% (política dic. 2026; $0.00)',
-        openrouter: '5% tarifa BYOK > 1M req/mes (dic. 2026)',
-        litellm: 'Autoalojado / plan de pago',
-      },
-      {
-        feature: 'Proveedores gratis sin tarjeta',
-        wireseal: 'Múltiples pools + conmutación automática',
-        openrouter: '1 agregador (rutas limitadas)',
-        litellm: 'Configuración manual por proveedor',
-      },
-      {
-        feature: 'Prueba de modelo',
-        wireseal: 'Recibos Ed25519 + log Merkle',
-        openrouter: 'Ninguna',
-        litellm: 'Ninguna',
-      },
-      {
-        feature: 'Escudo de secretos (:redact)',
-        wireseal: 'Redacción integrada solo en RAM',
-        openrouter: 'Ninguna',
-        litellm: 'De pago / personalizado',
-      },
-      {
-        feature: 'Búsqueda web en vivo (:online)',
-        wireseal: 'Incluida ($0.00)',
-        openrouter: '$4 / 1,000 resultados',
-        litellm: 'Integración externa',
-      },
-    ],
     colPlatform: 'Plataforma',
-    colFlagship: 'Modelos Insignia',
+    colFlagship: 'Modelos Activos',
     colGuides: 'Guías y Comparativas',
     colResources: 'Recursos',
+    guideFreeApi: 'API de IA Gratis',
+    guideProviders: 'Proveedores sin Tarjeta',
+    guideCompare: 'Comparar Pasarelas',
+    guideDevelopers: 'Portal de Desarrolladores',
     pricingLabel: 'Precios (0% tarifa)',
   },
 };
 
-const HERO_ACCESS_STRIP: Readonly<Record<Locale, readonly [string, string, string]>> = {
-  en: ['No-signup pools', '1-click OAuth', 'Free BYOK (0% fee)'],
-  fa: ['منابع بدون ثبت‌نام', 'اتصال یک‌کلیکی OAuth', 'کلید رایگان BYOK (۰٪)'],
-  zh: ['免注册云池', '一键 OAuth', '免费 BYOK（0% 加价）'],
-  es: ['Pools sin registro', 'OAuth en 1 clic', 'BYOK gratis (0%)'],
-};
-
-const HOME_HUB_LINKS = [
-  { href: '/developers', label: 'API & Developer Portal' },
-  { href: '/free-ai-api', label: 'Free AI API' },
-  { href: '/providers', label: 'Zero-Card Providers' },
-  { href: '/compare', label: 'All Gateway Comparisons' },
-  { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
-  { href: '/compare/litellm-vs-wireseal', label: 'LiteLLM vs Wireseal' },
-  { href: '/guides/free-claude-code-api', label: 'Free Claude Code API' },
-  { href: '/guides/free-cursor-api', label: 'Free Cursor API' },
-  { href: '/about', label: 'About & Licensing' },
-  { href: '/contact', label: 'Support & Contact' },
-] as const;
+const HOME_GUIDE_LINKS: readonly {
+  readonly href: string;
+  readonly key: keyof Pick<
+    FooterStrings,
+    'guideFreeApi' | 'guideProviders' | 'guideCompare' | 'guideDevelopers' | 'pricingLabel'
+  >;
+}[] = [
+  { href: '/free-ai-api', key: 'guideFreeApi' },
+  { href: '/providers', key: 'guideProviders' },
+  { href: '/compare', key: 'guideCompare' },
+  { href: '/developers', key: 'guideDevelopers' },
+  { href: '/pricing', key: 'pricingLabel' },
+];
 
 const HOME_FLAGSHIP_MODELS = [
-  { href: '/models/openai/gpt-6.2-sol', label: 'OpenAI GPT-6.2 Sol' },
-  { href: '/models/deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash' },
   { href: '/models/google/gemini-helium', label: 'Google Gemini Helium' },
-  { href: '/models/moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' },
+  { href: '/models/deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash' },
   { href: '/models/z-ai/glm-5.3-free', label: 'Z.ai GLM-5.3' },
-  { href: '/models/qwen/qwen3.8-27b', label: 'Qwen3.8 27B' },
-  { href: '/models/google/gemma-4-31b-it-free', label: 'Google Gemma 4 31B' },
-  { href: '/models/nvidia/nemotron-3.5-super-vl-free', label: 'NVIDIA Nemotron 3.5 Super VL' },
+  { href: '/models/moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' },
+  { href: '/models/qwen/qwen4-35b-a3b', label: 'Qwen4 35B-A3B' },
 ] as const;
 
 const N = 1860;
@@ -491,39 +338,6 @@ export function LandingLusionFlow() {
   const router = useRouter();
   const { theme, themePreference, cycleTheme, openKeyModal, githubRepoUrl } = useWireseal();
   const { locale, isRtl, setLocale, t } = useI18n();
-
-  const [demoPhase, setDemoPhase] = React.useState<'idle' | 'running-429' | 'done'>('idle');
-  const [demoZdrOnly, setDemoZdrOnly] = React.useState(false);
-  const demoTimersRef = React.useRef<number[]>([]);
-
-  React.useEffect(() => {
-    return () => {
-      for (const id of demoTimersRef.current) {
-        window.clearTimeout(id);
-      }
-      demoTimersRef.current = [];
-    };
-  }, []);
-
-  const runRecoveryDemo = React.useCallback(() => {
-    for (const id of demoTimersRef.current) {
-      window.clearTimeout(id);
-    }
-    demoTimersRef.current = [];
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      setDemoPhase('done');
-      return;
-    }
-    setDemoPhase('running-429');
-    const tDone = window.setTimeout(() => {
-      setDemoPhase('done');
-    }, 520);
-    demoTimersRef.current.push(tDone);
-  }, []);
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const scrollCueRef = React.useRef<HTMLDivElement | null>(null);
@@ -1638,16 +1452,24 @@ export function LandingLusionFlow() {
       );
       canvasObserver.observe(canvas);
     }
+    const syncOverviewChrome = () => {
+      const ov = overviewRef.current;
+      if (!ov) return;
+      const rect = ov.getBoundingClientRect();
+      const overFooter = rect.top <= 96;
+      topbarRef.current?.setAttribute('data-over-overview', overFooter ? 'true' : 'false');
+      chapterRailRef.current?.setAttribute(
+        'data-hidden',
+        rect.top <= window.innerHeight * 0.85 ? 'true' : 'false',
+      );
+    };
+
     if (typeof IntersectionObserver !== 'undefined' && overviewRef.current) {
       overviewObserver = new IntersectionObserver(
         (entries) => {
           const entry = entries[0];
           if (!entry) return;
-          const hideRail =
-            entry.isIntersecting &&
-            (entry.intersectionRatio > 0.12 || entry.boundingClientRect.top <= 80);
-          chapterRailRef.current?.setAttribute('data-hidden', hideRail ? 'true' : 'false');
-          topbarRef.current?.setAttribute('data-over-overview', hideRail ? 'true' : 'false');
+          syncOverviewChrome();
           const occluded =
             entry.isIntersecting &&
             (entry.boundingClientRect.top <= 4 || entry.intersectionRatio > 0.75);
@@ -1668,6 +1490,7 @@ export function LandingLusionFlow() {
     if (typeof ResizeObserver !== 'undefined' && overviewRef.current) {
       overviewResizeObserver = new ResizeObserver(() => {
         recomputeScrollBounds();
+        syncOverviewChrome();
       });
       overviewResizeObserver.observe(overviewRef.current);
     }
@@ -1680,15 +1503,18 @@ export function LandingLusionFlow() {
 
     const onResize = () => {
       resize();
+      syncOverviewChrome();
       if (reducedMotion) renderFrame(performance.now(), true);
     };
 
     const onScroll = () => {
       targetScroll = readScrollRatio();
+      syncOverviewChrome();
       if (reducedMotion) {
         renderFrame(performance.now(), true);
       }
     };
+    syncOverviewChrome();
 
     const onPointerMove = (e: PointerEvent) => {
       pointerActive = true;
@@ -1839,7 +1665,7 @@ export function LandingLusionFlow() {
     `${t.landing.ch4Eyebrow}: ${t.landing.ch4Line1} ${t.landing.ch4Line2}`,
   ] as const;
 
-  const overviewCopy = OVERVIEW_COPY[locale] ?? OVERVIEW_COPY.en;
+  const footerCopy = FOOTER_COPY[locale] ?? FOOTER_COPY.en;
 
   return (
     <div className="lusion-root" dir="ltr">
@@ -2017,111 +1843,6 @@ export function LandingLusionFlow() {
               >
                 {t.landing.getFreeKey}
               </button>
-              <Link
-                href="/verify?sample=1"
-                prefetch={false}
-                className="lusion-cta-link"
-              >
-                {t.landing.inspectSampleReceipt} →
-              </Link>
-            </div>
-            <ul className="mt-4 flex flex-wrap items-center justify-start gap-x-4 gap-y-1.5 font-mono text-[11px] text-muted-foreground">
-              {HERO_ACCESS_STRIP[locale].map((label) => (
-                <li key={label} className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="size-1 shrink-0 rounded-full bg-verified/70"
-                  />
-                  <span>{label}</span>
-                </li>
-              ))}
-            </ul>
-
-            {/* Compact Interactive 429 Recovery Trigger (expands cleanly only on click) */}
-            <div
-              data-hero-429-demo="true"
-              className={`mt-4 text-xs transition-colors ${
-                demoPhase === 'idle'
-                  ? 'flex flex-wrap items-center gap-3'
-                  : 'lusion-demo-card rounded-xl border border-border-strong/70 p-3.5'
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={runRecoveryDemo}
-                  data-hero-429-demo-trigger="true"
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3.5 text-[11.5px] font-medium text-foreground transition-colors hover:border-verified/60 hover:text-verified"
-                >
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
-                  <span>
-                    {demoPhase === 'idle'
-                      ? t.landing.demoRunBtn
-                      : demoPhase === 'running-429'
-                        ? t.landing.demoRunningBtn
-                        : t.landing.demoReplayBtn}
-                  </span>
-                </button>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={demoZdrOnly}
-                    onChange={(e) => setDemoZdrOnly(e.target.checked)}
-                    className="size-3.5 accent-emerald-500"
-                  />
-                  <span>{t.landing.demoZdrLabel}</span>
-                </label>
-              </div>
-
-              {demoPhase !== 'idle' && (
-                <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5 text-[11px]">
-                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
-                    <span className="font-medium text-foreground">{t.landing.demoPrimaryLabel}</span>
-                    <span dir="ltr" className="font-mono text-failed">
-                      {t.landing.demo429Title}
-                    </span>
-                  </div>
-
-                  {demoPhase === 'done' && (
-                    <>
-                      <div className="flex flex-wrap items-baseline justify-between gap-1.5">
-                        <span className="font-medium text-foreground">{t.landing.demoFailoverLabel}</span>
-                        <span
-                          dir="ltr"
-                          className={demoZdrOnly ? 'font-mono text-degraded' : 'font-mono text-verified'}
-                        >
-                          {demoZdrOnly
-                            ? t.landing.demoZdrBlockedTitle
-                            : t.landing.demoRecoveredTitle}
-                        </span>
-                      </div>
-
-                      {!demoZdrOnly && (
-                        <div className="space-y-1 rounded-lg border border-verified-border/50 bg-verified-bg/15 p-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-medium text-verified">
-                              {t.landing.demoReceiptLabel}
-                            </span>
-                            <Link
-                              href="/verify?sample=1"
-                              prefetch={false}
-                              className="font-mono text-[10.5px] text-foreground underline underline-offset-4 hover:text-verified"
-                            >
-                              {t.landing.inspectSampleReceipt} →
-                            </Link>
-                          </div>
-                          <div
-                            dir="ltr"
-                            className="break-all font-mono text-[10.5px] text-secondary-foreground"
-                          >
-                            X-Wireseal-Receipt-Id: rcpt_01JWG8K4Q9 · Model-Served: deepseek/deepseek-v4.1-flash-1214 · Failover-Count: 1 · X-Wireseal-Signature: ed25519:7f9c…4a12
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
             </div>
           </div>
         </section>
@@ -2196,6 +1917,7 @@ export function LandingLusionFlow() {
             ref={(el) => {
               chapterInnerRefs.current[3] = el;
             }}
+            dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
             <div className="lusion-chapter-index">
@@ -2218,71 +1940,35 @@ export function LandingLusionFlow() {
           </div>
         </section>
 
-        {/* Clean Full-Bleed Architectural Overview & 4-Column Footer Directory (zero floating pill soup over particles) */}
+        {/* Clean Minimal 4-Column Architectural Footer */}
         <section
           id="overview"
           ref={overviewRef}
           dir={isRtl ? 'rtl' : 'ltr'}
-          aria-label="Wireseal Overview & Directory"
+          aria-label="Wireseal Directory"
           className="pointer-events-auto relative z-20 w-full border-t border-border bg-background"
         >
-          <div className="mx-auto w-full max-w-[1160px] space-y-10 px-6 py-12 sm:px-10">
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
-                  {overviewCopy.heading}
-                </h2>
-                <p className="text-xs text-muted-foreground">{overviewCopy.subheading}</p>
-              </div>
-
-              <div className="overflow-x-auto border-y border-border" tabIndex={0}>
-                <table className="w-full min-w-[540px] border-collapse text-start text-xs">
-                  <thead>
-                    <tr className="border-b border-border font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                      <th className="py-2.5 pe-4 font-medium">{overviewCopy.colCapability}</th>
-                      <th className="px-4 py-2.5 font-semibold text-verified">
-                        {overviewCopy.colWireseal}
-                      </th>
-                      <th className="px-4 py-2.5 font-medium">{overviewCopy.colOpenRouter}</th>
-                      <th className="py-2.5 ps-4 font-medium">{overviewCopy.colLiteLLM}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60">
-                    {overviewCopy.rows.map((row) => (
-                      <tr key={row.feature} className="text-xs">
-                        <th scope="row" className="py-2.5 pe-4 font-medium text-foreground">
-                          {row.feature}
-                        </th>
-                        <td className="px-4 py-2.5 font-medium text-verified">{row.wireseal}</td>
-                        <td className="px-4 py-2.5 text-muted-foreground">{row.openrouter}</td>
-                        <td className="py-2.5 ps-4 text-muted-foreground">{row.litellm}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
+          <div className="mx-auto w-full max-w-[1160px] px-6 py-12 pt-20 sm:px-10">
             <footer
               aria-label="Wireseal links"
-              className="grid grid-cols-2 gap-8 border-t border-border/70 pt-8 text-xs sm:grid-cols-4"
+              className="grid grid-cols-2 gap-8 text-xs sm:grid-cols-4"
             >
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  {overviewCopy.colPlatform}
+                  {footerCopy.colPlatform}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
                   <li><Link href="/models" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
+                  <li><Link href="/chat" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.chat}</Link></li>
                   <li><Link href="/keys" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
-                  <li><Link href="/connect" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
                   <li><Link href="/verify" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
-                  <li><Link href="/status" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
+                  <li><Link href="/connect" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
                 </ul>
               </div>
 
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  {overviewCopy.colFlagship}
+                  {footerCopy.colFlagship}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
                   {HOME_FLAGSHIP_MODELS.map((model) => (
@@ -2297,13 +1983,13 @@ export function LandingLusionFlow() {
 
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  {overviewCopy.colGuides}
+                  {footerCopy.colGuides}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
-                  {HOME_HUB_LINKS.map((item) => (
+                  {HOME_GUIDE_LINKS.map((item) => (
                     <li key={item.href}>
                       <Link href={item.href} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
-                        {item.label}
+                        {footerCopy[item.key]}
                       </Link>
                     </li>
                   ))}
@@ -2312,24 +1998,18 @@ export function LandingLusionFlow() {
 
               <div className="space-y-2.5">
                 <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  {overviewCopy.colResources}
+                  {footerCopy.colResources}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
+                  <li><Link href="/status" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
                   <li><a href="/openapi.json" className="inline-flex min-h-6 items-center hover:text-foreground">OpenAPI 3.1</a></li>
                   <li><a href="/llms.txt" className="inline-flex min-h-6 items-center hover:text-foreground">llms.txt</a></li>
-                  <li><Link href="/pricing" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{overviewCopy.pricingLabel}</Link></li>
-                  <li><a href="/pricing.md" className="inline-flex min-h-6 items-center hover:text-foreground">pricing.md</a></li>
                   <li><Link href="/security" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
                   <li><Link href="/privacy" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.privacy}</Link></li>
                   <li><Link href="/terms" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.terms}</Link></li>
                   <li>
                     <a href={githubRepoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center hover:text-foreground">
                       GitHub
-                    </a>
-                  </li>
-                  <li>
-                    <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center hover:text-foreground">
-                      X (@Wireseal)
                     </a>
                   </li>
                 </ul>

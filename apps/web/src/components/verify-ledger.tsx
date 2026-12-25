@@ -1104,53 +1104,57 @@ export function VerifyLedger({
                   )}
                 </div>
 
-                {/* Quiet Inline Actions */}
+                {/* Quiet Inline Actions (Zero duplicate triggers for rows without saved receipts) */}
                 <div className="flex shrink-0 items-center gap-4 text-xs">
                   {receipt ? (
-                    <button
-                      type="button"
-                      disabled={check?.status === 'checking'}
-                      onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
-                      className={cn(
-                        'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
-                        check?.status === 'verified'
-                          ? 'text-verified'
-                          : 'text-foreground',
-                      )}
-                    >
-                      {check?.status === 'checking' ? (
-                        <>
-                          <Loader2 className="size-3 animate-spin" />
-                          Checking...
-                        </>
-                      ) : check?.status === 'verified' ? (
-                        <>
-                          <CheckCircle2 className="size-3.5" />
-                          Verified ({check.durationMs}ms)
-                        </>
-                      ) : (
-                        t.verify.verifyReceipt
-                      )}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={check?.status === 'checking'}
+                        onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
+                          check?.status === 'verified'
+                            ? 'text-verified'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {check?.status === 'checking' ? (
+                          <>
+                            <Loader2 className="size-3 animate-spin" />
+                            Checking...
+                          </>
+                        ) : check?.status === 'verified' ? (
+                          <>
+                            <CheckCircle2 className="size-3.5" />
+                            Verified ({check.durationMs}ms)
+                          </>
+                        ) : (
+                          t.verify.verifyReceipt
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openProofForModel(entry.model.id, receipt)}
+                        aria-label={`${t.verify.proof} — ${entry.model.name}`}
+                        className="inline-flex cursor-pointer items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                      >
+                        {t.verify.proof}
+                        <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
                       onClick={() => openProofForModel(entry.model.id)}
-                      className="cursor-pointer font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                      aria-label={`${entry.liveAvailable ? t.verify.runByokProof : t.verify.proof} — ${entry.model.name}`}
+                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
-                      {t.verify.runByokProof}
+                      <span>{entry.liveAvailable ? t.verify.runByokProof : t.verify.proof}</span>
+                      <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => openProofForModel(entry.model.id, receipt ?? undefined)}
-                    aria-label={`${t.verify.proof} — ${entry.model.name}`}
-                    className="inline-flex cursor-pointer items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                  >
-                    {t.verify.proof}
-                    <ArrowUpRight className="size-3" />
-                  </button>
                 </div>
               </div>
             );

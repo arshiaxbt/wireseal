@@ -2527,7 +2527,7 @@ export function ChatWorkspace() {
 
           {/* Right: Compact API Key Pill */}
           <div ref={keyPopoverRef} className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {!effectiveApiKey && isSignedIn && (
+            {!effectiveApiKey && isSignedIn && messages.length > 0 && (
               <button
                 type="button"
                 onClick={handleOpenMintKeyModal}

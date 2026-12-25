@@ -398,12 +398,11 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
     });
   });
 
-  describe('5. M6 Proposals 5a/5b (/pricing HTML + Hero 429 Demo), Workers.dev Noindex & Persian RTL', () => {
-    it('serves /pricing HTML with dated Dec 2026 0% BYOK policy, /pricing.md link, and versioned OG_IMAGE_URL', () => {
+  describe('5. /pricing HTML, Workers.dev Noindex, Clean Landing & Persian RTL', () => {
+    it('serves /pricing HTML with clean $0.00 0% BYOK policy, /pricing.md link, and versioned OG_IMAGE_URL', () => {
       const html = renderToStaticMarkup(React.createElement(PricingPage));
       expect(html).toContain('$0.00');
       expect(html).toContain('0% BYOK markup');
-      expect(html).toContain('Dec 2026');
       expect(html).toContain('/pricing.md');
       expect(html).not.toMatch(/\bforever\b/i);
       const ogImages = pricingMetadata.openGraph?.images as Array<{ url: string }> | undefined;
@@ -435,7 +434,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       expect(forgedRes.headers.get('x-robots-tag')).toBeNull();
     });
 
-    it('enforces Persian (fa) dir="rtl" and renders Proposal 5a hero 429 recovery demo without overclaims', () => {
+    it('enforces Persian (fa) dir="rtl" and renders clean, uncluttered LandingLusionFlow without overclaims or duplicate tables', () => {
       expect(LOCALE_META.fa.dir).toBe('rtl');
       expect(isRtlLocale('fa')).toBe(true);
       expect(getLocaleDirection('fa')).toBe('rtl');
@@ -449,12 +448,13 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         }),
       );
 
-      expect(html).toContain('429');
-      expect(html).toContain('Inspect a sample receipt');
-      expect(html).toContain('/verify?sample=1');
-      expect(html).toContain('data-hero-429-demo="true"');
-      expect(html).toContain('Simulate 429 Recovery');
+      expect(html).toContain('One key for');
+      expect(html).toContain('all your free AI');
+      expect(html).toContain('429s');
       expect(html).toContain('/pricing');
+      expect(html).not.toContain('data-hero-429-demo="true"');
+      expect(html).not.toContain('6 modalities');
+      expect(html).not.toContain('x.com/Wireseal');
       expect(html).not.toMatch(/\bforever\b/i);
       expect(html).not.toContain('Exact original weights');
       expect(html).not.toContain('0% Swap');

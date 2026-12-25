@@ -172,9 +172,9 @@ html[lang="fa"] .lusion-root {
 }
 
 .lusion-topbar[data-over-overview="true"]::before {
-  background: rgba(var(--lusion-bg-rgb), 0.86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(var(--lusion-bg-rgb), 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--lusion-hairline);
 }
 
@@ -338,25 +338,8 @@ html[lang="fa"] .lusion-root {
   gap: 10px 12px;
 }
 
-.lusion-cta-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding: 4px 2px;
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--lusion-ink-soft);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  transition: color 160ms ease;
-}
-
-.lusion-demo-card {
-  max-width: 100%;
-  background: var(--lusion-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+[dir="rtl"] .lusion-cta-arrow {
+  transform: scaleX(-1);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -373,6 +356,10 @@ html[lang="fa"] .lusion-root {
 
   .lusion-cta-pill:hover .lusion-cta-arrow {
     transform: translateX(3px);
+  }
+
+  [dir="rtl"] .lusion-cta-pill:hover .lusion-cta-arrow {
+    transform: scaleX(-1) translateX(3px);
   }
 
   .lusion-cta-secondary:hover {
@@ -483,10 +470,27 @@ html[lang="fa"] .lusion-root {
 .lusion-chapter--portal .lusion-chapter-inner {
   max-width: 470px;
   margin: auto 0;
+  padding: 28px 24px;
+  border-radius: 999px;
+  background: radial-gradient(
+    closest-side,
+    rgba(var(--lusion-bg-rgb), 0.56) 0%,
+    rgba(var(--lusion-bg-rgb), 0.28) 64%,
+    rgba(var(--lusion-bg-rgb), 0) 100%
+  );
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+[data-theme="light"] .lusion-chapter--portal .lusion-chapter-inner {
+  background: radial-gradient(
+    closest-side,
+    rgba(var(--lusion-bg-rgb), 0.36) 0%,
+    rgba(var(--lusion-bg-rgb), 0.14) 64%,
+    rgba(var(--lusion-bg-rgb), 0) 100%
+  );
 }
 
 .lusion-chapter--portal .lusion-headline,
@@ -591,42 +595,6 @@ html[lang="fa"] .lusion-emerald-dot {
   max-width: 360px;
 }
 
-/* Ultra-quiet minimal bottom footer strip inside Chapter 4 */
-.lusion-footer {
-  pointer-events: auto;
-  width: 100%;
-  max-width: 860px;
-  padding-top: 16px;
-  margin-top: 24px;
-  border-top: 1px solid var(--lusion-hairline);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px 14px;
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--lusion-ink-muted);
-}
-
-.lusion-footer-link {
-  color: var(--lusion-ink-muted);
-  text-decoration: none;
-  transition: color 160ms ease;
-}
-
-.lusion-footer-sep {
-  opacity: 0.35;
-  user-select: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .lusion-footer-link:hover {
-    color: var(--lusion-ink);
-  }
-}
-
 /* Subtle Hero Bottom Scroll Hint */
 .lusion-scroll-cue {
   position: fixed;
@@ -685,7 +653,7 @@ html[lang="fa"] .lusion-emerald-dot {
 
   .lusion-chapter--highway {
     align-items: flex-start;
-    padding-top: 96px;
+    padding-top: 120px;
   }
 
   .lusion-chapter--portal {
@@ -765,7 +733,7 @@ html[lang="fa"] .lusion-emerald-dot {
   }
 
   .lusion-chapter--highway {
-    padding-top: 84px;
+    padding-top: 112px;
   }
 
   .lusion-chapter--portal {
@@ -773,14 +741,7 @@ html[lang="fa"] .lusion-emerald-dot {
   }
 
   .lusion-chapter--portal .lusion-chapter-inner {
-    padding: 28px 20px;
-    border-radius: 999px;
-    background: radial-gradient(
-      closest-side,
-      rgba(var(--lusion-bg-rgb), 0.84) 0%,
-      rgba(var(--lusion-bg-rgb), 0.56) 62%,
-      rgba(var(--lusion-bg-rgb), 0) 100%
-    );
+    padding: 20px 16px;
   }
 
   .lusion-chapter-index {
@@ -826,12 +787,6 @@ html[lang="fa"] .lusion-emerald-dot {
     font-size: 9.5px;
     padding: 3px 8px 3px 6px;
     gap: 5px;
-  }
-
-  .lusion-footer {
-    font-size: 10.5px;
-    gap: 6px 10px;
-    padding-top: 14px;
   }
 }
 
@@ -902,10 +857,6 @@ html[lang="fa"] .lusion-emerald-dot {
     padding: 0 14px;
     font-size: 13px;
     max-width: 100%;
-  }
-
-  .lusion-demo-card {
-    padding: 10px;
   }
 }
 

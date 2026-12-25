@@ -42,7 +42,6 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import {
   evaluateMediaModelAvailability,
   formatCheckedUtcTimestamp,
-  toOfflineProviderSet,
 } from '@/lib/live-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
@@ -52,8 +51,8 @@ import { WiresealLogo } from './wireseal-logo';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { HighlightedCode } from './code-highlight';
 import { AnimatedNumber } from './animated-number';
-import { BRAND_META, BrandIcon, getModelBrandKey, type BrandKey, type BrandMeta } from './brand-icon';
-import { formatMessage, type Locale } from '@/lib/i18n';
+import { BrandIcon, getModelBrandKey } from './brand-icon';
+import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
@@ -87,10 +86,8 @@ const LazyChainDrawer = dynamic(
 
 import {
   type AccessFilter,
-  type BrandGroup,
   type CategoryFilter,
   type CodeLang,
-  type MediaBrandGroup,
   type SortDir,
   type SortKey,
   CODE_LANGS,
@@ -99,11 +96,9 @@ import {
   MAX_PINNED,
   MEDIA_CATEGORIES,
   MODELS_UI_COPY,
-  ONE_CLICK_OAUTH_PROVIDERS,
   SECONDARY_MEDIA_MODEL_IDS,
   SECONDARY_MODEL_IDS,
   VALID_TAB_PARAMS,
-  ZERO_SIGNUP_PROVIDERS,
   applyZdrSlug,
   buildMediaSnippet,
   buildUniversalSnippet,
@@ -115,7 +110,6 @@ import {
   isMediaTab,
   isNicheLlmEntry,
   isTrendingModelId,
-  matchesAccessFilter,
   modelMatchesSingleRouteFilters,
   splitBrandPrefix,
 } from './beam-split-models/catalog-helpers';
@@ -288,7 +282,7 @@ export function BeamSplitModels() {
     ],
   );
 
-  const renderRouteQuotaLine = (route: RouteQuotaDetail) => {
+  const renderRouteQuotaLine = (route: RouteQuotaDetail, showUnconnectedLink = true) => {
     const methodLabel =
       route.accessMethod === 'zero-signup-cloud'
         ? t.chat.freeCloud
@@ -338,12 +332,18 @@ export function BeamSplitModels() {
           )}
         </div>
         {route.accessMethod === 'unconnected' ? (
-          <Link
-            href={`/keys?provider=${encodeURIComponent(route.provider)}`}
-            className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
-          >
-            {t.common.getKey}
-          </Link>
+          showUnconnectedLink ? (
+            <Link
+              href={`/keys?provider=${encodeURIComponent(route.provider)}`}
+              className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
+            >
+              {t.common.getKey}
+            </Link>
+          ) : (
+            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/70">
+              {t.chat.quotaNeedsSetup}
+            </span>
+          )
         ) : (
           <span
             dir="auto"
@@ -408,7 +408,7 @@ export function BeamSplitModels() {
   const [sortKey, setSortKey] = React.useState<SortKey | null>(null);
   const [sortDir, setSortDir] = React.useState<SortDir>('desc');
   const [showAllModels, setShowAllModels] = React.useState(false);
-  const [expandedId, setExpandedId] = React.useState<string | null>(defaultModelId);
+  const [expandedId, setExpandedId] = React.useState<string | null>(null);
 
   // If live availability removes the initially expanded offline model, shift cleanly to the live flagship
   React.useEffect(() => {
@@ -546,12 +546,6 @@ export function BeamSplitModels() {
       hasUrlSyncIntentRef.current = true;
       setCategory(tabParam as CategoryFilter);
       setSortKey(null);
-      if (isMediaTab(tabParam as CategoryFilter)) {
-        const firstInTab = groupMediaByBrand(
-          liveMediaModels.filter((m) => m.tabGroup === tabParam),
-        )[0]?.models[0];
-        if (firstInTab) setExpandedId(firstInTab.id);
-      }
     }
 
     if (qParam !== null && qParam.length > 0) {
@@ -1217,15 +1211,6 @@ export function BeamSplitModels() {
     deferredSearchQuery.trim() === '';
   const isTrendingView = category === 'trending';
   const isSortedFlatView = sortKey !== null;
-
-  const trendingQuickPicks = React.useMemo(
-    () =>
-      allModels
-        .filter((entry) => isTrendingModelId(entry.model.id))
-        .sort((a, b) => getTrendingRank(a.model.id) - getTrendingRank(b.model.id))
-        .slice(0, 6),
-    [allModels],
-  );
 
   const featuredModels = React.useMemo(
     () => filteredModels.filter((e) => !isNicheLlmEntry(e)),
@@ -2021,7 +2006,9 @@ export function BeamSplitModels() {
                         data-model-route-quotas={model.id}
                         className="space-y-1 pt-0.5"
                       >
-                        {modelQuota.routes.map(renderRouteQuotaLine)}
+                        {modelQuota.routes.map((route) =>
+                          renderRouteQuotaLine(route, modelQuota.routes.length > 1),
+                        )}
                       </div>
                     ) : (
                       <div className="font-medium text-foreground">
@@ -2568,15 +2555,18 @@ export function BeamSplitModels() {
                         );
                       })()}
                     </div>
-                    <div className="text-xs font-medium text-foreground">
-                      {uniqueProviders.join(' → ')}
-                    </div>
-                    {mediaQuota.routes.length > 0 && (
+                    {mediaQuota.routes.length > 0 ? (
                       <div
                         data-model-route-quotas={media.id}
-                        className="space-y-1 border-t border-border/50 pt-1.5"
+                        className="space-y-1 pt-0.5"
                       >
-                        {mediaQuota.routes.map(renderRouteQuotaLine)}
+                        {mediaQuota.routes.map((route) =>
+                          renderRouteQuotaLine(route, mediaQuota.routes.length > 1),
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-xs font-medium text-foreground">
+                        {uniqueProviders.join(' → ')}
                       </div>
                     )}
                     <button
@@ -2754,7 +2744,7 @@ export function BeamSplitModels() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-[1360px] px-4 py-6 pb-16 sm:px-8 lg:px-10">
+      <div className="mx-auto w-full max-w-[1360px] px-4 py-6 pb-6 sm:px-8 lg:px-10">
         {/* A3 Precision Strip Hero — Pure Obsidian/Porcelain GPU WebGL Silk Ribbon */}
         <section
           aria-label="Wireseal catalog overview"
@@ -2922,13 +2912,8 @@ export function BeamSplitModels() {
                         onClick={() => {
                           setCategory(cat.id);
                           setSortKey(null);
-                          const firstMedia = groupMediaByBrand(
-                            liveMediaModels.filter((m) => m.tabGroup === cat.id),
-                          )[0]?.models[0];
-                          if (firstMedia) {
-                            setExpandedId(firstMedia.id);
-                            setCodeOpenFor(null);
-                          }
+                          setExpandedId(null);
+                          setCodeOpenFor(null);
                         }}
                         className={cn(
                           'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
@@ -3067,12 +3052,8 @@ export function BeamSplitModels() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label={formatMessage(t.home.searchPlaceholder, {
-                  count: totalCatalogCount,
-                })}
-                placeholder={formatMessage(t.home.searchPlaceholder, {
-                  count: totalCatalogCount,
-                })}
+                aria-label={t.home.searchPlaceholder}
+                placeholder={t.home.searchPlaceholder}
                 className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
               {searchQuery ? (
@@ -3663,70 +3644,6 @@ export function BeamSplitModels() {
           )
         ) : (
           <>
-        {/* Ultra-slim Trending Now quick-jump strip on default All view (zero duplicate table rows) */}
-        {isDefaultUnfilteredView && !isSortedFlatView && trendingQuickPicks.length > 0 && (
-          <div
-            data-trending-strip="true"
-            tabIndex={0}
-            aria-label={t.home.trendingNow}
-            className="no-scrollbar mb-5 flex items-center gap-2 overflow-x-auto pb-1"
-          >
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-secondary-foreground">
-              <Flame aria-hidden="true" className="size-3 text-verified" />
-              <span>{t.home.trendingNow}</span>
-            </span>
-            {trendingQuickPicks.map((entry) => {
-              const bk = getModelBrandKey(entry.model);
-              const shortName = splitBrandPrefix(entry.model.name).rest;
-              const isSelected = expandedId === entry.model.id;
-              return (
-                <button
-                  key={entry.model.id}
-                  type="button"
-                  onClick={() => {
-                    if (isNicheLlmEntry(entry)) {
-                      setShowAllModels(true);
-                    }
-                    if (SECONDARY_MODEL_IDS.has(entry.model.id)) {
-                      setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
-                    }
-                    setCollapsedBrands((prev) => ({ ...prev, [bk]: false }));
-                    setActiveModelId(entry.model.id);
-                    setExpandedId(entry.model.id);
-                    setCodeOpenFor(null);
-                    window.requestAnimationFrame(() => {
-                      document
-                        .querySelector<HTMLElement>(`[data-model-row="${CSS.escape(entry.model.id)}"]`)
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    });
-                  }}
-                  className={cn(
-                    'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-150 instrument-press',
-                    isSelected
-                      ? 'border-verified/60 bg-verified/10 text-foreground'
-                      : 'border-border bg-surface text-secondary-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  <BrandIcon brandKey={bk} size={12} className="shrink-0 text-foreground" />
-                  <span dir="ltr">{shortName}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              data-trending-view-all="true"
-              onClick={() => {
-                setCategory('trending');
-                setSortKey(null);
-              }}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11.5px] font-medium text-verified hover:underline underline-offset-4"
-            >
-              <span>{t.home.categoryTrending}</span>
-              <ArrowUpRight aria-hidden="true" className="size-3 rtl:-scale-x-100" />
-            </button>
-          </div>
-        )}
-
         {/* Clickable Sortable Column Header Bar (pixel-aligned with precision rows) */}
         {visibleModels.length > 0 && (
           <div

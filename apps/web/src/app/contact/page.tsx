@@ -102,8 +102,8 @@ export default function ContactPage() {
             <p className="mt-0.5 text-muted-foreground">Release notes and live uptime telemetry</p>
           </div>
           <div className="flex items-center gap-3">
-            <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">
-              @Wireseal on X
+            <a href="https://github.com/arshiaxbt/wireseal/releases" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">
+              GitHub Releases
             </a>
             <Link href="/status" className="text-muted-foreground hover:text-foreground">
               /status

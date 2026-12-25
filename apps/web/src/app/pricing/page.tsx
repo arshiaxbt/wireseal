@@ -14,8 +14,8 @@ import { OG_IMAGE_URL } from '@/lib/seo-constants';
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
-const PRICING_TITLE = 'Pricing — $0.00 Gateway & 0% BYOK Markup (Dec 2026 Policy)';
-const PRICING_DESCRIPTION = `Wireseal is $0.00/month with 0% BYOK markup as of Dec 2026 across ${TOTAL_MODELS} verified free models and ${PROVIDER_COUNT} zero-card providers. Advance notice before any fee change.`;
+const PRICING_TITLE = 'Pricing — $0.00 Gateway & 0% BYOK Markup';
+const PRICING_DESCRIPTION = `Wireseal is $0.00/month with 0% BYOK markup across ${TOTAL_MODELS} verified free models and ${PROVIDER_COUNT} zero-card providers. Advance notice before any fee change.`;
 
 const PRICING_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
@@ -84,16 +84,11 @@ export default function PricingPage() {
       />
 
       <header className="space-y-2 border-b border-border pb-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-            Pricing &amp; Zero-Fee Policy
-          </h1>
-          <span className="font-mono text-[11px] text-muted-foreground">
-            Policy verified: Dec 25, 2026
-          </span>
-        </div>
+        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+          Pricing &amp; Zero-Fee Policy
+        </h1>
         <p className="max-w-[68ch] text-xs leading-relaxed text-muted-foreground sm:text-sm">
-          As of Dec 2026, Wireseal is <strong className="text-foreground">$0.00/month</strong> with{' '}
+          Wireseal is <strong className="text-foreground">$0.00/month</strong> with{' '}
           <strong className="text-verified">0% BYOK markup</strong> and zero credit card required.
           Advance notice will be provided before any fee policy change.
         </p>
@@ -110,14 +105,8 @@ export default function PricingPage() {
             prefetch={false}
             className="inline-flex min-h-9 items-center rounded-full border border-border px-4 font-medium text-foreground transition-colors hover:border-border-strong"
           >
-            Browse {TOTAL_MODELS} Models
+            Browse Models
           </Link>
-          <a
-            href="/pricing.md"
-            className="inline-flex min-h-9 items-center font-mono text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
-          >
-            /pricing.md (Markdown)
-          </a>
         </div>
       </header>
 
@@ -135,7 +124,7 @@ export default function PricingPage() {
             <code className="font-mono text-foreground">X-Provider-Key</code> headers.
           </p>
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
-            <li>• <strong className="text-foreground">0% BYOK markup</strong> (as of Dec 2026)</li>
+            <li>• <strong className="text-foreground">0% BYOK markup</strong> ($0.00 platform fee)</li>
             <li>• <strong className="text-foreground">{TOTAL_MODELS}</strong> models ({ALL_MODELS.length} LLMs + {MEDIA_MODELS.length - DECISION_MODELS.length} Multimodal + {DECISION_MODELS.length} Decision)</li>
             <li>• <strong className="text-foreground">{PROVIDER_COUNT}</strong> recurring zero-card providers</li>
             <li>• Up to <strong className="text-foreground">25</strong> scoped <code className="font-mono">wsl_live_</code> keys (1–120 RPM)</li>
@@ -167,14 +156,14 @@ export default function PricingPage() {
       <section className="space-y-3 border-t border-border pt-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-foreground">
-            Gateway Comparison (Dec 2026)
+            Gateway Comparison
           </h2>
           <Link
             href="/compare"
             prefetch={false}
             className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
-            All 10 comparisons →
+            All comparisons →
           </Link>
         </div>
         <div
@@ -198,10 +187,10 @@ export default function PricingPage() {
                   BYOK Markup
                 </th>
                 <td className="px-4 py-2.5 font-medium text-verified">
-                  0% (Dec 2026 policy; $0.00)
+                  0% ($0.00)
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">
-                  5% fee above 1M req/mo (Dec 2026)
+                  5% fee above 1M req/mo
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">
                   Self-hosted / paid enterprise
@@ -245,10 +234,15 @@ export default function PricingPage() {
       </section>
 
       <section className="space-y-2 border-t border-border pt-6 text-xs text-secondary-foreground">
-        <h2 className="text-sm font-semibold text-foreground">Policy &amp; Related Links</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Zero-Operator-AI-Spend Policy</h2>
+          <a href="/pricing.md" className="font-mono text-[11px] text-muted-foreground hover:text-foreground hover:underline">
+            /pricing.md →
+          </a>
+        </div>
         <p className="max-w-[68ch] leading-relaxed">
-          Wireseal operates under a Zero-Operator-AI-Spend model: inference runs strictly on your own
-          connected free-tier quotas or explicit zero-signup pools. Review our{' '}
+          Inference runs strictly on your own connected free-tier quotas or explicit zero-signup
+          pools. Review our{' '}
           <Link href="/terms" prefetch={false} className="text-foreground underline underline-offset-4">
             Terms of Service
           </Link>{' '}
@@ -258,23 +252,6 @@ export default function PricingPage() {
           </Link>{' '}
           before production deployment.
         </p>
-        <div className="flex flex-wrap gap-4 pt-2">
-          <Link href="/models" prefetch={false} className="text-verified hover:underline">
-            Explore {TOTAL_MODELS} Models →
-          </Link>
-          <Link href="/providers" prefetch={false} className="text-secondary-foreground hover:text-foreground hover:underline">
-            {PROVIDER_COUNT} Zero-Card Providers →
-          </Link>
-          <Link href="/connect" prefetch={false} className="text-secondary-foreground hover:text-foreground hover:underline">
-            Connect SDK &amp; MCP →
-          </Link>
-          <Link href="/keys" prefetch={false} className="text-secondary-foreground hover:text-foreground hover:underline">
-            Manage API Keys →
-          </Link>
-          <a href="/pricing.md" className="font-mono text-muted-foreground hover:text-foreground hover:underline">
-            /pricing.md →
-          </a>
-        </div>
       </section>
     </div>
   );

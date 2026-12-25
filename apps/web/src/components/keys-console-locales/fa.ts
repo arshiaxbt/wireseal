@@ -91,7 +91,7 @@ const FA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
 };
 
 export const FA_KEYS_UI: KeysUiStrings = {
-  heroSignedOutSummary: 'یک کلید · {models} مدل · {providers} منبع رایگان',
+  heroSignedOutSummary: 'یک کلید · منابع رایگان بدون کارت · ۰٪ کارمزد',
   activeKeysUnit: 'کلید فعال',
   freeSourcesUnit: 'منبع رایگان',
   heroModelsUnlocked: 'مدل باز شده',

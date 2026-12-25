@@ -33,7 +33,6 @@ import {
   MEDIA_MODELS,
   MEDIA_SEMANTIC_ALIASES,
   resolveMediaModelOrAlias,
-  type MediaSemanticAlias,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
 import {
@@ -170,7 +169,6 @@ interface ConnectLocalCopy {
   readonly semanticAliases: string;
   readonly connectFreeOneClick: string;
   readonly connectInKeys: (provider: string) => string;
-  readonly openAiSignedNote: string;
   readonly modelsReadyNote: string;
   readonly responseHeaders: string;
   readonly optionalPlaceholder: string;
@@ -179,7 +177,6 @@ interface ConnectLocalCopy {
   readonly networkError: string;
   readonly sdkZeroDepBadge: string;
   readonly sdkInstallLabel: string;
-  readonly modifiersTitle: string;
   readonly routingCardTitle: string;
   readonly modDescZdr: string;
   readonly modDescFast: string;
@@ -208,7 +205,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     semanticAliases: 'Semantic Aliases',
     connectFreeOneClick: 'Connect free in 1 click',
     connectInKeys: (provider) => `Connect ${provider} in Keys`,
-    openAiSignedNote: 'OpenAI & Anthropic compatible · Ed25519 signed.',
     modelsReadyNote: '/v1/models auto-exposes only models ready on your connected pools.',
     responseHeaders: 'Response headers',
     optionalPlaceholder: 'Optional',
@@ -217,7 +213,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     networkError: 'Network Error',
     sdkZeroDepBadge: '0 deps · Apache-2.0',
     sdkInstallLabel: 'Install',
-    modifiersTitle: 'Modifiers & Routing',
     routingCardTitle: 'provider routing JSON',
     modDescZdr: 'Zero data retention',
     modDescFast: 'Lowest latency',
@@ -244,7 +239,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     semanticAliases: 'نام‌های مستعار',
     connectFreeOneClick: 'اتصال رایگان ۱ کلیکی',
     connectInKeys: (provider) => `اتصال ${provider} در کلیدها`,
-    openAiSignedNote: 'سازگار با OpenAI و Anthropic · امضای Ed25519.',
     modelsReadyNote: 'مسیر ‎/v1/models‎ به‌طور خودکار فقط مدل‌های آماده روی استخرهای متصل شما را نمایش می‌دهد.',
     responseHeaders: 'هدرهای پاسخ',
     optionalPlaceholder: 'اختیاری',
@@ -253,7 +247,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     networkError: 'خطای شبکه',
     sdkZeroDepBadge: '0 deps · Apache-2.0',
     sdkInstallLabel: 'نصب',
-    modifiersTitle: 'پسوندها و مسیریابی',
     routingCardTitle: 'تنظیمات JSON مسیریابی provider',
     modDescZdr: 'بدون ذخیره و آموزش',
     modDescFast: 'کمترین تأخیر',
@@ -280,7 +273,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     semanticAliases: '语义别名',
     connectFreeOneClick: '一键免费连接',
     connectInKeys: (provider) => `在密钥页连接 ${provider}`,
-    openAiSignedNote: '兼容 OpenAI 与 Anthropic · Ed25519 签名。',
     modelsReadyNote: '/v1/models 默认仅返回你已连接池中立即可用的模型。',
     responseHeaders: '响应头',
     optionalPlaceholder: '可选',
@@ -289,7 +281,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     networkError: '网络错误',
     sdkZeroDepBadge: '0 deps · Apache-2.0',
     sdkInstallLabel: '安装',
-    modifiersTitle: '修饰符与路由',
     routingCardTitle: 'provider 路由 JSON',
     modDescZdr: '零数据留存',
     modDescFast: '最低延迟优先',
@@ -316,7 +307,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     semanticAliases: 'Alias Semánticos',
     connectFreeOneClick: 'Conectar gratis en 1 clic',
     connectInKeys: (provider) => `Conectar ${provider} en Claves`,
-    openAiSignedNote: 'Compatible con OpenAI y Anthropic · Firma Ed25519.',
     modelsReadyNote: '/v1/models expone automáticamente solo los modelos listos en tus pools conectados.',
     responseHeaders: 'Cabeceras de respuesta',
     optionalPlaceholder: 'Opcional',
@@ -325,7 +315,6 @@ const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
     networkError: 'Error de red',
     sdkZeroDepBadge: '0 deps · Apache-2.0',
     sdkInstallLabel: 'Instalar',
-    modifiersTitle: 'Modificadores y Rutas',
     routingCardTitle: 'JSON de rutas provider',
     modDescZdr: 'Cero retención de datos',
     modDescFast: 'Menor latencia',
@@ -1558,7 +1547,7 @@ export function ConnectGuide() {
     Boolean(sharedComboTemplate?.zdrOnly || urlRequestsZdr || zdrOnly),
   );
   const [activeModifiers, setActiveModifiers] = React.useState<readonly ComposableSlugModifier[]>(
-    [],
+    () => (sharedComboTemplate?.zdrOnly || urlRequestsZdr || zdrOnly ? [':zdr'] : []),
   );
   const [zdrOnlineConflict, setZdrOnlineConflict] = React.useState(false);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
@@ -1567,12 +1556,24 @@ export function ConnectGuide() {
     if (urlRequestsZdr) {
       setZdrOnly(true);
       setZdrHeaderEnabled(true);
+      setActiveModifiers((prev) =>
+        COMPOSABLE_MODIFIER_ORDER.filter(
+          (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
+        ),
+      );
     }
   }, [setZdrOnly, urlRequestsZdr]);
 
   React.useEffect(() => {
     if (!sharedComboTemplate) {
       setZdrHeaderEnabled(zdrOnly);
+      setActiveModifiers((prev) =>
+        zdrOnly
+          ? COMPOSABLE_MODIFIER_ORDER.filter(
+              (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
+            )
+          : prev.filter((item) => item !== ':zdr'),
+      );
     }
   }, [sharedComboTemplate, zdrOnly]);
 
@@ -1584,10 +1585,12 @@ export function ConnectGuide() {
         setActiveModifiers((prev) => {
           if (prev.includes(':online')) {
             setZdrOnlineConflict(true);
-            return prev.filter((item) => item !== ':online');
+          } else {
+            setZdrOnlineConflict(false);
           }
-          setZdrOnlineConflict(false);
-          return prev;
+          return COMPOSABLE_MODIFIER_ORDER.filter(
+            (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
+          );
         });
       } else {
         setZdrOnlineConflict(false);
@@ -1605,15 +1608,7 @@ export function ConnectGuide() {
         return;
       }
       if (mod === ':zdr') {
-        const nextZdr = !zdrActive;
-        updateZdrState(nextZdr);
-        if (nextZdr) {
-          setActiveModifiers((prev) =>
-            COMPOSABLE_MODIFIER_ORDER.filter(
-              (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
-            ),
-          );
-        }
+        updateZdrState(!zdrActive);
         return;
       }
       setZdrOnlineConflict(false);
@@ -1945,6 +1940,14 @@ export function ConnectGuide() {
       : selectedMediaModel
         ? selectedMediaModel.routes.some((r) => r.privacyPolicy === 'zdr')
         : selectedModelId.startsWith('wireseal/'),
+  );
+  const selectedLogsNoTrain = Boolean(
+    !selectedHasZdr &&
+      (selectedEntry
+        ? selectedEntry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train')
+        : selectedMediaModel
+          ? selectedMediaModel.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train')
+          : false),
   );
   const keysHandoffHref = primaryProviderId
     ? `/keys?provider=${encodeURIComponent(primaryProviderId)}&model=${encodeURIComponent(selectedModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`
@@ -2327,11 +2330,7 @@ export function ConnectGuide() {
       )}
 
       {/* Section 1: Direct API, SDKs & Coding IDEs (Leads before MCP Showcase) */}
-      <section aria-label={copy.directSectionTitle} className="space-y-5 pt-1">
-        <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground sm:text-[17px]">
-          {copy.directSectionTitle}
-        </h2>
-
+      <section aria-label={copy.directSectionTitle} className="space-y-4">
         {/* Clean Single-Row Model & Preset Control Bar */}
         <div
           ref={pickerRef}
@@ -2390,19 +2389,18 @@ export function ConnectGuide() {
               </button>
             </div>
 
-            {/* Quick Presets + Collapsible Routing Modifiers Trigger */}
+            {/* Quick Presets + Unified Modifiers & Routing Trigger */}
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   {
                     id: 'wireseal/never-stop',
-                    prefix: t.home.neverStop,
-                    slug: 'wireseal/never-stop',
+                    label: t.home.neverStop,
                     title: t.home.neverStopHint,
                     accent: true,
                   },
-                  { id: 'wireseal/auto-code', prefix: null, slug: 'wireseal/auto-code', accent: false },
-                  { id: 'wireseal/fast', prefix: null, slug: 'wireseal/fast', accent: false },
+                  { id: 'wireseal/auto-code', label: 'Auto-Code', accent: false },
+                  { id: 'wireseal/fast', label: 'Fast', accent: false },
                 ] as const
               ).map((preset) => {
                 const active = selectedModelId === preset.id;
@@ -2412,7 +2410,7 @@ export function ConnectGuide() {
                     type="button"
                     data-connect-preset={preset.id}
                     aria-pressed={active}
-                    title={'title' in preset ? preset.title : undefined}
+                    title={'title' in preset ? preset.title : preset.id}
                     onClick={() => {
                       setSelectedModelId(preset.id);
                       if (preset.id === 'wireseal/never-stop') {
@@ -2420,7 +2418,7 @@ export function ConnectGuide() {
                       }
                     }}
                     className={cn(
-                      'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] font-medium transition-colors instrument-press',
+                      'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
                       active
                         ? 'border-verified/55 bg-verified/12 text-verified'
                         : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
@@ -2435,24 +2433,14 @@ export function ConnectGuide() {
                         )}
                       />
                     )}
-                    {preset.prefix && (
-                      <>
-                        <span>{preset.prefix}</span>
-                        <span aria-hidden="true" className="opacity-50">
-                          ·
-                        </span>
-                      </>
-                    )}
-                    <span dir="ltr" className="font-mono">
-                      {preset.slug}
-                    </span>
+                    <span>{preset.label}</span>
                   </button>
                 );
               })}
 
               <button
                 type="button"
-                aria-expanded={optionsOpen || activeModifiers.length > 0}
+                aria-expanded={optionsOpen}
                 onClick={() => setOptionsOpen((prev) => !prev)}
                 className={cn(
                   'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
@@ -2467,15 +2455,23 @@ export function ConnectGuide() {
                     ? `${copy.optionPrefix}: ${activeModifiers.join('')}`
                     : optionsOpen
                       ? copy.hideOptions
-                      : copy.routingOptions}
+                      : `${copy.routingOptions} (:zdr, :redact…)`}
                 </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="size-3 shrink-0 motion-reduce:transition-none"
+                  style={{
+                    transform: optionsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: reduceMotion ? 'none' : 'transform 180ms var(--ease-out)',
+                  }}
+                />
               </button>
             </div>
           </div>
 
-          {/* Collapsible Inline Composable V5.0 Routing Modifiers */}
+          {/* Single Unified Composable Modifiers & Provider Routing Drawer (collapsible even with active modifiers) */}
           <AnimatePresence initial={false}>
-            {(optionsOpen || activeModifiers.length > 0) && (
+            {optionsOpen && (
               <motion.div
                 key="connect-routing-modifiers"
                 initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
@@ -2491,46 +2487,127 @@ export function ConnectGuide() {
                 }
                 className="overflow-hidden"
               >
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <div
-                    dir="ltr"
-                    role="group"
-                    aria-label={t.connect.slugModifiersTitle}
-                    className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]"
-                  >
+                <div className="space-y-2.5 pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div
+                      dir="ltr"
+                      role="group"
+                      aria-label={t.connect.slugModifiersTitle}
+                      className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={activeModifiers.length === 0 && !zdrEnforcedInSnippet}
+                        onClick={() => {
+                          updateZdrState(false);
+                          setActiveModifiers([]);
+                        }}
+                        className={cn(
+                          'cursor-pointer rounded-md border px-2 py-1 font-mono transition-colors instrument-press',
+                          activeModifiers.length === 0 && !zdrEnforcedInSnippet
+                            ? 'border-verified-border bg-verified-bg font-semibold text-verified'
+                            : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                        )}
+                      >
+                        {t.connect.defaultModifier}
+                      </button>
+                      {(
+                        [
+                          { mod: ':zdr' as const, desc: copy.modDescZdr },
+                          { mod: ':fast' as const, desc: copy.modDescFast },
+                          { mod: ':fallback' as const, desc: copy.modDescFallback },
+                          { mod: ':never-stop' as const, desc: copy.modDescNeverStop },
+                          { mod: ':redact' as const, desc: copy.modDescRedact },
+                          { mod: ':compact' as const, desc: copy.modDescCompact },
+                          { mod: ':online' as const, desc: copy.modDescOnline },
+                          { mod: ':cache' as const, desc: copy.modDescCache },
+                        ] as const
+                      ).map(({ mod, desc }) => {
+                        const active =
+                          mod === ':zdr'
+                            ? zdrEnforcedInSnippet || activeModifiers.includes(':zdr')
+                            : activeModifiers.includes(mod);
+                        return (
+                          <button
+                            key={mod}
+                            type="button"
+                            aria-pressed={active}
+                            title={desc}
+                            onClick={() => toggleModifier(mod)}
+                            className={cn(
+                              'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 transition-colors instrument-press',
+                              active
+                                ? 'border-verified-border bg-verified-bg text-foreground'
+                                : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'font-mono font-semibold',
+                                active ? 'text-verified' : 'text-foreground',
+                              )}
+                            >
+                              {mod}
+                            </span>
+                            <span
+                              dir="auto"
+                              className="hidden text-[10.5px] text-muted-foreground sm:inline"
+                            >
+                              {desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     <button
                       type="button"
-                      aria-pressed={activeModifiers.length === 0}
-                      onClick={() => setActiveModifiers([])}
+                      aria-expanded={routingJsonOpen}
+                      onClick={() => setRoutingJsonOpen((prev) => !prev)}
                       className={cn(
-                        'cursor-pointer rounded-md border px-2 py-0.5 transition-colors instrument-press',
-                        activeModifiers.length === 0
-                          ? 'border-verified-border bg-verified-bg font-semibold text-verified'
+                        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                        routingJsonOpen
+                          ? 'border-verified-border bg-verified-bg text-verified'
                           : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
                       )}
                     >
-                      {t.connect.defaultModifier}
+                      <Route className="size-3 shrink-0" aria-hidden="true" />
+                      <span>{copy.routingCardTitle}</span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="size-3 shrink-0 motion-reduce:transition-none"
+                        style={{
+                          transform: routingJsonOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                          transition: reduceMotion ? 'none' : 'transform 180ms var(--ease-out)',
+                        }}
+                      />
                     </button>
-                    {COMPOSABLE_MODIFIER_ORDER.map((mod) => {
-                      const active = activeModifiers.includes(mod);
-                      return (
-                        <button
-                          key={mod}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => toggleModifier(mod)}
-                          className={cn(
-                            'cursor-pointer rounded-md border px-2 py-0.5 transition-colors instrument-press',
-                            active
-                              ? 'border-verified-border bg-verified-bg font-semibold text-verified'
-                              : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-                          )}
-                        >
-                          {mod}
-                        </button>
-                      );
-                    })}
                   </div>
+
+                  {routingJsonOpen && (
+                    <div className="overflow-hidden rounded-xl border border-border bg-inset">
+                      <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-3.5 py-2">
+                        <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                          provider: {'{ order, ignore, only, sort }'} · response_format
+                        </code>
+                        <CopyButton
+                          value={providerRoutingSnippet}
+                          label={t.common.copy}
+                          copiedLabel={t.common.copied}
+                          className="h-6 shrink-0 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
+                        />
+                      </div>
+                      <pre
+                        dir="ltr"
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Granular provider routing snippet"
+                        className="overflow-x-auto p-3.5 font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
+                      >
+                        <HighlightedCode code={providerRoutingSnippet} />
+                      </pre>
+                    </div>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -3036,23 +3113,26 @@ export function ConnectGuide() {
             {zdrEnforcedInSnippet || selectedAllZdr ? (
               <span className="inline-flex items-center gap-1.5 text-verified">
                 <Shield className="size-3 shrink-0" aria-hidden="true" />
-                <span>Private ZDR · Zero-retention routes only (HTTP 422 if unavailable)</span>
+                <span>
+                  {selectedHasZdr || selectedAllZdr
+                    ? 'Private ZDR · Zero-retention routes only (HTTP 422 if unavailable)'
+                    : 'Private ZDR active · Model has no ZDR route (gateway fails closed HTTP 422)'}
+                </span>
+              </span>
+            ) : selectedLogsNoTrain ? (
+              <span className="inline-flex items-center gap-1.5 text-secondary-foreground">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-border-strong" />
+                <span>Logs · No training (provider does not support :zdr)</span>
+              </span>
+            ) : selectedHasZdr ? (
+              <span className="inline-flex items-center gap-1.5 text-degraded">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-degraded" />
+                <span>Default pool · May train on prompts (toggle :zdr above for private)</span>
               </span>
             ) : (
-              <span className="inline-flex flex-wrap items-center gap-2 text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5 text-degraded">
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-degraded" />
-                  <span>Default route may train on prompts</span>
-                </span>
-                {selectedHasZdr && (
-                  <button
-                    type="button"
-                    onClick={() => updateZdrState(true)}
-                    className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
-                  >
-                    Switch to Private (:zdr)
-                  </button>
-                )}
+              <span className="inline-flex items-center gap-1.5 text-degraded">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-degraded" />
+                <span>Non-ZDR pool · Upstream may train on prompts</span>
               </span>
             )}
             <span className={cn('text-[10.5px] text-verified', locale === 'en' && 'font-mono')}>
@@ -3114,35 +3194,6 @@ export function ConnectGuide() {
                 <span aria-hidden="true">→</span>
               </Link>
             )}
-            {(selectedEntry || selectedMediaModel) &&
-              (() => {
-                const routes = selectedEntry?.model.routes ?? selectedMediaModel?.routes ?? [];
-                const allZdr = routes.length > 0 && routes.every((r) => r.privacyPolicy === 'zdr');
-                const hasZdr = routes.some((r) => r.privacyPolicy === 'zdr');
-                const hasLogsNoTrain =
-                  !hasZdr && routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
-                return (
-                  <span
-                    dir="ltr"
-                    className={cn(
-                      'rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium',
-                      allZdr || hasZdr
-                        ? 'border-verified-border bg-verified-bg text-verified'
-                        : hasLogsNoTrain
-                          ? 'border-border bg-surface text-secondary-foreground'
-                          : 'border-degraded/45 bg-degraded/10 text-degraded',
-                    )}
-                  >
-                    {allZdr
-                      ? 'ZDR'
-                      : hasZdr
-                        ? 'ZDR with :zdr'
-                        : hasLogsNoTrain
-                          ? 'Logs · No Train'
-                          : 'Non-ZDR / Trains'}
-                  </span>
-                );
-              })()}
           </div>
           <span dir="auto" className="text-[11px] text-muted-foreground">
             {copy.modelsReadyNote}
@@ -3212,131 +3263,11 @@ export function ConnectGuide() {
         </div>
       </details>
 
-      {/* Compact Modifiers & Routing Strip */}
-      <section
-        aria-label={copy.modifiersTitle}
-        className="space-y-3 border-t border-border pt-6"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-            {copy.modifiersTitle}
-          </h2>
-          <button
-            type="button"
-            aria-expanded={routingJsonOpen}
-            onClick={() => setRoutingJsonOpen((prev) => !prev)}
-            className={cn(
-              'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
-              routingJsonOpen
-                ? 'border-verified-border bg-verified-bg text-verified'
-                : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-            )}
-          >
-            <Route className="size-3 shrink-0" aria-hidden="true" />
-            <span>{copy.routingCardTitle}</span>
-            <ChevronDown
-              aria-hidden="true"
-              className="size-3 shrink-0 motion-reduce:transition-none"
-              style={{
-                transform: routingJsonOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                transition: reduceMotion ? 'none' : 'transform 180ms var(--ease-out)',
-              }}
-            />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {(
-            [
-              { mod: ':zdr' as const, desc: copy.modDescZdr },
-              { mod: ':fast' as const, desc: copy.modDescFast },
-              { mod: ':fallback' as const, desc: copy.modDescFallback },
-              { mod: ':never-stop' as const, desc: copy.modDescNeverStop },
-              { mod: ':redact' as const, desc: copy.modDescRedact },
-              { mod: ':compact' as const, desc: copy.modDescCompact },
-              { mod: ':online' as const, desc: copy.modDescOnline },
-              { mod: ':cache' as const, desc: copy.modDescCache },
-            ] as const
-          ).map((row) => {
-            const active = activeModifiers.includes(row.mod);
-            return (
-              <button
-                key={row.mod}
-                type="button"
-                aria-pressed={active}
-                onClick={() => toggleModifier(row.mod)}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-start text-xs transition-colors instrument-press',
-                  active
-                    ? 'border-verified-border bg-verified-bg/60 text-foreground'
-                    : 'border-border bg-surface text-secondary-foreground hover:border-border-strong hover:text-foreground',
-                )}
-              >
-                <span
-                  dir="ltr"
-                  className={cn(
-                    'font-mono text-[11px] font-semibold',
-                    active ? 'text-verified' : 'text-foreground',
-                  )}
-                >
-                  {row.mod}
-                </span>
-                <span className="text-[11px] text-muted-foreground">{row.desc}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <AnimatePresence initial={false}>
-          {routingJsonOpen && (
-            <motion.div
-              key="connect-provider-routing-drawer"
-              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-              animate={
-                reduceMotion
-                  ? { opacity: 1, transition: { duration: 0.01 } }
-                  : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_DRAWER } }
-              }
-              exit={
-                reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.01 } }
-                  : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
-              }
-              className="overflow-hidden"
-            >
-              <div className="overflow-hidden rounded-xl border border-border bg-inset">
-                <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-3.5 py-2">
-                  <code dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                    provider: {'{ order, ignore, only, sort }'} · response_format
-                  </code>
-                  <CopyButton
-                    value={providerRoutingSnippet}
-                    label={t.common.copy}
-                    copiedLabel={t.common.copied}
-                    className="h-6 shrink-0 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
-                  />
-                </div>
-                <pre
-                  dir="ltr"
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Granular provider routing snippet"
-                  className="overflow-x-auto p-3.5 font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
-                >
-                  <HighlightedCode code={providerRoutingSnippet} />
-                </pre>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </section>
-
       {/* Section 2: Wireseal MCP Server Showcase (follows Direct API & SDKs) */}
       <McpConnectShowcase
         apiBase={apiBase}
         apiKey={snippetApiKey}
         hasMintedKey={Boolean(lastMintedKey)}
-        modelCount={totalCatalogCount}
         zdrOnly={zdrEnforcedInSnippet}
         onOpenKeyModal={() =>
           openKeyModal(

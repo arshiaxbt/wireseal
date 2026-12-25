@@ -19,7 +19,7 @@ type McpTransport = 'http' | 'stdio';
 interface McpCopy {
   readonly title: string;
   readonly protocolPill: string;
-  readonly pitch: (count: number) => string;
+  readonly pitch: string;
   readonly serverUrlLabel: string;
   readonly remoteHttp: string;
   readonly localStdio: string;
@@ -36,7 +36,6 @@ interface McpCopy {
   readonly copyConfig: string;
   readonly claudeConnectorTitle: string;
   readonly claudeConnectorStep: string;
-  readonly claudeDesktopTitle: string;
   readonly chatgptStepsTitle: string;
   readonly chatgptStep1: string;
   readonly chatgptStep2: string;
@@ -46,9 +45,7 @@ interface McpCopy {
   readonly mcpUrlField: string;
   readonly authHeaderField: string;
   readonly windsurfHint: string;
-  readonly toolsLabel: string;
   readonly oauthReadyBadge: string;
-  readonly oauthReadyNote: string;
   readonly toolDesc: Readonly<Record<McpToolName, string>>;
 }
 
@@ -69,7 +66,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   en: {
     title: 'Wireseal MCP Server',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) => `${count} free models & live verification in your AI apps.`,
+    pitch: 'Zero-card free models & live Ed25519 verification in your AI apps.',
     serverUrlLabel: 'MCP Server URL',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -93,7 +90,6 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     copyConfig: 'Copy Config',
     claudeConnectorTitle: 'Claude.ai Web & Desktop Connector',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
-    claudeDesktopTitle: 'Claude Desktop config',
     chatgptStepsTitle: 'ChatGPT Custom Connector (3 steps)',
     chatgptStep1: 'Open Settings → Apps & Connectors → Create Connector.',
     chatgptStep2: 'Paste the MCP Server URL below.',
@@ -103,9 +99,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'MCP Server URL',
     authHeaderField: 'Authorization Header',
     windsurfHint: 'Add to Windsurf MCP settings',
-    toolsLabel: '4 Live Gateway Tools',
     oauthReadyBadge: 'OAuth 2.1 Ready',
-    oauthReadyNote: 'OAuth 2.1 auto-discovery or wsl_live_ key.',
     toolDesc: {
       wireseal_delegate_subtask: 'Run verified free models via your vault',
       wireseal_list_live_models: 'Inspect live catalog, ZDR & speeds',
@@ -116,7 +110,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   fa: {
     title: 'سرور MCP وایرسیل',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) => `${count} مدل رایگان و راستی‌آزمایی زنده در اپ‌های هوش مصنوعی.`,
+    pitch: 'مدل‌های رایگان بدون کارت و راستی‌آزمایی زنده Ed25519 در اپ‌های هوش مصنوعی.',
     serverUrlLabel: 'نشانی سرور MCP',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -140,7 +134,6 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     copyConfig: 'کپی تنظیمات',
     claudeConnectorTitle: 'کانکتور وب و دسکتاپ Claude.ai',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
-    claudeDesktopTitle: 'فایل تنظیمات Claude Desktop',
     chatgptStepsTitle: 'اتصال به ChatGPT در ۳ مرحله',
     chatgptStep1: 'تنظیمات ChatGPT را باز کنید و در Apps & Connectors گزینه Create Connector را بزنید.',
     chatgptStep2: 'نشانی سرور MCP زیر را وارد کنید.',
@@ -150,9 +143,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'نشانی سرور MCP',
     authHeaderField: 'هدر Authorization',
     windsurfHint: 'به فایل تنظیمات MCP در Windsurf اضافه کنید',
-    toolsLabel: '۴ ابزار زنده درگاه',
     oauthReadyBadge: 'آماده OAuth 2.1',
-    oauthReadyNote: 'کشف خودکار OAuth 2.1 یا کلید wsl_live_.',
     toolDesc: {
       wireseal_delegate_subtask: 'اجرای مدل‌های رایگان تاییدشده از خزانه شما',
       wireseal_list_live_models: 'بررسی فهرست زنده، ZDR و سرعت‌ها',
@@ -163,7 +154,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   zh: {
     title: 'Wireseal MCP 服务器',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) => `在你的 AI 应用中使用 ${count} 个免费模型与实时验证。`,
+    pitch: '在你的 AI 应用中使用免卡免费模型与实时 Ed25519 验证。',
     serverUrlLabel: 'MCP 服务器地址',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -187,7 +178,6 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     copyConfig: '复制配置',
     claudeConnectorTitle: 'Claude.ai 网页与桌面连接器',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
-    claudeDesktopTitle: 'Claude Desktop 配置',
     chatgptStepsTitle: 'ChatGPT 自定义连接器（3 步）',
     chatgptStep1: '打开 Settings → Apps & Connectors → Create Connector。',
     chatgptStep2: '粘贴下方 MCP Server URL。',
@@ -197,9 +187,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'MCP 服务器地址',
     authHeaderField: 'Authorization 请求头',
     windsurfHint: '添加到 Windsurf MCP 配置文件',
-    toolsLabel: '4 个实时网关工具',
     oauthReadyBadge: '支持 OAuth 2.1',
-    oauthReadyNote: '支持 OAuth 2.1 自动发现或 wsl_live_ 密钥。',
     toolDesc: {
       wireseal_delegate_subtask: '通过你的密钥池执行免费模型任务',
       wireseal_list_live_models: '查询实时模型目录、ZDR 与速率',
@@ -210,7 +198,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
   es: {
     title: 'Servidor MCP de Wireseal',
     protocolPill: 'Streamable HTTP · Stdio',
-    pitch: (count) => `${count} modelos gratis y verificación en vivo en tus apps de IA.`,
+    pitch: 'Modelos gratis sin tarjeta y verificación Ed25519 en vivo en tus apps de IA.',
     serverUrlLabel: 'URL del Servidor MCP',
     remoteHttp: 'Remote HTTP',
     localStdio: 'Local Stdio',
@@ -234,7 +222,6 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     copyConfig: 'Copiar config',
     claudeConnectorTitle: 'Conector Claude.ai Web y Escritorio',
     claudeConnectorStep: 'Settings → Connectors → Add custom connector',
-    claudeDesktopTitle: 'Configuración de Claude Desktop',
     chatgptStepsTitle: 'Conector personalizado de ChatGPT (3 pasos)',
     chatgptStep1: 'Abre Settings → Apps & Connectors → Create Connector.',
     chatgptStep2: 'Pega la URL del Servidor MCP debajo.',
@@ -244,9 +231,7 @@ const MCP_COPY: Readonly<Record<Locale, McpCopy>> = {
     mcpUrlField: 'URL del Servidor MCP',
     authHeaderField: 'Cabecera Authorization',
     windsurfHint: 'Añade a la configuración MCP de Windsurf',
-    toolsLabel: '4 Herramientas en Vivo',
     oauthReadyBadge: 'Listo para OAuth 2.1',
-    oauthReadyNote: 'Autodescubrimiento OAuth 2.1 o clave wsl_live_.',
     toolDesc: {
       wireseal_delegate_subtask: 'Ejecuta modelos verificados desde tu bóveda',
       wireseal_list_live_models: 'Consulta catálogo en vivo, ZDR y velocidades',
@@ -286,7 +271,6 @@ export interface McpConnectShowcaseProps {
   readonly apiBase: string;
   readonly apiKey: string;
   readonly hasMintedKey: boolean;
-  readonly modelCount: number;
   readonly zdrOnly?: boolean;
   readonly onOpenKeyModal: () => void;
 }
@@ -295,7 +279,6 @@ export function McpConnectShowcase({
   apiBase,
   apiKey,
   hasMintedKey,
-  modelCount,
   zdrOnly = false,
   onOpenKeyModal,
 }: McpConnectShowcaseProps) {
@@ -586,7 +569,7 @@ export function McpConnectShowcase({
             </div>
 
             <p className="text-xs text-muted-foreground">
-              {copy.pitch(modelCount)}
+              {copy.pitch}
             </p>
           </div>
 

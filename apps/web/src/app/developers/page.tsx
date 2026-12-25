@@ -84,8 +84,13 @@ export default function DevelopersPage() {
       {/* Base URLs & Auth */}
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-foreground">Endpoints &amp; Auth</h2>
-        <div className="overflow-x-auto border-y border-border">
-          <table className="w-full min-w-[620px] border-collapse text-left text-xs">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Wireseal API endpoints and authentication"
+          className="overflow-x-auto border-y border-border"
+        >
+          <table className="w-full min-w-[620px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
                 <th className="py-2.5 pe-4 font-medium">Surface</th>
@@ -136,7 +141,7 @@ export default function DevelopersPage() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4">
+        <div className="grid max-w-3xl grid-cols-1 gap-4">
           <div className="overflow-hidden rounded-xl border border-border bg-inset">
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               cURL (-i headers &amp; 429 debug)
@@ -162,7 +167,7 @@ export default function DevelopersPage() {
             </div>
             <pre
               tabIndex={0}
-              aria-label="cURL quickstart code"
+              aria-label="TypeScript SDK quickstart code"
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
             >
 {`import { createWiresealClient } from "@wireseal/sdk";
@@ -184,7 +189,7 @@ console.log(data.choices[0]?.message.content, meta.receiptId);`}
             </div>
             <pre
               tabIndex={0}
-              aria-label="cURL quickstart code"
+              aria-label="Python SDK quickstart code"
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
             >
 {`import os
@@ -219,14 +224,14 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="grid max-w-3xl grid-cols-1 gap-4">
           <div className="overflow-hidden rounded-xl border border-border bg-inset">
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               cURL — OCR (/samples/invoice-sample.png)
             </div>
             <pre
               tabIndex={0}
-              aria-label="cURL quickstart code"
+              aria-label="OCR cURL example"
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
             >
 {`curl -i https://api.wireseal.dev/v1/ocr \\
@@ -245,7 +250,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
             </div>
             <pre
               tabIndex={0}
-              aria-label="cURL quickstart code"
+              aria-label="Whisper STT cURL example"
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
             >
 {`curl -sL https://wireseal.dev/samples/speech-sample.wav -o speech-sample.wav && \\

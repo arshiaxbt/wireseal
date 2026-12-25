@@ -2099,10 +2099,7 @@ export function KeysConsole({
                 </>
               ) : (
                 <span className="text-secondary-foreground">
-                  {formatMessage(ui.heroSignedOutSummary, {
-                    models: totalCatalogModels,
-                    providers: PROVIDER_LIST.length,
-                  })}
+                  {ui.heroSignedOutSummary}
                 </span>
               )}
 

@@ -91,7 +91,7 @@ const ZH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
 };
 
 export const ZH_KEYS_UI: KeysUiStrings = {
-  heroSignedOutSummary: '一把密钥 · {models} 个模型 · {providers} 个免费来源',
+  heroSignedOutSummary: '一把密钥 · 免卡免费通道 · 0% BYOK 加价',
   activeKeysUnit: '个活跃密钥',
   freeSourcesUnit: '个免费来源',
   heroModelsUnlocked: '个已解锁模型',

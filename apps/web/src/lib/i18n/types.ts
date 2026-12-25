@@ -86,7 +86,6 @@ export interface Messages {
     readonly subtitleTemplate: string;
     readonly categoryAll: string;
     readonly categoryTrending: string;
-    readonly trendingNow: string;
     readonly categoryFlagship: string;
     readonly categorySubagent: string;
     readonly categoryReasoning: string;
@@ -485,25 +484,11 @@ export interface Messages {
   readonly landing: {
     readonly openModels: string;
     readonly getFreeKey: string;
-    readonly inspectSampleReceipt: string;
     readonly scrollCue: string;
     readonly ch1Eyebrow: string;
     readonly ch1Line1: string;
     readonly ch1Line2: string;
     readonly ch1Subtitle: string;
-    readonly demoEyebrow: string;
-    readonly demoRunBtn: string;
-    readonly demoRunningBtn: string;
-    readonly demoReplayBtn: string;
-    readonly demoZdrLabel: string;
-    readonly demoPrimaryLabel: string;
-    readonly demoFailoverLabel: string;
-    readonly demoReceiptLabel: string;
-    readonly demoIdleHint: string;
-    readonly demo429Title: string;
-    readonly demoRecoveredTitle: string;
-    readonly demoZdrBlockedTitle: string;
-    readonly demoReceiptSummary: string;
     readonly ch2Eyebrow: string;
     readonly ch2Headline: string;
     readonly ch2Subtitle: string;

@@ -1102,30 +1102,35 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(mcpIdx).toBeGreaterThan(directIdx);
     });
 
-    it('renders /pricing HTML page, includes /pricing in sitemap.ts, and ships Proposal 5a 429 hero + 20s demo in LandingLusionFlow', async () => {
+    it('renders clean /pricing HTML page, includes /pricing in sitemap.ts, and keeps LandingLusionFlow & /models free of duplicate clutter', async () => {
       const pricingHtml = renderToStaticMarkup(React.createElement(PricingPage));
       expect(pricingHtml).toContain('$0.00');
       expect(pricingHtml).toContain('0% BYOK markup');
-      expect(pricingHtml).toContain('Dec 2026');
       expect(pricingHtml).toContain('href="/pricing.md"');
       expect(pricingHtml).not.toMatch(/\bforever\b/i);
 
       const entries = await sitemap();
       expect(entries.some((e) => e.url.endsWith('/pricing'))).toBe(true);
 
-      expect(enMessages.landing.ch1Line1).toContain('429');
-      expect(enMessages.landing.inspectSampleReceipt).toBe('Inspect a sample receipt');
+      expect(enMessages.landing.ch1Line1).toBe('One key for');
+      expect(enMessages.landing.ch3Line2).toBe('One endpoint');
 
       const landingSrc = readFileSync(
         resolve(WEB_ROOT, 'src/components/landing-lusion-flow.tsx'),
         'utf8',
       );
-      expect(landingSrc).toContain('href="/verify?sample=1"');
-      expect(landingSrc).toContain('data-hero-429-demo="true"');
-      expect(landingSrc).toContain('data-hero-429-demo-trigger="true"');
+      expect(landingSrc).not.toContain('data-hero-429-demo="true"');
+      expect(landingSrc).not.toContain('x.com/Wireseal');
+      expect(landingSrc).not.toContain('gpt-6.2-sol');
       expect(landingSrc).not.toMatch(/Exact original weights/i);
       expect(landingSrc).not.toMatch(/0%\s*Swap/i);
       expect(landingSrc).not.toMatch(/\bforever\b/i);
+
+      const modelsSrc = readFileSync(
+        resolve(WEB_ROOT, 'src/components/beam-split-models.tsx'),
+        'utf8',
+      );
+      expect(modelsSrc).not.toContain('data-trending-strip="true"');
     });
   });
 

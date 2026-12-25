@@ -91,7 +91,7 @@ const EN_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
 };
 
 export const EN_KEYS_UI: KeysUiStrings = {
-  heroSignedOutSummary: 'One key · {models} models · {providers} free sources',
+  heroSignedOutSummary: 'One key · Zero-card free pools · 0% BYOK fee',
   activeKeysUnit: 'Active Keys',
   freeSourcesUnit: 'Free Sources',
   heroModelsUnlocked: 'models unlocked',

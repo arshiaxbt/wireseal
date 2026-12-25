@@ -757,38 +757,8 @@ function GetKeyModalDialog({
             </div>
           </div>
 
-          {/* Friendly Free Access Summary */}
-          {isSignedIn ? (
-            <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-                  <Zap className="size-3 shrink-0 text-verified" />
-                  <span className="truncate">{unlockHint.headline}</span>
-                </div>
-                <p className="text-[11px] leading-snug text-muted-foreground">
-                  {unlockHint.detail}
-                </p>
-              </div>
-              {directOAuthStartPath ? (
-                <a
-                  href={directOAuthStartPath}
-                  className="mt-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                >
-                  {copy.oneClickShort}
-                  <ArrowRight className="size-3 rtl:rotate-180" />
-                </a>
-              ) : (
-                <Link
-                  href={providerSetupHref}
-                  onClick={onClose}
-                  className="mt-0.5 shrink-0 whitespace-nowrap rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                >
-                  {copy.setupArrow}
-                </Link>
-              )}
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
+          {/* Privacy & ZDR Status Strip (Live Vault Readiness strip above handles signed-in route setup) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
               {zdrOnly ? (
                 <span
                   data-modal-zdr-badge={hasLiveZdrRoute ? 'active' : 'blocked'}
@@ -818,8 +788,7 @@ function GetKeyModalDialog({
                 {model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')} ·{' '}
                 {copy.resetPrefix} {model.resetSchedule}
               </span>
-            </div>
-          )}
+          </div>
         </div>
 
         {/* Crisp Responsive Footer */}

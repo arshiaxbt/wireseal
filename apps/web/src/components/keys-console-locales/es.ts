@@ -91,7 +91,7 @@ const ES_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
 };
 
 export const ES_KEYS_UI: KeysUiStrings = {
-  heroSignedOutSummary: 'Una clave · {models} modelos · {providers} fuentes gratis',
+  heroSignedOutSummary: 'Una clave · Pools gratis sin tarjeta · 0% tarifa BYOK',
   activeKeysUnit: 'Claves Activas',
   freeSourcesUnit: 'Fuentes Gratis',
   heroModelsUnlocked: 'modelos desbloqueados',

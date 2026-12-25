@@ -451,8 +451,9 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
 
       expect(html).toContain('One key for');
       expect(html).toContain('all your free AI');
-      expect(html).toContain('429s');
+      expect(html).toContain('rate limits');
       expect(html).toContain('/pricing');
+      expect(html).not.toContain('lusion-chapter-index');
       expect(html).not.toContain('data-hero-429-demo="true"');
       expect(html).not.toContain('6 modalities');
       expect(html).not.toContain('x.com/Wireseal');

@@ -416,9 +416,10 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(html).toContain('id="main-content"');
       expect(html).toContain('flex flex-col overflow-hidden pb-14 md:pb-0');
       expect(html).toContain('flex h-full min-h-0 flex-1 flex-col overflow-hidden');
-      expect(html).toContain(`>${expectedLiveCount}</span>`);
+      // Sidebar stays minimal without fluctuating numeric count badges (95 <-> 99)
+      expect(html).not.toContain(`>${expectedLiveCount}</span>`);
 
-      // Non-directory routes (/developers, etc.) without DirectoryProvider preserve server-passed modelCount
+      // Non-directory routes (/developers, etc.) keep standard scroll layout without fluctuating count badges
       const unhydratedHtml = renderToStaticMarkup(
         React.createElement(AppProviders, {
           modelCount: totalCount,
@@ -430,7 +431,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         }),
       );
       expect(unhydratedHtml).toContain('overflow-y-auto pb-16 md:pb-0');
-      expect(unhydratedHtml).toContain(`>${totalCount}</span>`);
+      expect(unhydratedHtml).not.toContain(`>${totalCount}</span>`);
     });
 
     it('auto-hides offline models & offline media routes across /models, /chat, and Cmd+K while keeping /status transparent', () => {

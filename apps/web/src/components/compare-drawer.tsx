@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
@@ -23,7 +24,7 @@ import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, formatModalitiesLabel, formatModelMaker, formatPrivacyPolicyBadge } from '@/lib/utils';
-import { formatModelPrimaryAccessBadge, formatProviderShort } from '@/lib/catalog-utils';
+import { formatProviderShort } from '@/lib/catalog-utils';
 
 export interface CompareDrawerProps {
   readonly open: boolean;
@@ -88,13 +89,26 @@ export function CompareDrawer({
     [pinnedEntries],
   );
 
+  const offlineProviderSet = React.useMemo(
+    () => toOfflineProviderSet(directory.offlineProviders),
+    [directory.offlineProviders],
+  );
+
+  const liveCompareModels = React.useMemo(
+    () =>
+      directory.models.filter(
+        (e) => e.liveAvailable !== false && e.healthState !== 'pruned',
+      ),
+    [directory.models],
+  );
+
   // Quick-add flagship suggestions when fewer than 3 models are pinned
   const quickAddCandidates = React.useMemo(() => {
     const pinnedSet = new Set(pinnedEntries.map((e) => e.model.id));
-    return directory.models
-      .filter((e) => e.liveAvailable !== false && e.model.isFlagship && !pinnedSet.has(e.model.id))
+    return liveCompareModels
+      .filter((e) => e.model.isFlagship && !pinnedSet.has(e.model.id))
       .slice(0, 4);
-  }, [directory.models, pinnedEntries]);
+  }, [liveCompareModels, pinnedEntries]);
 
   async function handleCopyCompareLink() {
     if (typeof window === 'undefined' || pinnedEntries.length === 0) return;
@@ -168,8 +182,7 @@ export function CompareDrawer({
                   Side-by-Side Model Compare ({pinnedEntries.length}/{MAX_PINNED})
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Compare Speed vs. Intelligence Pareto frontier, context, free routes, and
-                  cryptographic status.
+                  Compare speed, quality, context, free routes, and verification status.
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -222,9 +235,9 @@ export function CompareDrawer({
 
             {/* Body */}
             <div className="flex-1 space-y-5 overflow-y-auto p-5">
-              {/* Restrained Zero-Dependency Interactive SVG Speed vs. Intelligence Pareto Scatter Plot */}
+              {/* Restrained Zero-Dependency Interactive SVG Speed vs. Quality Scatter Plot */}
               <ParetoScatterPlot
-                allModels={directory.models}
+                allModels={liveCompareModels}
                 pinnedEntries={pinnedEntries}
                 dark={theme === 'dark'}
                 onTogglePin={(modelId) => {
@@ -444,29 +457,43 @@ export function CompareDrawer({
                               <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                                 Free Access Providers
                               </div>
-                              <div className="text-[11px] font-medium text-foreground">
-                                {formatModelPrimaryAccessBadge(entry.model)}
-                              </div>
                               <div className="flex flex-wrap gap-1">
-                                {entry.model.routes.map((route) => {
-                                  const privacyInfo = formatPrivacyPolicyBadge(route.privacyPolicy);
-                                  return (
-                                    <Badge
-                                      key={`${entry.model.id}-${route.provider}`}
-                                      variant={
-                                        route.privacyPolicy === 'zdr'
-                                          ? 'verified'
-                                          : route.privacyPolicy === 'upstream-logs-no-train'
-                                            ? 'neutral'
-                                            : 'degraded'
-                                      }
-                                      title={privacyInfo.detail}
-                                      className="font-mono text-[10px]"
-                                    >
-                                      {formatProviderShort(route.provider)}
-                                    </Badge>
+                                {(() => {
+                                  const liveRoutes = entry.model.routes.filter(
+                                    (route) =>
+                                      evaluateRouteHealth(route, {
+                                        offlineProviders: offlineProviderSet,
+                                      }).live,
                                   );
-                                })}
+                                  if (liveRoutes.length === 0) {
+                                    return (
+                                      <Badge variant="failed" className="font-mono text-[10px]">
+                                        No live routes
+                                      </Badge>
+                                    );
+                                  }
+                                  return liveRoutes.map((route) => {
+                                    const privacyInfo = formatPrivacyPolicyBadge(
+                                      route.privacyPolicy,
+                                    );
+                                    return (
+                                      <Badge
+                                        key={`${entry.model.id}-${route.provider}`}
+                                        variant={
+                                          route.privacyPolicy === 'zdr'
+                                            ? 'verified'
+                                            : route.privacyPolicy === 'upstream-logs-no-train'
+                                              ? 'neutral'
+                                              : 'degraded'
+                                        }
+                                        title={privacyInfo.detail}
+                                        className="font-mono text-[10px]"
+                                      >
+                                        {formatProviderShort(route.provider)}
+                                      </Badge>
+                                    );
+                                  });
+                                })()}
                               </div>
                             </div>
 
@@ -478,7 +505,7 @@ export function CompareDrawer({
                                   <div
                                     className={cn(
                                       'flex items-center gap-1 text-[11px] font-medium',
-                                      !entry.liveAvailable
+                                      !entry.liveAvailable || entry.healthState === 'pruned'
                                         ? 'text-failed'
                                         : entry.verificationState === 'challenge-verified' ||
                                             entry.verificationState === 'traffic-observed'
@@ -487,18 +514,13 @@ export function CompareDrawer({
                                     )}
                                   >
                                     <ShieldCheck className="size-3" />
-                                    {!entry.liveAvailable
+                                    {!entry.liveAvailable || entry.healthState === 'pruned'
                                       ? 'Upstream Offline'
                                       : entry.verificationState === 'challenge-verified'
                                         ? 'Challenge-Verified'
                                         : entry.verificationState === 'traffic-observed'
                                           ? 'Traffic-Observed'
                                           : 'Catalog Live'}
-                                  </div>
-                                  <div className="font-mono text-[10px] text-muted-foreground">
-                                    {entry.model.probeTrack === 'track-a-logprob'
-                                      ? 'Track A · Logprob'
-                                      : 'Track B · Behavioral'}
                                   </div>
                                 </div>
                               </div>
@@ -615,14 +637,25 @@ function ParetoScatterPlot({
   const axisFontSize = isMobileChart ? 12 : 10;
   const dotLabelFontSize = isMobileChart ? 11.5 : 10;
 
+  const liveModels = React.useMemo(
+    () =>
+      allModels.filter(
+        (m) => m.liveAvailable !== false && m.healthState !== 'pruned',
+      ),
+    [allModels],
+  );
+
   const { points, paretoPath, xTicks, yTicks } = React.useMemo(() => {
-    const speeds = allModels.map((m) => Math.max(20, m.model.typicalTokPerSec));
+    if (liveModels.length === 0) {
+      return { points: [] as ScatterPoint[], paretoPath: '', xTicks: [], yTicks: [] };
+    }
+    const speeds = liveModels.map((m) => Math.max(20, m.model.typicalTokPerSec));
     const minSpeed = Math.min(30, ...speeds);
     const maxSpeed = Math.max(550, ...speeds);
     const logMin = Math.log10(minSpeed);
     const logMax = Math.log10(maxSpeed);
 
-    const intelValues = allModels.map(
+    const intelValues = liveModels.map(
       (m) => (m.model.scores.reasoning + m.model.scores.coding) / 2,
     );
     const minIntel = Math.max(60, Math.floor(Math.min(...intelValues) / 5) * 5 - 3);
@@ -633,7 +666,7 @@ function ParetoScatterPlot({
     const toY = (intel: number) =>
       padT + (1 - (intel - minIntel) / (maxIntel - minIntel)) * plotH;
 
-    const pts: ScatterPoint[] = allModels.map((entry) => {
+    const pts: ScatterPoint[] = liveModels.map((entry) => {
       const speed = entry.model.typicalTokPerSec;
       const intelligence = Number(
         ((entry.model.scores.reasoning + entry.model.scores.coding) / 2).toFixed(1),
@@ -648,7 +681,7 @@ function ParetoScatterPlot({
       };
     });
 
-    // Compute Pareto-optimal frontier (maximize speed AND intelligence)
+    // Compute Pareto-optimal frontier (maximize speed AND quality)
     const sortedBySpeedDesc = [...pts].sort(
       (a, b) => b.speed - a.speed || b.intelligence - a.intelligence,
     );
@@ -677,7 +710,7 @@ function ParetoScatterPlot({
       xTicks: xTickValues.map((v) => ({ value: v, x: toX(v) })),
       yTicks: yTickValues.map((v) => ({ value: v, y: toY(v) })),
     };
-  }, [allModels, pinnedSet, plotW, plotH]);
+  }, [liveModels, pinnedSet, plotW, plotH, padL, padT]);
 
   const hoveredPoint = hoveredId ? points.find((p) => p.entry.model.id === hoveredId) ?? null : null;
   const gridStroke = dark ? 'rgba(255,255,255,0.08)' : 'rgba(17,18,22,0.08)';
@@ -689,24 +722,24 @@ function ParetoScatterPlot({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-foreground">
-            Speed vs. Intelligence Pareto Frontier
+            Speed vs. Quality
           </span>
           <span className="font-mono text-[10px] text-muted-foreground">
-            All {allModels.length} Models · Click dot to pin/unpin
+            {liveModels.length} live models · Click dot to pin
           </span>
         </div>
 
         <div className="min-h-[16px] font-mono text-[10.5px] text-muted-foreground tabular-nums">
           {hoveredPoint ? (
             <span className="text-foreground">
-              {hoveredPoint.entry.model.name} · Intel {hoveredPoint.intelligence} ·{' '}
+              {hoveredPoint.entry.model.name} · Score {hoveredPoint.intelligence} ·{' '}
               {hoveredPoint.speed} tok/s ·{' '}
               {hoveredPoint.isPinned ? 'Pinned ✓' : 'Click to pin'}
             </span>
           ) : (
             <span>
               <span className="inline-block size-2 rounded-full bg-verified align-middle" /> Pinned
-              ({pinnedEntries.length}/{MAX_PINNED}) · Dashed = Pareto Frontier
+              ({pinnedEntries.length}/{MAX_PINNED})
             </span>
           )}
         </div>
@@ -716,7 +749,7 @@ function ParetoScatterPlot({
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full select-none"
         role="group"
-        aria-label={`Speed versus intelligence scatter plot of all ${allModels.length} curated Wireseal free models`}
+        aria-label={`Speed versus quality scatter plot of ${liveModels.length} live Wireseal free models`}
       >
         {/* Subtle horizontal & vertical grid lines */}
         {yTicks.map((tick) => (
@@ -773,7 +806,7 @@ function ParetoScatterPlot({
           fill={labelFill}
           fontSize={axisFontSize}
         >
-          Throughput (tok/s, log scale) →
+          Speed (tok/s)
         </text>
         <text
           x={13}
@@ -783,10 +816,10 @@ function ParetoScatterPlot({
           fontSize={axisFontSize}
           transform={`rotate(-90 13 ${padT + plotH / 2})`}
         >
-          Intelligence (R+C)/2
+          Score
         </text>
 
-        {/* Subtle Pareto Frontier Curve */}
+        {/* Subtle Speed vs. Quality Curve */}
         {paretoPath && (
           <path
             d={paretoPath}
@@ -810,8 +843,8 @@ function ParetoScatterPlot({
               aria-pressed={pt.isPinned}
               aria-label={
                 pt.isPinned
-                  ? `${pt.entry.model.name}: ${pt.speed} tok/s, intelligence ${pt.intelligence}. Pinned, press Enter to unpin`
-                  : `${pt.entry.model.name}: ${pt.speed} tok/s, intelligence ${pt.intelligence}. Press Enter to pin`
+                  ? `${pt.entry.model.name}: ${pt.speed} tok/s, score ${pt.intelligence}. Pinned, press Enter to unpin`
+                  : `${pt.entry.model.name}: ${pt.speed} tok/s, score ${pt.intelligence}. Press Enter to pin`
               }
               className="cursor-pointer"
               onMouseEnter={() => setHoveredId(pt.entry.model.id)}

@@ -640,7 +640,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       );
       expect(statusSrc).toContain('summary.online}/{totalLlmDenominator} LLMs');
       expect(statusSrc).toContain('catalogCounts.liveTotal}/{catalogCounts.totalCatalog} total');
-      expect(statusSrc).toContain('belowSampleThreshold');
+      expect(statusSrc).toContain('24h Incidents');
     });
 
     it('surfaces CoArena non-ZDR data-licensing warning visibly before enabling/selecting CoArena', () => {
@@ -754,7 +754,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       );
       expect(verifySrc).toContain('Catalog Live');
       expect(verifySrc).toContain('Signed response (100%)');
-      expect(verifySrc).toContain('Saved receipt (D1 · 7d)');
+      expect(verifySrc).toContain('Saved receipt (7 days)');
     });
   });
 
@@ -1015,18 +1015,14 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(modalSrc).toContain('zdrBlockedOnModel');
       expect(modalSrc).toContain('WIRESEAL_ZDR_ONLY=');
       expect(modalSrc).toContain('WIRESEAL_MODEL=${effectiveModelId}');
-      expect(modalSrc).toContain('zdrActiveBadge');
-      expect(modalSrc).toContain('zdrCapableNeutralBadge');
-      expect(modalSrc).toContain('zdrOnlineExclusionNote');
+      expect(modalSrc).toContain('data-modal-zdr-toggle="true"');
       expect(modalSrc).toContain('effectiveModelId');
 
       const titles = new Set<string>();
       for (const loc of ['en', 'es', 'zh', 'fa'] as const) {
         const copy = GET_KEY_MODAL_COPY[loc];
-        expect(copy.zdrUnavailableTitle).toContain('422');
-        expect(copy.zdrOnlineExclusionNote).toContain('422');
-        expect(copy.zdrActiveBadge.length).toBeGreaterThan(3);
-        expect(copy.zdrCapableNeutralBadge.length).toBeGreaterThan(3);
+        expect(copy.zdrUnavailableTitle.length).toBeGreaterThan(5);
+        expect(copy.zdrStrongLabel.length).toBeGreaterThan(3);
         titles.add(copy.createKeyBtn);
       }
       expect(titles.size).toBe(4);

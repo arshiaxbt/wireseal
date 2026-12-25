@@ -14,23 +14,29 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import { ALL_MODELS, PROVIDER_METADATA, type ProviderMetadata } from '@wireseal/shared/models';
+import {
+  ALL_MODELS,
+  PROVIDER_METADATA,
+  type ProviderMetadata,
+  type UpstreamProviderId,
+} from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { countLiveCatalogModels } from '@/lib/live-availability';
+import {
+  countLiveCatalogModels,
+  evaluateRouteHealth,
+  toOfflineProviderSet,
+} from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
-import { AnimatedNumber } from './animated-number';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatContextLength, formatModelMaker, formatPrivacyPolicyBadge } from '@/lib/utils';
+import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort, isModelOAuthAccessible } from '@/lib/catalog-utils';
 
 type StatusFilter = 'all' | 'online' | 'zdr' | 'oauth';
-
-const MIN_STATUS_SAMPLE_THRESHOLD = 5;
 
 const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string }[] = [
   { id: 'all', label: 'All' },
@@ -39,103 +45,126 @@ const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string 
   { id: 'oauth', label: '1-Click OAuth' },
 ];
 
+function entryHasLiveZdrRoute(
+  entry: EnrichedModelEntry,
+  offlineProviderSet: ReadonlySet<UpstreamProviderId>,
+): boolean {
+  if (!entry.liveAvailable || entry.healthState === 'pruned') return false;
+  const activeRoute = entry.model.routes.find((r) => r.provider === entry.activeProvider);
+  if (
+    activeRoute &&
+    activeRoute.privacyPolicy === 'zdr' &&
+    evaluateRouteHealth(activeRoute, { offlineProviders: offlineProviderSet }).live
+  ) {
+    return true;
+  }
+  return entry.model.routes.some(
+    (r) =>
+      r.privacyPolicy === 'zdr' &&
+      evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
+  );
+}
+
+function getStatusSortRank(entry: EnrichedModelEntry): number {
+  if (!entry.liveAvailable || entry.healthState === 'pruned') return 2;
+  if (entry.healthState === 'degraded') return 1;
+  return 0;
+}
+
 function formatCompactLimitSummary(
   entry: EnrichedModelEntry,
-  primaryMeta: ProviderMetadata | undefined,
+  _primaryMeta: ProviderMetadata | undefined,
 ): string {
   const provider = formatProviderShort(entry.activeProvider);
-  const reset = entry.model.resetSchedule;
   switch (entry.activeProvider) {
     case 'openrouter':
-      return `${provider} · 50–1,000 req/d (${reset})`;
+      return `${provider} · 50–1,000 req/d`;
     case 'google-ai-studio':
-      return `${provider} · 250–1,500 req/d (${reset})`;
+      return `${provider} · 250–1,500 req/d`;
     case 'nvidia-nim':
-      return `${provider} · ~40 rpm eval`;
+      return `${provider} · ~40 RPM`;
     case 'groq':
-      return `${provider} · 100 req/d/model (${reset})`;
+      return `${provider} · 100 req/d · 200K tok/d`;
     case 'kilo-gateway':
-      return `${provider} · $0 free tier (${reset})`;
+      return `${provider} · Free tier`;
     case 'cloudflare-workers-ai':
-      return 'Cloudflare · 10K Neurons/d (ZDR)';
+      return 'Cloudflare · 10K Neurons/d';
     case 'requesty':
-      return 'Requesty · 200 req/d (00:00 UTC)';
+      return 'Requesty · 200 req/d';
     case 'cohere':
-      return 'Cohere · 1,000 req/mo (Monthly)';
+      return 'Cohere · 1,000 req/mo';
     case 'vaaya':
-      return 'Vaaya · 200K tok/d (18:30 UTC)';
+      return 'Vaaya · 200K tok/d';
     case 'clod':
-      return 'CLōD · 50 req/d ZDR (00:00 UTC)';
+      return 'CLōD · 50 req/d';
     case 'freeinference':
-      return 'Harvard · 1M-ctx daily (00:00 UTC)';
+      return 'Harvard · 1M-ctx daily';
     case 'orcarouter':
-      return 'OrcaRouter · 50 req/d (00:00 UTC)';
+      return 'OrcaRouter · 50 req/d';
     case 'bazaarlink':
-      return 'BazaarLink · 60 units/d (00:00 UTC)';
+      return 'BazaarLink · 60 units/d';
     case 'nous-portal':
-      return 'Nous Portal · 500K TPM ZDR';
+      return 'Nous Portal · 500K tok/m';
     case 'amd-token-factory':
-      return 'AMD ROCm · Daily points (00:00 CST)';
+      return 'AMD ROCm · 20–30 RPM';
     case 'modelscope':
-      return 'ModelScope · 2,000 req/d (CN KYC)';
+      return 'ModelScope · 2,000 req/d';
     case 'elevenlabs':
-      return 'ElevenLabs · 10K cr/mo (Monthly)';
+      return 'ElevenLabs · 10K cr/mo';
     case 'cartesia':
-      return 'Cartesia · 20K cr/mo (Monthly)';
+      return 'Cartesia · 20K cr/mo';
     case 'inworld':
-      return 'Inworld · 70m TTS / 400m STT (Monthly)';
+      return 'Inworld · 70m TTS / 400m STT';
     case 'fish-audio':
-      return 'Fish Audio · Monthly Free TTS';
+      return 'Fish Audio · 8K cr/mo';
     case 'coarena':
-      return 'CoArena · 4 Free GPT-6 Models';
+      return 'CoArena · 30 RPM';
     case 'kado':
-      return 'Kado · 1,000 req/d (Ad-Funded)';
+      return 'Kado · 1,000 req/d';
     case 'aihorde':
-      return 'AI Horde · Remote GPUs (Zero Signup)';
+      return 'AI Horde · 90 RPM';
     case 'blockrun':
-      return 'BlockRun · Remote Pool (Zero Signup)';
+      return 'BlockRun · 100 req/hr';
     case 'munito':
-      return 'Munito · Free BYOK ZDR';
+      return 'Munito · 1M tok/d';
     case 'tokenrouter':
-      return 'TokenRouter · Free BYOK ZDR';
+      return 'TokenRouter · Free tier';
     case 'dl-new':
       return 'DL.new · 10M tok/wk';
     case 'kitani':
-      return 'Kitani · Bittensor 200 req/d';
+      return 'Kitani · 200 req/d';
     case 'tokenharbor':
-      return 'TokenHarbor · 60 RPM (7d Pool)';
+      return 'TokenHarbor · 60 RPM';
     case 'zro':
-      return 'Zro · Free Pool';
+      return 'Zro · Free tier';
     case 'waterfall':
-      return 'Waterfall · 16 Free Models';
+      return 'Waterfall · Free tier';
     case 'llmtr':
-      return 'LLMTR · 14 Free Models';
+      return 'LLMTR · Free tier';
     case 'gonka':
       return 'Gonka · 1.2M tok/mo';
     case 'runcrate':
-      return 'Runcrate · Weekly Free Pool';
+      return 'Runcrate · Weekly tier';
     case 'routeway':
       return 'Routeway · 200 req/d';
     case 'merkium':
-      return 'Merkium · Charon & Neptune ZDR';
+      return 'Merkium · 30 RPM';
     case 'opentyphoon':
-      return 'OpenTyphoon · 200 RPM Lab';
+      return 'OpenTyphoon · 200 RPM';
     case 'plugsky':
-      return 'Plugsky · Free Pool';
+      return 'Plugsky · 100–500 req/d';
     case 'malibu':
       return 'Malibu · 1M tok/d';
     case 'synap402':
-      return 'Synap402 · Free BYOK ZDR';
+      return 'Synap402 · 25–50 req/d';
     case 'moondream':
-      return 'Moondream · 5K req/d Vision/OCR';
+      return 'Moondream · $5/mo cr';
     case 'inpherio':
-      return 'Inpherio · 25 req/d (00:00 UTC)';
+      return 'Inpherio · 25 req/d';
     case 'siliconflow':
-      return 'SiliconFlow · Opt-in CN BYOK';
+      return 'SiliconFlow · Free tier';
     default:
-      return primaryMeta
-        ? `${provider} · ${reset}`
-        : `${provider} · ${reset}`;
+      return `${provider} · Free tier`;
   }
 }
 
@@ -171,13 +200,15 @@ export function StatusRegistry() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const offlineProviderSet = React.useMemo(
+    () => toOfflineProviderSet(directory.offlineProviders),
+    [directory.offlineProviders],
+  );
+
   const summary = React.useMemo(() => {
     let online = 0;
     let offline = 0;
     let pruned = 0;
-    let zdr = 0;
-    let oauth = 0;
-    let observedCalls = 0;
     for (const entry of directory.models) {
       if (entry.healthState === 'pruned') {
         pruned++;
@@ -187,11 +218,8 @@ export function StatusRegistry() {
       } else {
         offline++;
       }
-      if (entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) zdr++;
-      if (isModelOAuthAccessible(entry.model)) oauth++;
-      observedCalls += entry.passive.observedCalls24h;
     }
-    return { online, offline, pruned, zdr, oauth, observedCalls };
+    return { online, offline, pruned };
   }, [directory.models]);
 
   const catalogCounts = React.useMemo(
@@ -199,34 +227,53 @@ export function StatusRegistry() {
     [directory.models, directory.offlineProviders],
   );
   const totalLlmDenominator = Math.max(directory.models.length, ALL_MODELS.length);
-  const belowSampleThreshold = summary.observedCalls < MIN_STATUS_SAMPLE_THRESHOLD;
+  const totalProviders = directory.providers.length;
+  const activeProvidersCount = React.useMemo(
+    () => directory.providers.filter((p) => !offlineProviderSet.has(p.id)).length,
+    [directory.providers, offlineProviderSet],
+  );
+  const incidentCount = directory.incidents.length;
+  const silentSwapCount = React.useMemo(
+    () => directory.incidents.filter((i) => i.type === 'silent-swap').length,
+    [directory.incidents],
+  );
+  const hasCriticalIncident = React.useMemo(
+    () =>
+      directory.incidents.some(
+        (i) => i.type === 'silent-swap' || i.type === 'forged-tool-blocked',
+      ),
+    [directory.incidents],
+  );
 
   const filteredModels = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
-    return directory.models.filter((entry) => {
-      if (filter === 'online' && !entry.liveAvailable) return false;
-      if (filter === 'zdr' && !entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) {
-        return false;
-      }
-      if (filter === 'oauth' && !isModelOAuthAccessible(entry.model)) return false;
+    return directory.models
+      .filter((entry) => {
+        if (filter === 'online' && !entry.liveAvailable) return false;
+        if (filter === 'online' && entry.healthState === 'pruned') return false;
+        if (filter === 'zdr' && !entryHasLiveZdrRoute(entry, offlineProviderSet)) {
+          return false;
+        }
+        if (filter === 'oauth' && !isModelOAuthAccessible(entry.model)) return false;
 
-      if (q) {
-        const maker = formatModelMaker(entry.model).toLowerCase();
-        const hit =
-          entry.model.name.toLowerCase().includes(q) ||
-          entry.model.id.toLowerCase().includes(q) ||
-          maker.includes(q) ||
-          entry.model.resetSchedule.toLowerCase().includes(q) ||
-          entry.model.routes.some(
-            (r) =>
-              r.provider.toLowerCase().includes(q) ||
-              formatProviderShort(r.provider).toLowerCase().includes(q),
-          );
-        if (!hit) return false;
-      }
-      return true;
-    });
-  }, [directory.models, filter, deferredSearchQuery]);
+        if (q) {
+          const maker = formatModelMaker(entry.model).toLowerCase();
+          const hit =
+            entry.model.name.toLowerCase().includes(q) ||
+            entry.model.id.toLowerCase().includes(q) ||
+            maker.includes(q) ||
+            entry.model.resetSchedule.toLowerCase().includes(q) ||
+            entry.model.routes.some(
+              (r) =>
+                r.provider.toLowerCase().includes(q) ||
+                formatProviderShort(r.provider).toLowerCase().includes(q),
+            );
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => getStatusSortRank(a) - getStatusSortRank(b));
+  }, [directory.models, filter, deferredSearchQuery, offlineProviderSet]);
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-24 sm:px-8 sm:pb-16 lg:px-10">
@@ -270,8 +317,8 @@ export function StatusRegistry() {
         </div>
       </header>
 
-      {/* Borderless Summary Strip (Direct on Canvas — Zero Gray Box) */}
-      <section className="grid grid-cols-2 gap-6 border-b border-border pb-5 sm:grid-cols-4">
+      {/* Borderless 3-KPI Live Telemetry Strip (Direct on Canvas — Zero Gray Box) */}
+      <section className="grid grid-cols-1 gap-6 border-b border-border pb-5 sm:grid-cols-3">
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
           animate={{
@@ -284,7 +331,7 @@ export function StatusRegistry() {
             },
           }}
         >
-          <div className="text-xs text-muted-foreground">{t.status.liveModels}</div>
+          <div className="text-xs text-muted-foreground">Online Models</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span dir="ltr" className="text-verified">
               {summary.online}/{totalLlmDenominator} LLMs
@@ -312,12 +359,21 @@ export function StatusRegistry() {
             },
           }}
         >
-          <div className="text-xs text-muted-foreground">{t.status.zdrCapable}</div>
-          <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <span dir="ltr">
-              <AnimatedNumber value={summary.zdr} />/{totalLlmDenominator}
+          <div className="text-xs text-muted-foreground">Active Providers</div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+            <span
+              dir="ltr"
+              className={
+                activeProvidersCount === totalProviders ? 'text-verified' : 'text-foreground'
+              }
+            >
+              {activeProvidersCount}/{totalProviders}
             </span>
-            <span className="text-xs font-normal text-muted-foreground">{t.status.noTraining}</span>
+            {totalProviders - activeProvidersCount > 0 && (
+              <span className="text-xs font-normal text-failed">
+                {totalProviders - activeProvidersCount} {t.common.offline}
+              </span>
+            )}
           </div>
         </motion.div>
 
@@ -333,39 +389,25 @@ export function StatusRegistry() {
             },
           }}
         >
-          <div className="text-xs text-muted-foreground">{t.status.oauthModels}</div>
-          <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <span dir="ltr">
-              <AnimatedNumber value={summary.oauth} />/{totalLlmDenominator}
+          <div className="text-xs text-muted-foreground">24h Incidents</div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+            <span
+              dir="ltr"
+              className={
+                incidentCount === 0
+                  ? 'text-verified'
+                  : hasCriticalIncident
+                    ? 'text-failed'
+                    : 'text-degraded'
+              }
+            >
+              {incidentCount} {incidentCount === 1 ? 'incident' : 'incidents'}
             </span>
-            <span className="text-xs font-normal text-muted-foreground">{t.status.zeroCard}</span>
-          </div>
-        </motion.div>
-
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
-          animate={{
-            opacity: 1,
-            transform: 'translateY(0px)',
-            transition: {
-              duration: reduceMotion ? 0.01 : 0.2,
-              delay: getWaveDelay(3, reduceMotion),
-              ease: EASE_OUT,
-            },
-          }}
-        >
-          <div className="text-xs text-muted-foreground">{t.status.observedCalls}</div>
-          <div className="mt-1 inline-flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <AnimatedNumber value={summary.observedCalls} className="text-foreground" />
-            {belowSampleThreshold ? (
-              <span className="text-[11px] font-normal text-muted-foreground">
-                Below threshold (&lt;{MIN_STATUS_SAMPLE_THRESHOLD} samples)
-              </span>
-            ) : (
-              <span className="text-xs font-normal text-verified">
-                {directory.incidents.length} {t.status.swaps}
-              </span>
-            )}
+            <span className="text-xs font-normal text-muted-foreground">
+              {silentSwapCount === 0
+                ? '0 silent swaps'
+                : `${silentSwapCount} ${silentSwapCount === 1 ? 'silent swap' : 'silent swaps'}`}
+            </span>
           </div>
         </motion.div>
       </section>
@@ -393,6 +435,7 @@ export function StatusRegistry() {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setFilter(tab.id)}
                   className={cn(
                     'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
@@ -448,15 +491,13 @@ export function StatusRegistry() {
       <section aria-label="Live status cards" className="divide-y divide-border border-y border-border md:hidden">
         {filteredModels.map((entry) => {
           const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
-          const hasZdrRoute = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
-          const hasLogsNoTrainRoute =
-            !hasZdrRoute &&
-            entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
+          const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
           const brandKey = getModelBrandKey(entry.model);
           const limitLine = formatCompactLimitSummary(entry, primaryMeta);
           const routeCountExtra =
-            entry.model.routes.length > 1 ? ` +${entry.model.routes.length - 1}` : '';
-          const rowLowSample = entry.passive.observedCalls24h < MIN_STATUS_SAMPLE_THRESHOLD;
+            entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
+          const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
+          const isDegraded = !isOffline && entry.healthState === 'degraded';
 
           return (
             <article key={entry.model.id} className="space-y-2.5 py-3.5">
@@ -499,32 +540,15 @@ export function StatusRegistry() {
                     aria-hidden="true"
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
-                      entry.liveAvailable && entry.healthState !== 'pruned'
-                        ? entry.healthState === 'degraded'
-                          ? 'bg-degraded'
-                          : rowLowSample && entry.verificationState !== 'challenge-verified'
-                            ? 'bg-muted-foreground'
-                            : 'bg-verified'
-                        : 'border border-failed bg-transparent',
+                      isOffline ? 'bg-failed' : isDegraded ? 'bg-degraded' : 'bg-verified',
                     )}
                   />
-                  {entry.healthState === 'pruned' ? (
-                    <span className="text-failed">Pruned / Offline</span>
-                  ) : !entry.liveAvailable ? (
+                  {isOffline ? (
                     <span className="text-failed">{t.common.offline}</span>
-                  ) : entry.healthState === 'degraded' ? (
+                  ) : isDegraded ? (
                     <span className="text-degraded">Degraded</span>
-                  ) : entry.verificationState === 'challenge-verified' ? (
-                    <span className="text-verified">Verified</span>
-                  ) : entry.verificationState === 'traffic-observed' && !rowLowSample ? (
-                    <span className="text-verified">
-                      Online ({entry.passive.observedCalls24h})
-                    </span>
                   ) : (
-                    <span className="text-secondary-foreground">
-                      {t.common.online} · {entry.passive.observedCalls24h}{' '}
-                      {entry.passive.observedCalls24h === 1 ? 'sample' : 'samples'}
-                    </span>
+                    <span className="text-verified">{t.common.online}</span>
                   )}
                 </button>
 
@@ -539,15 +563,11 @@ export function StatusRegistry() {
                       ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
                       : `${entry.model.typicalTokPerSec} t/s`}
                   </span>
-                  {hasZdrRoute ? (
+                  {hasLiveZdr && (
                     <span className="inline-flex items-center gap-1 font-medium text-verified">
                       <Shield className="size-3 shrink-0" />
                       {t.common.zdr}
                     </span>
-                  ) : hasLogsNoTrainRoute ? (
-                    <span className="text-secondary-foreground">Logs · No Train</span>
-                  ) : (
-                    <span className="text-degraded">Non-ZDR</span>
                   )}
                 </div>
               </div>
@@ -627,14 +647,13 @@ export function StatusRegistry() {
           <tbody className="divide-y divide-border/80">
             {filteredModels.map((entry) => {
               const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
-              const hasZdrRoute = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
-              const hasLogsNoTrainRoute =
-                !hasZdrRoute &&
-                entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
+              const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
               const brandKey = getModelBrandKey(entry.model);
               const limitLine = formatCompactLimitSummary(entry, primaryMeta);
               const routeCountExtra =
-                entry.model.routes.length > 1 ? ` +${entry.model.routes.length - 1}` : '';
+                entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
+              const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
+              const isDegraded = !isOffline && entry.healthState === 'degraded';
 
               return (
                 <tr key={entry.model.id} className="group transition-colors hover:bg-surface-hover">
@@ -668,34 +687,15 @@ export function StatusRegistry() {
                           aria-hidden="true"
                           className={cn(
                             'size-1.5 shrink-0 rounded-full',
-                            entry.liveAvailable && entry.healthState !== 'pruned'
-                              ? entry.healthState === 'degraded'
-                                ? 'bg-degraded'
-                                : entry.verificationState === 'challenge-verified' ||
-                                    entry.passive.observedCalls24h >= MIN_STATUS_SAMPLE_THRESHOLD
-                                  ? 'bg-verified'
-                                  : 'bg-muted-foreground'
-                              : 'border border-failed bg-transparent',
+                            isOffline ? 'bg-failed' : isDegraded ? 'bg-degraded' : 'bg-verified',
                           )}
                         />
-                        {entry.healthState === 'pruned' ? (
-                          <span className="text-failed">Pruned / Offline</span>
-                        ) : !entry.liveAvailable ? (
+                        {isOffline ? (
                           <span className="text-failed">{t.common.offline}</span>
-                        ) : entry.healthState === 'degraded' ? (
+                        ) : isDegraded ? (
                           <span className="text-degraded">Degraded</span>
-                        ) : entry.verificationState === 'challenge-verified' ? (
-                          <span className="text-verified">Verified</span>
-                        ) : entry.verificationState === 'traffic-observed' &&
-                          entry.passive.observedCalls24h >= MIN_STATUS_SAMPLE_THRESHOLD ? (
-                          <span className="text-verified">
-                            Online ({entry.passive.observedCalls24h})
-                          </span>
                         ) : (
-                          <span className="text-secondary-foreground">
-                            {t.common.online} · {entry.passive.observedCalls24h}{' '}
-                            {entry.passive.observedCalls24h === 1 ? 'sample' : 'samples'}
-                          </span>
+                          <span className="text-verified">{t.common.online}</span>
                         )}
                       </button>
                     </div>
@@ -706,7 +706,7 @@ export function StatusRegistry() {
                     <Sparkline24h
                       buckets={entry.hourly24h}
                       modelName={entry.model.name}
-                      liveAvailable={entry.liveAvailable}
+                      liveAvailable={!isOffline}
                       variant="compact"
                     />
                   </td>
@@ -727,19 +727,13 @@ export function StatusRegistry() {
 
                   {/* Privacy */}
                   <td className="whitespace-nowrap px-3 py-3">
-                    {hasZdrRoute ? (
+                    {hasLiveZdr ? (
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-verified">
                         <Shield className="size-3 shrink-0" />
                         {t.common.zdr}
                       </span>
-                    ) : hasLogsNoTrainRoute ? (
-                      <span className="font-mono text-[11px] text-secondary-foreground">
-                        Logs · No Train
-                      </span>
                     ) : (
-                      <span className="font-mono text-[11px] text-degraded">
-                        Non-ZDR / Trains
-                      </span>
+                      <span className="font-mono text-[11px] text-muted-foreground">—</span>
                     )}
                   </td>
 
@@ -835,7 +829,7 @@ export function StatusRegistry() {
                     className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
                   >
                     <span>{t.status.connectInKeys}</span>
-                    <ArrowRight className="size-3 shrink-0" />
+                    <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
                   </Link>
                 </div>
 
@@ -862,23 +856,10 @@ export function StatusRegistry() {
                               <span className="text-muted-foreground">
                                 {count} {t.status.modelsSuffix}
                               </span>
-                              {(() => {
-                                const badge = formatPrivacyPolicyBadge(provider.privacyPolicy);
-                                return (
-                                  <span
-                                    title={badge.detail}
-                                    className={cn(
-                                      badge.tone === 'verified'
-                                        ? 'text-verified'
-                                        : badge.tone === 'neutral'
-                                          ? 'text-secondary-foreground'
-                                          : 'text-degraded',
-                                    )}
-                                  >
-                                    {badge.policy === 'zdr' ? t.common.zdr : badge.label}
-                                  </span>
-                                );
-                              })()}
+                              {provider.privacyPolicy === 'zdr' &&
+                                !offlineProviderSet.has(provider.id) && (
+                                  <span className="text-verified">{t.common.zdr}</span>
+                                )}
                             </div>
                           </div>
                           <p dir="ltr" className="text-xs leading-snug text-muted-foreground">
@@ -895,7 +876,7 @@ export function StatusRegistry() {
                             <span>
                               {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
                             </span>
-                            <ArrowRight className="size-3 shrink-0" />
+                            <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
                           </Link>
                         </div>
                       </div>

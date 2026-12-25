@@ -1142,21 +1142,20 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       expect(unlockedOrHeader.limit).toBe(1_000);
     });
 
-    it('Fix #4: /chat mobile header & Quota Popover prevent horizontal overflow and off-screen clipping across LTR & RTL', () => {
+    it('Fix #4: /chat mobile header stays uncluttered with viewport-safe popovers and zero duplicate quota/mint pills', () => {
       const chatWorkspaceSrc = readFileSync(
         join(process.cwd(), 'src/components/chat-workspace.tsx'),
         'utf8',
       );
-      // Model picker flex track truncates cleanly instead of overflowing onto Quota pill
+      // Model picker flex track truncates cleanly on narrow mobile viewports
       expect(chatWorkspaceSrc).toContain('min-w-0 flex-1 max-w-[260px]');
       expect(chatWorkspaceSrc).toContain('w-full min-w-0 max-w-full');
-      // Quota Popover uses viewport-safe fixed inset-x-3 top-14 below md and md:absolute on >=768px
+      // Model picker & key popovers use viewport-safe fixed positioning below md
       expect(chatWorkspaceSrc).toContain('fixed inset-x-3 top-14');
-      expect(chatWorkspaceSrc).toContain('max-h-[calc(100dvh-5rem)]');
       expect(chatWorkspaceSrc).toContain('md:absolute md:inset-x-auto md:start-0');
-      // Compact mobile quota pill & abbreviated duplicate Mint chat key label on <sm
-      expect(chatWorkspaceSrc).toContain('max-w-[116px]');
-      expect(chatWorkspaceSrc).toContain('className="hidden sm:inline">{t.chat.mintChatKey}');
+      // Decluttered header has no redundant quotaPopover or duplicate Mint chat key button
+      expect(chatWorkspaceSrc).not.toContain('quotaPopoverOpen');
+      expect(chatWorkspaceSrc).not.toContain('readyExplainBanner');
     });
 
     it('Fix #5: PoolResetHud filters expired non-refreshable keys, merges unhydrated BYOK counts, styles needs-setup non-green, and trusts cleared empty telemetry cooldowns', () => {

@@ -27,6 +27,7 @@ import {
   type LiveVerifyApiResponse,
 } from '@/lib/verify-client';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
+import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -48,7 +49,7 @@ type LocalVerifyState =
     }
   | { status: 'invalid'; reason: string };
 
-function formatVerificationStateLabel(state: string): string {
+function formatVerificationStateLabel(state: string): string | null {
   switch (state) {
     case 'challenge-verified':
       return 'Challenge-Verified';
@@ -57,7 +58,7 @@ function formatVerificationStateLabel(state: string): string {
     case 'offline':
       return 'Upstream Offline';
     default:
-      return 'Catalog Live';
+      return null;
   }
 }
 
@@ -74,34 +75,34 @@ const PROOF_DRAWER_RECEIPT_COPY: Readonly<
   >
 > = {
   en: {
-    noSavedSubtitle: 'Catalog Live · No saved receipt yet',
+    noSavedSubtitle: 'No saved receipt yet',
     noSavedBody:
-      'Catalog Live reflects route availability only. Every Gateway call emits 100% Ed25519 Signed response headers (Zero-Silent-Swap & digest verification); Saved receipts are persisted to D1 for 7 days on errors/incidents, 1% default sampling, or X-Wireseal-Persist-Receipt: true. Run a live check below to mint & inspect one.',
-    savedBadge: 'Saved receipt (7d D1)',
+      'Every API response is Ed25519-signed. Run a live check below to generate and verify a receipt.',
+    savedBadge: 'Saved receipt',
     modelMatchedBadge: 'Model matched',
     zeroSilentSwapNote: 'Zero-Silent-Swap',
   },
   es: {
-    noSavedSubtitle: 'Catalog Live · Aún sin recibo guardado',
+    noSavedSubtitle: 'Aún sin recibo guardado',
     noSavedBody:
-      'Catalog Live refleja solo disponibilidad de ruta. Cada llamada emite cabeceras Ed25519 de Respuesta firmada al 100% (Zero-Silent-Swap y verificación de modelo/digest); los Recibos guardados se conservan 7 días en D1 en errores/incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
-    savedBadge: 'Recibo guardado (7d D1)',
+      'Cada respuesta de la API está firmada con Ed25519. Ejecuta una prueba abajo para generar y verificar un recibo.',
+    savedBadge: 'Recibo guardado',
     modelMatchedBadge: 'Modelo verificado',
     zeroSilentSwapNote: 'Zero-Silent-Swap',
   },
   zh: {
-    noSavedSubtitle: 'Catalog Live · 暂无已保存回执',
+    noSavedSubtitle: '暂无已保存回执',
     noSavedBody:
-      'Catalog Live 仅代表路由在线状态。所有网关响应均包含 100% Ed25519 签名响应头（Zero-Silent-Swap 与模型摘要校验）；已保存回执会在错误/异常、默认 1% 采样或 X-Wireseal-Persist-Receipt: true 时于 D1 保留 7 天。可在下方运行实时检测生成回执。',
-    savedBadge: '已保存回执（7天 D1）',
+      '所有 API 响应均带有 Ed25519 签名。请在下方运行实时检测以生成并验证回执。',
+    savedBadge: '已保存回执',
     modelMatchedBadge: '模型一致',
     zeroSilentSwapNote: 'Zero-Silent-Swap',
   },
   fa: {
-    noSavedSubtitle: 'Catalog Live · هنوز رسید ذخیره‌شده‌ای نیست',
+    noSavedSubtitle: 'هنوز رسید ذخیره‌شده‌ای نیست',
     noSavedBody:
-      'Catalog Live فقط وضعیت در دسترس بودن مسیر است. ۱۰۰٪ پاسخ‌ها دارای هدر امضای Ed25519 (تأیید مدل و digest بدون جایگزینی پنهان) هستند؛ رسید ذخیره‌شده در خطاها/رخدادها، نمونه‌برداری ۱٪ یا با X-Wireseal-Persist-Receipt: true به مدت ۷ روز در D1 نگهداری می‌شود.',
-    savedBadge: 'رسید ذخیره‌شده (۷ روز D1)',
+      'هر پاسخ API با Ed25519 امضا می‌شود. برای تولید و بررسی رسید، یک آزمایش زنده در پایین اجرا کنید.',
+    savedBadge: 'رسید ذخیره‌شده',
     modelMatchedBadge: 'مدل منطبق',
     zeroSilentSwapNote: 'بدون جایگزینی پنهان',
   },
@@ -253,19 +254,16 @@ export function ProofDrawer() {
   }
 
   const entry = proofTarget?.modelEntry;
+  const offlineProviderSet = React.useMemo(
+    () => toOfflineProviderSet(directory.offlineProviders),
+    [directory.offlineProviders],
+  );
   const receipt = activeReceipt ?? entry?.latestReceipt ?? null;
   const cliCmd = receipt
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
     : entry
       ? `npx wireseal-verify diff ${entry.model.id} --provider ${entry.activeProvider} --byok $OFFICIAL_KEY`
       : 'npx wireseal-verify log-verify';
-
-  const activeRoute = entry?.model.routes.find(
-    (r) => r.provider === (receipt?.upstreamProvider ?? entry.activeProvider),
-  );
-  const isLogprobTrack = activeRoute
-    ? activeRoute.probeTrack === 'track-a-logprob' && activeRoute.supportsLogprobs
-    : entry?.model.probeTrack === 'track-a-logprob' && entry?.model.supportsLogprobs;
 
   const directOAuth = entry ? getModelDirectOAuthStart(entry.model) : null;
   const primaryProvider = entry?.activeProvider ?? 'openrouter';
@@ -326,30 +324,35 @@ export function ProofDrawer() {
             <div className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
               <div className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-1.5 font-medium',
-                      !entry.liveAvailable || entry.verificationState === 'offline'
-                        ? 'text-failed'
-                        : entry.verificationState === 'catalog-live'
-                          ? 'text-muted-foreground'
-                          : 'text-verified',
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'size-1.5 rounded-full',
-                        !entry.liveAvailable || entry.verificationState === 'offline'
-                          ? 'bg-failed'
-                          : entry.verificationState === 'catalog-live'
-                            ? 'bg-muted-foreground'
-                            : 'bg-verified',
-                      )}
-                    />
-                    {formatVerificationStateLabel(entry.verificationState)}
-                  </span>
-
-                  <span className="text-border-strong">·</span>
+                  {(() => {
+                    const isOffline =
+                      !entry.liveAvailable ||
+                      entry.healthState === 'pruned' ||
+                      entry.verificationState === 'offline';
+                    const stateLabel = isOffline
+                      ? 'Upstream Offline'
+                      : formatVerificationStateLabel(entry.verificationState);
+                    if (!stateLabel) return null;
+                    return (
+                      <>
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1.5 font-medium',
+                            isOffline ? 'text-failed' : 'text-verified',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'size-1.5 rounded-full',
+                              isOffline ? 'bg-failed' : 'bg-verified',
+                            )}
+                          />
+                          {stateLabel}
+                        </span>
+                        <span className="text-border-strong">·</span>
+                      </>
+                    );
+                  })()}
 
                   {entry.trustScore ? (
                     <span className="text-secondary-foreground tabular-nums">
@@ -361,15 +364,21 @@ export function ProofDrawer() {
                     </span>
                   )}
 
-                  <span className="text-border-strong">·</span>
-
-                  {entry.model.routes.some((r) => r.privacyPolicy === 'zdr') ? (
-                    <span className="text-verified">ZDR</span>
-                  ) : entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train') ? (
-                    <span className="text-secondary-foreground">Logs · No Train</span>
-                  ) : (
-                    <span className="text-degraded">Non-ZDR / Trains</span>
-                  )}
+                  {!(
+                    !entry.liveAvailable ||
+                    entry.healthState === 'pruned' ||
+                    entry.verificationState === 'offline'
+                  ) &&
+                    entry.model.routes.some(
+                      (r) =>
+                        r.privacyPolicy === 'zdr' &&
+                        evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
+                    ) && (
+                      <>
+                        <span className="text-border-strong">·</span>
+                        <span className="text-verified">ZDR</span>
+                      </>
+                    )}
                 </div>
 
                 <h2
@@ -588,14 +597,18 @@ export function ProofDrawer() {
                                 ? 'failed'
                                 : receipt.toolCallSafety === 'malformed-json'
                                   ? 'degraded'
-                                  : 'verified'
+                                  : receipt.toolCallSafety === 'no-tools'
+                                    ? undefined
+                                    : 'verified'
                             }
                             badge={
                               receipt.toolCallSafety === 'blocked-undeclared'
                                 ? 'Blocked'
                                 : receipt.toolCallSafety === 'malformed-json'
                                   ? 'Malformed'
-                                  : 'Anti-StealC'
+                                  : receipt.toolCallSafety === 'no-tools'
+                                    ? 'No tools'
+                                    : 'Valid schema'
                             }
                           />
                         )}
@@ -658,23 +671,37 @@ export function ProofDrawer() {
                     <h3 className="text-xs font-semibold text-foreground">
                       24h Telemetry &amp; Quantization
                     </h3>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {isLogprobTrack ? 'Track A · Logprobs' : 'Track B · Behavioral'}
-                    </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-px border-y border-border/70 bg-border/70 sm:grid-cols-4">
                     <div className="bg-surface-solid px-3 py-2.5">
                       <div className="text-[10.5px] text-muted-foreground">24h Calls</div>
-                      <div dir="ltr" className="mt-1 flex items-baseline gap-1.5">
-                        <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
+                      <div className="mt-1 flex items-baseline gap-1.5">
+                        <span
+                          dir="ltr"
+                          className="font-mono text-sm font-semibold text-foreground tabular-nums"
+                        >
                           {entry.passive.observedCalls24h}
                         </span>
-                        <span className="font-mono text-[10.5px] text-verified tabular-nums">
-                          {entry.passive.modelMatchPct !== null
-                            ? `${entry.passive.modelMatchPct}%`
-                            : receiptCopy.zeroSilentSwapNote}
-                        </span>
+                        {entry.passive.modelMatchPct !== null ? (
+                          <span
+                            dir="ltr"
+                            className="font-mono text-[10.5px] text-verified tabular-nums"
+                          >
+                            {entry.passive.modelMatchPct}%
+                          </span>
+                        ) : entry.passive.observedCalls24h === 0 ? (
+                          <span
+                            dir="ltr"
+                            className="font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                          >
+                            —
+                          </span>
+                        ) : (
+                          <span dir="auto" className="text-[10.5px] text-verified">
+                            {receiptCopy.zeroSilentSwapNote}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -861,7 +888,7 @@ export function ProofDrawer() {
                                 >
                                   <Zap className="size-3" />
                                   Connect {directOAuth.providerName} Free (1-Click)
-                                  <ArrowRight className="size-3" />
+                                  <ArrowRight className="size-3 rtl:rotate-180" />
                                 </a>
                               ) : (
                                 <Link
@@ -871,7 +898,7 @@ export function ProofDrawer() {
                                 >
                                   <KeyRound className="size-3" />
                                   Connect Free {formatProviderName(primaryProvider)} Key
-                                  <ArrowRight className="size-3" />
+                                  <ArrowRight className="size-3 rtl:rotate-180" />
                                 </Link>
                               )}
                             </div>

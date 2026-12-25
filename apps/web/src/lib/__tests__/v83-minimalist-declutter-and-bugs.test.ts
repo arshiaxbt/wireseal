@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const WEB_ROOT = resolve(import.meta.dirname, '../../..');
+
+function readWeb(relPath: string): string {
+  return readFileSync(resolve(WEB_ROOT, relPath), 'utf8');
+}
+
+describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
+  it('removes per-row Needs/Free Cloud quota pills and raw {provider} fallback from /models', () => {
+    const modelsSrc = readWeb('src/components/beam-split-models.tsx');
+    expect(modelsSrc).not.toContain('data-model-quota-state');
+    expect(modelsSrc).not.toContain('data-unlocked-indicator');
+    expect(modelsSrc).not.toContain('t.chat.quotaNeedsSetup');
+    expect(modelsSrc).not.toContain('OpticalSilkCanvas');
+    // RTL logical utilities fixed
+    expect(modelsSrc).toContain('rtl:bg-gradient-to-r');
+    expect(modelsSrc).toContain('lg:border-s');
+    expect(modelsSrc).not.toContain('lg:border-l lg:pl-6');
+  });
+
+  it('removes per-row Needs/Free Cloud pills, Free Cloud tautology, and Star nag from /chat', () => {
+    const chatSrc = readWeb('src/components/chat-workspace.tsx');
+    const composerSrc = readWeb('src/components/chat/chat-composer.tsx');
+    const turnSrc = readWeb('src/components/chat/chat-turn.tsx');
+
+    expect(chatSrc).not.toContain('formatModelQuotaBadge');
+    expect(chatSrc).not.toContain('formatVirtualRouterQuotaBadge');
+    expect(chatSrc).not.toContain('readyExplainBanner');
+    expect(chatSrc).not.toContain('quotaPopoverOpen');
+    expect(chatSrc).toContain("e.healthState !== 'pruned'");
+
+    expect(composerSrc).not.toContain('/imagine <prompt>');
+    expect(composerSrc).toContain('role="alert"');
+
+    expect(turnSrc).not.toContain('showStarLink');
+    expect(turnSrc).not.toContain('t.chat.starCta');
+  });
+
+  it('removes duplicate Kilo card, UnlockedModelsInspector, false ping Verified, and RTL switch bugs from /keys', () => {
+    const keysSrc = readWeb('src/components/keys-console.tsx');
+    const badgesSrc = readWeb('src/components/keys-console/provider-badges.tsx');
+    const editSrc = readWeb('src/components/keys-console/key-edit-modal.tsx');
+    const usageSrc = readWeb('src/components/usage-dashboard.tsx');
+
+    expect(keysSrc).not.toContain('UnlockedModelsInspector');
+    expect(keysSrc).not.toContain('OpticalSilkCanvas');
+    expect(keysSrc).not.toContain('pingReceiptNote');
+    expect(keysSrc).not.toContain("byokMode");
+    expect(keysSrc).toContain('dir="ltr"');
+    expect(keysSrc).toContain('rtl:rotate-180');
+
+    // Non-ZDR orange pills silenced on provider rows
+    expect(badgesSrc).not.toContain('Non-ZDR / Trains');
+    // KeyEditModal clamps 0 RPM to 1 instead of resetting to 120
+    expect(editSrc).toContain('Math.max(1, Math.min(120');
+    // Usage dashboard removes duplicate Zero-PII badges & unused ?id= param
+    expect(usageSrc).not.toContain('Zero-PII Metadata');
+    expect(usageSrc).not.toContain('/verify?id=');
+  });
+
+  it('syncs /verify incidents, enforces 24h incident cutoff, and fixes /status non-green incidents & live-first sort', () => {
+    const dataSrc = readWeb('src/lib/wireseal-data.ts');
+    const verifySrc = readWeb('src/components/verify-ledger.tsx');
+    const statusSrc = readWeb('src/components/status-registry.tsx');
+    const dirSrc = readWeb('src/components/directory-provider.tsx');
+    const proofSrc = readWeb('src/components/proof-drawer.tsx');
+
+    expect(dataSrc).toContain('gte(table.createdAt');
+    expect(verifySrc).toContain('setIncidents(directory.incidents)');
+    expect(verifySrc).not.toContain('Saved receipt (D1 · 7d)');
+    expect(verifySrc).not.toContain('Non-ZDR / Trains');
+    expect(statusSrc).not.toContain('Non-ZDR / Trains');
+    expect(statusSrc).not.toContain('0 samples');
+    expect(statusSrc).toContain("entry.healthState === 'pruned'");
+    expect(statusSrc).toContain('rtl:rotate-180');
+    expect(dirSrc).toContain('buildFallbackUnknownEntry');
+    expect(proofSrc).not.toContain('Saved receipt (7d D1)');
+    expect(proofSrc).not.toContain('Track A');
+  });
+
+  it('fixes /connect Vercel AI SDK media install mismatch, Claude Stdio mode, RTL dropdown, and 0-deps spam', () => {
+    const connectSrc = readWeb('src/components/connect-guide.tsx');
+    const mcpSrc = readWeb('src/components/mcp-connect-showcase.tsx');
+
+    expect(connectSrc).not.toContain('OpticalSilkCanvas');
+    expect(connectSrc).not.toContain('0 deps · Apache-2.0');
+    expect(connectSrc).not.toContain("transformOrigin: 'top left'");
+    expect(connectSrc).toContain('start-0');
+    expect(mcpSrc).toContain('claude_desktop_config.json');
+  });
+
+  it('keeps /providers, model detail, and drawers free of duplicate columns, stale dates, and offline scatter points', () => {
+    const providersSrc = readWeb('src/app/providers/page.tsx');
+    const modelPageSrc = readWeb('src/app/models/[...slug]/page.tsx');
+    const chainSrc = readWeb('src/components/chain-drawer.tsx');
+    const compareSrc = readWeb('src/components/compare-drawer.tsx');
+    const modalSrc = readWeb('src/components/get-key-modal.tsx');
+
+    expect(providersSrc).not.toContain('Updated {SEO_LAST_UPDATED_LABEL}');
+    expect(providersSrc).not.toContain('<th className="px-4 py-2.5 font-medium">Access</th>');
+    expect(modelPageSrc).not.toContain("idx > 0 ? ', ' : ''");
+    expect(chainSrc).not.toContain('Non-ZDR');
+    expect(compareSrc).not.toContain('Pareto Frontier');
+    expect(compareSrc).not.toContain('Track A');
+    expect(modalSrc).not.toContain('directOAuthStartPath');
+  });
+});

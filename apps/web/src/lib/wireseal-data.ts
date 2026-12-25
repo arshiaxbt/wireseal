@@ -701,8 +701,11 @@ async function fetchQuarantineIncidentsFromPostgres(
       return [];
     }
     const db = createNeonHttpDb(databaseUrl);
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const since24hMs = since24h.getTime();
     const queryPromise = db.query.modelQuarantineEvents.findMany({
       limit,
+      where: (table, { gte }) => gte(table.createdAt, since24h),
       orderBy: (table, { desc }) => [desc(table.createdAt)],
     });
     // Bound optional Neon cold-wake latency strictly (400ms) so `/` SSR TTFB never stalls
@@ -715,19 +718,35 @@ async function fetchQuarantineIncidentsFromPostgres(
     ]).finally(() => {
       if (timerId !== undefined) clearTimeout(timerId);
     });
-    if (!rows) {
-      void queryPromise.catch(() => undefined);
+    if (!Array.isArray(rows)) {
+      if (!rows) {
+        void queryPromise.catch(() => undefined);
+      }
       return [];
     }
-    return rows.map((row) => ({
-      id: `inc_quarantine_${row.id}`,
-      type: 'drift-quarantine' as const,
-      modelId: row.modelId,
-      provider: row.upstreamProvider,
-      ...(row.triggerReceiptId ? { receiptId: row.triggerReceiptId } : {}),
-      detail: `[${row.action}] ${row.reason}`,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const incidents: IncidentRecord[] = [];
+    for (const row of rows) {
+      const createdDate =
+        row.createdAt instanceof Date
+          ? row.createdAt
+          : typeof row.createdAt === 'string' || typeof row.createdAt === 'number'
+            ? new Date(row.createdAt)
+            : null;
+      const createdMs = createdDate ? createdDate.getTime() : Number.NaN;
+      if (!Number.isFinite(createdMs) || createdMs < since24hMs) {
+        continue;
+      }
+      incidents.push({
+        id: `inc_quarantine_${row.id}`,
+        type: 'drift-quarantine' as const,
+        modelId: row.modelId,
+        provider: row.upstreamProvider,
+        ...(row.triggerReceiptId ? { receiptId: row.triggerReceiptId } : {}),
+        detail: `[${row.action}] ${row.reason}`,
+        createdAt: createdDate!.toISOString(),
+      });
+    }
+    return incidents;
   } catch {
     // Non-fatal: D1 incidents still served cleanly
     return [];
@@ -778,10 +797,15 @@ function mergeIncidents(
   receiptIncidents: readonly IncidentRecord[],
   quarantineIncidents: readonly IncidentRecord[],
   limit = 50,
+  sinceMs = Date.now() - 24 * 60 * 60 * 1000,
 ): IncidentRecord[] {
   const deduped = new Map<string, IncidentRecord>();
   for (const item of [...receiptIncidents, ...quarantineIncidents]) {
     if (!ACTIVE_PROVIDER_SET.has(item.provider)) {
+      continue;
+    }
+    const createdMs = Date.parse(item.createdAt);
+    if (Number.isFinite(createdMs) && createdMs < sinceMs) {
       continue;
     }
     if (!deduped.has(item.id)) {

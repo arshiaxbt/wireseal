@@ -4,8 +4,9 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
@@ -13,29 +14,19 @@ import {
   Copy,
   GitBranch,
   KeyRound,
-  Plus,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { getNeverStopChainForModel, MAX_COMBO_STEPS } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
-import { HighlightedCode } from './code-highlight';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
-
-type SnippetLang = 'any' | 'python' | 'js' | 'curl';
-
-const SNIPPET_LANGS: readonly { readonly id: SnippetLang; readonly label: string }[] = [
-  { id: 'any', label: 'Any App' },
-  { id: 'python', label: 'Python' },
-  { id: 'js', label: 'JavaScript' },
-  { id: 'curl', label: 'cURL' },
-];
 
 const NEVER_STOP_ALIAS_ID = 'wireseal/never-stop';
 const NEVER_STOP_CASCADE_IDS = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID);
@@ -100,24 +91,6 @@ function encodeComboLinkPayload(
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function buildChainSnippet(
-  chainModelId: string,
-  lang: SnippetLang,
-  baseUrl: string,
-  apiKey: string,
-): string {
-  if (lang === 'python') {
-    return `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}",\n    api_key="${apiKey}",\n)\n\nres = client.chat.completions.create(\n    model="${chainModelId}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(res.choices[0].message.content)`;
-  }
-  if (lang === 'js') {
-    return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: "${baseUrl}",\n  apiKey: "${apiKey}",\n});\n\nconst res = await client.chat.completions.create({\n  model: "${chainModelId}",\n  messages: [{ role: "user", content: "Hello" }],\n});`;
-  }
-  if (lang === 'curl') {
-    return `curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${chainModelId}","messages":[{"role":"user","content":"Hello"}]}'`;
-  }
-  return `Base URL   ${baseUrl}\nAPI Key    ${apiKey}\nModel ID   ${chainModelId}`;
-}
-
 export interface ChainDrawerProps {
   readonly open: boolean;
   readonly initialModelIds: readonly string[];
@@ -127,8 +100,6 @@ export interface ChainDrawerProps {
 export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps) {
   const {
     directory,
-    apiBaseUrl,
-    lastMintedKey,
     openKeyModal,
     paletteOpen,
     keyModalOpen,
@@ -141,11 +112,11 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const [mounted, setMounted] = React.useState(false);
   const [chainIds, setChainIds] = React.useState<string[]>([]);
   const [activeAliasId, setActiveAliasId] = React.useState<string | null>(null);
-  const [addSelection, setAddSelection] = React.useState('');
   const [zdrOnly, setZdrOnly] = React.useState(false);
-  const [lang, setLang] = React.useState<SnippetLang>('any');
+  const [zdrFilteredNotice, setZdrFilteredNotice] = React.useState<number>(0);
   const [copiedTarget, setCopiedTarget] = React.useState<string | null>(null);
   const copyTimerRef = React.useRef<number | null>(null);
+  const wasOpenRef = React.useRef(false);
 
   useDialogFocusTrap(drawerRef, open && mounted);
 
@@ -156,42 +127,74 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     };
   }, []);
 
+  const offlineProviderSet = React.useMemo(
+    () => toOfflineProviderSet(directory.offlineProviders),
+    [directory.offlineProviders],
+  );
+
   const liveModels = React.useMemo(
-    () => directory.models.filter((e) => e.liveAvailable !== false),
+    () => directory.models.filter((e) => e.liveAvailable !== false && e.healthState !== 'pruned'),
     [directory.models],
   );
 
-  // Seed chain whenever drawer opens
+  const entryHasLiveZdr = React.useCallback(
+    (entry: EnrichedModelEntry) =>
+      entry.model.routes.some(
+        (r) =>
+          r.privacyPolicy === 'zdr' &&
+          evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
+      ),
+    [offlineProviderSet],
+  );
+
+  const modelById = React.useMemo(
+    () => new Map<string, EnrichedModelEntry>(liveModels.map((e) => [e.model.id, e])),
+    [liveModels],
+  );
+
+  // Seed chain only on closed → open transition so ZDR toggling never wipes edits or notice
   React.useEffect(() => {
-    if (!open) return;
-    const validInitial = initialModelIds.filter((id) =>
-      liveModels.some((m) => m.model.id === id),
-    );
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
+    setZdrFilteredNotice(0);
+    const validInitial = initialModelIds.filter((id) => {
+      const m = modelById.get(id);
+      return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+    });
     if (validInitial.length >= 2) {
       setChainIds(validInitial.slice(0, MAX_COMBO_STEPS));
       setActiveAliasId(null);
     } else if (validInitial.length === 1) {
       const first = validInitial[0]!;
-      const peers = getNeverStopChainForModel(first).filter((id) =>
-        liveModels.some((m) => m.model.id === id),
-      );
+      const peers = getNeverStopChainForModel(first, { zdrOnly }).filter((id) => {
+        const m = modelById.get(id);
+        return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+      });
       if (peers.length >= 2) {
         setChainIds(peers.slice(0, MAX_COMBO_STEPS));
       } else {
-        const backups = ['google/gemini-helium', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3:free'].filter(
-          (id) => id !== first && liveModels.some((m) => m.model.id === id),
-        );
+        const backups = [
+          'google/gemini-helium',
+          'moonshotai/kimi-k3.1-pro',
+          'z-ai/glm-5.3:free',
+        ].filter((id) => {
+          const m = modelById.get(id);
+          return id !== first && Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+        });
         setChainIds([first, ...backups.slice(0, 2)]);
       }
       setActiveAliasId(null);
     } else {
-      const liveCascade = NEVER_STOP_CASCADE_IDS.filter((id) =>
-        liveModels.some((m) => m.model.id === id),
-      );
-      setChainIds((liveCascade.length > 0 ? liveCascade : [...NEVER_STOP_CASCADE_IDS]).slice(0, MAX_COMBO_STEPS));
+      const cascadeSource = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly });
+      const liveCascade = cascadeSource.filter((id) => {
+        const m = modelById.get(id);
+        return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+      });
+      setChainIds(liveCascade.slice(0, MAX_COMBO_STEPS));
       setActiveAliasId(NEVER_STOP_ALIAS_ID);
     }
-  }, [open, initialModelIds, liveModels]);
+  }, [open, initialModelIds, modelById, zdrOnly, entryHasLiveZdr]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -206,29 +209,27 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose, paletteOpen, keyModalOpen, proofTargetOpen, calculatorOpen]);
 
-  const modelById = React.useMemo(
-    () => new Map<string, EnrichedModelEntry>(liveModels.map((e) => [e.model.id, e])),
-    [liveModels],
-  );
-
   const chainEntries = React.useMemo(
     () =>
       chainIds
         .map((id) => modelById.get(id))
-        .filter((e): e is EnrichedModelEntry => Boolean(e)),
-    [chainIds, modelById],
+        .filter((e): e is EnrichedModelEntry => Boolean(e && (!zdrOnly || entryHasLiveZdr(e)))),
+    [chainIds, modelById, zdrOnly, entryHasLiveZdr],
   );
 
   const availableToAdd = React.useMemo(
-    () => liveModels.filter((e) => !chainIds.includes(e.model.id)),
-    [liveModels, chainIds],
+    () =>
+      liveModels.filter(
+        (e) => !chainIds.includes(e.model.id) && (!zdrOnly || entryHasLiveZdr(e)),
+      ),
+    [liveModels, chainIds, zdrOnly, entryHasLiveZdr],
   );
 
   const chainModelString = React.useMemo(() => {
+    if (chainEntries.length === 0) return '';
     if (activeAliasId) {
       return zdrOnly ? `${activeAliasId}:zdr` : activeAliasId;
     }
-    if (chainEntries.length === 0) return '';
     const base = chainEntries.map((e) => e.model.id).join(',');
     return zdrOnly ? `${base}:zdr` : base;
   }, [activeAliasId, chainEntries, zdrOnly]);
@@ -237,13 +238,16 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     const set = new Set<string>();
     for (const entry of chainEntries) {
       for (const route of entry.model.routes) {
-        if (!zdrOnly || route.privacyPolicy === 'zdr') {
+        if (
+          evaluateRouteHealth(route, { offlineProviders: offlineProviderSet }).live &&
+          (!zdrOnly || route.privacyPolicy === 'zdr')
+        ) {
           set.add(formatProviderShort(route.provider));
         }
       }
     }
     return Array.from(set);
-  }, [chainEntries, zdrOnly]);
+  }, [chainEntries, offlineProviderSet, zdrOnly]);
 
   const saveComboHref = React.useMemo(() => {
     if (chainEntries.length < 2) return '/keys?tab=combos';
@@ -261,11 +265,10 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     return `/keys?combo=${encodeURIComponent(encoded)}`;
   }, [chainEntries, zdrOnly]);
 
-  const baseUrl = `${apiBaseUrl}/v1`;
-  const displayKey = lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
-  const snippet = chainModelString
-    ? buildChainSnippet(chainModelString, lang, baseUrl, displayKey)
-    : '';
+  const connectHref = React.useMemo(() => {
+    if (!chainModelString) return zdrOnly ? '/connect?zdr=1' : '/connect';
+    return `/connect?model=${encodeURIComponent(chainModelString)}${zdrOnly ? '&zdr=1' : ''}`;
+  }, [chainModelString, zdrOnly]);
 
   const copyValue = (text: string, target: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -279,16 +282,15 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   };
 
   const moveStep = (index: number, delta: -1 | 1) => {
+    const visibleIds = chainEntries.map((e) => e.model.id);
     const nextIdx = index + delta;
-    if (nextIdx < 0 || nextIdx >= chainIds.length) return;
+    if (nextIdx < 0 || nextIdx >= visibleIds.length) return;
     setActiveAliasId(null);
-    setChainIds((prev) => {
-      const copy = [...prev];
-      const item = copy[index]!;
-      copy[index] = copy[nextIdx]!;
-      copy[nextIdx] = item;
-      return copy;
-    });
+    const copy = [...visibleIds];
+    const item = copy[index]!;
+    copy[index] = copy[nextIdx]!;
+    copy[nextIdx] = item;
+    setChainIds(copy);
   };
 
   const removeStep = (id: string) => {
@@ -298,9 +300,11 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
 
   const handleAddStep = (modelId: string) => {
     if (!modelId || chainIds.includes(modelId) || chainIds.length >= MAX_COMBO_STEPS) return;
+    const target = modelById.get(modelId);
+    if (!target || (zdrOnly && !entryHasLiveZdr(target))) return;
     setActiveAliasId(null);
+    setZdrFilteredNotice(0);
     setChainIds((prev) => [...prev, modelId]);
-    setAddSelection('');
   };
 
   if (!mounted) return null;
@@ -398,15 +402,29 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                         title={isNeverStop ? t.home.neverStopHint : undefined}
                         onClick={() => {
                           if (isNeverStop) {
-                            setChainIds(
-                              [...getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly })].slice(
-                                0,
-                                MAX_COMBO_STEPS,
-                              ),
-                            );
+                            const cascade = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, {
+                              zdrOnly,
+                            }).filter((id) => {
+                              const m = modelById.get(id);
+                              return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+                            });
+                            setZdrFilteredNotice(0);
+                            setChainIds(cascade.slice(0, MAX_COMBO_STEPS));
                             setActiveAliasId(NEVER_STOP_ALIAS_ID);
                           } else {
-                            setChainIds([...preset.models]);
+                            const liveCandidates = preset.models.filter((id) =>
+                              modelById.has(id),
+                            );
+                            const eligible = zdrOnly
+                              ? liveCandidates.filter((id) => {
+                                  const m = modelById.get(id);
+                                  return Boolean(m && entryHasLiveZdr(m));
+                                })
+                              : liveCandidates;
+                            setZdrFilteredNotice(
+                              zdrOnly ? Math.max(0, liveCandidates.length - eligible.length) : 0,
+                            );
+                            setChainIds(eligible.slice(0, MAX_COMBO_STEPS));
                             setActiveAliasId(null);
                           }
                         }}
@@ -449,14 +467,44 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     onClick={() => {
                       const nextZdr = !zdrOnly;
                       setZdrOnly(nextZdr);
+                      if (!nextZdr) {
+                        setZdrFilteredNotice(0);
+                        if (activeAliasId === NEVER_STOP_ALIAS_ID) {
+                          setChainIds(
+                            [
+                              ...getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, {
+                                zdrOnly: false,
+                              }),
+                            ]
+                              .filter((id) => modelById.has(id))
+                              .slice(0, MAX_COMBO_STEPS),
+                          );
+                        }
+                        return;
+                      }
                       if (activeAliasId === NEVER_STOP_ALIAS_ID) {
+                        setZdrFilteredNotice(0);
                         setChainIds(
                           [
                             ...getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, {
-                              zdrOnly: nextZdr,
+                              zdrOnly: true,
                             }),
-                          ].slice(0, MAX_COMBO_STEPS),
+                          ]
+                            .filter((id) => {
+                              const m = modelById.get(id);
+                              return Boolean(m && entryHasLiveZdr(m));
+                            })
+                            .slice(0, MAX_COMBO_STEPS),
                         );
+                      } else {
+                        setChainIds((prev) => {
+                          const kept = prev.filter((id) => {
+                            const m = modelById.get(id);
+                            return Boolean(m && entryHasLiveZdr(m));
+                          });
+                          setZdrFilteredNotice(Math.max(0, prev.length - kept.length));
+                          return kept;
+                        });
                       }
                     }}
                     className={cn(
@@ -471,11 +519,30 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   </button>
                 </div>
 
+                {zdrOnly && zdrFilteredNotice > 0 && (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-degraded-border bg-degraded-bg px-2.5 py-1.5 text-[11px] text-degraded">
+                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Excluded {zdrFilteredNotice} non-ZDR{' '}
+                      {zdrFilteredNotice === 1 ? 'model' : 'models'} while ZDR Only is active.
+                    </span>
+                  </div>
+                )}
+
                 <div className="relative divide-y divide-border/70 border-y border-border">
                   <AnimatePresence mode="popLayout" initial={false}>
                     {chainEntries.map((entry, idx) => {
+                      const hasZdr = entryHasLiveZdr(entry);
                       const pools = Array.from(
-                        new Set(entry.model.routes.map((r) => formatProviderShort(r.provider))),
+                        new Set(
+                          entry.model.routes
+                            .filter(
+                              (r) =>
+                                evaluateRouteHealth(r, { offlineProviders: offlineProviderSet })
+                                  .live && (!zdrOnly || r.privacyPolicy === 'zdr'),
+                            )
+                            .map((r) => formatProviderShort(r.provider)),
+                        ),
                       );
                       return (
                         <motion.div
@@ -530,31 +597,14 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                   >
                                     {entry.model.name}
                                   </span>
-                                  {(() => {
-                                    const hasZdr = entry.model.routes.some(
-                                      (r) => r.privacyPolicy === 'zdr',
-                                    );
-                                    const hasLogsNoTrain =
-                                      !hasZdr &&
-                                      entry.model.routes.some(
-                                        (r) => r.privacyPolicy === 'upstream-logs-no-train',
-                                      );
-                                    return (
-                                      <span
-                                        dir="ltr"
-                                        className={cn(
-                                          'shrink-0 font-mono text-[9.5px] font-medium',
-                                          hasZdr
-                                            ? 'text-verified'
-                                            : hasLogsNoTrain
-                                              ? 'text-secondary-foreground'
-                                              : 'text-degraded',
-                                        )}
-                                      >
-                                        {hasZdr ? 'ZDR' : hasLogsNoTrain ? 'Logs · No Train' : 'Non-ZDR'}
-                                      </span>
-                                    );
-                                  })()}
+                                  {hasZdr && (
+                                    <span
+                                      dir="ltr"
+                                      className="shrink-0 font-mono text-[9.5px] font-medium text-verified"
+                                    >
+                                      ZDR
+                                    </span>
+                                  )}
                                   <span
                                     dir="ltr"
                                     className="hidden min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
@@ -618,31 +668,24 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   <div className="flex items-center gap-2 pt-2">
                     <select
                       aria-label="Add fallback model to chain"
-                      value={addSelection}
+                      value=""
                       onChange={(e) => handleAddStep(e.target.value)}
                       className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-inset px-2.5 text-xs text-foreground focus:border-border-strong focus:outline-none"
                     >
-                      <option value="">+ Add backup model ({chainEntries.length}/{MAX_COMBO_STEPS})...</option>
+                      <option value="">
+                        + Add backup model ({chainEntries.length}/{MAX_COMBO_STEPS})...
+                      </option>
                       {availableToAdd.map((entry) => (
                         <option key={entry.model.id} value={entry.model.id}>
                           {entry.model.name} ({entry.model.id})
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      disabled={!addSelection}
-                      onClick={() => handleAddStep(addSelection)}
-                      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium text-foreground hover:border-border-strong disabled:opacity-40"
-                    >
-                      <Plus className="size-3.5" />
-                      Add
-                    </button>
                   </div>
                 )}
               </div>
 
-              {/* Instant Model String (Works Immediately With Zero Setup) */}
+              {/* Instant Model String + Open in /connect */}
               {chainEntries.length >= 2 ? (
                 <div className="space-y-3 border-t border-dashed border-border pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -651,7 +694,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                         Instant Auto-Switch Model ID
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        Paste directly into Cursor, Claude Code, OpenAI SDK, or cURL · Pools:{' '}
+                        Pools:{' '}
                         <span className="text-foreground">
                           {uniqueProvidersInChain.length > 0
                             ? uniqueProvidersInChain.join(' · ')
@@ -687,92 +730,22 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     {chainModelString}
                   </div>
 
-                  {/* Code Snippets */}
-                  <div className="pt-1">
-                    <div className="mb-2 flex items-center justify-between gap-2 border-b border-border">
-                      <LayoutGroup id="chain-snippet-tabs">
-                        <div className="flex items-center gap-4">
-                          {SNIPPET_LANGS.map((tab) => {
-                            const active = lang === tab.id;
-                            return (
-                              <button
-                                key={tab.id}
-                                type="button"
-                                onClick={() => setLang(tab.id)}
-                                className={cn(
-                                  'relative cursor-pointer pb-2 text-xs font-medium transition-colors duration-150',
-                                  active
-                                    ? 'text-foreground'
-                                    : 'text-muted-foreground hover:text-foreground',
-                                )}
-                              >
-                                {tab.label}
-                                {active && (
-                                  <motion.span
-                                    layoutId="chain-snippet-pill"
-                                    aria-hidden="true"
-                                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                                  />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </LayoutGroup>
-                      <button
-                        type="button"
-                        onClick={() => copyValue(snippet, 'snippet')}
-                        className="mb-1.5 inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-verified hover:underline underline-offset-4"
-                      >
-                        {copiedTarget === 'snippet' ? (
-                          <>
-                            <Check className="size-3" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="size-3" />
-                            <span>Copy code</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <div className="overflow-x-auto rounded-lg border border-border bg-inset px-3.5 py-3">
-                      <AnimatePresence mode="wait" initial={false}>
-                        <motion.pre
-                          key={lang}
-                          dir="ltr"
-                          initial={
-                            reduceMotion
-                              ? { opacity: 0 }
-                              : { opacity: 0, transform: 'translateY(3px)' }
-                          }
-                          animate={{
-                            opacity: 1,
-                            transform: 'translateY(0px)',
-                            transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-                          }}
-                          exit={
-                            reduceMotion
-                              ? { opacity: 0, transition: { duration: 0.06 } }
-                              : {
-                                  opacity: 0,
-                                  transform: 'translateY(-2px)',
-                                  transition: { duration: 0.11, ease: EASE_OUT },
-                                }
-                          }
-                          className="font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
-                        >
-                          <HighlightedCode code={snippet} />
-                        </motion.pre>
-                      </AnimatePresence>
-                    </div>
+                  <div className="flex flex-wrap items-center justify-end gap-3 pt-1 text-xs">
+                    <Link
+                      href={saveComboHref}
+                      onClick={onClose}
+                      className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                    >
+                      <span>Save as combo slug</span>
+                      <ArrowUpRight className="size-3.5" />
+                    </Link>
                   </div>
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                  Add at least 2 models to create an auto-switch failover chain.
+                  {zdrOnly
+                    ? 'Add at least 2 ZDR-capable models to build a ZDR failover chain.'
+                    : 'Add at least 2 models to create an auto-switch failover chain.'}
                 </div>
               )}
             </div>
@@ -780,12 +753,11 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
             {/* Footer Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3.5">
               <Link
-                href={saveComboHref}
+                href={connectHref}
                 onClick={onClose}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4"
+                className="text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4"
               >
-                <span>Save as short wireseal/combo/… slug</span>
-                <ArrowUpRight className="size-3.5" />
+                Open in /connect →
               </Link>
 
               <button

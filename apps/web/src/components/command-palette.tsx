@@ -31,11 +31,12 @@ import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 
 interface PaletteAction {
   readonly id: string;
-  readonly group: 'Navigate' | 'Get Key' | 'Inspect Proof' | 'Quick Actions';
+  readonly group: 'Navigate' | 'Models' | 'Quick Actions';
   readonly label: string;
   readonly hint?: string;
   readonly keywords: string;
   readonly icon: React.ComponentType<{ className?: string }>;
+  readonly searchOnly?: boolean;
   readonly run: () => void;
 }
 
@@ -47,7 +48,6 @@ export function CommandPalette() {
     paletteOpen,
     setPaletteOpen,
     openKeyModal,
-    openProofForModel,
     openCalculator,
     setActiveModelId,
     themePreference,
@@ -82,7 +82,7 @@ export function CommandPalette() {
   }, [paletteOpen, selectedIndex]);
 
   const liveModels = React.useMemo(
-    () => directory.models.filter((entry) => entry.liveAvailable !== false),
+    () => directory.models.filter((entry) => entry.liveAvailable !== false).filter((entry) => entry.healthState !== 'pruned'),
     [directory.models],
   );
   const offlineProviderSet = React.useMemo(
@@ -222,8 +222,9 @@ export function CommandPalette() {
         group: 'Quick Actions' as const,
         label: `${t.nav.language}: ${LOCALE_META[code].nativeName} (${LOCALE_META[code].shortLabel})`,
         hint: locale === code ? '✓' : code.toUpperCase(),
-        keywords: `language locale i18n ${code} ${LOCALE_META[code].nativeName} rtl persian farsi chinese spanish english`,
+        keywords: `lang language locale i18n ${code} ${LOCALE_META[code].nativeName} rtl persian farsi chinese spanish english`,
         icon: Globe,
+        searchOnly: true,
         run: () => setLocale(code),
       })),
       {
@@ -244,6 +245,7 @@ export function CommandPalette() {
         hint: themePreference === 'system' ? '✓' : 'Auto',
         keywords: 'theme system os auto follow appearance dark light',
         icon: Monitor,
+        searchOnly: true,
         run: () => setThemePreference('system'),
       },
       {
@@ -253,6 +255,7 @@ export function CommandPalette() {
         hint: themePreference === 'dark' ? '✓' : 'Dark',
         keywords: 'theme dark night mode appearance',
         icon: Moon,
+        searchOnly: true,
         run: () => setThemePreference('dark'),
       },
       {
@@ -262,6 +265,7 @@ export function CommandPalette() {
         hint: themePreference === 'light' ? '✓' : 'Light',
         keywords: 'theme light day mode appearance',
         icon: Sun,
+        searchOnly: true,
         run: () => setThemePreference('light'),
       },
       {
@@ -285,39 +289,16 @@ export function CommandPalette() {
       const flagshipWord = entry.model.isFlagship ? 'flagship' : '';
 
       list.push({
-        id: `key-${entry.model.id}`,
-        group: 'Get Key',
-        label: `Get Key — ${entry.model.name}`,
+        id: `model-${entry.model.id}`,
+        group: 'Models',
+        label: entry.model.name,
         hint: `${entry.model.bestFor} · ${formatProviderShort(entry.activeProvider)}`,
-        keywords: `${entry.model.id} ${entry.model.name} ${maker} ${entry.model.bestFor} ${entry.model.category} ${entry.model.accessMode} ${providersText} ${flagshipWord} key`,
+        keywords: `${entry.model.id} ${entry.model.name} ${maker} ${entry.model.bestFor} ${entry.model.category} ${entry.model.accessMode} ${providersText} ${flagshipWord} key proof`,
         icon: KeyRound,
         run: () => {
           setActiveModelId(entry.model.id);
           openKeyModal(entry.model.id);
         },
-      });
-    }
-
-    for (const entry of liveModels) {
-      const maker = formatModelMaker(entry.model);
-      const providersText = entry.model.routes
-        .map((r) => `${r.provider} ${formatProviderShort(r.provider)}`)
-        .join(' ');
-
-      list.push({
-        id: `proof-${entry.model.id}`,
-        group: 'Inspect Proof',
-        label: `Inspect Proof — ${entry.model.name}`,
-        hint: !entry.liveAvailable
-          ? 'OFFLINE'
-          : entry.trustScore
-            ? `${entry.trustScore.total}/100`
-            : entry.passive.observedCalls24h > 0
-              ? `${entry.passive.observedCalls24h} calls`
-              : 'LIVE',
-        keywords: `${entry.model.id} ${entry.model.name} ${maker} ${providersText} proof receipt ed25519`,
-        icon: ShieldCheck,
-        run: () => openProofForModel(entry.model.id),
       });
     }
 
@@ -328,11 +309,11 @@ export function CommandPalette() {
       const primaryProvider = media.routes[0]?.provider ?? 'openrouter';
 
       list.push({
-        id: `media-open-${media.id}`,
-        group: 'Navigate',
+        id: `media-${media.id}`,
+        group: 'Models',
         label: `${media.name} (${media.modality})`,
         hint: `${media.specLabel} · ${formatProviderShort(primaryProvider)}`,
-        keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} decision multimodal media`,
+        keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} decision multimodal media key`,
         icon: ArrowRight,
         run: () => {
           const targetUrl = `/models?tab=${encodeURIComponent(media.tabGroup)}&model=${encodeURIComponent(media.id)}`;
@@ -347,19 +328,6 @@ export function CommandPalette() {
           }
         },
       });
-
-      list.push({
-        id: `media-key-${media.id}`,
-        group: 'Get Key',
-        label: `Get Key — ${media.name}`,
-        hint: `${media.modality} · ${formatProviderShort(primaryProvider)}`,
-        keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} key`,
-        icon: KeyRound,
-        run: () => {
-          setActiveModelId(media.id);
-          openKeyModal(media.id);
-        },
-      });
     }
 
     return list;
@@ -369,7 +337,6 @@ export function CommandPalette() {
     liveMediaModels,
     totalModelsCount,
     openKeyModal,
-    openProofForModel,
     openCalculator,
     locale,
     setLocale,
@@ -383,11 +350,10 @@ export function CommandPalette() {
   const { filtered, totalMatches } = React.useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     if (!q) {
-      // Curated default view: Navigate + Quick Actions + top 6 Featured Models (avoid 200-item dump)
-      const navItems = actions.filter((a) => a.group === 'Navigate');
-      const quickItems = actions.filter((a) => a.group === 'Quick Actions');
-      const featuredKeys = actions.filter((a) => a.group === 'Get Key').slice(0, 6);
-      const curated = [...navItems, ...featuredKeys, ...quickItems];
+      const navItems = actions.filter((a) => a.group === 'Navigate' && !a.searchOnly);
+      const quickItems = actions.filter((a) => a.group === 'Quick Actions' && !a.searchOnly);
+      const featuredModels = actions.filter((a) => a.group === 'Models' && !a.searchOnly).slice(0, 6);
+      const curated = [...navItems, ...featuredModels, ...quickItems];
       return { filtered: curated, totalMatches: actions.length };
     }
     const matches = actions.filter(
@@ -399,7 +365,9 @@ export function CommandPalette() {
     return { filtered: matches.slice(0, 48), totalMatches: matches.length };
   }, [actions, deferredQuery]);
 
-  const activeItem = filtered[selectedIndex];
+  const safeSelectedIndex =
+    filtered.length === 0 ? 0 : Math.min(selectedIndex, filtered.length - 1);
+  const activeItem = filtered[safeSelectedIndex];
   const activeOptionId = activeItem ? `cmd-opt-${activeItem.id}` : undefined;
 
   const groupedFiltered = React.useMemo(() => {
@@ -427,6 +395,13 @@ export function CommandPalette() {
     setSelectedIndex(0);
   }, [deferredQuery]);
 
+  React.useEffect(() => {
+    setSelectedIndex((prev) => {
+      if (filtered.length === 0) return 0;
+      return prev >= filtered.length ? filtered.length - 1 : prev;
+    });
+  }, [filtered.length]);
+
   function executeItem(item: PaletteAction | undefined) {
     if (!item) return;
     setPaletteOpen(false);
@@ -444,7 +419,7 @@ export function CommandPalette() {
       );
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      executeItem(filtered[selectedIndex]);
+      executeItem(filtered[safeSelectedIndex]);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -562,7 +537,7 @@ export function CommandPalette() {
                 </div>
                 {section.items.map(({ item, flatIdx }) => {
                   const Icon = item.icon;
-                  const isSelected = flatIdx === selectedIndex;
+                  const isSelected = flatIdx === safeSelectedIndex;
                   return (
                     <button
                       key={item.id}
@@ -586,7 +561,10 @@ export function CommandPalette() {
                         <span className="truncate font-medium">{item.label}</span>
                       </span>
                       {item.hint && (
-                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        <span
+                          dir="ltr"
+                          className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+                        >
                           {item.hint}
                         </span>
                       )}

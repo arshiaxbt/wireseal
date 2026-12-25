@@ -16,13 +16,14 @@ import {
   Search,
   Shield,
   ShieldCheck,
-  Star,
   Terminal,
   X,
 } from 'lucide-react';
 import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared/trust-score';
+import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import {
   verifyReceiptInBrowser,
   verifyReceiptMerkleInclusionInBrowser,
@@ -117,6 +118,18 @@ function incidentBadgeLabel(type: IncidentRecord['type']): string {
   }
 }
 
+function buildQuantizationMap(
+  models: readonly EnrichedModelEntry[],
+): Record<string, QuantizationSummary> {
+  const out: Record<string, QuantizationSummary> = {};
+  for (const entry of models) {
+    if (entry.quantization) {
+      out[entry.model.id] = entry.quantization;
+    }
+  }
+  return out;
+}
+
 const RECEIPT_LIFECYCLE_COPY: Readonly<
   Record<
     Locale,
@@ -132,43 +145,43 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
 > = {
   en: {
     catalogLiveTitle: 'Catalog Live',
-    catalogLiveDesc: 'Route availability status only — not a proof of inference.',
+    catalogLiveDesc: 'Route is online in the catalog — not proof of a past call.',
     signedResponseTitle: 'Signed response (100%)',
     signedResponseDesc:
-      'Every response carries Ed25519 signature & SHA-256 digest headers (Zero-Silent-Swap · signed model & digest verification).',
-    savedReceiptTitle: 'Saved receipt (D1 · 7d)',
+      'Every response includes Ed25519 signature and SHA-256 digest headers.',
+    savedReceiptTitle: 'Saved receipt (7 days)',
     savedReceiptDesc:
-      'Persisted for rcpt_ lookup (7d D1 retention; permanent C2SP Merkle leaf hashes) on errors/incidents, 1% default sampling, or X-Wireseal-Persist-Receipt: true.',
+      'Stored 7 days for rcpt_ lookup on incidents, 1% sampling, or X-Wireseal-Persist-Receipt: true.',
   },
   es: {
     catalogLiveTitle: 'Catalog Live',
-    catalogLiveDesc: 'Solo disponibilidad de ruta en catálogo — no prueba inferencia previa.',
+    catalogLiveDesc: 'Ruta disponible en el catálogo — no prueba una llamada previa.',
     signedResponseTitle: 'Respuesta firmada (100%)',
     signedResponseDesc:
-      'Cada respuesta incluye firma Ed25519 y resúmenes SHA-256 en cabeceras (Zero-Silent-Swap · verificación de modelo y digest).',
-    savedReceiptTitle: 'Recibo guardado (D1 · 7d)',
+      'Cada respuesta incluye firma Ed25519 y resúmenes SHA-256 en cabeceras.',
+    savedReceiptTitle: 'Recibo guardado (7 días)',
     savedReceiptDesc:
-      'Persistido para consulta rcpt_ (retención de 7 días en D1; hashes Merkle C2SP permanentes) en errores/incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
+      'Guardado 7 días para consulta rcpt_ en incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
   },
   zh: {
     catalogLiveTitle: 'Catalog Live（目录在线）',
-    catalogLiveDesc: '仅表示目录与路由在线状态，不作为历史推理证明。',
+    catalogLiveDesc: '仅表示路由在线，不作为历史调用证明。',
     signedResponseTitle: '签名响应（100%）',
     signedResponseDesc:
-      '每次网关响应均附带 Ed25519 签名与 SHA-256 摘要响应头（Zero-Silent-Swap · 模型与摘要签名校验）。',
-    savedReceiptTitle: '已保存回执（D1 · 7 天）',
+      '每次响应均附带 Ed25519 签名与 SHA-256 摘要响应头。',
+    savedReceiptTitle: '已保存回执（7 天）',
     savedReceiptDesc:
-      '在发生错误/异常、默认 1% 采样或显式传入 X-Wireseal-Persist-Receipt: true 时写入 D1（保留 7 天，并定期归入永久 C2SP Merkle 树）。',
+      '在异常事件、默认 1% 采样或传入 X-Wireseal-Persist-Receipt: true 时保留 7 天供 rcpt_ 查询。',
   },
   fa: {
     catalogLiveTitle: 'Catalog Live (در دسترس)',
-    catalogLiveDesc: 'فقط نشان‌دهنده در دسترس بودن مسیر در کاتالوگ است و گواهی استنتاج گذشته نیست.',
+    catalogLiveDesc: 'فقط نشان‌دهنده آنلاین بودن مسیر در کاتالوگ است، نه گواهی فراخوانی گذشته.',
     signedResponseTitle: 'پاسخ امضاشده (۱۰۰٪)',
     signedResponseDesc:
-      'همه پاسخ‌ها دارای هدر امضای Ed25519 و چکیده SHA-256 هستند (تأیید مدل و digest بدون جایگزینی پنهان).',
-    savedReceiptTitle: 'رسید ذخیره‌شده (D1 · ۷ روز)',
+      'همه پاسخ‌ها دارای هدر امضای Ed25519 و چکیده SHA-256 هستند.',
+    savedReceiptTitle: 'رسید ذخیره‌شده (۷ روز)',
     savedReceiptDesc:
-      'در خطاها/رخدادها، نمونه‌برداری ۱٪ پیش‌فرض یا با X-Wireseal-Persist-Receipt: true برای ۷ روز در D1 ذخیره و در درخت Merkle C2SP ثبت می‌شود.',
+      'در رخدادها، نمونه‌برداری ۱٪ یا با X-Wireseal-Persist-Receipt: true به مدت ۷ روز برای جستجوی rcpt_ نگهداری می‌شود.',
   },
 };
 
@@ -178,7 +191,7 @@ export function VerifyLedger({
   readonly initialRecentReceipts?: readonly WiresealReceipt[];
 } = {}) {
   const searchParams = useSearchParams();
-  const { directory, apiBaseUrl, githubRepoUrl, openProofForModel } = useWireseal();
+  const { directory, apiBaseUrl, openProofForModel } = useWireseal();
   const { t, locale } = useI18n();
   const lifecycleCopy = RECEIPT_LIFECYCLE_COPY[locale];
   const reduceMotion = useReducedMotion();
@@ -224,15 +237,25 @@ export function VerifyLedger({
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
   const [incidents, setIncidents] = React.useState<readonly IncidentRecord[]>(directory.incidents);
   const [quantizationMap, setQuantizationMap] = React.useState<Record<string, QuantizationSummary>>(
-    () => {
-      const initial: Record<string, QuantizationSummary> = {};
-      for (const entry of directory.models) {
-        if (entry.quantization) {
-          initial[entry.model.id] = entry.quantization;
-        }
-      }
-      return initial;
-    },
+    () => buildQuantizationMap(directory.models),
+  );
+
+  React.useEffect(() => {
+    setIncidents(directory.incidents);
+  }, [directory.incidents]);
+
+  React.useEffect(() => {
+    setQuantizationMap(buildQuantizationMap(directory.models));
+  }, [directory.models]);
+
+  const silentSwapCount = React.useMemo(
+    () => incidents.filter((i) => i.type === 'silent-swap').length,
+    [incidents],
+  );
+
+  const offlineProviderSet = React.useMemo(
+    () => toOfflineProviderSet(directory.offlineProviders),
+    [directory.offlineProviders],
   );
   const [refreshingRadar, setRefreshingRadar] = React.useState(false);
   const [poolProbeRunning, setPoolProbeRunning] = React.useState(false);
@@ -284,22 +307,26 @@ export function VerifyLedger({
 
   const filteredModels = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
-    return directory.models.filter((entry) => {
-      if (accessFilter !== 'all' && entry.model.accessMode !== accessFilter) return false;
-      if (!q) return true;
-      const maker = formatModelMaker(entry.model).toLowerCase();
-      return (
-        entry.model.id.toLowerCase().includes(q) ||
-        entry.model.name.toLowerCase().includes(q) ||
-        entry.model.bestFor.toLowerCase().includes(q) ||
-        maker.includes(q) ||
-        entry.model.routes.some(
-          (r) =>
-            r.provider.toLowerCase().includes(q) ||
-            formatProviderShort(r.provider).toLowerCase().includes(q),
-        )
-      );
-    });
+    const isLive = (entry: EnrichedModelEntry) =>
+      entry.liveAvailable && entry.healthState !== 'pruned';
+    return directory.models
+      .filter((entry) => {
+        if (accessFilter !== 'all' && entry.model.accessMode !== accessFilter) return false;
+        if (!q) return true;
+        const maker = formatModelMaker(entry.model).toLowerCase();
+        return (
+          entry.model.id.toLowerCase().includes(q) ||
+          entry.model.name.toLowerCase().includes(q) ||
+          entry.model.bestFor.toLowerCase().includes(q) ||
+          maker.includes(q) ||
+          entry.model.routes.some(
+            (r) =>
+              r.provider.toLowerCase().includes(q) ||
+              formatProviderShort(r.provider).toLowerCase().includes(q),
+          )
+        );
+      })
+      .sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
   }, [directory.models, accessFilter, deferredSearchQuery]);
 
   const lookupSeqRef = React.useRef(0);
@@ -453,7 +480,7 @@ export function VerifyLedger({
   async function handleRefreshRadar() {
     setRefreshingRadar(true);
     try {
-      const res = await fetch('/api/incidents');
+      const res = await fetch('/api/incidents', { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as {
           incidents?: IncidentRecord[];
@@ -548,10 +575,21 @@ export function VerifyLedger({
               <CheckCircle2 className="size-3.5 shrink-0" />
               <span>{t.verify.noSwaps24h}</span>
             </span>
-          ) : (
+          ) : silentSwapCount > 0 ? (
             <span className="inline-flex items-center gap-1.5 font-mono text-failed">
               <AlertTriangle className="size-3.5 shrink-0" />
-              <span>{incidents.length} alerts (24h)</span>
+              <span>
+                {silentSwapCount} {silentSwapCount === 1 ? 'swap' : 'swaps'} · {incidents.length}{' '}
+                {incidents.length === 1 ? 'incident' : 'incidents'} (24h)
+              </span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 font-mono text-degraded">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>
+                0 swaps · {incidents.length} {incidents.length === 1 ? 'incident' : 'incidents'}{' '}
+                (24h)
+              </span>
             </span>
           )}
         </div>
@@ -670,35 +708,36 @@ export function VerifyLedger({
           </button>
         </form>
 
-        <details data-receipt-lifecycle="true" className="group pt-1 text-[11px]">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-muted-foreground transition-colors hover:text-foreground">
+        <details data-receipt-lifecycle="true" className="group pt-0.5 text-[11px] text-muted-foreground">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground/80 transition-colors hover:text-foreground">
             <span>
               {lifecycleCopy.catalogLiveTitle} · {lifecycleCopy.signedResponseTitle} ·{' '}
-              <span className="text-verified">{lifecycleCopy.savedReceiptTitle}</span>
+              {lifecycleCopy.savedReceiptTitle}
             </span>
-            <span aria-hidden="true" className="font-mono text-[10px]">
-              ▾
-            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className="size-3 shrink-0 transition-transform duration-150 group-open:rotate-180"
+            />
           </summary>
-          <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
-            <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
-              <div className="font-mono font-semibold text-muted-foreground">
+          <div className="mt-2 grid gap-3 border-t border-border/60 pt-2.5 sm:grid-cols-3">
+            <div>
+              <div className="font-mono font-medium text-foreground">
                 {lifecycleCopy.catalogLiveTitle}
               </div>
               <p className="mt-0.5 leading-relaxed text-muted-foreground">
                 {lifecycleCopy.catalogLiveDesc}
               </p>
             </div>
-            <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
-              <div className="font-mono font-semibold text-foreground">
+            <div>
+              <div className="font-mono font-medium text-foreground">
                 {lifecycleCopy.signedResponseTitle}
               </div>
               <p className="mt-0.5 leading-relaxed text-muted-foreground">
                 {lifecycleCopy.signedResponseDesc}
               </p>
             </div>
-            <div className="rounded-lg border border-verified-border/60 bg-verified-bg/20 px-3 py-2">
-              <div className="font-mono font-semibold text-verified">
+            <div>
+              <div className="font-mono font-medium text-verified">
                 {lifecycleCopy.savedReceiptTitle}
               </div>
               <p className="mt-0.5 leading-relaxed text-muted-foreground">
@@ -771,7 +810,7 @@ export function VerifyLedger({
                     ) : lookupState.status === 'sample' ? (
                       <span className="inline-flex items-center gap-1.5 font-medium text-degraded">
                         <ShieldCheck className="size-3.5" />
-                        Sample 429 recovery receipt (illustrative demo — no live D1 receipt saved yet)
+                        Sample 429 recovery receipt (illustrative demo — no live receipt saved yet)
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-failed">
@@ -806,18 +845,6 @@ export function VerifyLedger({
                         {t.verify.fullProof}
                         <ArrowUpRight className="size-3" />
                       </button>
-                      {lookupState.status === 'verified' && (
-                        <a
-                          href={githubRepoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label="Star Wireseal on GitHub"
-                          className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          <Star className="size-3" aria-hidden="true" />
-                          <span>Star</span>
-                        </a>
-                      )}
                     </div>
                   </div>
 
@@ -846,14 +873,10 @@ export function VerifyLedger({
                         </span>
                       );
                     })()}
-                    {lookupState.receipt.zdrEnforced ||
-                    lookupState.receipt.privacyPolicy === 'zdr' ? (
+                    {(lookupState.receipt.zdrEnforced ||
+                      lookupState.receipt.privacyPolicy === 'zdr') && (
                       <span className="text-verified">ZDR</span>
-                    ) : lookupState.receipt.privacyPolicy === 'upstream-logs-no-train' ? (
-                      <span className="text-secondary-foreground">Logs · No Train</span>
-                    ) : lookupState.receipt.privacyPolicy === 'upstream-trains' ? (
-                      <span className="text-degraded">Non-ZDR / Trains</span>
-                    ) : null}
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -932,6 +955,7 @@ export function VerifyLedger({
                   <button
                     key={tab.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setAccessFilter(tab.id)}
                     className={cn(
                       'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
@@ -1012,17 +1036,25 @@ export function VerifyLedger({
             {filteredModels.map((entry) => {
             const check = rowStates[entry.model.id];
             const receipt = check?.receipt ?? entry.latestReceipt;
+            const isOnline = entry.liveAvailable && entry.healthState !== 'pruned';
+            const hasLiveZdrRoute =
+              isOnline &&
+              entry.model.routes.some(
+                (r) =>
+                  r.privacyPolicy === 'zdr' &&
+                  evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
+              );
             return (
               <div
                 key={entry.model.id}
                 className="flex flex-col gap-2.5 px-2 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="inline-flex items-center gap-2">
                     <span
                       className={cn(
                         'size-1.5 shrink-0 rounded-full',
-                        entry.liveAvailable ? 'bg-verified' : 'bg-failed',
+                        isOnline ? 'bg-verified' : 'bg-failed',
                       )}
                       aria-hidden="true"
                     />
@@ -1033,78 +1065,28 @@ export function VerifyLedger({
                   <span className="font-mono text-xs text-muted-foreground">
                     {formatProviderShort(entry.activeProvider)}
                   </span>
-                  {(() => {
-                    const allZdr =
-                      entry.model.routes.length > 0 &&
-                      entry.model.routes.every((r) => r.privacyPolicy === 'zdr');
-                    const hasZdr = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
-                    const activeRoute = entry.model.routes.find(
-                      (r) => r.provider === entry.activeProvider,
-                    );
-                    const activeIsZdr = activeRoute?.privacyPolicy === 'zdr';
-                    const activeIsLogsNoTrain =
-                      activeRoute?.privacyPolicy === 'upstream-logs-no-train';
-                    const hasLogsNoTrain =
-                      !hasZdr &&
-                      entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
-                    if (allZdr) {
-                      return (
-                        <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
-                          <Shield className="size-2.5" />
-                          ZDR (All)
-                        </span>
-                      );
-                    }
-                    if (activeIsZdr) {
-                      return (
-                        <span
-                          title="Active provider is ZDR; append :zdr to enforce fail-closed ZDR across failover routes"
-                          className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified"
-                        >
-                          <Shield className="size-2.5" />
-                          ZDR (:zdr)
-                        </span>
-                      );
-                    }
-                    if (hasZdr) {
-                      return (
-                        <span
-                          title="Active route may log/train; append :zdr to force fail-closed ZDR routing"
-                          className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-secondary-foreground"
-                        >
-                          <Shield className="size-2.5 text-verified/75" />
-                          ZDR with :zdr
-                        </span>
-                      );
-                    }
-                    if (activeIsLogsNoTrain || hasLogsNoTrain) {
-                      return (
-                        <span className="font-mono text-[10.5px] text-secondary-foreground">
-                          Logs · No Train
-                        </span>
-                      );
-                    }
-                    return (
-                      <span className="font-mono text-[10.5px] text-degraded">
-                        Non-ZDR / Trains
-                      </span>
-                    );
-                  })()}
-                  <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {!entry.liveAvailable
-                      ? 'Offline'
-                      : receipt
-                        ? `Saved receipt · ed25519:${truncateMiddle(receipt.signature, 6, 4)}`
-                        : entry.passive.observedCalls24h > 0
-                          ? `${entry.passive.observedCalls24h} calls (24h) · Signed response`
-                          : 'Catalog Live · 100% Signed response'}
-                  </span>
+                  {hasLiveZdrRoute && (
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
+                      <Shield className="size-2.5" aria-hidden="true" />
+                      <span>ZDR</span>
+                    </span>
+                  )}
+                  {!isOnline ? (
+                    <span className="font-mono text-[11px] text-failed">{t.common.offline}</span>
+                  ) : receipt ? (
+                    <span
+                      dir="ltr"
+                      className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                    >
+                      ed25519:{truncateMiddle(receipt.signature, 6, 4)}
+                    </span>
+                  ) : null}
                   {check?.status === 'error' && check.message && (
                     <span className="text-xs text-failed">{check.message}</span>
                   )}
                 </div>
 
-                {/* Quiet Inline Actions (Zero duplicate triggers for rows without saved receipts) */}
+                {/* Clean Inline Actions */}
                 <div className="flex shrink-0 items-center gap-4 text-xs">
                   {receipt ? (
                     <>
@@ -1148,10 +1130,10 @@ export function VerifyLedger({
                     <button
                       type="button"
                       onClick={() => openProofForModel(entry.model.id)}
-                      aria-label={`${entry.liveAvailable ? t.verify.runByokProof : t.verify.proof} — ${entry.model.name}`}
-                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                      aria-label={`${t.verify.proof} — ${entry.model.name}`}
+                      className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
-                      <span>{entry.liveAvailable ? t.verify.runByokProof : t.verify.proof}</span>
+                      <span>{t.verify.proof}</span>
                       <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
                     </button>
                   )}
@@ -1347,6 +1329,7 @@ export function VerifyLedger({
                         <button
                           key={tab.id}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setCryptoTab(tab.id)}
                           className={cn(
                             'relative cursor-pointer pb-2.5 font-medium transition-colors',

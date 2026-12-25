@@ -210,7 +210,111 @@ function applyMintedReceiptToEntry(
   };
 }
 
-function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
+const KNOWN_MODEL_MODIFIER_SUFFIXES = [
+  ':never-stop',
+  ':fallback',
+  ':zdr',
+  ':redact',
+  ':compact',
+  ':online',
+  ':cache',
+  ':fast',
+] as const;
+
+function stripModelModifiers(modelId: string): string {
+  let current = modelId.trim();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const suffix of KNOWN_MODEL_MODIFIER_SUFFIXES) {
+      if (current.endsWith(suffix) && current.length > suffix.length) {
+        current = current.slice(0, -suffix.length);
+        changed = true;
+      }
+    }
+  }
+  return current;
+}
+
+const KNOWN_PROVIDER_ID_SET = new Set<string>(PROVIDER_LIST.map((p) => p.id));
+
+function buildFallbackUnknownEntry(
+  rawModelId: string,
+  overrideReceipt?: WiresealReceipt,
+): EnrichedModelEntry {
+  const rawProvider = overrideReceipt?.upstreamProvider;
+  const provider: UpstreamProviderId =
+    rawProvider && KNOWN_PROVIDER_ID_SET.has(rawProvider)
+      ? (rawProvider as UpstreamProviderId)
+      : 'openrouter';
+  const privacyPolicy = overrideReceipt?.privacyPolicy ?? 'upstream-logs-no-train';
+  const fallbackModel: WiresealModel = {
+    id: rawModelId,
+    name: rawModelId,
+    family: rawModelId.includes('/') ? rawModelId.split('/')[0]! : 'Custom',
+    bestFor: 'Direct upstream model',
+    category: 'reasoning',
+    scores: { reasoning: 80, coding: 80, speed: 80 },
+    typicalTokPerSec: 100,
+    accessMode: provider === 'openrouter' ? 'openrouter-free' : 'free-byok',
+    resetSchedule: 'Rolling 24h',
+    contextLength: 131_072,
+    maxOutputTokens: 8192,
+    license: 'Upstream',
+    releasedAt: '2026-01-01',
+    popularityRank: 999,
+    isFeaturedTop: false,
+    isElite: false,
+    isFlagship: false,
+    isSubagent: false,
+    supportsLogprobs: false,
+    supportsTools: false,
+    supportsVision: false,
+    inputModalities: ['text'],
+    privacyPolicy,
+    probeTrack: 'track-b-behavioral',
+    routes: [
+      {
+        provider,
+        upstreamModelId: overrideReceipt?.upstreamModelReturned ?? rawModelId,
+        privacyPolicy,
+        priority: 1,
+        zeroKyc: true,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+      },
+    ],
+    description: `Unindexed model ${rawModelId}`,
+  };
+  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+    fallbackModel,
+    provider,
+  );
+  return {
+    id: rawModelId,
+    modelId: rawModelId,
+    model: fallbackModel,
+    aliasIds: [],
+    activeProvider,
+    quotaBadge,
+    quotaSource,
+    liveAvailable: true,
+    verificationState: overrideReceipt ? 'traffic-observed' : 'catalog-live',
+    trustScore: null,
+    passive: EMPTY_PASSIVE_METRICS,
+    hourly24h: [],
+    quantization: null,
+    latestReceiptId: overrideReceipt?.receiptId ?? null,
+    latestReceiptAt: overrideReceipt?.issuedAt ?? null,
+    latestReceipt: overrideReceipt ?? null,
+  };
+}
+
+function adaptMediaModelToEntry(
+  media: WiresealMediaModel,
+  offlineProviderSet?: ReadonlySet<UpstreamProviderId>,
+): EnrichedModelEntry {
   const adaptedModel: WiresealModel = {
     id: media.id,
     name: media.name,
@@ -250,7 +354,18 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
     })),
     description: media.description,
   };
-  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(adaptedModel);
+  const liveAvailable =
+    !offlineProviderSet ||
+    offlineProviderSet.size === 0 ||
+    media.routes.length === 0 ||
+    media.routes.some((r) => !offlineProviderSet.has(r.provider));
+  const firstLiveProvider = media.routes.find(
+    (r) => !offlineProviderSet?.has(r.provider),
+  )?.provider;
+  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+    adaptedModel,
+    firstLiveProvider,
+  );
   return {
     id: media.id,
     modelId: media.id,
@@ -259,8 +374,8 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
     activeProvider,
     quotaBadge,
     quotaSource,
-    liveAvailable: true,
-    verificationState: 'catalog-live',
+    liveAvailable,
+    verificationState: liveAvailable ? 'catalog-live' : 'offline',
     trustScore: null,
     passive: EMPTY_PASSIVE_METRICS,
     hourly24h: [],
@@ -479,18 +594,41 @@ export function DirectoryProvider({
     };
   }, [baseDirectory, core.mintedReceiptsByModel]);
 
+  const offlineProviderSet = React.useMemo(
+    () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
+    [directory.offlineProviders],
+  );
+
   const resolveEntry = React.useCallback(
-    (modelId?: string): EnrichedModelEntry | undefined => {
-      const targetId = modelId ?? core.activeModelId;
-      const llm =
-        directory.models.find((m) => m.model.id === targetId) ??
-        directory.models.find((m) => m.aliasIds.includes(targetId));
-      if (llm) return llm;
-      const mediaMatch = resolveMediaModelOrAlias(targetId);
-      if (mediaMatch) return adaptMediaModelToEntry(mediaMatch.model);
-      return directory.models.find((m) => m.liveAvailable !== false) ?? directory.models[0];
+    (modelId?: string, overrideReceipt?: WiresealReceipt): EnrichedModelEntry | undefined => {
+      const explicitId = modelId?.trim();
+      const targetId = explicitId || core.activeModelId;
+      const strippedId = stripModelModifiers(targetId);
+
+      const findInCatalog = (candidate: string): EnrichedModelEntry | undefined => {
+        const llm =
+          directory.models.find((m) => m.model.id === candidate) ??
+          directory.models.find((m) => m.aliasIds.includes(candidate));
+        if (llm) return llm;
+        const mediaMatch = resolveMediaModelOrAlias(candidate);
+        if (mediaMatch) return adaptMediaModelToEntry(mediaMatch.model, offlineProviderSet);
+        return undefined;
+      };
+
+      const matched =
+        findInCatalog(targetId) ?? (strippedId !== targetId ? findInCatalog(strippedId) : undefined);
+      if (matched) return matched;
+
+      if (explicitId) {
+        return buildFallbackUnknownEntry(explicitId, overrideReceipt);
+      }
+
+      return (
+        directory.models.find((m) => m.liveAvailable !== false && m.healthState !== 'pruned') ??
+        directory.models[0]
+      );
     },
-    [directory.models, core.activeModelId],
+    [directory.models, core.activeModelId, offlineProviderSet],
   );
 
   const keyModalModel = React.useMemo<EnrichedModelEntry | null>(() => {
@@ -498,8 +636,12 @@ export function DirectoryProvider({
     if (!core.keyModalRequest.modelId) {
       const oauthFlagship =
         directory.models.find(
-          (m) => m.liveAvailable !== false && m.model.accessMode === 'openrouter-free',
-        ) ?? directory.models.find((m) => m.liveAvailable !== false);
+          (m) =>
+            m.liveAvailable !== false &&
+            m.healthState !== 'pruned' &&
+            m.model.accessMode === 'openrouter-free',
+        ) ??
+        directory.models.find((m) => m.liveAvailable !== false && m.healthState !== 'pruned');
       if (oauthFlagship) return oauthFlagship;
     }
     return resolveEntry(core.keyModalRequest.modelId) ?? null;
@@ -507,7 +649,10 @@ export function DirectoryProvider({
 
   const proofTarget = React.useMemo<ProofDrawerTarget | null>(() => {
     if (!core.proofTargetRequest) return null;
-    const found = resolveEntry(core.proofTargetRequest.modelId);
+    const found = resolveEntry(
+      core.proofTargetRequest.modelId,
+      core.proofTargetRequest.overrideReceipt,
+    );
     if (!found) return null;
     return {
       modelEntry: found,
@@ -518,18 +663,19 @@ export function DirectoryProvider({
   }, [core.proofTargetRequest, resolveEntry]);
 
   const liveModelsCount = React.useMemo<number>(() => {
-    const offlineSet = new Set<UpstreamProviderId>(directory.offlineProviders ?? []);
-    const liveLlmCount = directory.models.filter((m) => m.liveAvailable !== false).length;
+    const liveLlmCount = directory.models.filter(
+      (m) => m.liveAvailable !== false && m.healthState !== 'pruned',
+    ).length;
     const liveMediaCount =
-      offlineSet.size === 0
+      offlineProviderSet.size === 0
         ? MEDIA_MODELS.length
         : MEDIA_MODELS.filter(
             (media) =>
               media.routes.length === 0 ||
-              media.routes.some((r) => !offlineSet.has(r.provider)),
+              media.routes.some((r) => !offlineProviderSet.has(r.provider)),
           ).length;
     return liveLlmCount + liveMediaCount;
-  }, [directory.models, directory.offlineProviders]);
+  }, [directory.models, offlineProviderSet]);
 
   const slice = React.useMemo<ResolvedDirectorySlice>(
     () => ({

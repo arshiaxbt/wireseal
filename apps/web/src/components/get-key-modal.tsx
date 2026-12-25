@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
@@ -14,7 +13,6 @@ import {
   Loader2,
   Plus,
   Shield,
-  Star,
   X,
   Zap,
 } from 'lucide-react';
@@ -34,7 +32,6 @@ import {
   formatModelUnlockHint,
   formatProviderName,
   formatProviderShort,
-  getModelDirectOAuthStart,
 } from '@/lib/catalog-utils';
 import {
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -83,11 +80,11 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
-  const { locale, t } = useI18n();
+  const { locale } = useI18n();
   const copy = GET_KEY_MODAL_COPY[locale] ?? GET_KEY_MODAL_COPY.en;
   const {
     apiBaseUrl,
-    githubRepoUrl,
+    turnstileSiteKey,
     setLastMintedKey,
     zdrOnly,
     setZdrOnly,
@@ -105,6 +102,7 @@ function GetKeyModalDialog({
   >([]);
   const [loadingKeys, setLoadingKeys] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
+  const [mintIntent, setMintIntent] = React.useState(false);
   const [mintedKey, setMintedKey] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = React.useState('');
@@ -112,9 +110,13 @@ function GetKeyModalDialog({
 
   const isSignedIn = Boolean(session?.user);
   const baseUrl = `${apiBaseUrl}/v1`;
+  const hasTurnstileSiteKey = Boolean(
+    (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim(),
+  );
 
   React.useEffect(() => {
     setMintedKey(null);
+    setMintIntent(false);
     setError(null);
     if (!isSignedIn) {
       setExistingKeys([]);
@@ -168,10 +170,7 @@ function GetKeyModalDialog({
   const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
   const unlockHint = formatModelUnlockHint(model);
-  const directOAuth = getModelDirectOAuthStart(model);
-  const primaryProviderName = formatProviderName(unlockHint.primaryProvider);
   const zdrQuerySuffix = zdrOnly ? '&zdr=1' : '';
-  const providerSetupHref = `/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`;
   const keysHref = zdrOnly ? '/keys?zdr=1' : '/keys';
 
   const offlineProviderSet = React.useMemo(
@@ -191,6 +190,14 @@ function GetKeyModalDialog({
     () => liveRoutes.filter((r) => r.privacyPolicy === 'zdr'),
     [liveRoutes],
   );
+  const effectivePrimaryProvider = React.useMemo(
+    () =>
+      [...(zdrOnly ? liveZdrRoutes : liveRoutes)].sort((a, b) => a.priority - b.priority)[0]
+        ?.provider ?? unlockHint.primaryProvider,
+    [liveRoutes, liveZdrRoutes, unlockHint.primaryProvider, zdrOnly],
+  );
+  const primaryProviderName = formatProviderName(effectivePrimaryProvider);
+  const providerSetupHref = `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`;
   const hasLiveZdrRoute = liveZdrRoutes.length > 0;
   const zdrBlockedOnModel = zdrOnly && !hasLiveZdrRoute;
   const effectiveModelId = zdrOnly
@@ -200,7 +207,6 @@ function GetKeyModalDialog({
     : model.id;
   const connectHref = `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`;
 
-  // Compute exact per-model vault + default-on zero-signup readiness when signed in
   const activeVaultProviders = React.useMemo(() => {
     const nowMs = Date.now();
     const set = new Set<string>();
@@ -228,7 +234,7 @@ function GetKeyModalDialog({
     [liveRoutes, activeVaultProviders, zdrOnly],
   );
 
-  // Direct OAuth options strictly scoped to zero-registration providers that ACTUALLY serve this model
+  // Direct OAuth options strictly filtered through LIVE routes so offline OAuth providers are never offered
   const servingOAuthProviders = React.useMemo(() => {
     const seen = new Set<string>();
     const zdrSuffix = zdrOnly ? '&zdr=1' : '';
@@ -250,7 +256,7 @@ function GetKeyModalDialog({
       bazaarlink: { shortName: 'BazaarLink', pathPrefix: '/api/oauth/bazaarlink/start' },
       orcarouter: { shortName: 'OrcaRouter', pathPrefix: '/api/oauth/orcarouter/start' },
     };
-    const sorted = [...model.routes].sort((a, b) => a.priority - b.priority);
+    const sorted = [...liveRoutes].sort((a, b) => a.priority - b.priority);
     for (const route of sorted) {
       if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
       if (route.provider in OAUTH_META && !seen.has(route.provider)) {
@@ -266,19 +272,19 @@ function GetKeyModalDialog({
       }
     }
     return list;
-  }, [copy, model.id, model.routes, zdrOnly]);
+  }, [copy, liveRoutes, model.id, zdrOnly]);
 
   const unlinkedServingOAuth = React.useMemo(
     () => servingOAuthProviders.filter((opt) => !activeVaultProviders.has(opt.provider)),
     [servingOAuthProviders, activeVaultProviders],
   );
 
-  const directOAuthStartPath =
-    directOAuth && (!zdrOnly || hasLiveZdrRoute)
-      ? `${directOAuth.startPath}${zdrOnly ? '&zdr=1' : ''}`
-      : null;
+  // Mount TurnstileWidget ONLY when user has 0 keys or explicitly initiates minting a new key
+  const shouldMountTurnstile =
+    isSignedIn && !loadingKeys && ((existingKeys.length === 0 && !mintedKey) || mintIntent);
 
   function handleDownloadEnv() {
+    if (zdrBlockedOnModel) return;
     const keyValue = mintedKey ?? lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
     const envLines = [
       '# Wireseal Gateway Configuration (OpenAI + Anthropic Dual Protocol)',
@@ -302,6 +308,10 @@ function GetKeyModalDialog({
   }
 
   async function handleInstantMint() {
+    if (hasTurnstileSiteKey && !shouldMountTurnstile) {
+      setMintIntent(true);
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -327,7 +337,7 @@ function GetKeyModalDialog({
         plaintextKey: string;
       };
       setMintedKey(created.plaintextKey);
-      // Store strictly in RAM context so /connect pre-fills snippets immediately (NEVER localStorage)
+      setMintIntent(false);
       setLastMintedKey(created.plaintextKey);
       setExistingKeys((prev) => [
         { id: created.id, name: created.name, start: created.start },
@@ -340,10 +350,6 @@ function GetKeyModalDialog({
       setTurnstileNonce((n) => n + 1);
     }
   }
-
-  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-  const hasLogsNoTrain =
-    !hasZdr && model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
 
   return (
     <div
@@ -390,7 +396,7 @@ function GetKeyModalDialog({
         onClick={(e) => e.stopPropagation()}
         className="relative z-10 max-h-[92dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-border-strong bg-surface-solid p-4 text-foreground shadow-2xl sm:space-y-5 sm:p-6"
       >
-        {/* Clean Header */}
+        {/* BLOCK 1: Clean Model Header */}
         <div className="flex items-start justify-between gap-2 sm:items-center sm:gap-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <BrandIcon
@@ -424,223 +430,124 @@ function GetKeyModalDialog({
           </button>
         </div>
 
-        {/* Credentials & Connection Rows */}
-        <div className="space-y-4 text-xs">
-          {/* Vault Readiness Strip (When Signed In) */}
+        {/* BLOCK 2: Primary CTA (1-Click OAuth or Create Key / Revealed Key) */}
+        <div className="space-y-3 border-y border-border py-4 text-xs">
           {isSignedIn && !loadingKeys && !zdrBlockedOnModel && (
-            <div className="space-y-1.5">
-              <div
-                className={
-                  connectedModelRoutes.length > 0
-                    ? 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-verified-border bg-verified-bg px-3 py-2 text-[11px] text-verified'
-                    : 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg px-3 py-2 text-[11px] text-degraded'
-                }
-              >
-                {connectedModelRoutes.length > 0 ? (
-                  <>
-                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium">
-                      <CheckCircle2 className="size-3.5 shrink-0" />
-                      <span>
-                        {copy.readyViaPrefix}{' '}
-                        <span dir="ltr">
-                          {connectedModelRoutes
-                            .map((r) => formatProviderShort(r.provider))
-                            .join(' · ')}
-                        </span>
-                        {connectedModelRoutes.every((r) =>
-                          ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
-                        )
-                          ? copy.zeroSignupNonZdrSuffix
-                          : ' ✓'}
-                      </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              {connectedModelRoutes.length > 0 ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium text-verified">
+                  <CheckCircle2 className="size-3.5 shrink-0" />
+                  <span>
+                    {copy.readyViaPrefix}{' '}
+                    <span dir="ltr">
+                      {connectedModelRoutes
+                        .map((r) => formatProviderShort(r.provider))
+                        .join(' · ')}
                     </span>
-                    <span className="shrink-0 font-mono text-[10px]">{copy.readyBadge}</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-medium">{copy.connectFreeRoutePrompt}</span>
-                    {unlinkedServingOAuth.length === 0 && (
-                      <Link
-                        href={providerSetupHref}
-                        onClick={onClose}
-                        className="shrink-0 font-semibold underline underline-offset-4"
-                      >
-                        {copy.addKeyLink}
-                      </Link>
-                    )}
-                  </>
-                )}
-              </div>
+                    {connectedModelRoutes.every((r) =>
+                      ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
+                    )
+                      ? copy.zeroSignupNonZdrSuffix
+                      : ' ✓'}
+                  </span>
+                </span>
+              ) : (
+                <span className="font-medium text-degraded">{copy.connectFreeRoutePrompt}</span>
+              )}
 
-              {unlinkedServingOAuth.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {unlinkedServingOAuth.map((opt) => (
-                    <a
-                      key={opt.provider}
-                      href={opt.startPath}
-                      className="inline-flex max-w-full items-center gap-1 rounded-lg border border-border-strong bg-inset px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                    >
-                      <Zap className="size-3 shrink-0 text-verified" />
-                      <span className="break-words">
-                        {connectedModelRoutes.length > 0
-                          ? copy.linkFailoverCta(opt.shortName)
-                          : copy.connectOAuthCta(opt.shortName)}
-                      </span>
-                    </a>
-                  ))}
-                </div>
+              {unlinkedServingOAuth[0] ? (
+                <a
+                  href={unlinkedServingOAuth[0].startPath}
+                  className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                >
+                  <Zap className="size-3 shrink-0 text-verified" />
+                  <span>
+                    {connectedModelRoutes.length > 0
+                      ? copy.linkFailoverCta(unlinkedServingOAuth[0].shortName)
+                      : copy.connectOAuthCta(unlinkedServingOAuth[0].shortName)}
+                  </span>
+                </a>
+              ) : (
+                connectedModelRoutes.length === 0 && (
+                  <Link
+                    href={providerSetupHref}
+                    onClick={onClose}
+                    className="shrink-0 font-semibold text-foreground underline underline-offset-4"
+                  >
+                    {copy.addKeyLink}
+                  </Link>
+                )
               )}
             </div>
           )}
 
-          {/* Free API Key Block */}
-          <div className="border-y border-border py-4">
-            {isSignedIn && (
+          {isSignedIn ? (
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">{copy.apiKeyLabel}</span>
-                <button
-                  type="button"
-                  onClick={handleInstantMint}
-                  disabled={creating}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
-                >
-                  {creating ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <Plus className="size-3" />
-                  )}
-                  {mintedKey ? copy.mintAnotherBtn : copy.createKeyBtn}
-                </button>
-              </div>
-            )}
-
-            {/* Persistent ZDR-Only Toggle */}
-            <div className={isSignedIn ? 'mt-2 space-y-2' : 'mb-3 space-y-2'}>
-              <label
-                data-modal-zdr-toggle="true"
-                className="inline-flex cursor-pointer flex-wrap items-center gap-2 text-[11px] text-secondary-foreground select-none"
-              >
-                <input
-                  type="checkbox"
-                  checked={zdrOnly}
-                  onChange={(e) => setZdrOnly(e.target.checked)}
-                  className="size-3.5 shrink-0 rounded border-border accent-emerald-600"
-                />
-                <Shield
-                  aria-hidden="true"
-                  className={
-                    zdrOnly && hasLiveZdrRoute
-                      ? 'size-3 shrink-0 text-verified'
-                      : zdrOnly && !hasLiveZdrRoute
-                        ? 'size-3 shrink-0 text-failed'
-                        : 'size-3 shrink-0 text-muted-foreground'
-                  }
-                />
-                <span>
-                  {copy.enforceZdrPrefix}{' '}
-                  <strong className="font-medium text-foreground">{copy.zdrStrongLabel}</strong>{' '}
-                  {copy.enforceZdrSuffix}
-                </span>
-              </label>
-
-              {zdrBlockedOnModel && (
-                <div
-                  role="alert"
-                  data-modal-zdr-422="true"
-                  className="space-y-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2.5 text-[11px] text-failed"
-                >
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                    <div className="min-w-0 space-y-1">
-                      <p className="font-semibold">{copy.zdrUnavailableTitle}</p>
-                      <p className="text-[11px] leading-relaxed text-secondary-foreground">
-                        {copy.zdrUnavailableBody}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setZdrOnly(false)}
-                      className="cursor-pointer rounded-md border border-border-strong bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                    >
-                      {copy.zdrRelaxBtn}
-                    </button>
-                    <Link
-                      href="/models?zdr=1"
-                      onClick={onClose}
-                      className="font-medium text-foreground underline underline-offset-4 hover:text-verified"
-                    >
-                      {copy.zdrBrowseModelsLink}
-                    </Link>
-                  </div>
-                </div>
-              )}
-
-              {zdrOnly && !zdrBlockedOnModel && (
-                <p
-                  data-modal-zdr-online-note="true"
-                  className="text-[10.5px] leading-relaxed text-muted-foreground"
-                >
-                  {copy.zdrOnlineExclusionNote}
-                </p>
-              )}
-            </div>
-
-            {isSignedIn && (
-              <TurnstileWidget
-                onToken={setTurnstileToken}
-                resetNonce={turnstileNonce}
-                className="mt-2"
-              />
-            )}
-
-            {mintedKey ? (
-              <div className="mt-2 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <code
-                    dir="ltr"
-                    className="min-w-0 break-all font-mono text-xs text-verified select-all"
-                  >
-                    {mintedKey}
-                  </code>
-                  <CopyButton
-                    value={mintedKey}
-                    variant="primary"
-                    label={copy.copyLabel}
-                    copiedLabel={copy.copiedLabel}
-                    className="shrink-0"
-                  />
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  {copy.shownOnceBeforeLink}{' '}
+                <div className="flex items-center gap-3">
                   <Link
-                    href={connectHref}
+                    href={keysHref}
                     onClick={onClose}
-                    className="text-foreground underline underline-offset-4"
+                    className="text-[11px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
                   >
-                    <span dir="ltr">/connect</span>
+                    {copy.manageVault}
                   </Link>
-                  {copy.shownOnceAfterLink}
-                </p>
-                <p
-                  data-modal-minted-star-cta="true"
-                  className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground"
-                >
-                  <span>{copy.mintedKeyStarPrefix}</span>
-                  <a
-                    href={githubRepoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground hover:underline underline-offset-4"
+                  <button
+                    type="button"
+                    onClick={() => void handleInstantMint()}
+                    disabled={creating}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                   >
-                    <Star className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{t.chat.starCta}</span>
-                  </a>
-                </p>
+                    {creating ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <Plus className="size-3" />
+                    )}
+                    {mintedKey || existingKeys.length > 0
+                      ? copy.mintAnotherBtn
+                      : copy.createKeyBtn}
+                  </button>
+                </div>
               </div>
-            ) : isSignedIn ? (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+
+              {shouldMountTurnstile && (
+                <TurnstileWidget
+                  onToken={setTurnstileToken}
+                  resetNonce={turnstileNonce}
+                />
+              )}
+
+              {mintedKey ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <code
+                      dir="ltr"
+                      className="min-w-0 break-all font-mono text-xs text-verified select-all"
+                    >
+                      {mintedKey}
+                    </code>
+                    <CopyButton
+                      value={mintedKey}
+                      variant="primary"
+                      label={copy.copyLabel}
+                      copiedLabel={copy.copiedLabel}
+                      className="shrink-0"
+                    />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {copy.shownOnceBeforeLink}{' '}
+                    <Link
+                      href={connectHref}
+                      onClick={onClose}
+                      className="text-foreground underline underline-offset-4"
+                    >
+                      <span dir="ltr">/connect</span>
+                    </Link>
+                    {copy.shownOnceAfterLink}
+                  </p>
+                </div>
+              ) : (
                 <div className="min-w-0 font-mono text-xs text-secondary-foreground">
                   {loadingKeys ? (
                     <span className="font-sans text-muted-foreground">{copy.loadingKeysVault}</span>
@@ -654,75 +561,98 @@ function GetKeyModalDialog({
                     </span>
                   )}
                 </div>
+              )}
+            </div>
+          ) : servingOAuthProviders.length > 0 && !zdrBlockedOnModel ? (
+            <div className="flex flex-col gap-2">
+              {servingOAuthProviders.map((opt, idx) => (
+                <a
+                  key={opt.provider}
+                  href={opt.startPath}
+                  className={
+                    idx === 0
+                      ? 'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
+                      : 'inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 py-1.5 text-center text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
+                  }
+                >
+                  <Zap className="size-3.5 shrink-0" />
+                  <span className="break-words">{opt.label}</span>
+                </a>
+              ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
+                <span>{copy.oneClickExplanation}</span>
                 <Link
                   href={keysHref}
                   onClick={onClose}
-                  className="shrink-0 text-[11px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                  className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
                 >
-                  {copy.manageVault}
+                  {copy.signInWithEmail}
                 </Link>
               </div>
-            ) : servingOAuthProviders.length > 0 && !zdrBlockedOnModel ? (
-              <div className="mt-2 flex flex-col gap-2">
-                {servingOAuthProviders.map((opt, idx) => (
-                  <a
-                    key={opt.provider}
-                    href={opt.startPath}
-                    className={
-                      idx === 0
-                        ? 'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
-                        : 'inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 py-1.5 text-center text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
-                    }
-                  >
-                    <Zap className="size-3.5 shrink-0" />
-                    <span className="break-words">{opt.label}</span>
-                  </a>
-                ))}
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  {copy.oneClickExplanation}
-                </p>
-                <div className="text-[11px] text-muted-foreground">
-                  {copy.alreadyHaveAccount}{' '}
-                  <Link
-                    href={keysHref}
-                    onClick={onClose}
-                    className="font-medium text-foreground underline underline-offset-4 hover:opacity-85"
-                  >
-                    {copy.signInWithEmail}
-                  </Link>
-                </div>
-              </div>
-            ) : !zdrBlockedOnModel ? (
-              <div className="flex flex-col gap-2">
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
+            </div>
+          ) : !zdrBlockedOnModel ? (
+            <div className="flex flex-col gap-2">
+              <Link
+                href={providerSetupHref}
+                onClick={onClose}
+                className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              >
+                <KeyRound className="size-3.5 shrink-0" />
+                <span className="break-words">{copy.addFreeProviderKeyCta(primaryProviderName)}</span>
+              </Link>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>
                   {copy.usesFreeByokBeforeProvider} {primaryProviderName}{' '}
                   {copy.usesFreeByokAfterProvider}
-                </p>
+                </span>
                 <Link
-                  href={providerSetupHref}
+                  href={keysHref}
                   onClick={onClose}
-                  className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
                 >
-                  <KeyRound className="size-3.5 shrink-0" />
-                  <span className="break-words">{copy.addFreeProviderKeyCta(primaryProviderName)}</span>
+                  {copy.signInWithEmail}
                 </Link>
-                <div className="text-[11px] text-muted-foreground">
-                  {copy.alreadyHaveAccount}{' '}
-                  <Link
-                    href={keysHref}
-                    onClick={onClose}
-                    className="font-medium text-foreground underline underline-offset-4 hover:opacity-85"
-                  >
-                    {copy.signInWithEmail}
-                  </Link>
+              </div>
+            </div>
+          ) : null}
+
+          {zdrBlockedOnModel && (
+            <div
+              role="alert"
+              data-modal-zdr-422="true"
+              className="space-y-2 rounded-xl border border-failed-border bg-failed-bg px-3 py-2.5 text-[11px] text-failed"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-semibold">{copy.zdrUnavailableTitle}</p>
+                  <p className="text-[11px] text-secondary-foreground">{copy.zdrUnavailableBody}</p>
                 </div>
               </div>
-            ) : null}
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setZdrOnly(false)}
+                  className="cursor-pointer rounded-md border border-border-strong bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                >
+                  {copy.zdrRelaxBtn}
+                </button>
+                <Link
+                  href="/models?zdr=1"
+                  onClick={onClose}
+                  className="font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                >
+                  {copy.zdrBrowseModelsLink}
+                </Link>
+              </div>
+            </div>
+          )}
 
-            {error && <p className="mt-2 text-[11px] text-failed">{error}</p>}
-          </div>
+          {error && <p className="text-[11px] text-failed">{error}</p>}
+        </div>
 
-          {/* Model ID & Base URL — Clean Hairline Two-Column Grid */}
+        {/* BLOCK 3: Base URL + Model ID Copy Rows + Quiet ZDR-Only Toggle & Open /connect → */}
+        <div className="space-y-4 text-xs">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-1">
               <div className="flex items-center justify-between gap-2">
@@ -780,60 +710,50 @@ function GetKeyModalDialog({
             </div>
           </div>
 
-          {/* Privacy & ZDR Status Strip (Live Vault Readiness strip above handles signed-in route setup) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
-              {zdrOnly ? (
-                <span
-                  data-modal-zdr-badge={hasLiveZdrRoute ? 'active' : 'blocked'}
-                  className={
-                    hasLiveZdrRoute
-                      ? 'flex items-center gap-1.5 font-medium text-verified'
-                      : 'flex items-center gap-1.5 font-medium text-failed'
-                  }
-                >
-                  <Shield className="size-3 shrink-0" />
-                  {hasLiveZdrRoute ? copy.zdrActiveBadge : copy.zdrUnavailableTitle}
-                </span>
-              ) : (
-                <span
-                  data-modal-zdr-badge="neutral"
-                  className="flex items-center gap-1.5 font-medium text-secondary-foreground"
-                >
-                  <Shield className="size-3 shrink-0 text-muted-foreground" />
-                  {hasZdr
-                    ? copy.zdrCapableNeutralBadge
-                    : hasLogsNoTrain
-                      ? copy.logsNoTrainBadge
-                      : copy.nonZdrTrainsBadge}
-                </span>
-              )}
-              <span dir="ltr" className="break-words font-mono text-[10.5px]">
-                {model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')} ·{' '}
-                {copy.resetPrefix} {model.resetSchedule}
-              </span>
-          </div>
-        </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-[11px]">
+            <label
+              data-modal-zdr-toggle="true"
+              className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground hover:text-foreground select-none"
+            >
+              <input
+                type="checkbox"
+                checked={zdrOnly}
+                onChange={(e) => setZdrOnly(e.target.checked)}
+                className="size-3.5 shrink-0 rounded border-border accent-emerald-600"
+              />
+              <Shield
+                aria-hidden="true"
+                className={
+                  zdrOnly && hasLiveZdrRoute
+                    ? 'size-3 shrink-0 text-verified'
+                    : zdrOnly && !hasLiveZdrRoute
+                      ? 'size-3 shrink-0 text-failed'
+                      : 'size-3 shrink-0 text-muted-foreground'
+                }
+              />
+              <span className="font-medium text-foreground">{copy.zdrStrongLabel}</span>
+            </label>
 
-        {/* Crisp Responsive Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-3 text-xs">
-          <span className="font-mono text-[11px] text-verified">{copy.footerSealed}</span>
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              data-modal-download-env="true"
-              onClick={handleDownloadEnv}
-              className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-muted-foreground hover:text-foreground instrument-press"
-            >
-              <Download className="size-3" aria-hidden="true" />
-              <span>{copy.downloadEnvBtn}</span>
-            </button>
-            <Link
-              href={connectHref}
-              onClick={onClose}
-              className="whitespace-nowrap text-muted-foreground underline underline-offset-4 hover:text-foreground"
-            >
-              {copy.footerConnectLink}
-            </Link>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                data-modal-download-env="true"
+                disabled={zdrBlockedOnModel}
+                aria-disabled={zdrBlockedOnModel || undefined}
+                onClick={handleDownloadEnv}
+                className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
+              >
+                <Download className="size-3" aria-hidden="true" />
+                <span>{copy.downloadEnvBtn}</span>
+              </button>
+              <Link
+                href={connectHref}
+                onClick={onClose}
+                className="whitespace-nowrap font-medium text-foreground hover:underline underline-offset-4"
+              >
+                {copy.openConnectLink}
+              </Link>
+            </div>
           </div>
         </div>
       </motion.div>

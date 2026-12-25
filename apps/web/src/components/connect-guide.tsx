@@ -2836,7 +2836,7 @@ export function ConnectGuide() {
                       dir="ltr"
                       className={cn(
                         'relative z-10 font-mono text-[10px] tabular-nums',
-                        active ? 'text-verified' : 'text-muted-foreground/80',
+                        active ? 'text-verified' : 'text-secondary-foreground',
                       )}
                     >
                       {group.count}
@@ -3054,7 +3054,7 @@ export function ConnectGuide() {
                 )}
               </span>
             )}
-            <span className={cn('text-[10.5px] text-verified/90', locale === 'en' && 'font-mono')}>
+            <span className={cn('text-[10.5px] text-verified', locale === 'en' && 'font-mono')}>
               {t.connect.zeroSilentSwaps}
             </span>
           </div>

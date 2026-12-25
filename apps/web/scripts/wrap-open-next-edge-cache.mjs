@@ -268,6 +268,25 @@ const EDGE_TTL_SECONDS = 300;
 const STATIC_SEO_TTL_SECONDS = 1800;
 const CACHE_VERSION = ${JSON.stringify(cacheVersion)};
 const inFlight = new Map();
+const MAX_CONCURRENT_COLD_SSR = 1;
+let activeColdSsr = 0;
+const coldSsrWaiters = [];
+
+async function withColdSsrSlot(fn) {
+  if (activeColdSsr >= MAX_CONCURRENT_COLD_SSR) {
+    await new Promise((resolve) => {
+      coldSsrWaiters.push(resolve);
+    });
+  }
+  activeColdSsr += 1;
+  try {
+    return await fn();
+  } finally {
+    activeColdSsr = Math.max(0, activeColdSsr - 1);
+    const next = coldSsrWaiters.shift();
+    if (next) next();
+  }
+}
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
 const NO_MODULE_BYTES = textEncoder.encode('noModule=""');
@@ -812,8 +831,11 @@ export default {
     let pending = inFlight.get(coalesceKey);
     if (!pending) {
       pending = (async () => {
-        const resp = await innerWorker.fetch(originFetchRequest, env, ctx);
-        const rawBuf = await resp.arrayBuffer();
+        const { resp, rawBuf } = await withColdSsrSlot(async () => {
+          const r = await innerWorker.fetch(originFetchRequest, env, ctx);
+          const buf = await r.arrayBuffer();
+          return { resp: r, rawBuf: buf };
+        });
         const headers = new Headers(resp.headers);
         const ct = headers.get("content-type") || "";
         const bodyBuf = resp.status === 200 ? patchNoModuleDefer(rawBuf, ct) : rawBuf;

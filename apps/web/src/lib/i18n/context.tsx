@@ -41,6 +41,18 @@ function persistLocaleToBrowser(next: Locale): void {
   }
 }
 
+function readLocaleCookieFromBrowser(): Locale | null {
+  try {
+    const match = document.cookie.match(
+      new RegExp(`(?:^|;\\s*)${LOCALE_COOKIE_NAME}=(en|fa|zh|es)(?:;|$)`),
+    );
+    const val = match?.[1];
+    return isValidLocale(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 export function I18nProvider({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
@@ -77,25 +89,27 @@ export function I18nProvider({
     });
   }, []);
 
-  // Sync cookie/localStorage only if document rendered with default and localStorage had an explicit preference
+  // Sync cookie/html/localStorage preference on mount (after static shell hydration)
   React.useEffect(() => {
+    const cookieLocale = readLocaleCookieFromBrowser();
+    if (cookieLocale && cookieLocale !== locale) {
+      applyLocale(cookieLocale, false);
+      return;
+    }
     const htmlLang = document.documentElement.lang;
     if (isValidLocale(htmlLang) && htmlLang !== locale) {
       applyLocale(htmlLang, false);
       return;
     }
-    try {
-      const hasCookie = document.cookie
-        .split(';')
-        .some((c) => c.trim().startsWith(`${LOCALE_COOKIE_NAME}=`));
-      if (!hasCookie) {
+    if (!cookieLocale) {
+      try {
         const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
         if (isValidLocale(stored) && stored !== locale) {
           applyLocale(stored, true);
         }
+      } catch {
+        // Ignore storage access errors
       }
-    } catch {
-      // Ignore storage access errors
     }
   }, [locale, applyLocale]);
 

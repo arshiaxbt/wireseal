@@ -26,15 +26,7 @@ import {
   type OfferAvailabilitySchemaUrl,
 } from '@/lib/live-availability';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
-import { getCloudflareEnv } from '@/lib/runtime-env';
-import {
-  KV_CATALOG_LIVE_KEY,
-  KV_MODELS_HEALTH_KEY,
-  KV_PROVIDER_OUTAGES_KEY,
-  parseActiveProviderOutages,
-  parseCatalogLiveFallback,
-  parseModelsHealthSnapshot,
-} from '@/lib/wireseal-data';
+import { readCachedLiveKvSnapshot } from '@/lib/live-kv-snapshot';
 import { formatContextLength, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import {
@@ -274,58 +266,15 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
   };
 }
 
-async function resolveWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  fallback: T,
-): Promise<T> {
-  let timerId: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise.catch(() => fallback),
-      new Promise<T>((resolve) => {
-        timerId = setTimeout(() => resolve(fallback), timeoutMs);
-      }),
-    ]);
-  } catch {
-    return fallback;
-  } finally {
-    if (timerId !== undefined) clearTimeout(timerId);
-  }
-}
-
 async function readSafeProviderKvSnapshot(): Promise<{
   readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
   readonly modelHealthById: Readonly<Record<string, ModelHealthEntry>>;
 }> {
-  try {
-    const cfEnv = await resolveWithTimeout(getCloudflareEnv(), 250, null);
-    const kv = cfEnv?.GATEWAY_KV;
-    if (!kv) {
-      return { offlineProviders: new Set(), modelHealthById: {} };
-    }
-    const [rawCatalog, rawOutages, rawHealth] = await resolveWithTimeout(
-      Promise.all([
-        kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null),
-        kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
-        kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null),
-      ]),
-      300,
-      [null, null, null] as [string | null, string | null, string | null],
-    );
-    const catalog = parseCatalogLiveFallback(rawCatalog);
-    const outages = parseActiveProviderOutages(rawOutages);
-    const health = parseModelsHealthSnapshot(rawHealth);
-    return {
-      offlineProviders: new Set<UpstreamProviderId>([
-        ...(catalog?.offlineProviders ?? []),
-        ...outages,
-      ]),
-      modelHealthById: health?.models ?? {},
-    };
-  } catch {
-    return { offlineProviders: new Set(), modelHealthById: {} };
-  }
+  const snapshot = await readCachedLiveKvSnapshot();
+  return {
+    offlineProviders: snapshot.offlineProviders,
+    modelHealthById: snapshot.modelHealthById,
+  };
 }
 
 export default async function ProviderDetailPage({ params }: ProviderPageProps) {

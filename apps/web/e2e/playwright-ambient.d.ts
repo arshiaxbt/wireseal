@@ -41,6 +41,11 @@ declare module '@playwright/test' {
     locator(selector: string): Locator;
     on(event: 'pageerror', listener: (error: Error) => void): void;
     evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
+    waitForFunction<R>(
+      fn: () => R | Promise<R>,
+      arg?: unknown,
+      options?: { polling?: 'raf' | number; timeout?: number },
+    ): Promise<unknown>;
     context(): BrowserContext;
   }
 

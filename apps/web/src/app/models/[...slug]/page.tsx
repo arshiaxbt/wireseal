@@ -45,15 +45,7 @@ import {
   type OfferAvailabilitySchemaUrl,
 } from '@/lib/live-availability';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
-import { getCloudflareEnv } from '@/lib/runtime-env';
-import {
-  KV_CATALOG_LIVE_KEY,
-  KV_MODELS_HEALTH_KEY,
-  KV_PROVIDER_OUTAGES_KEY,
-  parseActiveProviderOutages,
-  parseCatalogLiveFallback,
-  parseModelsHealthSnapshot,
-} from '@/lib/wireseal-data';
+import { readCachedLiveKvSnapshot } from '@/lib/live-kv-snapshot';
 import { formatContextLength, formatModalitiesLabel, formatPrivacyPolicyBadge, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 import { BRAND_META, BrandIcon, getModelBrandKey } from '@/components/brand-icon';
@@ -525,61 +517,17 @@ function formatVerificationBadge(availability: LiveModelAvailability): {
   }
 }
 
-async function resolveWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  fallback: T,
-): Promise<T> {
-  let timerId: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise.catch(() => fallback),
-      new Promise<T>((resolve) => {
-        timerId = setTimeout(() => resolve(fallback), timeoutMs);
-      }),
-    ]);
-  } catch {
-    return fallback;
-  } finally {
-    if (timerId !== undefined) clearTimeout(timerId);
-  }
-}
-
 async function readSafeKvLiveSnapshot(modelId: string): Promise<{
   readonly hasSnapshot: boolean;
   readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
   readonly modelHealth: ModelHealthEntry | null;
 }> {
-  try {
-    const cfEnv = await resolveWithTimeout(getCloudflareEnv(), 250, null);
-    const kv = cfEnv?.GATEWAY_KV;
-    if (!kv) {
-      return { hasSnapshot: false, offlineProviders: new Set(), modelHealth: null };
-    }
-    const [rawCatalog, rawOutages, rawHealth] = await resolveWithTimeout(
-      Promise.all([
-        kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null),
-        kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
-        kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null),
-      ]),
-      300,
-      [null, null, null] as [string | null, string | null, string | null],
-    );
-    const catalog = parseCatalogLiveFallback(rawCatalog);
-    const outages = parseActiveProviderOutages(rawOutages);
-    const health = parseModelsHealthSnapshot(rawHealth);
-    const offlineProviders = new Set<UpstreamProviderId>([
-      ...(catalog?.offlineProviders ?? []),
-      ...outages,
-    ]);
-    return {
-      hasSnapshot: Boolean(catalog || outages.size > 0 || health),
-      offlineProviders,
-      modelHealth: health?.models?.[modelId] ?? null,
-    };
-  } catch {
-    return { hasSnapshot: false, offlineProviders: new Set(), modelHealth: null };
-  }
+  const snapshot = await readCachedLiveKvSnapshot();
+  return {
+    hasSnapshot: snapshot.hasSnapshot,
+    offlineProviders: snapshot.offlineProviders,
+    modelHealth: snapshot.modelHealthById[modelId] ?? null,
+  };
 }
 
 export default async function ModelDetailPage({ params }: ModelPageProps) {

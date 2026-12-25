@@ -119,6 +119,13 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
 
     await expect(page.locator('main').first()).toBeVisible();
 
+    // Wait for static shell hydration + async Persian (fa) locale bundle activation
+    await page.waitForFunction(
+      () => /[\u0600-\u06FF]/.test(document.body?.innerText ?? ''),
+      undefined,
+      { timeout: 10_000 },
+    );
+
     const localeState = await page.evaluate(() => {
       const html = document.documentElement;
       const bodyText = document.body?.innerText ?? '';
@@ -134,7 +141,7 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
     });
 
     expect(localeState.lang).toBe('fa');
-    expect(['ltr', 'rtl']).toContain(localeState.dir);
+    expect(localeState.dir).toBe('rtl');
     expect(localeState.hasPersianChars).toBe(true);
     expect(localeState.horizontalOverflow).toBeLessThanOrEqual(4);
   });

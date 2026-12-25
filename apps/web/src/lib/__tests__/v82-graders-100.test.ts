@@ -84,9 +84,9 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
     );
     expect(wrapperSrc).toContain("default-src 'none';");
     expect(wrapperSrc).toContain("script-src 'self' 'nonce-");
-    expect(wrapperSrc).toContain("'strict-dynamic'");
     expect(wrapperSrc).toContain('new HTMLRewriter()');
     expect(wrapperSrc).not.toMatch(/script-src[^;\n]*'unsafe-inline'/);
+    expect(wrapperSrc).not.toContain("'strict-dynamic'");
   });
 
   it('documents the zero-spend Sandbox server and paths across openapi.json, auth.md, and llms.txt', async () => {

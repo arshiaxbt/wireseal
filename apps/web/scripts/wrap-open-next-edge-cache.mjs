@@ -645,7 +645,7 @@ function generateCspNonce() {
 function buildStrictHtmlCsp(nonce) {
   return (
     "default-src 'none'; " +
-    "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; " +
+    "script-src 'self' 'nonce-" + nonce + "' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; " +
     "style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob: https:; " +
     "font-src 'self' data:; " +

@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
+import { WiresealEmbeddingModel } from './embedding-model.js';
+import { WiresealImageModel } from './image-model.js';
 import { WiresealLanguageModel, WiresealProviderError } from './language-model.js';
 import {
   buildWiresealModelId,
   DEFAULT_WIRESEAL_BASE_URL,
   extractWiresealProviderMetadata,
   normalizeBaseUrl,
+  parseWebCitationsHeader,
 } from './metadata.js';
 import type {
+  EmbeddingModelV2,
+  ImageModelV2,
   LanguageModelV2,
+  WiresealEmbeddingModelSettings,
+  WiresealImageModelSettings,
   WiresealModelSettings,
   WiresealProvider,
   WiresealProviderOptions,
@@ -22,10 +29,7 @@ export class WiresealNoSuchModelError extends Error {
     readonly modelType: 'textEmbeddingModel' | 'imageModel';
     readonly message?: string;
   }) {
-    super(
-      options.message ??
-        `No such ${options.modelType}: "${options.modelId}". @wireseal/ai-sdk-provider only implements language/chat models; use @wireseal/sdk for embeddings and image generation.`,
-    );
+    super(options.message ?? `No such ${options.modelType}: "${options.modelId}".`);
     this.name = 'AI_NoSuchModelError';
     this.modelId = options.modelId;
     this.modelType = options.modelType;
@@ -38,11 +42,23 @@ export {
   buildWiresealModelId,
   DEFAULT_WIRESEAL_BASE_URL,
   extractWiresealProviderMetadata,
+  parseWebCitationsHeader,
+  WiresealEmbeddingModel,
+  WiresealImageModel,
   WiresealLanguageModel,
   WiresealProviderError,
 };
 
 export type {
+  EmbeddingModelV2,
+  EmbeddingModelV2CallOptions,
+  EmbeddingModelV2Embedding,
+  EmbeddingModelV2Result,
+  ImageModelV2,
+  ImageModelV2CallOptions,
+  ImageModelV2CallWarning,
+  ImageModelV2GenerateResult,
+  ImageModelV2ProviderMetadata,
   JSONArray,
   JSONObject,
   JSONValue,
@@ -70,6 +86,10 @@ export type {
   LanguageModelV2Usage,
   ProviderV2,
   SharedV2ProviderMetadata,
+  WiresealEmbeddingModelSettings,
+  WiresealImageModelSettings,
+  WiresealImageProviderMetadata,
+  WiresealImageSharedProviderMetadata,
   WiresealModelModifiers,
   WiresealModelSettings,
   WiresealProvider,
@@ -78,6 +98,7 @@ export type {
   WiresealProviderRouting,
   WiresealProviderSort,
   WiresealSharedProviderMetadata,
+  WiresealWebCitation,
 } from './types.js';
 
 function readEnvApiKey(): string | undefined {
@@ -86,9 +107,9 @@ function readEnvApiKey(): string | undefined {
 }
 
 /**
- * Creates a native Vercel AI SDK v2 (`ProviderV2` / `LanguageModelV2`) provider for
- * the Wireseal AI Gateway with zero mandatory runtime dependencies and strictly isolated
- * per-call cryptographic receipt metadata (`providerMetadata.wireseal`).
+ * Creates a native Vercel AI SDK v2 (`ProviderV2` / `LanguageModelV2` / `EmbeddingModelV2` /
+ * `ImageModelV2`) provider for the Wireseal AI Gateway with zero mandatory runtime dependencies
+ * and strictly isolated per-call cryptographic receipt metadata (`providerMetadata.wireseal`).
  */
 export function createWiresealProvider(
   options: WiresealProviderOptions = {},
@@ -98,20 +119,31 @@ export function createWiresealProvider(
   const explicitKey = options.apiKey?.trim() || undefined;
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
+  const sharedConfig = {
+    providerName,
+    baseURL,
+    getApiKey: () => explicitKey ?? readEnvApiKey(),
+    defaultModifiers: options.defaultModifiers,
+    defaultProviderRouting: options.defaultProviderRouting,
+    defaultSessionId: options.sessionId,
+    defaultHeaders: options.headers,
+    fetchImpl,
+  };
+
   const createLanguageModel = (
     modelId: string,
     settings: WiresealModelSettings = {},
-  ): LanguageModelV2 =>
-    new WiresealLanguageModel(modelId, settings, {
-      providerName,
-      baseURL,
-      getApiKey: () => explicitKey ?? readEnvApiKey(),
-      defaultModifiers: options.defaultModifiers,
-      defaultProviderRouting: options.defaultProviderRouting,
-      defaultSessionId: options.sessionId,
-      defaultHeaders: options.headers,
-      fetchImpl,
-    });
+  ): LanguageModelV2 => new WiresealLanguageModel(modelId, settings, sharedConfig);
+
+  const createEmbeddingModel = (
+    modelId: string,
+    settings: WiresealEmbeddingModelSettings = {},
+  ): EmbeddingModelV2<string> => new WiresealEmbeddingModel(modelId, settings, sharedConfig);
+
+  const createImageModel = (
+    modelId: string,
+    settings: WiresealImageModelSettings = {},
+  ): ImageModelV2 => new WiresealImageModel(modelId, settings, sharedConfig);
 
   const provider = function wiresealModel(
     modelId: string,
@@ -123,25 +155,11 @@ export function createWiresealProvider(
     return createLanguageModel(modelId, settings);
   } as WiresealProvider;
 
-  const textEmbeddingModel = (modelId: string): never => {
-    throw new WiresealNoSuchModelError({
-      modelId,
-      modelType: 'textEmbeddingModel',
-    });
-  };
-
-  const imageModel = (modelId: string): never => {
-    throw new WiresealNoSuchModelError({
-      modelId,
-      modelType: 'imageModel',
-    });
-  };
-
   Object.defineProperties(provider, {
     specificationVersion: { value: 'v2', enumerable: true },
     languageModel: { value: createLanguageModel, enumerable: true },
-    textEmbeddingModel: { value: textEmbeddingModel, enumerable: true },
-    imageModel: { value: imageModel, enumerable: true },
+    textEmbeddingModel: { value: createEmbeddingModel, enumerable: true },
+    imageModel: { value: createImageModel, enumerable: true },
     chat: { value: createLanguageModel, enumerable: true },
   });
 

@@ -133,6 +133,7 @@ describe('parseWiresealHeaders', () => {
       webSearchActive: true,
       webSources: 3,
       webSourceUrls: [],
+      webCitations: [],
       structuredOutput: 'native',
       requestedModel: 'openai/gpt-6.2-sol:zdr:redact:online:cache',
       upstreamRequestId: 'req_987',
@@ -163,11 +164,77 @@ describe('parseWiresealHeaders', () => {
     expect(meta.webSearchActive).toBe(true);
     expect(meta.webSources).toBe(2);
     expect(meta.webSourceUrls).toEqual(['https://a.test', 'https://b.test']);
+    expect(meta.webCitations).toEqual([]);
     expect(meta.upstreamRequestId).toBeNull();
     expect(meta.redactedCount).toBe(0);
     expect(meta.compactedChars).toBe(0);
     expect(meta.neverStopActive).toBe(false);
     expect(meta.zdrEnforced).toBe(false);
+  });
+
+  it('decodes base64url X-Wireseal-Web-Citations into webCitations and safe webSourceUrls', () => {
+    const encodeB64Url = (value: unknown): string =>
+      bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+
+    const encoded = encodeB64Url([
+      { t: 'Wireseal Docs — Ed25519', u: 'https://wireseal.dev/docs', s: 'duckduckgo' },
+      { t: 'C2SP Transparency', u: 'http://c2sp.org/tlog-tiles', s: 'wikipedia' },
+      // Unsafe URLs must be filtered out
+      { t: 'XSS', u: 'javascript:alert(1)', s: 'duckduckgo' },
+      { t: 'Data URI', u: 'data:text/html,<h1>x</h1>', s: 'duckduckgo' },
+      { t: 'Missing URL', u: '', s: 'duckduckgo' },
+    ]);
+
+    const meta = parseWiresealHeaders(
+      new Headers({
+        'X-Wireseal-Web-Search': 'active',
+        'X-Wireseal-Web-Sources': '2',
+        'X-Wireseal-Web-Citations': encoded,
+      }),
+    );
+
+    expect(WIRESEAL_SDK_HEADERS.WEB_CITATIONS).toBe('X-Wireseal-Web-Citations');
+    expect(meta.webSearchActive).toBe(true);
+    expect(meta.webSources).toBe(2);
+    expect(meta.webCitations).toEqual([
+      { title: 'Wireseal Docs — Ed25519', url: 'https://wireseal.dev/docs', source: 'duckduckgo' },
+      { title: 'C2SP Transparency', url: 'http://c2sp.org/tlog-tiles', source: 'wikipedia' },
+    ]);
+    expect(meta.webSourceUrls).toEqual([
+      'https://wireseal.dev/docs',
+      'http://c2sp.org/tlog-tiles',
+    ]);
+
+    // Backward-compatible merge when X-Wireseal-Web-Sources also carries CSV URLs
+    const merged = parseWiresealHeaders({
+      'X-Wireseal-Web-Sources': 'https://legacy.example/a, https://wireseal.dev/docs',
+      'X-Wireseal-Web-Citations': encoded,
+    });
+    expect(merged.webSourceUrls).toEqual([
+      'https://legacy.example/a',
+      'https://wireseal.dev/docs',
+      'http://c2sp.org/tlog-tiles',
+    ]);
+  });
+
+  it('handles malformed X-Wireseal-Web-Citations headers resiliently without throwing', () => {
+    const cases = [
+      '!!!not-valid-base64url!!!',
+      bytesToBase64Url(new TextEncoder().encode('{not json')),
+      bytesToBase64Url(new TextEncoder().encode('{"not":"an-array"}')),
+      bytesToBase64Url(new TextEncoder().encode('[null, 42, "str", {"t":"no-url"}]')),
+      '',
+    ];
+
+    for (const bad of cases) {
+      const meta = parseWiresealHeaders({
+        'X-Wireseal-Web-Sources': '1',
+        'X-Wireseal-Web-Citations': bad,
+      });
+      expect(meta.webCitations).toEqual([]);
+      expect(meta.webSourceUrls).toEqual([]);
+      expect(meta.webSources).toBe(1);
+    }
   });
 });
 

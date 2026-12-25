@@ -61,6 +61,7 @@ export const WIRESEAL_SDK_HEADERS = {
   ONLINE: 'X-Wireseal-Online',
   WEB_SEARCH: 'X-Wireseal-Web-Search',
   WEB_SOURCES: 'X-Wireseal-Web-Sources',
+  WEB_CITATIONS: 'X-Wireseal-Web-Citations',
   STRUCTURED_OUTPUT: 'X-Wireseal-Structured-Output',
   RECEIPT_PERSISTED: 'X-Wireseal-Receipt-Persisted',
   PROVIDER_ORDER: 'X-Wireseal-Provider-Order',
@@ -97,6 +98,15 @@ export interface ProviderRoutingOptions {
 }
 
 /**
+ * Structured web search citation decoded from `X-Wireseal-Web-Citations`.
+ */
+export interface WiresealWebCitation {
+  readonly title: string;
+  readonly url: string;
+  readonly source: string;
+}
+
+/**
  * Structured metadata parsed from Wireseal HTTP response headers (and SSE receipt trailer).
  */
 export interface WiresealResponseMeta {
@@ -114,6 +124,7 @@ export interface WiresealResponseMeta {
   readonly webSearchActive: boolean;
   readonly webSources: number;
   readonly webSourceUrls: readonly string[];
+  readonly webCitations: readonly WiresealWebCitation[];
   readonly structuredOutput: string | null;
   readonly requestedModel: string | null;
   readonly upstreamRequestId: string | null;
@@ -1061,6 +1072,75 @@ function parseCsvHeader(val: string | null): readonly string[] {
     .filter(Boolean);
 }
 
+function isSafeHttpUrl(raw: string): boolean {
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function decodeBase64UrlToUtf8(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^[A-Za-z0-9\-_]+={0,2}$/.test(trimmed)) return null;
+  const base64 = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (base64.length % 4)) % 4;
+  const padded = base64 + '='.repeat(padLen);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function parseWebCitationsHeader(val: string | null): readonly WiresealWebCitation[] {
+  if (!val) return [];
+  const decoded = decodeBase64UrlToUtf8(val);
+  if (!decoded) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const citations: WiresealWebCitation[] = [];
+  const limit = Math.min(parsed.length, 50);
+  for (let i = 0; i < limit; i++) {
+    const item = parsed[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const rawUrl =
+      typeof rec.u === 'string'
+        ? rec.u.trim()
+        : typeof rec.url === 'string'
+          ? rec.url.trim()
+          : '';
+    if (!isSafeHttpUrl(rawUrl)) continue;
+    const title =
+      typeof rec.t === 'string'
+        ? rec.t.trim()
+        : typeof rec.title === 'string'
+          ? rec.title.trim()
+          : '';
+    const source =
+      typeof rec.s === 'string'
+        ? rec.s.trim()
+        : typeof rec.source === 'string'
+          ? rec.source.trim()
+          : '';
+    citations.push({ title, url: rawUrl, source });
+  }
+  return citations;
+}
+
 function parseWebSourcesHeader(val: string | null): {
   readonly count: number;
   readonly urls: readonly string[];
@@ -1106,6 +1186,19 @@ export function parseWiresealHeaders(headers: WiresealHeadersLike): WiresealResp
   const map = toLowerHeaderMap(headers);
   const rawUpstreamReqId = getHeader(map, WIRESEAL_SDK_HEADERS.UPSTREAM_REQUEST_ID);
   const parsedWebSources = parseWebSourcesHeader(getHeader(map, WIRESEAL_SDK_HEADERS.WEB_SOURCES));
+  const webCitations = parseWebCitationsHeader(getHeader(map, WIRESEAL_SDK_HEADERS.WEB_CITATIONS));
+
+  const urlSet = new Set<string>();
+  for (const url of parsedWebSources.urls) {
+    urlSet.add(url);
+  }
+  for (const citation of webCitations) {
+    if (isSafeHttpUrl(citation.url)) {
+      urlSet.add(citation.url);
+    }
+  }
+  const webSourceUrls = Array.from(urlSet);
+  const webSources = Math.max(parsedWebSources.count, webCitations.length);
 
   return {
     receiptId: getHeader(map, WIRESEAL_SDK_HEADERS.RECEIPT_ID),
@@ -1120,8 +1213,9 @@ export function parseWiresealHeaders(headers: WiresealHeadersLike): WiresealResp
     compactedChars: parseOptionalInt(getHeader(map, WIRESEAL_SDK_HEADERS.COMPACTED_CHARS)) ?? 0,
     compactedRatio: parseOptionalRatio(getHeader(map, WIRESEAL_SDK_HEADERS.COMPACTED_RATIO)),
     webSearchActive: parseWebSearchHeader(getHeader(map, WIRESEAL_SDK_HEADERS.WEB_SEARCH)),
-    webSources: parsedWebSources.count,
-    webSourceUrls: parsedWebSources.urls,
+    webSources,
+    webSourceUrls,
+    webCitations,
     structuredOutput: getHeader(map, WIRESEAL_SDK_HEADERS.STRUCTURED_OUTPUT),
     requestedModel: getHeader(map, WIRESEAL_SDK_HEADERS.MODEL_REQUESTED),
     upstreamRequestId: rawUpstreamReqId && rawUpstreamReqId !== 'none' ? rawUpstreamReqId : null,

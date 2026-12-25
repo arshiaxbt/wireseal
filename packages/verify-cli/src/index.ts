@@ -25,10 +25,24 @@ export {
 } from './commands/usage.js';
 export {
   runChat,
+  streamChatTurn,
+  parseWebCitationsHeader,
+  formatChatCitations,
+  formatChatTurnFooter,
   formatChatResult,
+  HEADER_WIRESEAL_WEB_CITATIONS,
   type ChatCommandOptions,
+  type ChatMessage,
   type ChatResult,
+  type ChatWebCitation,
+  type StreamChatTurnOptions,
+  type StreamChatTurnResult,
 } from './commands/chat.js';
+export {
+  runChatRepl,
+  type ChatReplOptions,
+  type ChatReplResult,
+} from './commands/chat-repl.js';
 export {
   runCombos,
   formatCombosResult,

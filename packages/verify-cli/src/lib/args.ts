@@ -22,6 +22,8 @@ const BOOLEAN_FLAGS = new Set([
   'compact',
   'cache',
   'no-open',
+  'no-stream',
+  'no-think',
 ]);
 
 /**

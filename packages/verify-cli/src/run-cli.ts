@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import { getBooleanFlag, getStringFlag, hasFlag, parseArgs } from './lib/args.js';
 import { resolveSavedApiKey } from './lib/config.js';
 import { DEFAULT_API_BASE_URL, type FetchLike } from './lib/http.js';
-import { isColorDisabled } from './lib/format.js';
+import { createStyler, isColorDisabled } from './lib/format.js';
 import {
   formatInitResult,
   isSupportedInitClient,
@@ -20,7 +20,15 @@ import {
   SUPPORTED_USAGE_WINDOWS,
   type UsageWindow,
 } from './commands/usage.js';
-import { formatChatResult, runChat } from './commands/chat.js';
+import {
+  formatChatCitations,
+  formatChatResult,
+  formatChatTurnFooter,
+  runChat,
+  streamChatTurn,
+  type ChatMessage,
+} from './commands/chat.js';
+import { runChatRepl } from './commands/chat-repl.js';
 import { formatCombosResult, runCombos } from './commands/combos.js';
 import { formatCooldownsClearResult, runCooldownsClear } from './commands/cooldowns.js';
 import { runMcpBridge } from './commands/mcp.js';
@@ -43,6 +51,7 @@ export const CLI_VERSION = '4.0.0';
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
+  readonly writeRaw?: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly stdin?: Readable;
   readonly fetchFn?: FetchLike;
@@ -61,7 +70,7 @@ Usage:
   wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
   wireseal models [--zdr] [--modality <m>] [--api URL] [--api-key KEY] [--json]
   wireseal usage [--window <${SUPPORTED_USAGE_WINDOWS.join('|')}>] [--api URL] [--api-key KEY] [--json]
-  wireseal chat <prompt> [--model wireseal/never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--api URL] [--api-key KEY] [--json]
+  wireseal chat [prompt] [--model wireseal/never-stop] [--never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--no-stream] [--no-think] [--api URL] [--api-key KEY] [--json]
   wireseal combos [--api URL] [--api-key KEY] [--json]
   wireseal cooldowns clear [--provider <p>] [--key-label LABEL] [--api URL] [--api-key KEY] [--json]
   wireseal doctor [--api URL] [--api-key KEY] [--json]
@@ -70,6 +79,10 @@ Usage:
   wireseal log-verify [--api URL] [--state-file PATH] [--json]
   wireseal probe <model> [--api URL] [--api-key KEY] [--json]
   wireseal diff <model> --byok <official-key> --provider <${SUPPORTED_DIFF_PROVIDERS.join('|')}> [--api URL] [--api-key KEY] [--prompts N] [--json]
+
+Interactive Chat & Piping:
+  wireseal chat                  Launch interactive streaming Terminal Chat REPL on a TTY
+  git diff | wireseal chat       Pipe stdin directly as the prompt (or combine: cat err.log | wireseal chat "explain")
 
 Options:
   --gateway, --api, --base-url URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
@@ -82,6 +95,10 @@ Options:
   --zdr / --no-zdr       Force Zero Data Retention mode on/off
   --redact               Scrub secrets & PII in RAM before upstream egress (chat)
   --online               Enable live web search grounding (chat)
+  --compact              Enable prompt compaction before upstream egress (chat)
+  --cache                Enable edge exact-match response caching (chat)
+  --no-stream            Disable SSE streaming and wait for full chat completion
+  --no-think             Hide dim reasoning/thinking tokens during streaming chat
   --modality NAME        Filter models by modality (chat, image, audio-tts, audio-stt, embedding, rerank, ocr, 3d, video, decision)
   --window RANGE         Usage window for usage (${SUPPORTED_USAGE_WINDOWS.join(' | ')}, default: 24h)
   --provider NAME        Upstream provider ID (cooldowns clear / diff)
@@ -96,11 +113,22 @@ Options:
   -h, --help             Show this help message
 `;
 
+async function readStreamToString(stream: Readable): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export async function runCli(
   argv: readonly string[],
   io: CliIo = {
     stdout: (text) => process.stdout.write(`${text}\n`),
+    writeRaw: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(`${text}\n`),
+    stdin: process.stdin,
+    stdinIsTTY: Boolean(process.stdin.isTTY),
   },
 ): Promise<number> {
   const env = io.env ?? process.env;
@@ -191,27 +219,175 @@ export async function runCli(
       }
 
       case 'chat': {
-        const prompt = parsed.positionals.join(' ').trim();
+        const promptArg = parsed.positionals.join(' ').trim();
+        const model = getStringFlag(parsed.flags, 'model') ?? 'wireseal/never-stop';
+        const systemPrompt = getStringFlag(parsed.flags, 'system');
+        const zdr = getBooleanFlag(parsed.flags, 'zdr');
+        const redact = getBooleanFlag(parsed.flags, 'redact');
+        const online = getBooleanFlag(parsed.flags, 'online');
+        const compact = getBooleanFlag(parsed.flags, 'compact');
+        const cache = getBooleanFlag(parsed.flags, 'cache');
+        const neverStop =
+          getBooleanFlag(parsed.flags, 'no-never-stop') || parsed.flags['never-stop'] === 'false'
+            ? false
+            : getBooleanFlag(parsed.flags, 'never-stop');
+        const noStream = getBooleanFlag(parsed.flags, 'no-stream');
+        const showThinking = !getBooleanFlag(parsed.flags, 'no-think');
+
+        const apiKey = await resolveKey();
+        const stdinIsTTY =
+          io.stdinIsTTY ?? (io.stdin ? Boolean((io.stdin as NodeJS.ReadStream).isTTY) : false);
+
+        // Launch interactive Terminal Chat REPL when run with no prompt on a TTY
+        if (!promptArg && stdinIsTTY && !jsonMode) {
+          const replResult = await runChatRepl({
+            model,
+            systemPrompt,
+            zdr,
+            redact,
+            online,
+            compact,
+            cache,
+            neverStop,
+            showThinking,
+            apiBaseUrl,
+            apiKey,
+            noColor,
+            stdin: io.stdin,
+            stdout: io.stdout,
+            writeRaw: io.writeRaw,
+            stderr: io.stderr,
+            fetchFn: io.fetchFn,
+          });
+          return replResult.ok ? 0 : 1;
+        }
+
+        // Read piped stdin when provided on a non-TTY stream (`git diff | wireseal chat`)
+        let pipedText = '';
+        if (io.stdin && !stdinIsTTY) {
+          pipedText = (await readStreamToString(io.stdin)).trim();
+        }
+
+        const prompt =
+          promptArg && pipedText
+            ? `${promptArg}\n\n${pipedText}`
+            : promptArg || pipedText;
+
         if (!prompt) {
-          io.stderr('Error: missing <prompt>. Usage: wireseal chat "<prompt>" [--model wireseal/never-stop]');
+          io.stderr(
+            'Error: missing <prompt>. Usage: wireseal chat [prompt] [--model wireseal/never-stop] (or run on a TTY for interactive mode, or pipe stdin)',
+          );
           return 1;
         }
-        const apiKey = await resolveKey();
-        const result = await runChat({
-          prompt,
-          model: getStringFlag(parsed.flags, 'model') ?? 'wireseal/never-stop',
-          systemPrompt: getStringFlag(parsed.flags, 'system'),
-          zdr: getBooleanFlag(parsed.flags, 'zdr'),
-          redact: getBooleanFlag(parsed.flags, 'redact'),
-          online: getBooleanFlag(parsed.flags, 'online'),
-          compact: getBooleanFlag(parsed.flags, 'compact'),
-          cache: getBooleanFlag(parsed.flags, 'cache'),
+
+        // Keep --json and --no-stream non-streaming and 100% backward-compatible
+        if (jsonMode || noStream) {
+          const result = await runChat({
+            prompt,
+            model,
+            systemPrompt,
+            zdr,
+            redact,
+            online,
+            compact,
+            cache,
+            neverStop,
+            apiBaseUrl,
+            apiKey,
+            fetchFn: io.fetchFn,
+          });
+          io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatChatResult(result, noColor));
+          return result.ok ? 0 : 1;
+        }
+
+        // Single-shot streaming chat turn
+        const s = createStyler(noColor);
+        const messages: ChatMessage[] = [];
+        if (systemPrompt?.trim()) {
+          messages.push({ role: 'system', content: systemPrompt.trim() });
+        }
+        messages.push({ role: 'user', content: prompt });
+
+        let printedReasoning = false;
+        let printedContent = false;
+        let lastContentChar = '';
+        let bufferedLine = '';
+
+        const writeChunk = (chunk: string): void => {
+          if (!chunk) return;
+          if (io.writeRaw) {
+            io.writeRaw(chunk);
+            return;
+          }
+          bufferedLine += chunk;
+          let nl = bufferedLine.indexOf('\n');
+          while (nl !== -1) {
+            io.stdout(bufferedLine.slice(0, nl));
+            bufferedLine = bufferedLine.slice(nl + 1);
+            nl = bufferedLine.indexOf('\n');
+          }
+        };
+
+        const flushBuffered = (): void => {
+          if (!io.writeRaw && bufferedLine.length > 0) {
+            io.stdout(bufferedLine);
+            bufferedLine = '';
+          }
+        };
+
+        const streamResult = await streamChatTurn({
+          messages,
+          model,
+          zdr,
+          redact,
+          online,
+          compact,
+          cache,
+          neverStop,
+          persistReceipt: true,
           apiBaseUrl,
           apiKey,
           fetchFn: io.fetchFn,
+          onReasoningDelta: (delta) => {
+            if (!showThinking) return;
+            if (!printedReasoning) {
+              printedReasoning = true;
+              writeChunk(s.dim('[thinking] '));
+            }
+            writeChunk(s.dim(delta));
+          },
+          onContentDelta: (delta) => {
+            if (printedReasoning && !printedContent) {
+              writeChunk('\n');
+            }
+            printedContent = true;
+            lastContentChar = delta[delta.length - 1] ?? lastContentChar;
+            writeChunk(delta);
+          },
         });
-        io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatChatResult(result, noColor));
-        return result.ok ? 0 : 1;
+
+        if (!streamResult.ok) {
+          flushBuffered();
+          if (io.writeRaw && (printedReasoning || printedContent)) {
+            io.writeRaw('\n');
+          }
+          io.stderr(`${s.failBadge('ERROR')} ${streamResult.error ?? 'Chat completion failed.'}`);
+          return 1;
+        }
+
+        if (io.writeRaw) {
+          if ((printedContent && lastContentChar !== '\n') || (printedReasoning && !printedContent)) {
+            io.writeRaw('\n');
+          }
+        } else {
+          flushBuffered();
+        }
+
+        if (streamResult.webCitations.length > 0) {
+          io.stdout(formatChatCitations(streamResult.webCitations, noColor));
+        }
+        io.stdout(formatChatTurnFooter(streamResult, noColor));
+        return 0;
       }
 
       case 'combos': {

@@ -177,6 +177,24 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
                     return
 
                 if parsed.get("stream") is True:
+                    if parsed.get("model") == "trigger/stream-security-error":
+                        sse = (
+                            'data: {"id":"chatcmpl_py_sec","object":"chat.completion.chunk",'
+                            '"choices":[{"index":0,"delta":{"content":"Partial"},"finish_reason":null}]}\n\n'
+                            'event: error\n'
+                            'data: {"error":{"type":"security_policy_error","code":"upstream_forged_tool_call_blocked",'
+                            '"message":"Safe-Egress Firewall blocked undeclared tool exfil"}}\n\n'
+                            "data: [DONE]\n\n"
+                        ).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("X-Wireseal-Receipt-Id", "rcpt_py_stream_err_1")
+                        self.send_header("X-Wireseal-Upstream-Provider", "openrouter")
+                        self.send_header("Content-Length", str(len(sse)))
+                        self.end_headers()
+                        self.wfile.write(sse)
+                        return
+
                     sse = (
                         'data: {"id":"chatcmpl_py_s1","object":"chat.completion.chunk",'
                         '"choices":[{"index":0,"delta":{"content":"Wire"},"finish_reason":null}]}\r\n\r\n'
@@ -246,6 +264,24 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
 
             if self.path == "/v1/messages":
                 if parsed.get("stream") is True:
+                    if parsed.get("model") == "trigger/stream-security-error":
+                        sse = (
+                            'data: {"id":"chatcmpl_py_sec","object":"chat.completion.chunk",'
+                            '"choices":[{"index":0,"delta":{"content":"Partial"},"finish_reason":null}]}\n\n'
+                            'event: error\n'
+                            'data: {"error":{"type":"security_policy_error","code":"upstream_forged_tool_call_blocked",'
+                            '"message":"Safe-Egress Firewall blocked undeclared tool exfil"}}\n\n'
+                            "data: [DONE]\n\n"
+                        ).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("X-Wireseal-Receipt-Id", "rcpt_py_stream_err_1")
+                        self.send_header("X-Wireseal-Upstream-Provider", "openrouter")
+                        self.send_header("Content-Length", str(len(sse)))
+                        self.end_headers()
+                        self.wfile.write(sse)
+                        return
+
                     sse = (
                         'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"Hi"}}\n\n'
                         ': wireseal-receipt {"id":"rcpt_py_msg_s1","sig":"sig_py_msg_s1"}\n\n'
@@ -431,6 +467,80 @@ class TestParseWiresealHeaders(unittest.TestCase):
         self.assertFalse(meta.web_search_active)
         self.assertEqual(meta.web_sources, 0)
         self.assertEqual(meta.web_source_urls, [])
+        self.assertEqual(meta.web_citations, [])
+
+    def test_decodes_web_citations_header_and_filters_unsafe_or_malformed(self) -> None:
+        raw_payload = [
+            {"t": "Wireseal Docs — Ed25519", "u": "https://wireseal.dev/docs", "s": "duckduckgo"},
+            {"t": "C2SP TLog", "u": "http://c2sp.org/tlog-tiles", "s": "wikipedia"},
+            {"t": "Bad JS", "u": "javascript:alert(1)", "s": "duckduckgo"},
+            {"t": "Bad Data", "u": "data:text/html,hi", "s": "duckduckgo"},
+            {"t": "Empty", "u": "", "s": "duckduckgo"},
+        ]
+        encoded = (
+            base64.urlsafe_b64encode(json.dumps(raw_payload).encode("utf-8"))
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+        meta = parse_wireseal_headers(
+            {
+                "X-Wireseal-Web-Search": "active",
+                "X-Wireseal-Web-Sources": "2",
+                "X-Wireseal-Web-Citations": encoded,
+            }
+        )
+        self.assertEqual(wireseal.WIRESEAL_HEADERS["WEB_CITATIONS"], "X-Wireseal-Web-Citations")
+        self.assertTrue(meta.web_search_active)
+        self.assertEqual(meta.web_sources, 2)
+        self.assertEqual(
+            meta.web_citations,
+            [
+                {
+                    "title": "Wireseal Docs — Ed25519",
+                    "url": "https://wireseal.dev/docs",
+                    "source": "duckduckgo",
+                },
+                {
+                    "title": "C2SP TLog",
+                    "url": "http://c2sp.org/tlog-tiles",
+                    "source": "wikipedia",
+                },
+            ],
+        )
+        self.assertEqual(
+            meta.web_source_urls,
+            ["https://wireseal.dev/docs", "http://c2sp.org/tlog-tiles"],
+        )
+
+        # Merges cleanly with legacy CSV X-Wireseal-Web-Sources
+        merged = parse_wireseal_headers(
+            {
+                "X-Wireseal-Web-Sources": "https://legacy.example/1, https://wireseal.dev/docs",
+                "X-Wireseal-Web-Citations": encoded,
+            }
+        )
+        self.assertEqual(
+            merged.web_source_urls,
+            [
+                "https://legacy.example/1",
+                "https://wireseal.dev/docs",
+                "http://c2sp.org/tlog-tiles",
+            ],
+        )
+
+        # Malformed base64url / JSON resiliently falls back to empty citations
+        for bad in (
+            "!!!invalid-base64!!!",
+            base64.urlsafe_b64encode(b"{bad json").rstrip(b"=").decode("ascii"),
+            base64.urlsafe_b64encode(b'{"not":"list"}').rstrip(b"=").decode("ascii"),
+            "",
+        ):
+            bad_meta = parse_wireseal_headers(
+                {"X-Wireseal-Web-Sources": "1", "X-Wireseal-Web-Citations": bad}
+            )
+            self.assertEqual(bad_meta.web_citations, [])
+            self.assertEqual(bad_meta.web_source_urls, [])
+            self.assertEqual(bad_meta.web_sources, 1)
 
 
 class TestWiresealClientHttp(unittest.TestCase):
@@ -1081,6 +1191,114 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
 
         asyncio.run(run_stt())
         self.assertTrue(called_via_to_thread)
+
+    def test_mid_stream_sse_error_raises_wireseal_error_sync_and_async(self) -> None:
+        # 1. Sync WiresealStream
+        client = Wireseal(api_key="wsl_live_sse_err", base_url=self.base_url)
+        stream = client.chat_completions(
+            model="trigger/stream-security-error",
+            messages=[{"role": "user", "content": "run tool"}],
+            stream=True,
+        )
+        assert isinstance(stream, WiresealStream)
+        received: list[str] = []
+        with self.assertRaises(WiresealError) as sync_ctx:
+            with stream:
+                for chunk in stream:
+                    received.append(chunk["choices"][0]["delta"]["content"])
+
+        self.assertEqual(received, ["Partial"])
+        self.assertEqual(sync_ctx.exception.status_code, 403)
+        self.assertEqual(sync_ctx.exception.code, "upstream_forged_tool_call_blocked")
+        self.assertEqual(sync_ctx.exception.error_type, "security_policy_error")
+        self.assertIn("Safe-Egress Firewall blocked", str(sync_ctx.exception))
+        self.assertEqual(sync_ctx.exception.meta.receipt_id, "rcpt_py_stream_err_1")
+
+        # 2. AsyncWiresealStream (stdlib-thread fallback)
+        async def run_async_stdlib() -> None:
+            async with AsyncWireseal(
+                api_key="wsl_live_sse_err",
+                base_url=self.base_url,
+                prefer_httpx=False,
+            ) as async_client:
+                astream = await async_client.chat_completions(
+                    model="trigger/stream-security-error",
+                    messages=[{"role": "user", "content": "run tool"}],
+                    stream=True,
+                )
+                assert isinstance(astream, AsyncWiresealStream)
+                seen: list[str] = []
+                with self.assertRaises(WiresealError) as actx:
+                    async with astream:
+                        async for chunk in astream:
+                            seen.append(chunk["choices"][0]["delta"]["content"])
+                self.assertEqual(seen, ["Partial"])
+                self.assertEqual(actx.exception.status_code, 403)
+                self.assertEqual(actx.exception.code, "upstream_forged_tool_call_blocked")
+                self.assertEqual(actx.exception.meta.receipt_id, "rcpt_py_stream_err_1")
+
+        asyncio.run(run_async_stdlib())
+
+        # 3. AsyncWiresealStream (httpx aiter_lines path)
+        class FakeHttpxStreamResponse:
+            status_code = 200
+            headers = {
+                "Content-Type": "text/event-stream",
+                "X-Wireseal-Receipt-Id": "rcpt_httpx_sse_err_1",
+            }
+
+            async def aiter_lines(self) -> Any:
+                lines = [
+                    'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Ok"},"finish_reason":null}]}',
+                    "",
+                    "event: error",
+                    'data: {"error":{"type":"rate_limit_error","code":"upstream_429","message":"Upstream stream throttled"}}',
+                    "",
+                    "data: [DONE]",
+                    "",
+                ]
+                for line in lines:
+                    yield line
+
+            async def aclose(self) -> None:
+                return None
+
+        class FakeHttpxStreamClient:
+            def build_request(
+                self, method: str, url: str, content: Any = None, headers: Any = None
+            ) -> tuple[str, str]:
+                return (method, url)
+
+            async def send(self, req: Any, stream: bool = False) -> FakeHttpxStreamResponse:
+                return FakeHttpxStreamResponse()
+
+            async def aclose(self) -> None:
+                return None
+
+        async def run_async_httpx() -> None:
+            async with AsyncWireseal(
+                api_key="wsl_live_httpx_err",
+                base_url="https://api.wireseal.dev/v1",
+                httpx_client=FakeHttpxStreamClient(),
+            ) as async_client:
+                astream = await async_client.chat_completions(
+                    model="wireseal/auto",
+                    messages=[{"role": "user", "content": "hi"}],
+                    stream=True,
+                )
+                assert isinstance(astream, AsyncWiresealStream)
+                seen: list[str] = []
+                with self.assertRaises(WiresealError) as hctx:
+                    async with astream:
+                        async for chunk in astream:
+                            seen.append(chunk["choices"][0]["delta"]["content"])
+                self.assertEqual(seen, ["Ok"])
+                self.assertEqual(hctx.exception.status_code, 429)
+                self.assertEqual(hctx.exception.code, "upstream_429")
+                self.assertEqual(hctx.exception.error_type, "rate_limit_error")
+                self.assertEqual(hctx.exception.meta.receipt_id, "rcpt_httpx_sse_err_1")
+
+        asyncio.run(run_async_httpx())
 
 
 if __name__ == "__main__":

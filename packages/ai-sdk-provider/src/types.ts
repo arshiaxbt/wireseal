@@ -39,8 +39,18 @@ export interface WiresealProviderRouting {
 }
 
 /**
+ * Structured web search citation decoded from `X-Wireseal-Web-Citations`.
+ */
+export interface WiresealWebCitation {
+  readonly title: string;
+  readonly url: string;
+  readonly source: string;
+  readonly [key: string]: JSONValue;
+}
+
+/**
  * Typed per-call Wireseal cryptographic & routing metadata exposed on
- * `result.providerMetadata.wireseal` (in `doGenerate`) and on the terminal `finish`
+ * `result.providerMetadata.wireseal` (in `doGenerate` / `doEmbed`) and on the terminal `finish`
  * chunk's `providerMetadata.wireseal` (in `doStream`).
  */
 export interface WiresealProviderMetadata {
@@ -58,6 +68,7 @@ export interface WiresealProviderMetadata {
   readonly compactedChars: number;
   readonly webSearchActive: boolean;
   readonly webSources: number;
+  readonly webCitations: WiresealWebCitation[];
   readonly toolSafety: string | null;
   readonly silentSwap: boolean;
   readonly [key: string]: JSONValue;
@@ -317,6 +328,119 @@ export interface WiresealModelSettings {
   readonly headers?: Record<string, string>;
 }
 
+// ---------------------------------------------------------------------------
+// Structural Vercel AI SDK v2 EmbeddingModelV2 types
+// ---------------------------------------------------------------------------
+
+export type EmbeddingModelV2Embedding = number[];
+
+export interface EmbeddingModelV2CallOptions<VALUE = string> {
+  readonly values: Array<VALUE>;
+  readonly abortSignal?: AbortSignal;
+  readonly headers?: Record<string, string | undefined>;
+  readonly providerOptions?: Record<string, Record<string, unknown>>;
+}
+
+export interface EmbeddingModelV2Result {
+  readonly embeddings: Array<EmbeddingModelV2Embedding>;
+  readonly usage?: {
+    readonly tokens: number;
+  };
+  readonly providerMetadata: WiresealSharedProviderMetadata;
+  readonly response?: {
+    readonly headers?: Record<string, string>;
+    readonly body?: unknown;
+  };
+}
+
+export interface EmbeddingModelV2<VALUE = string> {
+  readonly specificationVersion: 'v2';
+  readonly provider: string;
+  readonly modelId: string;
+  readonly maxEmbeddingsPerCall: PromiseLike<number | undefined> | number | undefined;
+  readonly supportsParallelCalls: PromiseLike<boolean> | boolean;
+  doEmbed(options: EmbeddingModelV2CallOptions<VALUE>): Promise<EmbeddingModelV2Result>;
+}
+
+export interface WiresealEmbeddingModelSettings extends WiresealModelSettings {
+  readonly maxEmbeddingsPerCall?: number;
+  readonly supportsParallelCalls?: boolean;
+  readonly dimensions?: number;
+  readonly encodingFormat?: 'float' | 'base64' | string;
+  readonly taskType?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Structural Vercel AI SDK v2 ImageModelV2 types
+// ---------------------------------------------------------------------------
+
+export type ImageModelV2CallWarning =
+  | {
+      readonly type: 'unsupported-setting';
+      readonly setting: keyof ImageModelV2CallOptions | (string & {});
+      readonly details?: string;
+    }
+  | {
+      readonly type: 'other';
+      readonly message: string;
+    };
+
+export interface ImageModelV2CallOptions {
+  readonly prompt: string;
+  readonly n: number;
+  readonly size: `${number}x${number}` | undefined;
+  readonly aspectRatio: `${number}:${number}` | undefined;
+  readonly seed: number | undefined;
+  readonly providerOptions: Record<string, Record<string, unknown>>;
+  readonly abortSignal?: AbortSignal;
+  readonly headers?: Record<string, string | undefined>;
+}
+
+export interface WiresealImageProviderMetadata extends WiresealProviderMetadata {
+  readonly images: JSONArray;
+}
+
+export type ImageModelV2ProviderMetadata = Record<
+  string,
+  {
+    readonly images: JSONArray;
+  } & Record<string, JSONValue>
+>;
+
+export type WiresealImageSharedProviderMetadata = ImageModelV2ProviderMetadata & {
+  readonly wireseal: WiresealImageProviderMetadata;
+};
+
+export interface ImageModelV2GenerateResult {
+  readonly images: Array<string> | Array<Uint8Array>;
+  readonly warnings: Array<ImageModelV2CallWarning>;
+  readonly providerMetadata: WiresealImageSharedProviderMetadata;
+  readonly response: {
+    readonly timestamp: Date;
+    readonly modelId: string;
+    readonly headers: Record<string, string> | undefined;
+  };
+}
+
+export interface ImageModelV2 {
+  readonly specificationVersion: 'v2';
+  readonly provider: string;
+  readonly modelId: string;
+  readonly maxImagesPerCall:
+    | number
+    | undefined
+    | ((options: { readonly modelId: string }) => PromiseLike<number | undefined> | number | undefined);
+  doGenerate(options: ImageModelV2CallOptions): Promise<ImageModelV2GenerateResult>;
+}
+
+export interface WiresealImageModelSettings extends WiresealModelSettings {
+  readonly maxImagesPerCall?: number;
+  readonly size?: `${number}x${number}` | string;
+  readonly quality?: string;
+  readonly steps?: number;
+  readonly responseFormat?: 'b64_json' | 'url' | string;
+}
+
 export interface WiresealProviderOptions {
   readonly apiKey?: string;
   readonly baseURL?: string;
@@ -332,8 +456,11 @@ export interface WiresealProviderOptions {
 
 export interface ProviderV2 {
   languageModel(modelId: string, settings?: WiresealModelSettings): LanguageModelV2;
-  textEmbeddingModel(modelId: string): never;
-  imageModel(modelId: string): never;
+  textEmbeddingModel(
+    modelId: string,
+    settings?: WiresealEmbeddingModelSettings,
+  ): EmbeddingModelV2<string>;
+  imageModel(modelId: string, settings?: WiresealImageModelSettings): ImageModelV2;
   chat(modelId: string, settings?: WiresealModelSettings): LanguageModelV2;
 }
 

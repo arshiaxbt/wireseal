@@ -55,6 +55,7 @@ WIRESEAL_HEADERS: dict[str, str] = {
     "ONLINE": "X-Wireseal-Online",
     "WEB_SEARCH": "X-Wireseal-Web-Search",
     "WEB_SOURCES": "X-Wireseal-Web-Sources",
+    "WEB_CITATIONS": "X-Wireseal-Web-Citations",
     "STRUCTURED_OUTPUT": "X-Wireseal-Structured-Output",
     "RECEIPT_PERSISTED": "X-Wireseal-Receipt-Persisted",
     "PROVIDER_ORDER": "X-Wireseal-Provider-Order",
@@ -101,6 +102,7 @@ class WiresealMeta:
     web_search_active: bool = False
     web_sources: int = 0
     web_source_urls: list[str] = field(default_factory=list)
+    web_citations: list[dict[str, str]] = field(default_factory=list)
     structured_output: str | None = None
     requested_model: str | None = None
     upstream_request_id: str | None = None
@@ -305,6 +307,51 @@ def _parse_csv(val: str | None) -> list[str]:
     return [part.strip() for part in val.split(",") if part.strip()]
 
 
+def _is_safe_http_url(raw: str) -> bool:
+    if not raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+    except ValueError:
+        return False
+
+
+def _parse_web_citations(val: str | None) -> list[dict[str, str]]:
+    if not val:
+        return []
+    stripped = val.strip()
+    if not stripped or not re.fullmatch(r"[A-Za-z0-9\-_]+={0,2}", stripped):
+        return []
+    try:
+        decoded_bytes = _decode_base64url(stripped)
+        parsed = json.loads(decoded_bytes.decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    citations: list[dict[str, str]] = []
+    for item in parsed[:50]:
+        if not isinstance(item, dict):
+            continue
+        raw_url = item.get("u") if isinstance(item.get("u"), str) else item.get("url")
+        if not isinstance(raw_url, str):
+            continue
+        url = raw_url.strip()
+        if not _is_safe_http_url(url):
+            continue
+        raw_title = item.get("t") if isinstance(item.get("t"), str) else item.get("title")
+        raw_source = item.get("s") if isinstance(item.get("s"), str) else item.get("source")
+        citations.append(
+            {
+                "title": raw_title.strip() if isinstance(raw_title, str) else "",
+                "url": url,
+                "source": raw_source.strip() if isinstance(raw_source, str) else "",
+            }
+        )
+    return citations
+
+
 def _parse_web_sources(val: str | None) -> tuple[int, list[str]]:
     if not val:
         return (0, [])
@@ -337,9 +384,23 @@ def parse_wireseal_headers(
     hmap = _normalize_headers_map(headers)
     raw_upstream_id = _get_header(hmap, WIRESEAL_HEADERS["UPSTREAM_REQUEST_ID"])
     upstream_request_id = raw_upstream_id if raw_upstream_id and raw_upstream_id != "none" else None
-    web_sources_count, web_source_urls = _parse_web_sources(
+    web_sources_count, parsed_web_urls = _parse_web_sources(
         _get_header(hmap, WIRESEAL_HEADERS["WEB_SOURCES"])
     )
+    web_citations = _parse_web_citations(
+        _get_header(hmap, WIRESEAL_HEADERS["WEB_CITATIONS"])
+    )
+    seen_urls: set[str] = set()
+    web_source_urls: list[str] = []
+    for u in parsed_web_urls:
+        if u not in seen_urls:
+            seen_urls.add(u)
+            web_source_urls.append(u)
+    for cite in web_citations:
+        cite_url = cite["url"]
+        if _is_safe_http_url(cite_url) and cite_url not in seen_urls:
+            seen_urls.add(cite_url)
+            web_source_urls.append(cite_url)
 
     return WiresealMeta(
         receipt_id=_get_header(hmap, WIRESEAL_HEADERS["RECEIPT_ID"]),
@@ -354,8 +415,9 @@ def parse_wireseal_headers(
         compacted_chars=_parse_optional_int(_get_header(hmap, WIRESEAL_HEADERS["COMPACTED_CHARS"])) or 0,
         compacted_ratio=_parse_optional_ratio(_get_header(hmap, WIRESEAL_HEADERS["COMPACTED_RATIO"])),
         web_search_active=_parse_web_search_active(_get_header(hmap, WIRESEAL_HEADERS["WEB_SEARCH"])),
-        web_sources=web_sources_count,
+        web_sources=max(web_sources_count, len(web_citations)),
         web_source_urls=web_source_urls,
+        web_citations=web_citations,
         structured_output=_get_header(hmap, WIRESEAL_HEADERS["STRUCTURED_OUTPUT"]),
         requested_model=_get_header(hmap, WIRESEAL_HEADERS["MODEL_REQUESTED"]),
         upstream_request_id=upstream_request_id,
@@ -457,6 +519,60 @@ def build_wireseal_headers(
     return headers
 
 
+def _maybe_raise_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> None:
+    """Raise :class:`WiresealError` when an SSE payload contains a mid-stream error envelope."""
+    if "error" not in parsed or parsed["error"] is None:
+        return
+    raw_err = parsed["error"]
+    err_obj = raw_err if isinstance(raw_err, dict) else None
+    if err_obj is not None and isinstance(err_obj.get("message"), str) and err_obj["message"].strip():
+        message = err_obj["message"].strip()
+    elif isinstance(raw_err, str) and raw_err.strip():
+        message = raw_err.strip()
+    else:
+        message = "Wireseal mid-stream error"
+
+    code = (
+        err_obj["code"].strip()
+        if err_obj is not None and isinstance(err_obj.get("code"), str) and err_obj["code"].strip()
+        else None
+    )
+    error_type = (
+        err_obj["type"].strip()
+        if err_obj is not None and isinstance(err_obj.get("type"), str) and err_obj["type"].strip()
+        else None
+    )
+
+    status_code = 502
+    if err_obj is not None:
+        raw_status = err_obj.get("status")
+        raw_status_code = err_obj.get("status_code")
+        raw_code_num = err_obj.get("code")
+        if isinstance(raw_status, int) and not isinstance(raw_status, bool):
+            status_code = raw_status
+        elif isinstance(raw_status_code, int) and not isinstance(raw_status_code, bool):
+            status_code = raw_status_code
+        elif isinstance(raw_code_num, int) and not isinstance(raw_code_num, bool):
+            status_code = raw_code_num
+        elif error_type in ("security_policy_error", "permission_error"):
+            status_code = 403
+        elif error_type == "rate_limit_error":
+            status_code = 429
+        elif error_type == "authentication_error":
+            status_code = 401
+        elif error_type == "invalid_request_error":
+            status_code = 400
+
+    raise WiresealError(
+        message,
+        status_code=status_code,
+        code=code,
+        error_type=error_type,
+        meta=meta,
+        body=parsed,
+    )
+
+
 class WiresealStream(Iterator[dict[str, Any]]):
     """Streaming SSE iterator that yields parsed JSON chunks and captures receipt trailer metadata."""
 
@@ -505,10 +621,11 @@ class WiresealStream(Iterator[dict[str, Any]]):
                         if payload:
                             try:
                                 parsed = json.loads(payload)
-                                if isinstance(parsed, dict):
-                                    yield parsed
                             except ValueError:
-                                pass
+                                continue
+                            if isinstance(parsed, dict):
+                                _maybe_raise_stream_error(parsed, self.meta)
+                                yield parsed
                 elif line.startswith(_RECEIPT_TRAILER_PREFIX):
                     self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
                 elif line.startswith(":"):
@@ -522,10 +639,11 @@ class WiresealStream(Iterator[dict[str, Any]]):
                 if payload and payload != "[DONE]":
                     try:
                         parsed = json.loads(payload)
-                        if isinstance(parsed, dict):
-                            yield parsed
                     except ValueError:
-                        pass
+                        parsed = None
+                    if isinstance(parsed, dict):
+                        _maybe_raise_stream_error(parsed, self.meta)
+                        yield parsed
         finally:
             self.close()
 

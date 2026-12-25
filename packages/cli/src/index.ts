@@ -2,6 +2,7 @@
 import {
   CLI_VERSION as _CLI_VERSION,
   runChat as _runChat,
+  runChatRepl as _runChatRepl,
   runCli as _runCli,
   runCombos as _runCombos,
   runCooldownsClear as _runCooldownsClear,
@@ -15,9 +16,12 @@ import {
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
   runUsage as _runUsage,
+  streamChatTurn as _streamChatTurn,
 } from 'wireseal-verify';
 import type {
   ChatCommandOptions,
+  ChatReplOptions,
+  ChatReplResult,
   ChatResult,
   CliIo,
   CombosCommandOptions,
@@ -42,13 +46,19 @@ import type {
   ProbeResult,
   ReceiptCommandOptions,
   ReceiptVerificationResult,
+  StreamChatTurnOptions,
+  StreamChatTurnResult,
   UsageCommandOptions,
   UsageResult,
 } from './types.js';
 
 export type {
   ChatCommandOptions,
+  ChatMessage,
+  ChatReplOptions,
+  ChatReplResult,
   ChatResult,
+  ChatWebCitation,
   ClearedCooldownEntry,
   CliComboEntry,
   CliIo,
@@ -85,6 +95,8 @@ export type {
   ReceiptCommandOptions,
   ReceiptVerificationResult,
   SingleProbeOutcome,
+  StreamChatTurnOptions,
+  StreamChatTurnResult,
   UsageCommandOptions,
   UsageResult,
   UsageWindow,
@@ -101,6 +113,10 @@ export const runLogin: (options?: LoginCommandOptions) => Promise<LoginResult> =
 export const runModels: (options?: ModelsCommandOptions) => Promise<ModelsResult> = _runModels;
 export const runUsage: (options?: UsageCommandOptions) => Promise<UsageResult> = _runUsage;
 export const runChat: (options: ChatCommandOptions) => Promise<ChatResult> = _runChat;
+export const streamChatTurn: (
+  options: StreamChatTurnOptions,
+) => Promise<StreamChatTurnResult> = _streamChatTurn;
+export const runChatRepl: (options?: ChatReplOptions) => Promise<ChatReplResult> = _runChatRepl;
 export const runCombos: (options?: CombosCommandOptions) => Promise<CombosResult> = _runCombos;
 export const runCooldownsClear: (
   options?: CooldownsClearOptions,

@@ -3,10 +3,20 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createWiresealProvider,
   wireseal,
-  WiresealNoSuchModelError,
+  WiresealEmbeddingModel,
+  WiresealImageModel,
   WiresealProviderError,
   type LanguageModelV2StreamPart,
 } from '../index.js';
+
+function encodeBase64UrlJson(value: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 
 function createSseResponse(
   chunks: readonly string[],
@@ -538,32 +548,380 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     });
   });
 
-  it('implements ProviderV2 textEmbeddingModel and imageModel with clear AI_NoSuchModelError (P2-6)', () => {
-    expect(() => wireseal.textEmbeddingModel('wireseal/embed')).toThrow(WiresealNoSuchModelError);
-    expect(() => wireseal.imageModel('wireseal/image')).toThrow(WiresealNoSuchModelError);
+  it('exposes decoded webCitations from X-Wireseal-Web-Citations on language models and resists malformed headers', async () => {
+    const encodedCitations = encodeBase64UrlJson([
+      { t: 'Wireseal Gateway', u: 'https://wireseal.dev', s: 'duckduckgo' },
+      { t: 'RFC 8032 Ed25519', u: 'https://datatracker.ietf.org/doc/html/rfc8032', s: 'wikipedia' },
+      { t: 'Blocked JS', u: 'javascript:alert(1)', s: 'duckduckgo' },
+    ]);
 
-    try {
-      wireseal.textEmbeddingModel('wireseal/embed');
-    } catch (err) {
-      expect(err).toBeInstanceOf(WiresealNoSuchModelError);
-      const e = err as WiresealNoSuchModelError & Record<symbol, unknown>;
-      expect(e.name).toBe('AI_NoSuchModelError');
-      expect(e.modelId).toBe('wireseal/embed');
-      expect(e.modelType).toBe('textEmbeddingModel');
-      expect(e.message).toContain('@wireseal/sdk');
-      expect(e[Symbol.for('vercel.ai.error')]).toBe(true);
-      expect(e[Symbol.for('vercel.ai.error.AI_NoSuchModelError')]).toBe(true);
-    }
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: 'chatcmpl_cite_1',
+          model: 'openai/gpt-6.2-sol',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'Grounded answer.' },
+              finish_reason: 'stop',
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Wireseal-Receipt-Id': 'rcpt_cite_1',
+            'X-Wireseal-Web-Search': 'active',
+            'X-Wireseal-Web-Sources': '2',
+            'X-Wireseal-Web-Citations': encodedCitations,
+          },
+        },
+      ),
+    ).mockResolvedValueOnce(
+      createSseResponse(
+        [
+          'data: {"id":"chatcmpl_cite_s1","choices":[{"index":0,"delta":{"content":"Streamed"},"finish_reason":"stop"}]}\n\n',
+          ': wireseal-receipt {"id":"rcpt_cite_s1","sig":"sig_cite_s1"}\n\n',
+          'data: [DONE]\n\n',
+        ],
+        {
+          'X-Wireseal-Receipt-Id': 'rcpt_cite_s1',
+          'X-Wireseal-Web-Search': 'active',
+          'X-Wireseal-Web-Citations': '%%%corrupt-base64%%%',
+        },
+      ),
+    );
 
-    try {
-      wireseal.imageModel('wireseal/image');
-    } catch (err) {
-      expect(err).toBeInstanceOf(WiresealNoSuchModelError);
-      const e = err as WiresealNoSuchModelError;
-      expect(e.name).toBe('AI_NoSuchModelError');
-      expect(e.modelId).toBe('wireseal/image');
-      expect(e.modelType).toBe('imageModel');
-      expect(e.message).toContain('@wireseal/sdk');
+    const provider = createWiresealProvider({ apiKey: 'wsl_live_cite', fetch: mockFetch });
+    const gen = await provider('openai/gpt-6.2-sol', { modifiers: { online: true } }).doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'What is Wireseal?' }] }],
+    });
+
+    expect(gen.providerMetadata.wireseal.webSearchActive).toBe(true);
+    expect(gen.providerMetadata.wireseal.webSources).toBe(2);
+    expect(gen.providerMetadata.wireseal.webCitations).toEqual([
+      { title: 'Wireseal Gateway', url: 'https://wireseal.dev', source: 'duckduckgo' },
+      {
+        title: 'RFC 8032 Ed25519',
+        url: 'https://datatracker.ietf.org/doc/html/rfc8032',
+        source: 'wikipedia',
+      },
+    ]);
+
+    const { stream } = await provider('openai/gpt-6.2-sol').doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Malformed header test' }] }],
+    });
+    const parts = await readAllStreamParts(stream);
+    const finish = parts.find((p) => p.type === 'finish');
+    expect(finish?.type).toBe('finish');
+    if (finish?.type === 'finish') {
+      expect(finish.providerMetadata.wireseal.webCitations).toEqual([]);
+      expect(finish.providerMetadata.wireseal.signature).toBe('sig_cite_s1');
     }
+  });
+
+  it('implements native EmbeddingModelV2 (doEmbed, index ordering, batching, metadata, and error handling)', async () => {
+    const defaultEmbed = wireseal.textEmbeddingModel('wireseal/embed');
+    expect(defaultEmbed).toBeInstanceOf(WiresealEmbeddingModel);
+    expect(defaultEmbed.specificationVersion).toBe('v2');
+    expect(defaultEmbed.provider).toBe('wireseal');
+    expect(defaultEmbed.modelId).toBe('wireseal/embed');
+    expect(defaultEmbed.maxEmbeddingsPerCall).toBe(96);
+    expect(defaultEmbed.supportsParallelCalls).toBe(true);
+
+    const requests: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
+    let callIdx = 0;
+
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      callIdx += 1;
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      requests.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body,
+      });
+      const batch = body.input as string[];
+      if (batch.includes('__trigger_429__')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Embedding quota rate limited' } }),
+          { status: 429 },
+        );
+      }
+      // Return embeddings in reverse index order to prove index sorting works
+      const data = batch
+        .map((text, idx) => ({
+          object: 'embedding',
+          index: idx,
+          embedding: [callIdx, idx, text.length],
+        }))
+        .reverse();
+      return new Response(
+        JSON.stringify({
+          object: 'list',
+          model: 'google/gemini-embedding-2-preview',
+          data,
+          usage: { prompt_tokens: batch.length * 5, total_tokens: batch.length * 5 },
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Wireseal-Receipt-Id': `rcpt_embed_batch_${callIdx}`,
+            'X-Wireseal-Signature': `sig_embed_${callIdx}`,
+            'X-Wireseal-Model-Served': 'google/gemini-embedding-2-preview',
+            'X-Wireseal-Upstream-Provider': 'google-ai-studio',
+            'X-Wireseal-Zdr-Enforced': 'true',
+            'X-Wireseal-Cache': 'MISS',
+          },
+        },
+      );
+    });
+
+    const provider = createWiresealProvider({
+      apiKey: 'wsl_live_embed',
+      defaultModifiers: { cache: true },
+      sessionId: 'embed_sess_1',
+      fetch: mockFetch,
+    });
+
+    const model = provider.textEmbeddingModel('wireseal/embed', {
+      maxEmbeddingsPerCall: 2,
+      dimensions: 256,
+      modifiers: { zdr: true },
+    });
+
+    // Empty batch returns cleanly without calling fetch
+    const emptyRes = await model.doEmbed({ values: [] });
+    expect(emptyRes.embeddings).toEqual([]);
+    expect(emptyRes.usage).toEqual({ tokens: 0 });
+    expect(mockFetch).toHaveBeenCalledTimes(0);
+
+    // 5 inputs with maxEmbeddingsPerCall=2 -> 3 batched calls ([2], [2], [1])
+    const res = await model.doEmbed({
+      values: ['alpha', 'be', 'gamma', 'delta', 'eps'],
+      providerOptions: {
+        wireseal: {
+          modifiers: { redact: true },
+          provider: { order: ['google-ai-studio'] },
+          taskType: 'RETRIEVAL_DOCUMENT',
+        },
+      },
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(requests.map((r) => r.url)).toEqual([
+      'https://api.wireseal.dev/v1/embeddings',
+      'https://api.wireseal.dev/v1/embeddings',
+      'https://api.wireseal.dev/v1/embeddings',
+    ]);
+    expect(requests[0]?.body).toEqual({
+      model: 'wireseal/embed:zdr:redact:cache',
+      input: ['alpha', 'be'],
+      dimensions: 256,
+      task_type: 'RETRIEVAL_DOCUMENT',
+      provider: { order: ['google-ai-studio'] },
+    });
+    expect(requests[0]?.headers.get('Authorization')).toBe('Bearer wsl_live_embed');
+    expect(requests[0]?.headers.get('X-Wireseal-Zdr-Only')).toBe('true');
+    expect(requests[0]?.headers.get('X-Wireseal-Redact')).toBe('true');
+    expect(requests[0]?.headers.get('X-Wireseal-Cache')).toBe('true');
+    expect(requests[0]?.headers.get('X-Wireseal-Session-Id')).toBe('embed_sess_1');
+    expect(requests[0]?.headers.get('X-Wireseal-Provider-Order')).toBe('google-ai-studio');
+
+    // Vectors must preserve original input order even though mock returned reversed indices
+    expect(res.embeddings).toEqual([
+      [1, 0, 5],
+      [1, 1, 2],
+      [2, 0, 5],
+      [2, 1, 5],
+      [3, 0, 3],
+    ]);
+    expect(res.usage).toEqual({ tokens: 25 });
+    expect(res.providerMetadata.wireseal).toMatchObject({
+      receiptId: 'rcpt_embed_batch_3',
+      signature: 'sig_embed_3',
+      modelServed: 'google/gemini-embedding-2-preview',
+      servedProvider: 'google-ai-studio',
+      zdrEnforced: true,
+      cacheStatus: 'MISS',
+      batchReceiptIds: ['rcpt_embed_batch_1', 'rcpt_embed_batch_2', 'rcpt_embed_batch_3'],
+    });
+
+    // HTTP 429 error propagates as retryable WiresealProviderError
+    await expect(model.doEmbed({ values: ['__trigger_429__'] })).rejects.toMatchObject({
+      name: 'WiresealProviderError',
+      statusCode: 429,
+      isRetryable: true,
+      message: 'Embedding quota rate limited',
+    });
+  });
+
+  it('implements native ImageModelV2 (doGenerate, b64_json, URL binary fallback, warnings, metadata, and errors)', async () => {
+    const defaultImg = wireseal.imageModel('black-forest-labs/flux-2-dev');
+    expect(defaultImg).toBeInstanceOf(WiresealImageModel);
+    expect(defaultImg.specificationVersion).toBe('v2');
+    expect(defaultImg.provider).toBe('wireseal');
+    expect(defaultImg.modelId).toBe('black-forest-labs/flux-2-dev');
+    expect(defaultImg.maxImagesPerCall).toBe(4);
+
+    let capturedBody: Record<string, unknown> | null = null;
+    let capturedHeaders: Headers | null = null;
+
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === 'https://cdn.example.com/generated.png') {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+
+      capturedHeaders = new Headers(init?.headers);
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      const prompt = String(capturedBody.prompt ?? '');
+
+      if (prompt === 'TRIGGER_ERROR') {
+        return new Response(JSON.stringify({ error: { message: 'Image backend overloaded' } }), {
+          status: 503,
+        });
+      }
+
+      if (prompt === 'URL_MODE') {
+        return new Response(
+          JSON.stringify({
+            created: 1766600100,
+            model: 'black-forest-labs/flux-2-dev',
+            data: [{ url: 'https://cdn.example.com/generated.png', revised_prompt: 'Crystal seal' }],
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Wireseal-Receipt-Id': 'rcpt_img_url_1',
+              'X-Wireseal-Signature': 'sig_img_url_1',
+              'X-Wireseal-Upstream-Provider': 'clod',
+            },
+          },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          created: 1766600200,
+          model: 'black-forest-labs/flux-2-dev',
+          data: [
+            {
+              b64_json: 'data:image/png;base64,iVBORw0KGgo=',
+              revised_prompt: 'A minimalist emerald seal on obsidian ice',
+            },
+            {
+              b64_json: 'AAAA',
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Wireseal-Receipt-Id': 'rcpt_img_b64_1',
+            'X-Wireseal-Signature': 'sig_img_b64_1',
+            'X-Wireseal-Model-Served': 'black-forest-labs/flux-2-dev',
+            'X-Wireseal-Upstream-Provider': 'cloudflare-workers-ai',
+            'X-Wireseal-Zdr-Enforced': 'true',
+            'X-Wireseal-Failover-Count': '1',
+          },
+        },
+      );
+    });
+
+    const provider = createWiresealProvider({
+      apiKey: 'wsl_live_img',
+      defaultModifiers: { zdr: true },
+      fetch: mockFetch,
+    });
+    const imgModel = provider.imageModel('black-forest-labs/flux-2-dev');
+
+    // 1. Standard b64_json generation + aspectRatio warning + metadata
+    const genRes = await imgModel.doGenerate({
+      prompt: 'An emerald seal',
+      n: 2,
+      size: '1024x1024',
+      aspectRatio: '16:9',
+      seed: 42,
+      providerOptions: {
+        wireseal: {
+          steps: 24,
+          provider: { order: ['cloudflare-workers-ai', 'clod'] },
+        },
+      },
+    });
+
+    expect(capturedBody).toEqual({
+      model: 'black-forest-labs/flux-2-dev:zdr',
+      prompt: 'An emerald seal',
+      n: 2,
+      response_format: 'b64_json',
+      size: '1024x1024',
+      seed: 42,
+      steps: 24,
+      provider: { order: ['cloudflare-workers-ai', 'clod'] },
+    });
+    expect((capturedHeaders as unknown as Headers)?.get('Authorization')).toBe('Bearer wsl_live_img');
+    expect((capturedHeaders as unknown as Headers)?.get('X-Wireseal-Zdr-Only')).toBe('true');
+
+    expect(genRes.images).toEqual(['iVBORw0KGgo=', 'AAAA']);
+    expect(genRes.warnings).toHaveLength(1);
+    expect(genRes.warnings[0]).toMatchObject({
+      type: 'unsupported-setting',
+      setting: 'aspectRatio',
+    });
+    expect(genRes.response.modelId).toBe('black-forest-labs/flux-2-dev');
+    expect(genRes.response.timestamp.getTime()).toBe(1766600200 * 1000);
+    expect(genRes.providerMetadata.wireseal).toMatchObject({
+      receiptId: 'rcpt_img_b64_1',
+      signature: 'sig_img_b64_1',
+      modelServed: 'black-forest-labs/flux-2-dev',
+      servedProvider: 'cloudflare-workers-ai',
+      zdrEnforced: true,
+      failoverCount: 1,
+      images: [{ revisedPrompt: 'A minimalist emerald seal on obsidian ice' }, {}],
+    });
+
+    // 2. URL fallback downloads binary Uint8Array
+    const urlRes = await imgModel.doGenerate({
+      prompt: 'URL_MODE',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      providerOptions: {},
+    });
+    expect(urlRes.warnings).toEqual([]);
+    expect(urlRes.images).toHaveLength(1);
+    expect(urlRes.images[0]).toBeInstanceOf(Uint8Array);
+    expect(Array.from(urlRes.images[0] as Uint8Array)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(urlRes.providerMetadata.wireseal.receiptId).toBe('rcpt_img_url_1');
+    expect(urlRes.providerMetadata.wireseal.images).toEqual([
+      { revisedPrompt: 'Crystal seal', url: 'https://cdn.example.com/generated.png' },
+    ]);
+
+    // 3. HTTP 503 throws retryable WiresealProviderError
+    await expect(
+      imgModel.doGenerate({
+        prompt: 'TRIGGER_ERROR',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        providerOptions: {},
+      }),
+    ).rejects.toMatchObject({
+      name: 'WiresealProviderError',
+      statusCode: 503,
+      isRetryable: true,
+      message: 'Image backend overloaded',
+    });
   });
 });

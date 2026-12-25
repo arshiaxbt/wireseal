@@ -3,6 +3,7 @@ import type {
   WiresealModelModifiers,
   WiresealProviderMetadata,
   WiresealProviderRouting,
+  WiresealWebCitation,
 } from './types.js';
 
 export const DEFAULT_WIRESEAL_BASE_URL = 'https://api.wireseal.dev/v1';
@@ -235,7 +236,83 @@ function parseWebSourcesCount(val: string | null): number {
     .filter(Boolean).length;
 }
 
+function isSafeHttpUrl(raw: string): boolean {
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function decodeBase64UrlToUtf8(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^[A-Za-z0-9\-_]+={0,2}$/.test(trimmed)) return null;
+  const base64 = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (base64.length % 4)) % 4;
+  const padded = base64 + '='.repeat(padLen);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export function parseWebCitationsHeader(val: string | null): WiresealWebCitation[] {
+  if (!val) return [];
+  const decoded = decodeBase64UrlToUtf8(val);
+  if (!decoded) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const citations: WiresealWebCitation[] = [];
+  const limit = Math.min(parsed.length, 50);
+  for (let i = 0; i < limit; i++) {
+    const item = parsed[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const rawUrl =
+      typeof rec.u === 'string'
+        ? rec.u.trim()
+        : typeof rec.url === 'string'
+          ? rec.url.trim()
+          : '';
+    if (!isSafeHttpUrl(rawUrl)) continue;
+    const title =
+      typeof rec.t === 'string'
+        ? rec.t.trim()
+        : typeof rec.title === 'string'
+          ? rec.title.trim()
+          : '';
+    const source =
+      typeof rec.s === 'string'
+        ? rec.s.trim()
+        : typeof rec.source === 'string'
+          ? rec.source.trim()
+          : '';
+    citations.push({ title, url: rawUrl, source });
+  }
+  return citations;
+}
+
 export function extractWiresealProviderMetadata(headers: Headers): WiresealProviderMetadata {
+  const webCitations = parseWebCitationsHeader(
+    getTrimmedHeader(headers, 'x-wireseal-web-citations'),
+  );
+  const parsedWebSources = parseWebSourcesCount(
+    getTrimmedHeader(headers, 'x-wireseal-web-sources'),
+  );
+
   return {
     receiptId: getTrimmedHeader(headers, 'x-wireseal-receipt-id'),
     modelServed: getTrimmedHeader(headers, 'x-wireseal-model-served'),
@@ -250,7 +327,8 @@ export function extractWiresealProviderMetadata(headers: Headers): WiresealProvi
     cacheReadTokens: parseIntOrNull(getTrimmedHeader(headers, 'x-wireseal-cache-read-tokens')),
     compactedChars: parseIntOrNull(getTrimmedHeader(headers, 'x-wireseal-compacted-chars')) ?? 0,
     webSearchActive: parseWebSearch(getTrimmedHeader(headers, 'x-wireseal-web-search')),
-    webSources: parseWebSourcesCount(getTrimmedHeader(headers, 'x-wireseal-web-sources')),
+    webSources: Math.max(parsedWebSources, webCitations.length),
+    webCitations,
     toolSafety: getTrimmedHeader(headers, 'x-wireseal-tool-safety'),
     silentSwap: parseBool(getTrimmedHeader(headers, 'x-wireseal-silent-swap')),
   };

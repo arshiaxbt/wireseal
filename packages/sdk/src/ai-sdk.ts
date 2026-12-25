@@ -7,6 +7,7 @@ import {
   type ProviderRoutingOptions,
   type WiresealModelModifiers,
   type WiresealResponseMeta,
+  type WiresealWebCitation,
 } from './index.js';
 
 export {
@@ -15,6 +16,7 @@ export {
   type ProviderRoutingOptions,
   type WiresealModelModifiers,
   type WiresealResponseMeta,
+  type WiresealWebCitation,
 };
 
 /**

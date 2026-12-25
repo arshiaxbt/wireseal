@@ -8,6 +8,7 @@ export type FetchLike = (
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
+  readonly writeRaw?: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly stdin?: Readable;
   readonly fetchFn?: FetchLike;
@@ -178,6 +179,17 @@ export interface UsageResult {
   readonly error: string | null;
 }
 
+export interface ChatWebCitation {
+  readonly title: string;
+  readonly url: string;
+  readonly source: string;
+}
+
+export interface ChatMessage {
+  readonly role: 'system' | 'user' | 'assistant';
+  readonly content: string;
+}
+
 export interface ChatCommandOptions {
   readonly prompt: string;
   readonly model?: string;
@@ -187,6 +199,10 @@ export interface ChatCommandOptions {
   readonly online?: boolean;
   readonly compact?: boolean;
   readonly cache?: boolean;
+  readonly neverStop?: boolean;
+  readonly persistReceipt?: boolean;
+  readonly sessionId?: string;
+  readonly signal?: AbortSignal;
   readonly apiBaseUrl?: string;
   readonly apiKey?: string;
   readonly fetchFn?: FetchLike;
@@ -203,7 +219,85 @@ export interface ChatResult {
   readonly upstreamProvider: string | null;
   readonly redactedCount: number;
   readonly webSources: string | null;
+  readonly webCitations: readonly ChatWebCitation[];
   readonly usage: Record<string, unknown> | null;
+  readonly error: string | null;
+}
+
+export interface StreamChatTurnOptions {
+  readonly messages: readonly ChatMessage[];
+  readonly model?: string;
+  readonly zdr?: boolean;
+  readonly redact?: boolean;
+  readonly online?: boolean;
+  readonly compact?: boolean;
+  readonly cache?: boolean;
+  readonly neverStop?: boolean;
+  readonly persistReceipt?: boolean;
+  readonly sessionId?: string;
+  readonly apiBaseUrl?: string;
+  readonly apiKey?: string;
+  readonly signal?: AbortSignal;
+  readonly fetchFn?: FetchLike;
+  readonly onContentDelta?: (delta: string) => void;
+  readonly onReasoningDelta?: (delta: string) => void;
+}
+
+export interface StreamChatTurnResult {
+  readonly ok: boolean;
+  readonly aborted: boolean;
+  readonly apiBaseUrl: string;
+  readonly modelRequested: string;
+  readonly content: string;
+  readonly reasoning: string;
+  readonly receiptId: string | null;
+  readonly signature: string | null;
+  readonly keyId: string | null;
+  readonly modelServed: string | null;
+  readonly upstreamProvider: string | null;
+  readonly zdrEnforced: boolean;
+  readonly neverStopActive: boolean;
+  readonly cacheStatus: string | null;
+  readonly failoverCount: number;
+  readonly redactedCount: number;
+  readonly webSources: string | null;
+  readonly webCitations: readonly ChatWebCitation[];
+  readonly toolSafety: string | null;
+  readonly silentSwap: boolean;
+  readonly receiptPersisted: boolean | null;
+  readonly latencyMs: number;
+  readonly usage: Record<string, unknown> | null;
+  readonly error: string | null;
+}
+
+export interface ChatReplOptions {
+  readonly model?: string;
+  readonly systemPrompt?: string;
+  readonly zdr?: boolean;
+  readonly redact?: boolean;
+  readonly online?: boolean;
+  readonly compact?: boolean;
+  readonly cache?: boolean;
+  readonly neverStop?: boolean;
+  readonly showThinking?: boolean;
+  readonly apiBaseUrl?: string;
+  readonly apiKey?: string;
+  readonly sessionId?: string;
+  readonly noColor?: boolean;
+  readonly stdin?: Readable;
+  readonly stdout?: (text: string) => void;
+  readonly writeRaw?: (text: string) => void;
+  readonly stderr?: (text: string) => void;
+  readonly fetchFn?: FetchLike;
+  readonly verifyRetryDelaysMs?: readonly number[];
+}
+
+export interface ChatReplResult {
+  readonly ok: boolean;
+  readonly sessionId: string;
+  readonly turns: number;
+  readonly lastReceiptId: string | null;
+  readonly model: string;
   readonly error: string | null;
 }
 

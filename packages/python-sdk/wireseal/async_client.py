@@ -25,6 +25,7 @@ from .client import (
     WiresealResponse,
     WiresealStream,
     _encode_multipart_form_data,
+    _maybe_raise_stream_error,
     _parse_retry_after,
     _read_binary_file,
     _resolve_origin,
@@ -143,10 +144,11 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
                         if payload:
                             try:
                                 parsed = json.loads(payload)
-                                if isinstance(parsed, dict):
-                                    yield parsed
                             except ValueError:
-                                pass
+                                continue
+                            if isinstance(parsed, dict):
+                                _maybe_raise_stream_error(parsed, self.meta)
+                                yield parsed
                 elif line.startswith(_RECEIPT_TRAILER_PREFIX):
                     self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
                 elif line.startswith(":"):
@@ -160,10 +162,11 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
                 if payload and payload != "[DONE]":
                     try:
                         parsed = json.loads(payload)
-                        if isinstance(parsed, dict):
-                            yield parsed
                     except ValueError:
-                        pass
+                        parsed = None
+                    if isinstance(parsed, dict):
+                        _maybe_raise_stream_error(parsed, self.meta)
+                        yield parsed
         finally:
             await self.aclose()
 
